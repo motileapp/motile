@@ -118,17 +118,17 @@ import kotlinx.coroutines.delay
 
 /**
  * A button of words inside a row. A bordered one is drawn as a regular button is, with a line
- * around it; a solid one is filled as `fill` is, in the text's colour unless said; the others light under a finger. `margin` is room
+ * around it, which fills it when lit with `litAsBorder`; a solid one is filled as `fill` is, in the text's colour unless said; the others light under a finger. `margin` is room
  * around it that still takes the press, so buttons that touch each other and the row's edge look apart.
  */
 @Composable
 fun RowButton(
-    title: String, help: String, modifier: Modifier = Modifier, bordered: Boolean = false, solid: Boolean = false,
+    title: String, help: String, modifier: Modifier = Modifier, bordered: Boolean = false, litAsBorder: Boolean = false, solid: Boolean = false,
     fill: ButtonVariant = ButtonVariant.Solid, margin: PaddingValues = PaddingValues(0.dp), onClick: () -> Unit,
 ) {
     val variant = when {
         solid -> fill
-        bordered -> ButtonVariant.Outline
+        bordered -> if (litAsBorder) ButtonVariant.Line else ButtonVariant.Outline
         else -> ButtonVariant.Ghost
     }
     val frames = DemoHooks.rowButtons
@@ -299,6 +299,15 @@ fun Modifier.dashedBorder(color: Color, radius: Dp, dash: Dp = 2.dp, gap: Dp = 3
         cornerRadius = CornerRadius(corner),
         style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash.toPx(), gap.toPx()))),
     )
+}
+
+/** A line across it whose bottom is `at` pixels down, dotted as [dashedBorder] is; none at 0. */
+fun Modifier.dashedDivider(color: Color, dash: Dp = 2.dp, gap: Dp = 3.dp, at: () -> Int): Modifier = drawBehind {
+    val bottom = at()
+    if (bottom == 0) return@drawBehind
+    val y = bottom - 0.5.dp.toPx()
+    val dashes = PathEffect.dashPathEffect(floatArrayOf(dash.toPx(), gap.toPx()))
+    drawLine(color, Offset(0f, y), Offset(size.width, y), 1.dp.toPx(), pathEffect = dashes)
 }
 
 /** The bars beside quoted text, one for each level. */

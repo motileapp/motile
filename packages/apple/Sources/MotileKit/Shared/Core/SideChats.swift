@@ -26,6 +26,7 @@ final class SideChat {
         parentID = parent.id
         serverID = parent.serverID
         settings = parent
+        settings.pick = nil
     }
 }
 
@@ -119,7 +120,8 @@ extension AppStore {
         let text = draft(scope).trimmingCharacters(in: .whitespacesAndNewlines)
         let (key, attached) = (sideChat.threadID, attachments(scope))
         let starts = !sideChat.opened
-        let steers = !starts && self.steers != alternate
+        let switchesTo = anyThread(key)?.pick?.switchesTo
+        let steers = !starts && self.steers != alternate && switchesTo == nil
         var command: JSON = [
             "server_id": sideChat.serverID, "thread_id": key, "text": text, "now": steers,
             "attachments": attached.compactMap(\.path), "shown": OutgoingMessage.shown(attached.map(\.attached)),
@@ -138,7 +140,7 @@ extension AppStore {
         setText("", for: key)
         attachmentsByKey[key] = nil
         let queued = sideChat.activity.running && !steers
-        sideChat.transcript.setPending(text, attachments: attached.map(\.attached), queued: queued)
+        sideChat.transcript.setPending(text, attachments: attached.map(\.attached), queued: queued, switchesTo: switchesTo)
         if starts {
             sideChat.sending = true
             sideChat.activity = Activity.starting

@@ -418,7 +418,7 @@ fun ComposerSendButtons() {
                     },
                     symbolSize = IconSize.Md, round = true, margin = ComposerView.margin(leading = ComposerView.sendGap, trailing = ComposerView.edge), signals = connecting,
                     menu = if (dictating != null) null else fun MenuBuilder.() {
-                        if (running) sendsOtherWay(store, scope)
+                        if (running && store.composerThread(scope)?.pick?.switchesTo == null) sendsOtherWay(store, scope)
                         val thread = store.selectedThread
                         if (scope == ComposerScope.Main && thread != null && store.canHaveSideChats(thread)) {
                             item("Send as Side Chat", Symbol.MessagesSquare) { store.sendAsSideChat() }

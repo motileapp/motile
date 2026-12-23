@@ -231,6 +231,7 @@ for tests. `api.rs` is the JSON the client and the core exchange.
   servers, the backup.
 - `cache.rs`, `outbox.rs`, `follow.rs`, `media.rs`, `log.rs`: the local copy, messages on their
   way, media and the client's log.
+- `picks.rs`: what the user picked for a thread's next message, which carries it to the server.
 - `read_ahead.rs`: the files the replies on screen name, read before their chips are tapped, so
   that one opens at once while its server is asked again.
 - `alerts.rs`: the notification settings, how each alert shows, the badge, the widgets' work and

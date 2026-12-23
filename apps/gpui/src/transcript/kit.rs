@@ -78,7 +78,7 @@ impl RowButton {
         self
     }
 
-    /// What lights it, a step above the surface it lies on.
+    /// What lights it, a step above the surface it lies on: a bordered one's border unless said.
     pub fn hover(mut self, hover: Hsla) -> Self {
         self.hover = Some(hover);
         self
@@ -119,7 +119,8 @@ impl RenderOnce for RowButton {
             let (fill, on_fill) = self.fill.unwrap_or((c.foreground, c.background));
             (Some(if lit { c.at(fill, Opacity::Lit) } else { fill }), on_fill)
         } else if lit {
-            (Some(self.hover.unwrap_or(c.background_secondary)), c.foreground)
+            let unsaid = if bordered { c.border } else { c.background_secondary };
+            (Some(self.hover.unwrap_or(unsaid)), c.foreground)
         } else {
             (self.rest, if bordered { c.foreground } else { c.muted_foreground })
         };
@@ -215,6 +216,24 @@ pub fn dashed_outline(radius: f32, dash: [f32; 2], color: Hsla) -> impl IntoElem
             outline.line_to(point(left, top + corner));
             outline.arc_to(radii, px(0.), false, true, point(left + corner, top));
             if let Ok(path) = outline.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// A line along the element's bottom, dashed as `dashed_outline` is.
+pub fn dashed_divider(dash: [f32; 2], color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let y = bounds.bottom() - px(0.5);
+            let mut line = PathBuilder::stroke(px(1.)).dash_array(&dash.map(px));
+            line.move_to(point(bounds.left(), y));
+            line.line_to(point(bounds.right(), y));
+            if let Ok(path) = line.build() {
                 window.paint_path(path, color);
             }
         },

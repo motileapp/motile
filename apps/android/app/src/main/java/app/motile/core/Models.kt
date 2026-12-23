@@ -1138,6 +1138,13 @@ enum class Access(val raw: String) {
 
 /** What a turn runs with. [model] is null for the agent's own default, [effort] for the model's. */
 data class RunSettings(val agent: Agent, val account: String, val model: String?, val effort: String?) {
+    val json: Map<String, Any?> get() = buildMap {
+        put("agent", agent.raw)
+        put("agent_account", account)
+        model?.let { put("model", it) }
+        effort?.let { put("effort", it) }
+    }
+
     companion object {
         operator fun invoke(json: JSON): RunSettings {
             val agent = Agent.of(json.string("agent")) ?: Agent.Claude
@@ -1145,6 +1152,27 @@ data class RunSettings(val agent: Agent, val account: String, val model: String?
             return RunSettings(agent, account, json.optionalString("model"), json.optionalString("effort"))
         }
     }
+}
+
+/** What the user picked for a thread's next message, which is what changes the thread. [switchesTo] is the model the message switches it to, unless only the effort or the like differs. */
+data class ThreadPick(val settings: RunSettings, val switchesTo: HandoffEnd?) {
+    constructor(json: JSON) : this(RunSettings(json), json.obj("switches_to")?.let(::HandoffEnd))
+}
+
+/** A model with its account, as where a thread switches models names each. */
+data class HandoffEnd(
+    val agent: Agent,
+    val label: String,
+    val account: String?,
+    /** The account runs through the gateway, which its symbol after the label says. */
+    val gateway: Boolean,
+    /** The account is pinned to one of the gateway's, which a pin after the gateway's symbol says. */
+    val pinned: Boolean,
+) {
+    constructor(json: JSON?) : this(
+        Agent.of(json?.string("agent")) ?: Agent.Claude, json?.string("label") ?: "", json?.optionalString("account"),
+        json?.bool("gateway") ?: false, json?.bool("pinned") ?: false,
+    )
 }
 
 data class ThreadInfo(
@@ -1158,6 +1186,8 @@ data class ThreadInfo(
     val agentAccount: String,
     val model: String?,
     val effort: String?,
+    /** What its next message runs with, when that differs from what it runs with now. */
+    val pick: ThreadPick? = null,
     val access: Access,
     val createdAt: Double,
     val updatedAt: Double,
@@ -1217,8 +1247,13 @@ data class ThreadInfo(
 ) {
     val isArchived: Boolean get() = archivedAt != null
 
+    val runs: RunSettings get() = RunSettings(agent, agentAccount, model, effort)
+
     /** What its last turn ran with, or its first will. */
-    val ran: RunSettings get() = lastRun ?: RunSettings(agent, agentAccount, model, effort)
+    val ran: RunSettings get() = lastRun ?: runs
+
+    /** What the user's next message runs with, which its composer shows. */
+    val next: RunSettings get() = pick?.settings ?: runs
 
     /** The agent's process is still there, working or monitoring. */
     val busy: Boolean get() = running || monitoring
@@ -1290,6 +1325,7 @@ data class ThreadInfo(
                 asking = if (needsApproval) Ask.of(json.string("asking")) ?: Ask.Approval else null,
                 agents = json.int("agents"),
                 turnEndedAt = json.optionalDouble("turn_ended_at"),
+                pick = json.obj("pick")?.let { ThreadPick(it) },
                 lastRun = json.obj("last_run")?.let { RunSettings(it) },
                 pullRequest = json.obj("pull_request")?.let(::PullRequest),
                 watching = json.bool("watching"),
@@ -1759,9 +1795,12 @@ data class QueuedMessage(
     val attachments: List<String>,
     /** The images and videos among them, by their path. */
     val media: Map<String, AttachedFile>,
+    /** What the user picked to answer it. */
+    val runsWith: RunSettings? = null,
 ) {
     constructor(json: JSON) : this(
         id = json.string("id"),
+        runsWith = json.obj("runs_with")?.let { RunSettings(it) },
         text = json.string("text"),
         attachments = json.strings("attachments"),
         media = json.objects("media").filter { !it.bool("file") }.reversed().associate { media ->

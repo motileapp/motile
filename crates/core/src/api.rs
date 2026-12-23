@@ -10,8 +10,8 @@ use motile_protocol::voice::{Device, Provider, VoiceModels, VoiceProvider, Voice
 use motile_protocol::wire::{
     AccountSwitching, Activity, Agent, Bucket, ClientForm, ClientInfo, ClientKind, ContinueSettings, DiffScope,
     GitAction, GitStage, LinearStateKind, MediaAt, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit,
-    PullRequestSettings, PullRequestState, Request, RestartWhen, RicracStateKind, RunFilter, ServerInfo, ServerMap,
-    Thread, WorkflowRunAction, WriterPurpose,
+    PullRequestSettings, PullRequestState, Request, RestartWhen, RicracStateKind, RunFilter, RunSettings, ServerInfo,
+    ServerMap, Thread, WorkflowRunAction, WriterPurpose,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,6 +30,7 @@ use crate::render::agents::AgentView;
 use crate::render::highlight::Spans;
 use crate::render::openui::UiOp;
 use crate::render::openui::host::UiEvent;
+use crate::render::rows::HandoffLabel;
 pub use crate::render::rows::Moved;
 use crate::render::rows::{Row, Waiting};
 use crate::search::MatchView;
@@ -271,6 +272,13 @@ pub enum Command {
         text: String,
         #[serde(default)]
         thread_id: Option<String>,
+    },
+    /// Picks what the thread's next message runs with, which its view then has as `pick`. Nothing
+    /// is changed on its server until that message is sent, which carries it, as `continue` does.
+    PickSettings {
+        server_id: String,
+        thread_id: String,
+        settings: RunSettings,
     },
     /// Sends the message with `attachments`, the paths `upload` answered with. Answers with
     /// `thread_id`. With `now`, a turn that runs takes the message at once instead of the next
@@ -1865,6 +1873,19 @@ pub struct ThreadView {
     /// It holds so many of the user's messages that deleting it asks for words to be typed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub long: bool,
+    /// What the user picked for its next message, where that isn't what it runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pick: Option<Pick>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Pick {
+    #[serde(flatten)]
+    pub settings: RunSettings,
+    /// What the message switches the thread to, when another agent, account or model answers it. Sent
+    /// while the agent works, it waits for the turn to end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switches_to: Option<HandoffLabel>,
 }
 
 /// The part of the sidebar a thread is listed in.
@@ -1985,6 +2006,7 @@ mod tests {
                 read_only: false,
                 out_of_reach: false,
                 long: false,
+                pick: None,
             }),
         };
         let json = serde_json::to_value(event).unwrap();

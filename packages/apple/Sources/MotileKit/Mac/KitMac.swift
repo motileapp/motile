@@ -283,7 +283,7 @@ class LayerView: FlippedView {
     func resolved(_ color: NSColor) -> CGColor { color.cgColor }
 }
 
-/// One line of text.
+/// One line of text, or more where it `wraps`.
 class TextLabel: NSTextField {
     convenience init(font: NSFont, color: NSColor) {
         self.init(labelWithString: "")
@@ -311,6 +311,27 @@ class TextLabel: NSTextField {
     var breaks: NSLineBreakMode {
         get { lineBreakMode }
         set { lineBreakMode = newValue }
+    }
+
+    var wraps: Bool {
+        get { maximumNumberOfLines == 0 }
+        set {
+            maximumNumberOfLines = newValue ? 0 : 1
+            cell?.wraps = newValue
+            lineBreakMode = newValue ? .byWordWrapping : .byTruncatingTail
+        }
+    }
+
+    var lineHeight: CGFloat { ceil(NSAttributedString(string: "A", attributes: [.font: font as Any]).size().height) }
+
+    /// The size its words take on the lines they need in `width`, each about as long as the others,
+    /// with the room the field draws around them.
+    func wrapped(within width: CGFloat) -> CGSize {
+        let words = NSAttributedString(string: string, attributes: [.font: font as Any])
+        let around: CGFloat = 4
+        let balanced = ceil(words.balancedWidth(within: max(0, width - around))) + around
+        let bounds = CGRect(x: 0, y: 0, width: balanced, height: .greatestFiniteMagnitude)
+        return CGSize(width: balanced, height: ceil(cell?.cellSize(forBounds: bounds).height ?? 0))
     }
 
     var centered: Bool {

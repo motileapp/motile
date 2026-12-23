@@ -120,6 +120,11 @@ pub fn proxied(words: impl IntoElement, mark: GatewayMark, font_size: TextSize) 
     marked(words, mark, font_size, gateway_mark_size(font_size))
 }
 
+/// The gateway's mark after words that wrap, a step smaller than `size`, an icon beside them.
+pub fn gateway_mark_after(mark: GatewayMark, font_size: TextSize, size: IconSize) -> Div {
+    gateway_mark(font_size, gateway_mark_beside(size), mark, true)
+}
+
 /// `proxied`, with the mark a step smaller than `size`, an icon beside it.
 pub fn proxied_as(words: impl IntoElement, mark: GatewayMark, font_size: TextSize, size: IconSize) -> Div {
     marked(words, mark, font_size, gateway_mark_beside(size))

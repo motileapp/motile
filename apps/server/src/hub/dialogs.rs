@@ -139,6 +139,8 @@ impl Hub {
             context: None,
             programs: Vec::new(),
             side_chats: Vec::new(),
+            runs_with: None,
+            switches_to: None,
         });
         let index = live.queued.len() - 1;
         let steered = live.steer(&self.store, index)?;

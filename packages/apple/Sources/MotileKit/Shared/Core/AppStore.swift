@@ -1922,14 +1922,15 @@ final class AppStore {
 
     func composerModel(_ scope: ComposerScope) -> ModelInfo? {
         if let thread = composerThread(scope) {
-            return composerServer(scope)?.running(thread.model, account: thread.agentAccount, of: thread.agent, effort: thread.effort)
+            let next = thread.next
+            return composerServer(scope)?.running(next.model, account: next.account, of: next.agent, effort: next.effort)
         }
         return Server.model(composerDraft(scope)?.model, account: composerAccountID(scope), among: composerModels(scope))
     }
 
     /// The account the composer's thread or draft works with, by id.
     private func composerAccountID(_ scope: ComposerScope) -> String? {
-        composerThread(scope).map { $0.agentAccount } ?? composerDraft(scope)?.agentAccount
+        composerThread(scope).map { $0.next.account } ?? composerDraft(scope)?.agentAccount
     }
 
     /// The agent a draft starts with: its model's, or its server's first model's.
@@ -2019,7 +2020,7 @@ final class AppStore {
     var composerEffort: String? { composerEffort(.main) }
 
     func composerEffort(_ scope: ComposerScope) -> String? {
-        let effort = composerThread(scope).map { $0.effort } ?? composerDraft(scope)?.effort
+        let effort = composerThread(scope).map { $0.next.effort } ?? composerDraft(scope)?.effort
         guard let model = composerModel(scope), !model.efforts.isEmpty else { return nil }
         if let effort, model.efforts.contains(effort) { return effort }
         return model.defaultEffort ?? ""
@@ -2040,7 +2041,7 @@ final class AppStore {
     var composerContext: ModelContext? { composerContext(.main) }
 
     func composerContext(_ scope: ComposerScope) -> ModelContext? {
-        composerModel(scope)?.context(composerThread(scope).map { $0.model } ?? composerDraft(scope)?.model)
+        composerModel(scope)?.context(composerThread(scope).map { $0.next.model } ?? composerDraft(scope)?.model)
     }
 
     /// What the composer's text and attachments are kept under: the open draft or thread.
@@ -3654,7 +3655,9 @@ final class AppStore {
         let (paths, shown) = (attached.compactMap(\.path), attached.map(\.attached))
         var command: JSON = ["text": text, "attachments": paths, "shown": OutgoingMessage.shown(shown)]
         let existing = selectedThread
-        let steers = existing != nil && self.steers != alternate
+        // Another model can't join the turn that runs.
+        let switchesTo = existing?.pick?.switchesTo
+        let steers = existing != nil && self.steers != alternate && switchesTo == nil
         if let thread = existing, startsSideChats, AppStore.asksOnTheSide(text) {
             command["server_id"] = thread.serverID
             command["thread_id"] = thread.id
@@ -3709,10 +3712,10 @@ final class AppStore {
             transcript.setActivity(starting)
         }
         let known = shownSpans(of: text, in: written)
-        transcript.setPending(text, attachments: attached.map(\.attached), queued: queued, skills: known ?? [])
+        transcript.setPending(text, attachments: attached.map(\.attached), queued: queued, skills: known ?? [], switchesTo: switchesTo)
         if known == nil {
             readSkillSpans(in: text) { [weak self] spans in
-                self?.transcript.setPendingSkills(spans, of: text, attachments: attached.map(\.attached), queued: queued)
+                self?.transcript.setPendingSkills(spans, of: text, attachments: attached.map(\.attached), queued: queued, switchesTo: switchesTo)
             }
         }
         transcriptIsEmpty = false
@@ -3966,6 +3969,7 @@ final class AppStore {
             let back = message.attachments.map { Attachment(path: $0, shown: message.media[$0], serverID: thread.serverID) }
             let attached = (self.attachmentsByKey[key] ?? []) + back
             self.attachmentsByKey[key] = attached.isEmpty ? nil : attached
+            if let runsWith = message.runsWith, let thread = self.anyThread(key) { self.pick(runsWith, for: thread) }
             self.composerFocus += 1
         })
     }
@@ -4100,14 +4104,28 @@ final class AppStore {
             }
             return
         }
-        let effort = thread.effort.flatMap { model.efforts.contains($0) ? $0 : nil }
-        var change: JSON = ["model": id, "effort": effort ?? ""]
-        if account.id != thread.agentAccount { change["agent_account"] = account.id }
-        update(thread, change, in: scope) {
-            $0.model = id
-            $0.effort = effort
-            $0.agent = model.agent
-            $0.agentAccount = account.id
+        let effort = thread.next.effort.flatMap { model.efforts.contains($0) ? $0 : nil }
+        pick(RunSettings(agent: model.agent, account: account.id, model: id, effort: effort), for: thread, in: scope)
+    }
+
+    /// Has the user's next message to the thread run with `settings`: until it is sent, the thread
+    /// goes on as it was. A side chat that hasn't started starts with them.
+    private func pick(_ settings: RunSettings, for thread: ThreadInfo, in scope: ComposerScope = .main) {
+        if let sideChat = scope.sideChat, anyThread(sideChat.threadID) == nil {
+            sideChat.settings.agent = settings.agent
+            sideChat.settings.agentAccount = settings.account
+            sideChat.settings.model = settings.model
+            sideChat.settings.effort = settings.effort
+            return
+        }
+        guard !onRemovedServer(thread) else { return }
+        var picked = thread
+        picked.pick = settings == thread.runs ? nil : ThreadPick(settings: settings, switchesTo: thread.pick?.switchesTo)
+        setThread(picked, id: thread.id)
+        core.send("pick_settings", ["server_id": thread.serverID, "thread_id": thread.id, "settings": settings.json]) { [weak self] result in
+            guard let self, case .failure(let error) = result else { return }
+            self.setThread(thread, id: thread.id)
+            self.alert(error)
         }
     }
 
@@ -4132,7 +4150,9 @@ final class AppStore {
             updateDraft { $0.model = context.model }
             return
         }
-        update(thread, ["model": context.model], in: scope) { $0.model = context.model }
+        var settings = thread.next
+        settings.model = context.model
+        pick(settings, for: thread, in: scope)
     }
 
     func setEffort(_ effort: String, in scope: ComposerScope = .main) {
@@ -4140,7 +4160,9 @@ final class AppStore {
             updateDraft { $0.effort = effort }
             return
         }
-        update(thread, ["effort": effort], in: scope) { $0.effort = effort }
+        var settings = thread.next
+        settings.effort = effort.isEmpty ? nil : effort
+        pick(settings, for: thread, in: scope)
     }
 
     func setAccess(_ access: Access, in scope: ComposerScope = .main) {

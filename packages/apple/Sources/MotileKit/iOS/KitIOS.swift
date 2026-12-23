@@ -327,7 +327,7 @@ class LayerView: FlippedView {
     func resolved(_ color: UIColor) -> CGColor { color.resolvedColor(with: traitCollection).cgColor }
 }
 
-/// One line of text.
+/// One line of text, or more where it `wraps`.
 class TextLabel: UILabel {
     convenience init(font: UIFont, color: UIColor) {
         self.init(frame: .zero)
@@ -355,6 +355,24 @@ class TextLabel: UILabel {
     var breaks: NSLineBreakMode {
         get { lineBreakMode }
         set { lineBreakMode = newValue }
+    }
+
+    var wraps: Bool {
+        get { numberOfLines == 0 }
+        set {
+            numberOfLines = newValue ? 0 : 1
+            lineBreakMode = newValue ? .byWordWrapping : .byTruncatingTail
+        }
+    }
+
+    var lineHeight: CGFloat { ceil(font.lineHeight) }
+
+    /// The size its words take on the lines they need in `width`, each about as long as the others.
+    func wrapped(within width: CGFloat) -> CGSize {
+        let words = NSAttributedString(string: string, attributes: [.font: font as Any])
+        let balanced = ceil(words.balancedWidth(within: width))
+        let height = sizeThatFits(CGSize(width: balanced, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: balanced, height: ceil(height))
     }
 
     var centered: Bool {

@@ -27,8 +27,8 @@ use motile_protocol::wire::{
     ChangedFile, ContextUsed, ContinueSettings, CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage,
     GitStatus, HandoffEnd, Interruption, Item, ItemKind, Media, MediaAt, MergeMethod, Message, ModelInfo, NewThread,
     NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL, PageAt, PointedFile, Preferences, Project, ProviderSignIn,
-    PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate, Request, RunsOn, ServerInfo, ServerMap,
-    ServerReason, ServerUpdate, Skill, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall,
+    PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate, Request, RunSettings, RunsOn, ServerInfo,
+    ServerMap, ServerReason, ServerUpdate, Skill, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall,
     ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, bot_of_project, bot_project_id,
     keep_newer,
 };
@@ -2113,7 +2113,7 @@ impl Hub {
             for thread_id in threads {
                 let hub = hub.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::Restart)).await {
+                    if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::Restart), None).await {
                         tracing::warn!(thread_id, "couldn't continue a thread the restart cut off: {error:#}");
                     }
                     hub.to_continue
@@ -2131,9 +2131,10 @@ impl Hub {
         self: &Arc<Self>,
         thread_id: &str,
         by: Result<Sender, ServerReason>,
+        runs_with: Option<RunSettings>,
     ) -> anyhow::Result<()> {
         let message = match by {
-            Ok(sender) => NewMessage::from_client(CONTINUE_PROMPT, sender),
+            Ok(sender) => NewMessage { runs_with, ..NewMessage::from_client(CONTINUE_PROMPT, sender) },
             Err(reason) => NewMessage::text(CONTINUE_PROMPT, Actor::Server { reason }),
         };
         self.send(Some(thread_id.to_string()), None, message).await?;
@@ -2154,12 +2155,13 @@ impl Hub {
                     hub.read_limits(every * 2).await;
                 }
                 for thread_id in hub.switch_accounts_at_limits().await {
-                    if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::SwitchedAccounts)).await {
+                    if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::SwitchedAccounts), None).await
+                    {
                         tracing::warn!(thread_id, "couldn't continue a thread on another account: {error:#}");
                     }
                 }
                 for thread_id in hub.limits_reset().await {
-                    if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::Limit)).await {
+                    if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::Limit), None).await {
                         tracing::warn!(thread_id, "couldn't continue a thread after its usage limit: {error:#}");
                     }
                 }
@@ -2492,8 +2494,8 @@ impl Hub {
         message: NewMessage,
         started_by: Option<&Caller>,
     ) -> anyhow::Result<String> {
-        let NewMessage { text, attachments, now, context, message_id, by, sender, side_chats } = message;
-        let uses = activity_uses(&thread_id, &new_thread, &text, now, &context, &side_chats);
+        let NewMessage { text, attachments, now, context, message_id, by, sender, side_chats, runs_with } = message;
+        let uses = activity_uses(&thread_id, &new_thread, &text, now, &context, &side_chats, &runs_with);
         let text = text.trim().to_string();
         if text.is_empty() && attachments.is_empty() && context.is_none() {
             bail!("There is nothing to send.");
@@ -2622,6 +2624,9 @@ impl Hub {
         }
         linked::refuse_if_moved(&live)?;
         let live = &mut *live;
+        // A bot's chat and a group's run with what their settings say.
+        let chat = live.stored.bot_id.is_some() || live.stored.group_id.is_some();
+        let runs_with = runs_with.filter(|_| !chat).map(|picked| self.checked_settings(picked)).transpose()?;
         // A message goes on with the thread, so it no longer waits to be continued.
         live.stored.thread.interruption = None;
         let message = Queued {
@@ -2640,6 +2645,10 @@ impl Hub {
             by,
             context,
             side_chats,
+            switches_to: runs_with
+                .as_ref()
+                .map(|picked| self.handoff_end(picked.agent, picked.model.clone(), Some(&picked.agent_account))),
+            runs_with,
         };
         // Continuing is a feature of its own, which its request keeps.
         if let Some(sender) = sender.as_ref().filter(|_| text != CONTINUE_PROMPT) {
@@ -2660,6 +2669,15 @@ impl Hub {
         if let Some(run) = live.run.as_ref().filter(|run| run.resting.is_none()) {
             // An agent that is only monitoring takes the message right away.
             let idle = run.received_result;
+            if live.waits_to_switch(&message, idle) {
+                live.queued.push(message);
+                live.save_queued(&self.store)?;
+                live.send_activity();
+                return Ok(thread_id);
+            }
+            if now || idle {
+                self.go_on_with(live, &message)?;
+            }
             live.note_skills(&message.skills);
             let (sent, memory) =
                 if idle { live.give_memory(&self.store, &prompt(&message)) } else { (String::new(), None) };
@@ -2677,6 +2695,7 @@ impl Hub {
             self.resume(live)?;
             return Ok(thread_id);
         }
+        self.go_on_with(live, &message)?;
         self.note_handoff(live)?;
         let prompt = prompt(&message);
         live.append_queued(&self.store, message)?;
@@ -3188,7 +3207,15 @@ impl Hub {
             let queued = live.queued.remove(index);
             return self.start_next_turn(live, queued);
         };
-        if !run.received_result {
+        let idle = run.received_result;
+        if live.waits_to_switch(&live.queued[index], idle) {
+            live.queued[index].held = false;
+            live.save_queued(&self.store)?;
+            live.send_activity();
+            return Ok(());
+        }
+        self.go_on_with(live, &live.queued[index].clone())?;
+        if !idle {
             if !live.steer(&self.store, index)? {
                 bail!("The agent isn't ready yet. Send it again in a moment.");
             }
@@ -3602,6 +3629,52 @@ impl Hub {
         live.stored.session_id = self.saved_session(&live.stored.thread)?;
         live.session_model = None;
         Ok(())
+    }
+
+    /// The settings a client picked, once they name an account the server has and hold safe names.
+    fn checked_settings(&self, picked: RunSettings) -> anyhow::Result<RunSettings> {
+        let account = self.agent_accounts().into_iter().find(|account| account.id == picked.agent_account);
+        let agent = account.context("That account is no longer on your server.")?.agent;
+        let (model, effort) = (checked_model(agent, picked.model)?, checked("effort", picked.effort)?);
+        Ok(RunSettings { agent, model, effort, ..picked })
+    }
+
+    /// Has the thread go on with what the user picked for the message.
+    fn go_on_with(&self, live: &mut Live, message: &Queued) -> anyhow::Result<()> {
+        let Some(picked) = message.runs_with.clone() else { return Ok(()) };
+        if picked == live.stored.thread.run_settings() {
+            return Ok(());
+        }
+        if picked.agent_account != live.stored.thread.agent_account {
+            self.move_to_account(live, &picked.agent_account)?;
+            live.moved_by = message.by.clone();
+        }
+        let thread = &mut live.stored.thread;
+        (thread.model, thread.effort) = (picked.model, picked.effort);
+        if thread.agent == Agent::Claude {
+            if thread.running {
+                thread.last_run = Some(thread.run_settings());
+            }
+            let told = [claude::model_line(thread.model.as_deref()), claude::effort_line(thread.effort.as_deref())];
+            for line in told {
+                live.write(line);
+            }
+        }
+        self.store.save_thread(&live.stored)?;
+        self.announce(&live.stored.thread);
+        self.refresh_context(live)?;
+        Ok(())
+    }
+
+    /// Gives the idle process the message that waits next, with what was picked for it. `false` when
+    /// nothing was given, as when another process has to answer it.
+    fn hand_over(&self, live: &mut Live) -> anyhow::Result<bool> {
+        let Some(index) = live.next_to_give() else { return Ok(false) };
+        if live.waits_to_switch(&live.queued[index], true) {
+            return Ok(false);
+        }
+        self.go_on_with(live, &live.queued[index].clone())?;
+        live.give(&self.store, index)
     }
 
     /// Deletes the thread and the threads its agent started, theirs first.
@@ -4563,7 +4636,7 @@ impl Hub {
             })
             .await;
         for thread_id in continuing {
-            if let Err(error) = self.continue_thread(&thread_id, Err(ServerReason::Limit)).await {
+            if let Err(error) = self.continue_thread(&thread_id, Err(ServerReason::Limit), None).await {
                 tracing::warn!(thread_id, "couldn't continue a thread after a limit reset: {error:#}");
             }
         }
@@ -6002,7 +6075,9 @@ impl Hub {
         let thread = &live.stored.thread;
         let continuation = self.continuation(thread);
         let sessions = self.store.sessions(&thread.id)?;
-        let others_ran = sessions.iter().any(|(kept, session)| *kept != continuation && session.last_turn_at.is_some());
+        // A turn stopped before its agent took it was told too, and this session doesn't know what it was.
+        let ran = |session: &Session| session.last_turn_at.is_some() || session.pending_through.is_some();
+        let others_ran = sessions.iter().any(|(kept, session)| *kept != continuation && ran(session));
         let found = sessions.into_iter().find(|(kept, _)| *kept == continuation);
         let mut session = found.map(|(_, session)| session).unwrap_or_default();
         // What it was last given may not have reached it; giving it again could tell it twice.
@@ -6227,12 +6302,16 @@ impl Hub {
         let given = !live.given.is_empty();
         self.renew_model(live)?;
         // A bot's process that saved its memory goes, so that what waits starts the new session.
-        if !interrupted && !stale && (given || live.hand_over(&self.store)?) {
+        if !interrupted && !stale && (given || self.hand_over(live)?) {
             return self.resume(live);
         }
+        let leaves = live.next_to_give().is_some_and(|index| live.waits_to_switch(&live.queued[index], true));
         let Some(run) = &mut live.run else { return Ok(()) };
-        let rests =
-            run.background.is_empty() && !interrupted && !run.stale && live.stored.thread.agent == Agent::Claude;
+        let rests = run.background.is_empty()
+            && !interrupted
+            && !run.stale
+            && !leaves
+            && live.stored.thread.agent == Agent::Claude;
         if !rests && (run.background.is_empty() || interrupted) {
             run.input = None;
             return Ok(());
@@ -6958,6 +7037,9 @@ impl Hub {
     fn start_next_turn(self: &Arc<Self>, live: &mut Live, queued: Queued) -> anyhow::Result<()> {
         let prompt = prompt(&queued);
         live.save_queued(&self.store)?;
+        if let Err(error) = self.go_on_with(live, &queued) {
+            tracing::warn!("a thread goes on with what it ran, not what was picked: {error:#}");
+        }
         self.note_handoff(live)?;
         live.append_queued(&self.store, queued)?;
         self.start_turn(live, prompt)
@@ -6970,15 +7052,15 @@ impl Hub {
         let thread = &live.stored.thread;
         let continuation = self.continuation(thread);
         let sessions = self.store.sessions(&thread.id)?;
-        let ran = sessions.iter().filter_map(|(kept, session)| Some((kept, session, session.last_turn_at?)));
-        let Some((last, session, _)) = ran.max_by(|(_, _, one), (_, _, other)| one.total_cmp(other)) else {
-            return Ok(());
+        let model_of = |of: &Continuation| {
+            sessions.iter().find(|(kept, _)| kept == of).and_then(|(_, session)| session.model.clone())
         };
-        if *last == continuation {
+        let Some((last, from)) = self.last_ran(thread, &sessions) else { return Ok(()) };
+        if last == continuation {
             return Ok(());
         }
-        let own = sessions.iter().find(|(kept, _)| *kept == continuation).and_then(|(_, own)| own.model.clone());
-        let from = self.handoff_end(last.agent, session.model.clone(), session.account.as_deref());
+        let own = model_of(&continuation);
+        let from = self.handoff_end(from.agent, model_of(&last).or(from.model), Some(&from.agent_account));
         let to = self.handoff_end(thread.agent, thread.model.clone().or(own), Some(&thread.agent_account));
         let waits_for_model = to.model.is_none();
         let item = live.new_item(new_id(), ItemKind::Handoff { from, to, by: moved_by });
@@ -6986,28 +7068,31 @@ impl Hub {
         live.save(&self.store, item)
     }
 
-    fn handoff_end(&self, agent: Agent, model: Option<String>, account: Option<&str>) -> HandoffEnd {
-        let name = model.as_deref().and_then(|model| self.model_name(agent, model));
-        let accounts = self.agent_accounts().into_iter().filter(|kept| kept.agent == agent).collect::<Vec<_>>();
-        let used = accounts.iter().find(|kept| Some(kept.id.as_str()) == account);
-        let gateway = used.is_some_and(|used| used.gateway);
-        let named = used.filter(|used| accounts.len() > 1 && (!used.gateway || used.pin.is_some()));
-        let pinned = used.is_some_and(|used| used.pin.is_some());
-        HandoffEnd { agent, model, name, account: named.map(|kept| kept.name.clone()), gateway, pinned }
+    /// Where the thread's last turn ran and with what, whether or not its agent took it. The sessions
+    /// tell it for a thread from before `last_run`, or once its account is gone.
+    fn last_ran(&self, thread: &Thread, sessions: &[(Continuation, Session)]) -> Option<(Continuation, RunSettings)> {
+        let accounts = self.agent_accounts();
+        let known = |run: &&RunSettings| accounts.iter().any(|account| account.id == run.agent_account);
+        if let Some(run) = thread.last_run.as_ref().filter(known) {
+            let (agent, agent_account) = (run.agent, run.agent_account.clone());
+            let ran = Thread { agent, agent_account, ..thread.clone() };
+            return Some((self.continuation(&ran), run.clone()));
+        }
+        let ran = sessions.iter().filter_map(|(kept, session)| Some((kept, session, session.last_turn_at?)));
+        let (last, session, _) = ran.max_by(|(_, _, one), (_, _, other)| one.total_cmp(other))?;
+        let agent_account = session.account.clone().unwrap_or_default();
+        Some((
+            last.clone(),
+            RunSettings { agent: last.agent, agent_account, model: session.model.clone(), effort: None },
+        ))
     }
 
-    /// The model's name as the picker lists it. An agent names a model it runs with its whole id,
-    /// which can end in a date or the size of its context.
+    fn handoff_end(&self, agent: Agent, model: Option<String>, account: Option<&str>) -> HandoffEnd {
+        motile_protocol::models::handoff_end(&self.agent_accounts(), &self.models(), agent, model, account)
+    }
+
     fn model_name(&self, agent: Agent, model: &str) -> Option<String> {
-        let models = self.models();
-        let listed = |id: &str| models.iter().find(|listed| listed.agent == agent && listed.id == id);
-        let base = model.split('[').next().unwrap_or(model);
-        let undated = base.rsplit_once('-').filter(|(_, date)| date.len() == 8).map_or(base, |(undated, _)| undated);
-        let found = [model, base, undated].into_iter().find_map(listed).map(|listed| listed.name.clone());
-        found.or_else(|| {
-            (agent == Agent::Claude && model.starts_with("claude-"))
-                .then(|| motile_protocol::models::claude_name(undated))
-        })
+        motile_protocol::models::listed_name(&self.models(), agent, model)
     }
 
     /// What an agent the thread's agent started on its own runs on: the thread's account, and the
@@ -7305,7 +7390,12 @@ impl Live {
     }
 
     fn activity(&self) -> Activity {
-        Activity { queued: self.queued.clone(), context: self.context, ..self.activity.clone() }
+        let running = self.stored.thread.run_settings();
+        let shown = |queued: &Queued| {
+            let switches = queued.runs_with.as_ref().is_some_and(|picked| picked.switches_from(&running));
+            Queued { switches_to: queued.switches_to.clone().filter(|_| switches), ..queued.clone() }
+        };
+        Activity { queued: self.queued.iter().map(shown).collect(), context: self.context, ..self.activity.clone() }
     }
 
     fn subscribe(&mut self) -> broadcast::Receiver<Arc<Message>> {
@@ -7390,16 +7480,23 @@ impl Live {
         !stopped && !self.given.is_empty()
     }
 
-    /// Gives the idle process the first message that waits, unless it still has one to take or
-    /// waits for an answer itself. `false` when nothing was given.
-    fn hand_over(&mut self, store: &Store) -> anyhow::Result<bool> {
+    /// The first message that waits for the idle process, unless that still has one to take or waits
+    /// for an answer itself.
+    fn next_to_give(&self) -> Option<usize> {
         // A group chat's next message waits for every member to answer the one before.
         let group = self.stored.group_id.is_some();
         if group || !self.given.is_empty() || !self.activity.approvals.is_empty() || self.limited() {
-            return Ok(false);
+            return None;
         }
-        let Some(index) = self.queued.iter().position(|queued| !queued.held) else { return Ok(false) };
-        self.give(store, index)
+        self.queued.iter().position(|queued| !queued.held)
+    }
+
+    /// Whether another agent, account or model answers the message than the thread runs, which the
+    /// process can't take it for: one whose turn is over (`idle`) can still change its model.
+    fn waits_to_switch(&self, message: &Queued, idle: bool) -> bool {
+        let Some(picked) = &message.runs_with else { return false };
+        let running = self.stored.thread.run_settings();
+        picked.switches_from(&running) && !(idle && picked.agent_account == running.agent_account)
     }
 
     /// Writes a prompt to the agent's process, with the thread's settings. `false` when it takes
@@ -8433,6 +8530,8 @@ pub struct NewMessage {
     pub context: Option<Value>,
     /// The thread's side chats the message points the agent at.
     pub side_chats: Vec<String>,
+    /// What the user picked to answer it, when that may not be what the thread runs.
+    pub runs_with: Option<RunSettings>,
     /// The id the client gave it, which a message sent again is known by.
     pub message_id: Option<String>,
     pub by: Actor,
@@ -8590,6 +8689,8 @@ fn plain_message(text: String, by: Actor) -> Queued {
         context: None,
         programs: Vec::new(),
         side_chats: Vec::new(),
+        runs_with: None,
+        switches_to: None,
     }
 }
 
@@ -8611,6 +8712,7 @@ fn activity_uses(
     now: bool,
     context: &Option<Value>,
     side_chats: &[String],
+    runs_with: &Option<RunSettings>,
 ) -> Vec<motile_protocol::activity::Use> {
     motile_protocol::activity::uses(&Request::Send {
         thread_id: thread_id.clone(),
@@ -8622,6 +8724,7 @@ fn activity_uses(
         message_id: None,
         side_chats: side_chats.to_vec(),
         time_zone: None,
+        runs_with: runs_with.clone(),
     })
 }
 
@@ -8963,6 +9066,8 @@ mod tests {
             context: Some(serde_json::json!(["User clicked: Book it", {"people": 4}])),
             programs: Vec::new(),
             side_chats: Vec::new(),
+            runs_with: None,
+            switches_to: None,
         };
 
         assert_eq!(

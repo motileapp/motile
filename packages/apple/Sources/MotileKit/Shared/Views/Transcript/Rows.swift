@@ -363,13 +363,13 @@ final class RowModel {
     /// when sent while the agent works, and `underLine` where the core's row will be.
     static func pending(
         text: String, attachments: [AttachedFile], queued: Bool, skills: [SkillSpan] = [], collapsible: Bool = false, underLine: Bool = false,
-        afterOwn: Bool = false
+        afterOwn: Bool = false, switchesTo: HandoffEnd? = nil
     ) -> RowModel {
         let typeset = NSMutableAttributedString(attributedString: Typesetter.chat(text, color: queued ? Theme.mutedForeground : Theme.foreground))
         SkillChip.set(skills, in: typeset)
         let above = afterOwn ? ProseRowView.runGap : ProseRowView.speakerGap
         guard !queued else {
-            let content = QueuedContent(text: typeset, attachments: attachments, status: "Queued")
+            let content = QueuedContent(text: typeset, attachments: attachments, switchesTo: switchesTo)
             return RowModel(id: pendingID, itemID: pendingID, kind: .queued(content), underLine: underLine, above: above)
         }
         let kind = Kind.user(
@@ -702,19 +702,28 @@ struct ChangesContent {
 struct QueuedContent {
     let text: NSAttributedString
     let attachments: [AttachedFile]
-    /// How it waits: queued or held.
+    /// How it waits: queued or held, or until the turn ends as it switches the model.
     let status: String
+    /// The model it switches the thread to.
+    let switchesTo: HandoffEnd?
+    /// What the button that gives it to the agent now says, unless it has to wait for the turn.
+    let sends: String?
 
-    init(text: NSAttributedString, attachments: [AttachedFile], status: String) {
+    /// One on its way to the server, which waits there behind the turn that runs.
+    init(text: NSAttributedString, attachments: [AttachedFile], switchesTo: HandoffEnd?) {
         self.text = text
         self.attachments = attachments
-        self.status = status
+        self.switchesTo = switchesTo
+        status = switchesTo == nil ? "Queued" : "Switches when this turn ends"
+        sends = switchesTo == nil ? "Steer" : nil
     }
 
     init(json: JSON) {
         text = Typesetter.message(json, color: Theme.mutedForeground)
         attachments = json.objects("attachments").map(AttachedFile.init(json:))
         status = json.string("status")
+        switchesTo = json.object("switches_to").map(HandoffEnd.init(json:))
+        sends = json.optionalString("sends")
     }
 }
 
@@ -862,28 +871,12 @@ struct AgentsContent {
 
 /// The thread went on with another agent or account: the model before and the one after.
 struct HandoffContent {
-    struct End {
-        let agent: Agent
-        let label: String
-        let account: String?
-        let gateway: Bool
-        let pinned: Bool
-
-        init(json: JSON?) {
-            agent = Agent(rawValue: json?.string("agent") ?? "") ?? .claude
-            label = json?.string("label") ?? ""
-            account = json?.optionalString("account")
-            gateway = json?.bool("gateway") ?? false
-            pinned = json?.bool("pinned") ?? false
-        }
-    }
-
-    let from: End
-    let to: End
+    let from: HandoffEnd
+    let to: HandoffEnd
 
     init(json: JSON) {
-        from = End(json: json.object("from"))
-        to = End(json: json.object("to"))
+        from = HandoffEnd(json: json.object("from"))
+        to = HandoffEnd(json: json.object("to"))
     }
 }
 

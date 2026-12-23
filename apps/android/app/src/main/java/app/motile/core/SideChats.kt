@@ -63,7 +63,7 @@ class SideChats {
         if (transcript.threadID == id) return
         transcript.threadID?.let(::hide)
         transcript.begin(id)
-        draftSettings = store.selectedThread?.let { id to it }
+        draftSettings = store.selectedThread?.let { id to it.copy(pick = null) }
         store.anyThread(id)?.let { transcript.changeActivity(Activity.of(it)) }
         openOnServer()
         showPending()
@@ -147,9 +147,9 @@ class SideChats {
     }
 
     /** Shows a message of the side chat on its way, a first one with the turn it starts. */
-    fun sending(id: String, text: String, attachments: List<AttachedFile>, queued: Boolean) {
+    fun sending(id: String, text: String, attachments: List<AttachedFile>, queued: Boolean, switchesTo: HandoffEnd?) {
         if (transcript.threadID != id) return
-        transcript.setPending(text, attachments, queued, collapsible = collapsesOnItsWay(text, queued))
+        transcript.setPending(text, attachments, queued, collapsible = collapsesOnItsWay(text, queued), switchesTo = switchesTo)
         if (store.anyThread(id) == null) transcript.changeActivity(Activity.starting)
     }
 

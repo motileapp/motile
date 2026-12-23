@@ -5,22 +5,23 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use motile_core::api::{
-    Children, CopiedBotView, Moved, ProjectView, Section, ServerAccess, ServerView, SyncState, SyncView, ThreadView,
+    Children, CopiedBotView, Moved, Pick, ProjectView, Section, ServerAccess, ServerView, SyncState, SyncView,
+    ThreadView,
 };
 use motile_core::computer_use::{ComputerUseView, FullDiskAccessView, ScreenSetupView};
 use motile_core::connection::PathKind;
 use motile_core::git::Control;
 use motile_core::link::State;
 use motile_core::render::agents::AgentView;
-use motile_core::render::rows::Waiting;
+use motile_core::render::rows::{HandoffLabel, Waiting};
 use motile_core::server_stats::MachineView;
 use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, server_icon};
 use motile_protocol::screen::ScreenState;
 use motile_protocol::server_groups::GROUP_ICON;
 use motile_protocol::wire::{
     Access, AccountSwitching, Agent, AgentAccount, AgentUpdate, Ask, ContinueSettings, GitStatus, Interruption,
-    ModelContext, ModelInfo, PullRequest, PullRequestSettings, Queued, Thread, WorktreeCleanup, WriterPick,
-    WriterPurpose,
+    ModelContext, ModelInfo, PullRequest, PullRequestSettings, Queued, RunSettings, Thread, WorktreeCleanup,
+    WriterPick, WriterPurpose,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1022,6 +1023,8 @@ impl Project {
 #[derive(Clone, PartialEq, Debug)]
 pub struct ThreadInfo {
     pub thread: Thread,
+    /// What its next message runs with, when that differs from what it runs with now.
+    pub pick: Option<Pick>,
     pub server_id: String,
     pub unread: bool,
     /// It woke from a snooze by itself since the user last looked at it.
@@ -1045,10 +1048,23 @@ pub struct ThreadInfo {
 /// What a thread whose server is out of reach shows.
 pub const OFFLINE_DETAIL: &str = "This is the last known state.";
 
+impl ThreadInfo {
+    /// What the user's next message runs with, which its composer shows.
+    pub fn next(&self) -> RunSettings {
+        self.pick.as_ref().map_or_else(|| self.thread.run_settings(), |pick| pick.settings.clone())
+    }
+
+    /// The model its next message switches it to, which waits for the turn that runs to end.
+    pub fn switches_to(&self) -> Option<&HandoffLabel> {
+        self.pick.as_ref()?.switches_to.as_ref()
+    }
+}
+
 impl From<ThreadView> for ThreadInfo {
     fn from(view: ThreadView) -> Self {
         Self {
             thread: view.thread,
+            pick: view.pick,
             server_id: view.server_id,
             unread: view.unread,
             woke: view.woke,

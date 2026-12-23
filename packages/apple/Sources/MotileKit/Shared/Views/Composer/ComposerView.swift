@@ -492,12 +492,15 @@ struct ComposerSendButtons: View {
     }
 
     private func menu(running: Bool) -> [MenuItem] {
-        var items = running ? [alternate] : []
+        var items = running && switchesTo == nil ? [alternate] : []
         if scope == .main, store.startsSideChats {
             items.append(MenuItem("Send as Side Chat", symbol: .messagesSquare) { store.sendAsSideChat() })
         }
         return items
     }
+
+    /// The model the message switches the thread to, which waits for the turn that runs to end.
+    private var switchesTo: HandoffEnd? { store.composerThread(scope)?.pick?.switchesTo }
 
     /// Sends this once the other way, as the keys in `whileRunning` do.
     private var alternate: MenuItem {
@@ -510,6 +513,7 @@ struct ComposerSendButtons: View {
 
     /// What sending does while the agent works, and the keys that do the other.
     private var whileRunning: String {
+        if switchesTo != nil { return "Queue (switches when this turn ends)" }
         let steers = store.steers
         let what = steers ? "Steer" : "Queue"
         #if os(macOS)

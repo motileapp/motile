@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -80,6 +81,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -93,6 +95,7 @@ import app.motile.core.AgentState
 import app.motile.core.FoundMarks
 import app.motile.core.FoundSpan
 import app.motile.core.GroupFace
+import app.motile.core.HandoffEnd
 import app.motile.core.MovedThread
 import app.motile.core.ShownIn
 import app.motile.core.Time
@@ -101,6 +104,7 @@ import app.motile.panel.FileSymbol
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.platform.scaled
+import app.motile.sidebar.LevelWithFirstLine
 import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
@@ -144,6 +148,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onSizeChanged
 
 /** The view of one row, by its kind. */
 @Composable
@@ -562,31 +567,79 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
     val hasText = text.isNotEmpty()
     val hasFiles = queued.attachments.isNotEmpty()
     val waiting = row.id == RowModel.pendingID
+    var switchHeight by remember { mutableIntStateOf(0) }
     val bottom = if (actions.chat) 0.dp else QueuedRow.room
     Box(Modifier.fillMaxWidth().padding(top = QueuedRow.above(row, actions.chat), bottom = bottom), contentAlignment = Alignment.TopEnd) {
-        Column(Modifier.bubbleWidth(bubbleRoom()).dashedBorder(palette.border, Radius.xl)) {
+        Column(Modifier.bubbleWidth(bubbleRoom()).dashedBorder(palette.borderAccent, Radius.xl).dashedDivider(palette.borderAccent) { if (queued.switchesTo == null) 0 else switchHeight }) {
+            val topOfMessage = if (hasFiles) Bubble.PADDING_Y.dp else ChatText.room(LocalDensity.current).top
+            queued.switchesTo?.let { SwitchLabel(it, Modifier.onSizeChanged { size -> switchHeight = size.height }.padding(horizontal = Bubble.PADDING.dp, vertical = 12.dp)) }
             if (hasText || hasFiles) {
                 Column(
-                    Modifier.padding(start = Bubble.PADDING.dp, end = Bubble.PADDING.dp, top = if (hasFiles) Bubble.PADDING_Y.dp else ChatText.room(LocalDensity.current).top),
+                    Modifier.padding(start = Bubble.PADDING.dp, end = Bubble.PADDING.dp, top = topOfMessage),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (hasFiles) AttachedFiles(queued.attachments)
                     if (hasText) MessageSelection { MessageParagraphs(text, emptyList(), onCurrent = { _, _ -> }, sent = { it }) }
                 }
             }
-            Row(Modifier.padding(start = Bubble.PADDING.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Symbol.Clock, iconSize(text = TextSize.Xs), Modifier.padding(end = 4.dp), color = palette.mutedForeground)
-                Text(queued.status, Modifier.weight(1f, fill = false).padding(end = 6.dp), style = Theme.smallFont, color = palette.mutedForeground, maxLines = 1)
-                RowButton("Steer", "Send as a steer instead", bordered = true, margin = PaddingValues(start = 3.dp, end = 3.dp, top = 4.dp, bottom = 10.dp)) {
+            Row(Modifier.padding(start = Bubble.PADDING.dp, top = 14.dp), verticalAlignment = Alignment.Bottom) {
+                QueuedStatus(queued.status, Modifier.weight(1f, fill = false).roomBeforeButtons().padding(top = 4.dp, bottom = 10.dp))
+                if (queued.sends != null) RowButton(queued.sends, if (queued.sends == "Steer") "Send as a steer instead" else "Send it now", bordered = true, litAsBorder = true, margin = PaddingValues(start = 3.dp, end = 3.dp, top = 4.dp, bottom = 10.dp)) {
                     if (!waiting) actions.sendNow(row.itemID)
                 }
-                RowButton("Edit", "Edit in the composer", bordered = true, margin = PaddingValues(start = 3.dp, end = 10.dp, top = 4.dp, bottom = 10.dp)) {
+                RowButton("Edit", "Edit in the composer", bordered = true, litAsBorder = true, margin = PaddingValues(start = 3.dp, end = 10.dp, top = 4.dp, bottom = 10.dp)) {
                     if (!waiting) actions.takeBack(row.itemID)
                 }
             }
         }
     }
 }
+
+/** The room between how a message waits and its buttons, which narrows before the words wrap. */
+private fun Modifier.roomBeforeButtons(least: Dp = 6.dp, full: Dp = 17.dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = (constraints.maxWidth - least.roundToPx()).coerceAtLeast(0)))
+    layout((placeable.width + full.roundToPx()).coerceAtMost(constraints.maxWidth), placeable.height) { placeable.place(0, 0) }
+}
+
+/** How a queued message waits: a clock beside the first line of the words, which wrap, in the middle of the buttons. */
+@Composable
+private fun QueuedStatus(status: String, modifier: Modifier) {
+    val palette = LocalPalette.current
+    val style = Theme.smallFont.copy(lineBreak = LineBreak.Paragraph.copy(strategy = LineBreak.Strategy.Balanced))
+    Box(modifier.heightIn(min = RowButton.size.height), contentAlignment = Alignment.CenterStart) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            LevelWithFirstLine(wraps = true) { Icon(Symbol.Clock, iconSize(text = TextSize.Xs), color = palette.mutedForeground) }
+            Text(status, style = style, color = palette.mutedForeground)
+        }
+    }
+}
+
+/** The model a queued message switches the thread to, over the message: an arrow, the agent's logo and the model's name, as the line across the transcript will name it. */
+@Composable
+private fun SwitchLabel(end: HandoffEnd, modifier: Modifier) {
+    val palette = LocalPalette.current
+    val size = ControlSize.Small
+    val style = Theme.smallFont.copy(lineBreak = LineBreak.Paragraph.copy(strategy = LineBreak.Strategy.Balanced))
+    Box(modifier.heightIn(min = scaled(16f).dp), contentAlignment = Alignment.CenterStart) {
+        Row(horizontalArrangement = Arrangement.spacedBy(size.gap), verticalAlignment = Alignment.Top) {
+            LevelWithFirstLine(wraps = true) { Icon(Symbol.ArrowRight, size.smallSymbol, color = palette.mutedForeground) }
+            LevelWithFirstLine(wraps = true) { AgentIcon(end.agent, size = size.symbol) }
+            MarkedText(
+                end.words(palette), style, color = palette.foreground,
+                inlineContent = GatewayMark.content(palette.foreground, TextSize.Xs, size.symbol),
+            )
+        }
+    }
+}
+
+/** The model, the gateway's symbol where the account runs through it, and the account after a muted dot. */
+private fun HandoffEnd.words(palette: Palette): AnnotatedString = buildAnnotatedString {
+    append(label)
+    account?.let { account ->
+        withStyle(SpanStyle(color = palette.mutedStrongerForeground)) { append(" · ") }
+        append(account)
+    }
+}.proxied(gateway, pinned)
 
 /** The room a row keeps above and under what it shows, apart from the rows around it, in a `chat` or a thread. */
 fun RowModel.room(chat: Boolean): Pair<Dp, Dp> = when (kind) {
@@ -1301,16 +1354,10 @@ private fun HandoffRow(row: RowModel, handoff: HandoffContent) {
     val labelGap = ControlSize.Regular.gap
     val arrowGap = ControlSize.Small.padding
     @Composable
-    fun End(end: HandoffContent.End, offset: Int) {
+    fun End(end: HandoffEnd, offset: Int) {
         AgentIcon(end.agent, size = ControlSize.Regular.symbol)
         Spacer(Modifier.width(labelGap))
-        val label = buildAnnotatedString {
-            append(end.label)
-            end.account?.let { account ->
-                withStyle(SpanStyle(color = palette.mutedStrongerForeground)) { append(" · ") }
-                append(account)
-            }
-        }.proxied(end.gateway, end.pinned)
+        val label = end.words(palette)
         val account = end.account.orEmpty()
         val found = marks.within(offset, end.label.length) +
             marks.within(offset + end.label.length + 1, account.length).shifted(label.length - account.length)

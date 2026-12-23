@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use motile_core::api::{Command, Section};
+use motile_core::api::{Command, Pick, Section};
 use motile_core::outbox::Outgoing;
 use motile_protocol::wire::{
     Access, AgentAccount, CopiedThread, Interruption, ModelContext, ModelInfo, NewThread, NewWorktree, Request,
-    ThreadChange,
+    RunSettings, ThreadChange,
 };
 
 use super::sidebar::UNDO_FOR;
@@ -172,7 +172,7 @@ impl Store {
         };
         self.activity = sending.activity();
         let activity = self.activity.clone();
-        let pending = RowModel::pending(sending.text, sending.attachments, false, Vec::new());
+        let pending = RowModel::pending(sending.text, sending.attachments, None, Vec::new());
         self.transcript.update(cx, |transcript, cx| {
             transcript.set_activity(activity);
             transcript.set_pending(Some(pending));
@@ -336,7 +336,9 @@ impl Store {
         let key = self.draft_key();
         let paths: Vec<String> = attached.iter().filter_map(|attachment| attachment.path.clone()).collect();
         let existing = self.selected_thread().cloned();
-        let steers = existing.is_some() && self.steers() != alternate;
+        // Another model can't join the turn that runs.
+        let switches_to = existing.as_ref().and_then(|thread| thread.switches_to().cloned());
+        let steers = existing.is_some() && self.steers() != alternate && switches_to.is_none();
         let asks_on_the_side = self.asks_on_the_side(&text);
         let command = if let Some(thread) = &existing {
             Command::Send {
@@ -427,7 +429,7 @@ impl Store {
             self.started_by_sending = Some(starting.clone());
         }
         let files = attached.iter().map(Attachment::attached).collect();
-        let pending = RowModel::pending(text.clone(), files, queued, shown);
+        let pending = RowModel::pending(text.clone(), files, queued.then_some(switches_to), shown);
         self.transcript.update(cx, |transcript, cx| {
             if let Some(starting) = starting {
                 transcript.set_activity(starting);
@@ -560,7 +562,7 @@ impl Store {
         if shown || transcript.thread_id.as_deref() != Some(thread_id) {
             return;
         }
-        let pending = RowModel::pending(message.text.clone(), shown_files(&message.shown), false, Vec::new());
+        let pending = RowModel::pending(message.text.clone(), shown_files(&message.shown), None, Vec::new());
         self.transcript.update(cx, |transcript, cx| {
             transcript.set_pending(Some(pending));
             cx.notify();
@@ -789,6 +791,9 @@ impl Store {
             } else {
                 store.attachments_by_key.insert(key.clone(), attached);
             }
+            if let (Some(settings), Some(thread)) = (message.runs_with, store.threads.get(&key).cloned()) {
+                store.pick_settings(&ComposerScope::Main, &thread, settings);
+            }
             if let Some(side_chat) = store.side_chat.as_mut().filter(|side_chat| side_chat.thread_id == key) {
                 side_chat.version += 1;
                 side_chat.focus += 1;
@@ -913,19 +918,36 @@ impl Store {
             });
             return;
         };
-        let effort = thread.effort.clone().filter(|effort| model.efforts.contains(effort));
-        let change = ThreadChange {
-            model: Some(id.clone()),
-            effort: Some(effort.clone().unwrap_or_default()),
-            agent_account: (account.id != thread.agent_account).then(|| account.id.clone()),
-            ..Default::default()
-        };
-        let (agent, account) = (model.agent, account.id.clone());
-        self.update_composer_thread(scope, &thread, change, |thread| {
-            thread.thread.model = Some(id);
-            thread.thread.effort = effort;
-            thread.thread.agent = agent;
-            thread.thread.agent_account = account;
+        let effort = thread.next().effort.filter(|effort| model.efforts.contains(effort));
+        let settings = RunSettings { agent: model.agent, agent_account: account.id.clone(), model: Some(id), effort };
+        self.pick_settings(scope, &thread, settings);
+    }
+
+    /// Has the user's next message to the thread run with `settings`: until it is sent, the thread
+    /// goes on as it was. A side chat that hasn't started starts with them.
+    fn pick_settings(&mut self, scope: &ComposerScope, thread: &ThreadInfo, settings: RunSettings) {
+        if !self.threads.contains_key(&thread.id) {
+            let side_chat = self.side_chat.as_mut().filter(|side_chat| side_chat.scope() == *scope);
+            let Some(side_chat) = side_chat else { return };
+            let starts = &mut side_chat.settings.thread;
+            (starts.agent, starts.agent_account) = (settings.agent, settings.agent_account);
+            (starts.model, starts.effort) = (settings.model, settings.effort);
+            return;
+        }
+        if self.on_removed_server(thread) {
+            return;
+        }
+        let switches_to = thread.switches_to().cloned();
+        let differs = settings != thread.run_settings();
+        let mut picked = thread.clone();
+        picked.pick = differs.then(|| Pick { settings: settings.clone(), switches_to });
+        self.set_thread(Some(picked), &thread.id);
+        let (server_id, thread_id, before) = (thread.server_id.clone(), thread.id.clone(), thread.clone());
+        self.ask(Command::PickSettings { server_id, thread_id, settings }, move |store, result, _| {
+            let Err(error) = result else { return };
+            let id = before.id.clone();
+            store.set_thread(Some(before), &id);
+            store.fail(error);
         });
     }
 
@@ -936,8 +958,7 @@ impl Store {
             self.update_draft(|draft| draft.model = Some(id));
             return;
         };
-        let change = ThreadChange { model: Some(id.clone()), ..Default::default() };
-        self.update_composer_thread(scope, &thread, change, |thread| thread.thread.model = Some(id));
+        self.pick_settings(scope, &thread, RunSettings { model: Some(id), ..thread.next() });
     }
 
     pub fn set_effort(&mut self, scope: &ComposerScope, effort: &str) {
@@ -946,8 +967,8 @@ impl Store {
             self.update_draft(|draft| draft.effort = Some(effort));
             return;
         };
-        let change = ThreadChange { effort: Some(effort.clone()), ..Default::default() };
-        self.update_composer_thread(scope, &thread, change, |thread| thread.thread.effort = Some(effort));
+        let effort = Some(effort).filter(|effort| !effort.is_empty());
+        self.pick_settings(scope, &thread, RunSettings { effort, ..thread.next() });
     }
 
     pub fn set_access(&mut self, scope: &ComposerScope, access: Access) {
@@ -980,7 +1001,7 @@ impl Store {
     pub fn continue_thread(&mut self) {
         let Some(thread) = self.changeable_thread() else { return };
         let (server_id, thread_id) = (thread.server_id.clone(), thread.id.clone());
-        self.request(&server_id, Request::Continue { thread_id });
+        self.request(&server_id, Request::Continue { thread_id, runs_with: None });
     }
 
     /// Whether the open thread goes on by itself once its usage limit resets.

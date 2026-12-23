@@ -35,6 +35,7 @@ pub mod model_mentions;
 pub mod model_search;
 pub mod outbox;
 pub mod palette;
+pub mod picks;
 pub mod preferences;
 pub mod project_search;
 pub mod pull_request;

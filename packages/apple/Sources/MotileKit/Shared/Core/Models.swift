@@ -1251,12 +1251,12 @@ enum Access: String, CaseIterable, Identifiable, Codable {
 
 /// What a turn runs with.
 struct RunSettings: Equatable {
-    let agent: Agent
-    let account: String
+    var agent: Agent
+    var account: String
     /// nil for the agent's own default.
-    let model: String?
+    var model: String?
     /// nil for the model's default.
-    let effort: String?
+    var effort: String?
 }
 
 extension RunSettings {
@@ -1265,6 +1265,37 @@ extension RunSettings {
         account = json.optionalString("agent_account").flatMap { $0.isEmpty ? nil : $0 } ?? agent.rawValue
         model = json.optionalString("model")
         effort = json.optionalString("effort")
+    }
+
+    var json: JSON {
+        var json: JSON = ["agent": agent.rawValue, "agent_account": account]
+        json["model"] = model
+        json["effort"] = effort
+        return json
+    }
+}
+
+/// What the user picked for a thread's next message, which is what changes the thread.
+struct ThreadPick: Equatable {
+    var settings: RunSettings
+    /// The model the message switches the thread to, unless only the effort or the like differs.
+    var switchesTo: HandoffEnd?
+}
+
+/// A model with its account, as where a thread switches models names each.
+struct HandoffEnd: Equatable {
+    let agent: Agent
+    let label: String
+    let account: String?
+    let gateway: Bool
+    let pinned: Bool
+
+    init(json: JSON?) {
+        agent = Agent(rawValue: json?.string("agent") ?? "") ?? .claude
+        label = json?.string("label") ?? ""
+        account = json?.optionalString("account")
+        gateway = json?.bool("gateway") ?? false
+        pinned = json?.bool("pinned") ?? false
     }
 }
 
@@ -1279,6 +1310,8 @@ struct ThreadInfo: Equatable, Identifiable {
     var agentAccount: String
     var model: String?
     var effort: String?
+    /// What its next message runs with, when that differs from what it runs with now.
+    var pick: ThreadPick?
     var access: Access
     let createdAt: Double
     let updatedAt: Double
@@ -1349,6 +1382,9 @@ struct ThreadInfo: Equatable, Identifiable {
         agentAccount = json.optionalString("agent_account").flatMap { $0.isEmpty ? nil : $0 } ?? agent.rawValue
         model = json.optionalString("model")
         effort = json.optionalString("effort")
+        pick = json.object("pick").map {
+            ThreadPick(settings: RunSettings(json: $0), switchesTo: $0.object("switches_to").map(HandoffEnd.init(json:)))
+        }
         access = Access(rawValue: json.string("access")) ?? .full
         createdAt = json.double("created_at")
         updatedAt = json.double("updated_at")
@@ -1389,8 +1425,13 @@ struct ThreadInfo: Equatable, Identifiable {
 
     var isArchived: Bool { archivedAt != nil }
 
+    var runs: RunSettings { RunSettings(agent: agent, account: agentAccount, model: model, effort: effort) }
+
     /// What its last turn ran with, or its first will.
-    var ran: RunSettings { lastRun ?? RunSettings(agent: agent, account: agentAccount, model: model, effort: effort) }
+    var ran: RunSettings { lastRun ?? runs }
+
+    /// What the user's next message runs with, which its composer shows.
+    var next: RunSettings { pick?.settings ?? runs }
 
     /// The sidebar lists it: no agent started it, on this server or another, and it isn't a side chat.
     var inSidebar: Bool { parentID == nil }
@@ -1903,9 +1944,12 @@ struct QueuedMessage: Equatable, Identifiable {
     let attachments: [String]
     /// The images and videos among them, by their path.
     let media: [String: AttachedFile]
+    /// What the user picked to answer it.
+    let runsWith: RunSettings?
 
     init(json: JSON) {
         id = json.string("id")
+        runsWith = json.object("runs_with").map(RunSettings.init(json:))
         text = json.string("text")
         attachments = json.strings("attachments")
         let shown = json.objects("media").filter { !$0.bool("file") }.map { media in

@@ -27,6 +27,13 @@ final class SurfaceView: LayerView {
     var fill: PlatformColor = .clear { didSet { repaint() } }
     var stroke: PlatformColor? { didSet { repaint() } }
     var dotted = false { didSet { repaint() } }
+    /// How far down a dotted surface has a line across it, dotted as its border is.
+    var divider: CGFloat? {
+        didSet {
+            guard divider != oldValue else { return }
+            repaint()
+        }
+    }
     var radius: CGFloat = 0 { didSet { repaint() } }
     var lineWidth: CGFloat = 1 { didSet { repaint() } }
     /// A shadow of the size, in the colour shadow at one of its opacities.
@@ -81,7 +88,10 @@ final class SurfaceView: LayerView {
         let corner = max(0, min(radius - 0.5, rect.width / 2, rect.height / 2))
         dots.frame = layer.bounds
         dots.contentsScale = layer.contentsScale
-        dots.path = rect.isEmpty ? nil : CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        let path = CGMutablePath()
+        if !rect.isEmpty { path.addRoundedRect(in: rect, cornerWidth: corner, cornerHeight: corner) }
+        if let divider { path.addLines(between: [rect.minX, rect.maxX].map { CGPoint(x: $0, y: divider - 0.5) }) }
+        dots.path = path
         dots.fillColor = nil
         dots.strokeColor = resolved(stroke)
         dots.lineWidth = 1
@@ -111,7 +121,8 @@ final class RowButton: FlippedView {
     /// The room between the words and the highlight's sides, without a border.
     static let padding: CGFloat = 8
 
-    /// `hover` lights the button, a step above the surface it sits on, and `rest` fills it unlit. A
+    /// `hover` lights the button, a step above the surface it sits on, or in its border's colour
+    /// unless said, and `rest` fills it unlit. A
     /// `solid` one is filled with `fill`, the text's colour unless said, with its words in `onFill`.
     init(
         title: String,
@@ -121,13 +132,13 @@ final class RowButton: FlippedView {
         solid: Bool = false,
         fill: PlatformColor = Theme.foreground,
         onFill: PlatformColor = Theme.background,
-        hover: PlatformColor = Theme.backgroundSecondary,
+        hover: PlatformColor? = nil,
         rest: PlatformColor = .clear,
         insets: PlatformEdgeInsets,
         action: @escaping () -> Void
     ) {
         self.insets = insets
-        self.hover = solid ? Theme.thinned(fill, .lit) : hover
+        self.hover = solid ? Theme.thinned(fill, .lit) : hover ?? (bordered ? Theme.border : Theme.backgroundSecondary)
         self.rest = solid ? fill : rest
         self.bordered = bordered
         self.solid = solid
@@ -151,6 +162,13 @@ final class RowButton: FlippedView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     var words: String { title.string }
+
+    func rename(_ words: String, tip: String) {
+        guard words != title.string else { return }
+        title.string = words
+        self.tip = tip
+        describe(words, button: true)
+    }
 
     var width: CGFloat {
         let words = ceil(title.string.size(withAttributes: [.font: font]).width)

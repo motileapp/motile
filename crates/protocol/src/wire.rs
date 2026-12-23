@@ -135,6 +135,16 @@ pub struct RunSettings {
     pub effort: Option<String>,
 }
 
+impl RunSettings {
+    /// Whether another agent, account or model answers than with `before`. The effort and the size
+    /// of the context change neither.
+    pub fn switches_from(&self, before: &Self) -> bool {
+        let named =
+            |settings: &Self| settings.model.as_deref().map(|id| id.split('[').next().unwrap_or(id).to_string());
+        (self.agent, &self.agent_account) != (before.agent, &before.agent_account) || named(self) != named(before)
+    }
+}
+
 /// A system dialog on the server's screen, such as the keychain asking for a password.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Dialog {
@@ -1653,6 +1663,10 @@ pub enum Request {
         /// The client's IANA time zone, which the times the user writes read in.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         time_zone: Option<String>,
+        /// What the user picked to answer it. The thread goes on with it from this message on, once
+        /// the turn that runs ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runs_with: Option<RunSettings>,
     },
     /// Whether the connection still carries requests. `Pong` answers at once.
     Ping,
@@ -2395,6 +2409,9 @@ pub enum Request {
     /// Has the thread's agent go on with what it was doing.
     Continue {
         thread_id: String,
+        /// What the user picked for it, as with `Send`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runs_with: Option<RunSettings>,
     },
     /// What the server goes on with by itself; `None` leaves a setting as it is.
     SetContinueSettings {
@@ -5004,6 +5021,13 @@ pub struct Queued {
     pub programs: Vec<ProgramState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub side_chats: Vec<SideChatMention>,
+    /// What the user picked to answer it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_with: Option<RunSettings>,
+    /// `runs_with` as it is shown, while that isn't what the thread runs. Such a message waits for
+    /// the turn to end and can't steer it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switches_to: Option<HandoffEnd>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

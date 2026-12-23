@@ -18,7 +18,7 @@ use motile_protocol::wire::{Ask, ToolStatus};
 
 use super::columns::{self, CellText};
 use super::find::{self, Marks};
-use super::kit::{GrowthFade, RowButton, Shimmer, Sideways, TailLine, dashed_outline};
+use super::kit::{GrowthFade, RowButton, Shimmer, Sideways, TailLine, dashed_divider, dashed_outline};
 use super::model::RowModel;
 use super::prose::{self, CodeBox, ParaStyle, ProseBlock, TableCell, TextPara};
 use super::sender::{BotAvatar, SenderAvatar, agent_of};
@@ -56,6 +56,8 @@ const BUBBLE_RADIUS: f32 = AVATAR_SIDE / 2.;
 const AVATAR_SIDE: f32 = 36.;
 const AVATAR_GAP: f32 = 8.;
 const QUEUED_RADIUS: f32 = Radius::XL;
+/// A dash's length and the gap's, of the line around a queued message.
+const QUEUED_DASH: [f32; 2] = [2., 3.];
 /// A group chat member's face beside the last bubble of its run, in an outlined circle as large as
 /// the avatar and as far from the bubble.
 pub(super) const CHAT_FACE: f32 = AVATAR_SIDE;
@@ -1744,6 +1746,56 @@ fn queued_above(row: &Row, chat: bool) -> f32 {
     }
 }
 
+/// How a message waits for the agent.
+struct Waits<'a> {
+    status: &'a str,
+    /// The model it switches the thread to.
+    switches_to: Option<&'a HandoffLabel>,
+    /// What the button that gives it to the agent now says, unless the turn has to end first.
+    sends: Option<&'static str>,
+}
+
+/// The model a queued message switches the thread to, over the message: an arrow, the agent's logo
+/// and the model's name, as the line across the transcript will name it.
+fn switch_label(to: &HandoffLabel, cx: &App) -> Div {
+    let c = colors(cx);
+    let size = ControlSize::Small;
+    let logo = size.symbol();
+    let mark = GatewayMark::of(to.gateway, to.pinned);
+    let line = (f32::from(Pixels::from(TextSize::Xs)) * theme::LINE_HEIGHT).round();
+    let beside_first_line =
+        |icon: AnyElement| div().flex_none().h(px(line)).flex().items_center().child(icon).into_any_element();
+    let words = |words: &str| div().min_w_0().text_balance().child(SharedString::from(words.to_string()));
+    let account = to.account.as_ref().map(|account| {
+        let dot = div().flex_none().text_color(c.muted_stronger_foreground).child(" · ");
+        [dot, words(account)]
+    });
+    div()
+        .px(px(BUBBLE_PADDING))
+        .py(px(12.))
+        .relative()
+        .child(dashed_divider(QUEUED_DASH, c.border_accent))
+        .flex()
+        .items_start()
+        .gap(px(size.gap()))
+        .text_size(TextSize::Xs)
+        .line_height(px(line))
+        .text_color(c.foreground)
+        .child(beside_first_line(
+            icons::symbol("arrow-right", size.small_symbol()).text_color(c.muted_foreground).into_any_element(),
+        ))
+        .child(beside_first_line(crate::ui::logos::agent_icon(to.agent, logo, cx).into_any_element()))
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .child(words(&to.label))
+                .when(mark.shown(), |line| line.child(crate::ui::gateway_mark_after(mark, TextSize::Xs, logo)))
+                .children(account.into_iter().flatten()),
+        )
+}
+
 /// A message that waits for the agent: what it says, how it waits, and the buttons that steer
 /// the turn with it or take it back into the composer. It stands where the user's messages do,
 /// dotted around instead of filled, and as close to the others in a chat.
@@ -1751,7 +1803,7 @@ fn queued_row(
     model: &RowModel,
     shown: Message,
     attachments: &[AttachedFile],
-    status: &str,
+    Waits { status, switches_to, sends }: Waits,
     ctx: &RowContext,
     window: &mut Window,
     cx: &mut App,
@@ -1762,6 +1814,7 @@ fn queued_row(
     // and a click this far above them still presses them.
     let (margin, gap, reach) = (10., 18., 4.);
     let button_height = RowButton::METRICS.height();
+    let status_line = (f32::from(Pixels::from(TextSize::Xs)) * theme::LINE_HEIGHT).round();
     let pending = model.is_pending();
     let message = model.row.item.clone();
     let (steer, edit) = (ctx.store.clone(), ctx.store.clone());
@@ -1777,30 +1830,41 @@ fn queued_row(
             div()
                 .flex_1()
                 .min_w_0()
+                .mt(px(reach))
                 .mb(px(margin))
-                .h(px(button_height))
-                .pr(px(6.))
+                .min_h(px(button_height))
+                .pr(px(17.))
                 .flex()
                 .items_center()
                 .child(
                     div()
-                        .w(px(IconSize::Sm.side()))
-                        .flex_none()
-                        .flex()
-                        .child(icons::symbol("clock", IconSize::Sm).text_color(c.muted_foreground)),
-                )
-                .child(
-                    div()
-                        .ml(px(4.))
                         .min_w_0()
-                        .text_size(TextSize::Xs)
-                        .text_color(c.muted_foreground)
-                        .truncate()
-                        .child(status.to_string()),
+                        .flex()
+                        .items_start()
+                        .child(
+                            div()
+                                .w(px(IconSize::Sm.side()))
+                                .h(px(status_line))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .child(icons::symbol("clock", IconSize::Sm).text_color(c.muted_foreground)),
+                        )
+                        .child(
+                            div()
+                                .ml(px(6.))
+                                .min_w_0()
+                                .text_size(TextSize::Xs)
+                                .line_height(px(status_line))
+                                .text_color(c.muted_foreground)
+                                .text_balance()
+                                .child(status.to_string()),
+                        ),
                 ),
         )
-        .child(
-            RowButton::new(SharedString::from(format!("steer-{message}")), "Steer", "Send as a steer instead")
+        .children(sends.map(|sends| {
+            let tip = if sends == "Steer" { "Send as a steer instead" } else { "Send it now" };
+            RowButton::new(SharedString::from(format!("steer-{message}")), sends, tip)
                 .bordered()
                 .radius(QUEUED_RADIUS - margin)
                 .height(button_height + reach + margin)
@@ -1813,8 +1877,8 @@ fn queued_row(
                         store.send_now(&steer_thread, &steer_id);
                         cx.notify();
                     })
-                }),
-        )
+                })
+        }))
         .child(
             RowButton::new(SharedString::from(format!("edit-{message}")), "Edit", "Edit in the composer")
                 .bordered()
@@ -1843,7 +1907,8 @@ fn queued_row(
                 .rounded(px(QUEUED_RADIUS))
                 .flex()
                 .flex_col()
-                .child(dashed_outline(QUEUED_RADIUS, [2., 3.], c.border))
+                .child(dashed_outline(QUEUED_RADIUS, QUEUED_DASH, c.border_accent))
+                .children(switches_to.map(|to| switch_label(to, cx)))
                 .child(
                     bubble_content(
                         model,
@@ -3433,10 +3498,11 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
         RowKind::NoteEnd => div().h(px(NOTE_END_HEIGHT)).into_any_element(),
         RowKind::Gap => gap_row(model, ctx, cx),
         RowKind::Moved { moved } => moved_row(model, moved, ctx, cx),
-        RowKind::Queued { text, skills, attachments, status, .. } => {
+        RowKind::Queued { text, skills, attachments, status, switches_to, sends, .. } => {
             let files: Vec<AttachedFile> = attachments.iter().map(AttachedFile::from).collect();
             let message = Message { text, links: Vec::new(), skills: prose::skill_ranges(text, skills) };
-            queued_row(model, message, &files, status, ctx, window, cx)
+            let waits = Waits { status, switches_to: switches_to.as_ref(), sends: *sends };
+            queued_row(model, message, &files, waits, ctx, window, cx)
         }
     }
 }

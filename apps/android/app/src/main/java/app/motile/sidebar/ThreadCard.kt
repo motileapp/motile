@@ -161,7 +161,7 @@ fun PullRequestLine(pullRequest: PullRequest, wraps: Boolean = false) {
 
 /** The icon, centred on the first line of the words beside it when they wrap. */
 @Composable
-private fun LevelWithFirstLine(wraps: Boolean, icon: @Composable () -> Unit) {
+fun LevelWithFirstLine(wraps: Boolean, icon: @Composable () -> Unit) {
     if (!wraps) return icon()
     val measurer = rememberTextMeasurer()
     val line = remember(measurer) { measurer.measure("M", Theme.ui(TextSize.Xs)).size.height }

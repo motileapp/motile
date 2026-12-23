@@ -70,6 +70,8 @@ import app.motile.core.closeRoutineForm
  *     continue                          goes on from the open thread of an unlinked server
  *     type <text>                       writes in the composer
  *     send                              sends what is written
+ *     switch <model id>                 picks the model for the next message
+ *     unqueue                           takes the last queued message back into the composer
  *     dictation press|start|download|dismiss|stop|send|skip|cancel|remove  presses the microphone, or what dictation offers
  *     dictation server|device           sends what is dictated to the first server, or this device
  *     dictation hold|release            holds the microphone down, or lets it go
@@ -557,6 +559,12 @@ object DemoDriver {
                 keys[rest]?.let { store.skillKey(it) }
             }
             "blur" -> Platform.endEditing()
+            "switch" -> for (choice in store.composerChoices(ComposerScope.Main)) {
+                val model = choice.models.firstOrNull { it.id == rest } ?: continue
+                store.setModel(model, choice.account)
+                break
+            }
+            "unqueue" -> store.activity.queued.lastOrNull()?.let { store.takeBack(it.id) }
             "access" -> store.setAccess(Access.of(rest) ?: Access.Full)
             "view" -> {
                 val shown = if (rest == "composer") store.attachments.mapNotNull { it.viewed } else store.transcript.rows.mapNotNull { it.mediaShown }

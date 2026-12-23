@@ -110,6 +110,7 @@ mod tests {
         });
         ThreadInfo {
             thread: serde_json::from_value(value).unwrap(),
+            pick: None,
             server_id: "ymini".into(),
             unread: false,
             woke: false,
