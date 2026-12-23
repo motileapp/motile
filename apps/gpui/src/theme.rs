@@ -389,6 +389,14 @@ impl ControlSize {
     pub fn symbol_outset(self) -> f32 {
         if self == ControlSize::Regular { 2. } else { (self.symbol().side() / 5. * 2.).round() / 2. }
     }
+
+    /// The same for a symbol drawn in `drawn`: a smaller one than its own has less empty room around it to make up for.
+    pub fn symbol_outset_drawn(self, drawn: Option<IconSize>) -> f32 {
+        match drawn {
+            Some(drawn) if drawn.side() < self.symbol().side() => 1.,
+            _ => self.symbol_outset(),
+        }
+    }
 }
 
 /// Whether the app is drawn dark now: the setting, or the system's appearance under "System".

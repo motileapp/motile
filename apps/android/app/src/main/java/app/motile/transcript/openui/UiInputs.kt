@@ -42,7 +42,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.core.UiAlign
 import app.motile.core.UiBasis
@@ -124,8 +123,6 @@ private fun UiControlSize.kit(): ControlSize = when (this) {
 /** A small button's symbol, smaller than its words' so that it stands as far from its edges as they do, as the sidebar's small buttons have it. */
 private val ControlSize.programSymbol: IconSize? get() = if (this == ControlSize.Small) smallSymbol else null
 
-private val ControlSize.programSymbolSide: Dp get() = programSymbol?.let(::symbolSide) ?: symbolSide
-
 private fun UiButtonVariant.kit(): ButtonVariant = when (this) {
     UiButtonVariant.Primary -> ButtonVariant.Primary
     UiButtonVariant.Danger -> ButtonVariant.Danger
@@ -143,7 +140,7 @@ fun UiButton(node: UiNode, kind: UiKind.Button) {
     ActionButton(
         title = kind.label,
         modifier = Modifier.uiNode(node),
-        picture = kind.icon?.let { icon -> { Glyph(icon.glyph, size.programSymbolSide) } },
+        glyph = kind.icon?.glyph,
         variant = kind.variant.kit(),
         size = size,
         symbolSize = size.programSymbol,
@@ -444,11 +441,11 @@ fun UiTimer(node: UiNode, kind: UiKind.Timer) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val size = ControlSize.Small
             ActionButton(
-                kind.toggle.label, picture = kind.toggle.icon?.let { icon -> { Glyph(icon.glyph, size.programSymbolSide) } },
+                kind.toggle.label, glyph = kind.toggle.icon?.glyph,
                 variant = ButtonVariant.Primary, size = size, symbolSize = size.programSymbol, disabled = kind.toggle.disabled != null,
             ) { host?.send(node.id, if (kind.running) "pause" else "start") }
             ActionButton(
-                kind.reset.label, picture = kind.reset.icon?.let { icon -> { Glyph(icon.glyph, size.programSymbolSide) } },
+                kind.reset.label, glyph = kind.reset.icon?.glyph,
                 variant = ButtonVariant.Ghost, size = size, symbolSize = size.programSymbol, disabled = kind.reset.disabled != null,
             ) { host?.send(node.id, "reset") }
         }
