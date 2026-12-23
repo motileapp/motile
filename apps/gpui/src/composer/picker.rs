@@ -30,11 +30,13 @@ use crate::ui::menu::Anchor;
 use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
 use crate::ui::parts::{hidden_edges, hidden_list_edges, with_edge_fades};
 use crate::ui::{
-    ActionButton, Chip, GatewayMark, Highlight, KeyCaps, Segmented, Variant, divider_on, edges, even, icons,
-    limit_pill, logos, tooltip,
+    ActionButton, Chip, GatewayMark, Highlight, KeyCaps, Segmented, Variant, divider_on, edges, icons, limit_pill,
+    logos, tooltip,
 };
 
 const RAIL_WIDTH: f32 = 44.;
+/// Between the lights of two agents, whose presses meet.
+const RAIL_GAP: f32 = 4.;
 const LIST_WIDTH: f32 = 300.;
 const SETTINGS_WIDTH: f32 = 200.;
 const CHECK_GAP: f32 = 12.;
@@ -44,18 +46,21 @@ const HEADER_GAP: f32 = 6.;
 /// The picker and the lines between its columns, as wide as its columns make it. The card's own
 /// line lies inside the rail and the settings.
 pub const WIDTH: f32 = RAIL_WIDTH + LIST_WIDTH + SETTINGS_WIDTH + 2.;
+/// The settings column's sides that lie on the card's line.
+const SETTINGS_SIDES: Edges<bool> = list::on_line(true, false, false, true);
+const ACCESS_HEIGHT: f32 = ControlSize::Regular.height() + 2.;
 /// `PADDING` is also around the access button, alike above, below and beside it, its corner
 /// concentric with the card's. The card's line takes part of the room under it.
-const FOOTER_HEIGHT: f32 = ControlSize::Regular.height() + 2. * PADDING - list::LINE;
-/// The search's symbol stands this much closer to the edge than the rows' symbols, which it looks aligned with.
-const SEARCH_NUDGE: f32 = 2.;
+const FOOTER_HEIGHT: f32 = ACCESS_HEIGHT + 2. * PADDING - list::LINE;
+/// The search's symbol stands in the middle of the agents' column, over their logos.
+const SEARCH_LEADING: f32 = (RAIL_WIDTH - list::SYMBOL.side()) / 2.;
 const ACCESS_MENU_WIDTH: f32 = 288.;
 /// The access menu's room above and below its parts, and at their sides.
 const ACCESS_MENU_PADDING: (f32, f32) = (12., 14.);
 /// How far the tabs reach past the words' edges, into the menu's padding.
 const ACCESS_TABS_OUTSET: f32 = 4.;
 /// Over the columns, just above the footer's button, as a menu opens above what opened it.
-const ACCESS_MENU_LIFT: f32 = PADDING + ControlSize::Regular.height() + GAP;
+const ACCESS_MENU_LIFT: f32 = PADDING + ACCESS_HEIGHT + GAP;
 
 /// What a model picker chooses for, and how it reads and changes it: the composer's thread or
 /// draft, or a bot's settings.
@@ -220,6 +225,13 @@ enum Setting {
     Context(ModelContext),
 }
 
+/// What opened or closed the access menu: its button keeps the light only where the keys did both.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Keys,
+    Press,
+}
+
 pub struct ModelPicker {
     store: Entity<Store>,
     /// What it chooses for.
@@ -235,6 +247,7 @@ pub struct ModelPicker {
     /// The access the pointer is on in the access menu, which it names.
     shown_access: Option<Access>,
     access_open: bool,
+    access_opened: By,
     list: ListState,
     /// The agents with models here, Claude Code's first.
     agents: Vec<Agent>,
@@ -296,6 +309,7 @@ impl ModelPicker {
             nav: Navigator::default(),
             shown_access: None,
             access_open: false,
+            access_opened: By::Press,
             list: ListState::new(0, ListAlignment::Top, px(list::ROW_HEIGHT * 4.)),
             agents: Vec::new(),
             entries: Vec::new(),
@@ -329,6 +343,7 @@ impl ModelPicker {
         }
         if access_open != self.access_open {
             self.access_open = access_open;
+            self.access_opened = By::Press;
             self.shown_access = None;
             if access_open {
                 self.column = ComposerPickerPart::Access;
@@ -518,6 +533,14 @@ impl ModelPicker {
         cx.notify();
     }
 
+    /// Closed by a press, the menu leaves its button unlit, for the pointer to light.
+    fn close_access(&mut self, by: By, cx: &mut Context<Self>) {
+        self.open_access(false, cx);
+        if by == By::Press || self.access_opened == By::Press {
+            self.nav.set(None);
+        }
+    }
+
     fn open_access(&mut self, open: bool, cx: &mut Context<Self>) {
         self.access_open = open;
         if self.target.scope().is_some() {
@@ -532,9 +555,17 @@ impl ModelPicker {
         cx.notify();
     }
 
-    fn set_access(&mut self, access: Access, cx: &mut Context<Self>) {
+    fn press_access(&mut self, cx: &mut Context<Self>) {
+        if self.access_open {
+            return self.close_access(By::Press, cx);
+        }
+        self.access_opened = By::Press;
+        self.open_access(true, cx);
+    }
+
+    fn set_access(&mut self, access: Access, by: By, cx: &mut Context<Self>) {
         self.target.set_access(access, cx);
-        self.open_access(false, cx);
+        self.close_access(by, cx);
     }
 
     fn pick_agent(&mut self, agent: Agent, window: &mut Window, cx: &mut Context<Self>) {
@@ -634,23 +665,25 @@ impl ModelPicker {
                 let Some(setting) = self.settings(cx).get(lit).cloned() else { return };
                 self.pick(&setting, cx);
             }
-            ComposerPickerPart::Access if !self.access_open => self.open_access(true, cx),
-            ComposerPickerPart::Access => self.set_access(ACCESSES[lit.min(ACCESSES.len() - 1)], cx),
+            ComposerPickerPart::Access if !self.access_open => {
+                self.access_opened = By::Keys;
+                self.open_access(true, cx);
+            }
+            ComposerPickerPart::Access => self.set_access(ACCESSES[lit.min(ACCESSES.len() - 1)], By::Keys, cx),
         }
     }
 
-    /// A press around the picker closes its access menu when it is open, or else the picker.
     /// A press around the picker closes it, and the access menu with it.
     fn press_around(&mut self, cx: &mut Context<Self>) {
         if self.access_open {
-            self.open_access(false, cx);
+            self.close_access(By::Press, cx);
         }
         self.close(cx);
     }
 
     fn escape(&mut self, cx: &mut Context<Self>) {
         if self.access_open {
-            return self.open_access(false, cx);
+            return self.close_access(By::Keys, cx);
         }
         self.close(cx);
     }
@@ -671,28 +704,29 @@ impl ModelPicker {
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let searching = !self.query.read(cx).value().is_empty();
         let side = RAIL_WIDTH - 2. * PADDING;
-        let rail = list::padded(
-            div(),
-            edges(PADDING - 2., PADDING, PADDING - 2., PADDING),
-            list::on_line(true, true, false, false),
-        );
-        rail.w(px(RAIL_WIDTH - list::LINE)).flex_shrink_0().flex().flex_col().children(self.agents.iter().copied().map(
-            |agent| {
+        let first = self.agents.first().copied();
+        div().w(px(RAIL_WIDTH - list::LINE)).flex_shrink_0().flex().flex_col().children(
+            self.agents.iter().copied().map(|agent| {
+                let top = if first == Some(agent) { PADDING } else { RAIL_GAP / 2. };
+                let inset = edges(top, PADDING - list::LINE, RAIL_GAP / 2., PADDING);
                 let group = SharedString::from(format!("picker-agent-{agent:?}"));
                 let selected = !searching && self.agent == Some(agent);
                 div()
                     .id(group.clone())
                     .group(group.clone())
                     .relative()
-                    .w(px(side))
-                    .h(px(side + 4.))
+                    .h(px(side + inset.top + inset.bottom))
+                    .pt(px(inset.top))
+                    .pb(px(inset.bottom))
+                    .pl(px(inset.left))
+                    .pr(px(inset.right))
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(
                         Highlight::new()
                             .radius(list::LIGHT_RADIUS)
-                            .inset(edges(2., 0., 2., 0.))
+                            .inset(inset)
                             .surface(Surface::Popover)
                             .selected(selected)
                             .render(group, cx),
@@ -700,13 +734,13 @@ impl ModelPicker {
                     .child(div().relative().flex().child(logos::agent_icon(agent, IconSize::Lg, cx)))
                     .tooltip(tooltip(agent_name(agent)))
                     .on_click(cx.listener(move |this, _, window, cx| this.pick_agent(agent, window, cx)))
-            },
-        ))
+            }),
+        )
     }
 
     fn search(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        list::search("picker-search", &self.query, list::on_line(true, false, false, false), cx)
-            .pl(px(list::SEARCH_PADDING - SEARCH_NUDGE))
+        list::search("picker-search", &self.query, list::on_line(true, true, false, false), cx)
+            .pl(px(SEARCH_LEADING - list::LINE))
     }
 
     /// Takes in what the list shows now, and what of it is new.
@@ -735,15 +769,15 @@ impl ModelPicker {
             .min_h_0()
             .pt(px(list::EDGES.top))
             .pb(px(list::EDGES.bottom));
-        let column = div().relative().flex_1().min_h_0().flex().flex_col().child(entries);
+        let column = div().relative().flex_1().min_w_0().min_h_0().flex().flex_col().child(entries);
         with_edge_fades(column, hidden_list_edges(&self.list), colors(cx).popover)
     }
 
     fn entry(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let part = div().w_full().flex().flex_col().pl(px(list::EDGES.left)).pr(px(list::EDGES.right));
+        let part = div().w_full().flex().flex_col();
         let part = match self.entries.get(index) {
             None => part,
-            Some(Entry::Divider) => part.child(section_divider(cx)),
+            Some(Entry::Divider) => part.child(section_divider(Edges::default(), cx)),
             Some(Entry::Header(group)) => part.child(header(group, cx)),
             Some(Entry::Row(row)) => part.child(self.model_row(row, cx)),
             Some(Entry::Empty) => part.child(
@@ -773,8 +807,8 @@ impl ModelPicker {
         let group = SharedString::from(format!("picker-model-{}", row.index));
         let index = row.index;
         let chosen_row = row.clone();
-        list::row(group.clone(), group.clone(), cx)
-            .child(list::light(group, lit, cx))
+        list::row(group.clone(), group.clone(), Edges::default(), cx)
+            .child(list::light(group, lit, Edges::default(), cx))
             .child(div().relative().flex().child(logos::agent_icon(row.model.agent, list::SYMBOL, cx)))
             .child(
                 div()
@@ -794,8 +828,10 @@ impl ModelPicker {
                 if *hovered {
                     this.column = ComposerPickerPart::Model;
                     this.nav.set(Some(index));
-                    cx.notify();
+                } else if this.column == ComposerPickerPart::Model {
+                    this.nav.leave(index);
                 }
+                cx.notify();
             }))
             .on_click(cx.listener(move |this, _, _, cx| this.choose(&chosen_row, cx)))
     }
@@ -813,7 +849,7 @@ impl ModelPicker {
                 && (index == 0 || !matches!(settings[index - 1], Setting::Context(_)));
             if first_context {
                 if index > 0 {
-                    children.push(section_divider(cx).into_any_element());
+                    children.push(section_divider(SETTINGS_SIDES, cx).into_any_element());
                 }
                 children.push(section_title("Context Window", None, cx).into_any_element());
             }
@@ -822,15 +858,15 @@ impl ModelPicker {
         if settings.is_empty() {
             let name = model.as_ref().map_or("This model".to_string(), |model| model.name.clone());
             children.push(
-                div()
-                    .p(px(8.))
+                list::row_padded(div(), SETTINGS_SIDES)
+                    .py(px(8.))
                     .text_size(TextSize::Xs)
                     .text_color(c.muted_foreground)
                     .child(format!("{name} has no settings to choose"))
                     .into_any_element(),
             );
         }
-        let scroll = list::padded(div(), list::EDGES, list::on_line(true, false, false, true))
+        let scroll = list::padded(div(), list::EDGES, SETTINGS_SIDES)
             .id("picker-settings")
             .flex_1()
             .min_h_0()
@@ -878,17 +914,19 @@ impl ModelPicker {
             })
             .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(title))
             .when(default, |label| label.child(div().flex_shrink_0().child(Chip::new("Default").muted(true))));
-        list::row(group.clone(), group.clone(), cx)
+        list::row(group.clone(), group.clone(), SETTINGS_SIDES, cx)
             .gap(px(CHECK_GAP))
-            .child(list::light(group, lit, cx))
+            .child(list::light(group, lit, SETTINGS_SIDES, cx))
             .child(label)
             .child(list::check(chosen))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.column = ComposerPickerPart::Effort;
                     this.nav.set(Some(index));
-                    cx.notify();
+                } else if this.column == ComposerPickerPart::Effort {
+                    this.nav.leave(index);
                 }
+                cx.notify();
             }))
             .on_click(cx.listener(move |this, _, _, cx| this.pick(&picked, cx)))
     }
@@ -897,25 +935,41 @@ impl ModelPicker {
         let c = colors(cx);
         let current = self.target.access(cx);
         let open = self.access_open;
+        let lit = self.column == ComposerPickerPart::Access && self.nav.is_highlighted(0);
         let fill = self.target.context_fill(cx);
-        list::padded(div(), even(PADDING), list::on_line(false, true, true, true))
+        div()
             .flex_shrink_0()
             .h(px(FOOTER_HEIGHT))
             .flex()
             .items_center()
-            .when_some(fill, |footer, fill| footer.child(context_fill(&fill, cx).pl(px(list::ROW_PADDING))))
+            .when_some(fill, |footer, fill| {
+                footer.child(context_fill(&fill, cx).pl(px(list::ROW_PADDING - list::LINE)))
+            })
             .child(div().flex_1())
             .child(
-                ActionButton::new("picker-access", access_label(current))
-                    .symbol(access_symbol(current))
-                    .help(access_detail(current))
-                    .ghost()
-                    .selected(open || self.column == ComposerPickerPart::Access)
-                    .opens(true)
-                    .open(open)
-                    .tint(Some(c.foreground))
-                    .surface(Surface::Popover)
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_access(!open, cx))),
+                div()
+                    .id("picker-access-hover")
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if !hovered && !this.access_open && this.column == ComposerPickerPart::Access {
+                            this.nav.leave(0);
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        ActionButton::new("picker-access", access_label(current))
+                            .symbol(access_symbol(current))
+                            .help(access_detail(current))
+                            .ghost()
+                            .height(ACCESS_HEIGHT)
+                            .selected(open || lit)
+                            .opens(true)
+                            .open(open)
+                            .tint(Some(c.foreground))
+                            .surface(Surface::Popover)
+                            // Its presses reach the card's edges and the line over it.
+                            .margin(edges(PADDING, PADDING, PADDING - list::LINE, PADDING - list::LINE))
+                            .on_click(cx.listener(move |this, _, _, cx| this.press_access(cx))),
+                    ),
             )
     }
 
@@ -932,14 +986,14 @@ impl ModelPicker {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
-                    this.open_access(false, cx);
+                    this.close_access(By::Press, cx);
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
-                    this.open_access(false, cx);
+                    this.close_access(By::Press, cx);
                 }),
             )
     }
@@ -961,7 +1015,7 @@ impl ModelPicker {
             .on_select({
                 let this = this.clone();
                 move |index, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.set_access(ACCESSES[index], cx));
+                    let _ = this.update(cx, |this, cx| this.set_access(ACCESSES[index], By::Press, cx));
                 }
             })
             .on_hover(move |index, inside, _, cx| {
@@ -1037,8 +1091,8 @@ const DETAIL_LINE: f32 = 15.;
 
 /// Between two sections, as far from the last row's words as from the next title's, which has
 /// room of its own above it.
-fn section_divider(cx: &App) -> Div {
-    div().flex_shrink_0().px(px(list::ROW_PADDING)).pt(px(6.)).pb(px(2.)).child(divider_on(Surface::Popover, cx))
+fn section_divider(on_line: Edges<bool>, cx: &App) -> Div {
+    list::row_padded(div(), on_line).flex_shrink_0().pt(px(6.)).pb(px(2.)).child(divider_on(Surface::Popover, cx))
 }
 
 /// A section's title, and at its end the model it is about.
@@ -1054,7 +1108,7 @@ fn section_title(title: &'static str, model: Option<String>, cx: &App) -> Div {
             .child(model)
             .into_any_element()
     });
-    list::title(title, about, cx)
+    list::title(title, about, SETTINGS_SIDES, cx)
 }
 
 fn header(group: &Group, cx: &App) -> Div {
@@ -1227,17 +1281,18 @@ impl Render for ModelPicker {
                     // The card's top line takes the first of it.
                     .h(px(height - list::LINE))
                     .flex()
-                    .child(self.rail(cx))
-                    .child(line())
+                    // The search goes through every agent's models, so it stands over the agents too.
                     .child(
                         div()
-                            .w(px(LIST_WIDTH))
+                            .w(px(RAIL_WIDTH - list::LINE + 1. + LIST_WIDTH))
                             .flex_shrink_0()
                             .flex()
                             .flex_col()
                             .child(self.search(cx))
                             .child(divider_on(Surface::Popover, cx))
-                            .child(self.list(cx)),
+                            .child(
+                                div().flex_1().min_h_0().flex().child(self.rail(cx)).child(line()).child(self.list(cx)),
+                            ),
                     )
                     .child(line())
                     .child(self.settings_column(&settings, cx)),

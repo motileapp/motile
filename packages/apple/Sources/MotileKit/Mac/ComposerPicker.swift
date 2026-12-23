@@ -185,11 +185,11 @@ struct ModelPicker: View {
     /// Also around the access button, alike above, below and beside it, its corner concentric with the card's.
     private static let padding = DropdownList.padding
     private static let headerGap: CGFloat = 6
-    /// The search's symbol stands this much closer to the edge than the rows' symbols, which it looks aligned with.
-    private static let searchNudge: CGFloat = 2
+    /// Its symbol stands in the middle of the agents' column, over their logos.
+    private static let searchLeading = (railWidth - DropdownList.symbol.rawValue) / 2
     /// The room below the title's baseline, which makes the bars look further from the title than `headerGap`.
     private static let titleDescent = -PlatformFont.ui(ControlSize.regular.textSize, weight: .medium).descender
-    private static let railLight = EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
+    private static let railGap: CGFloat = 4
 
     @Environment(AppStore.self) private var store
     let part: ComposerPickerPart
@@ -209,6 +209,8 @@ struct ModelPicker: View {
     }
     @State private var light = Light()
     @State private var shownAccess: Access?
+    /// The keys opened the access menu, so its button keeps the light when they close it.
+    @State private var accessByKeys = false
     /// The model row the list was last scrolled to. Only the keys and opening move the list, never the pointer.
     @State private var scrollTarget: Int?
     @FocusState private var searching: Bool
@@ -333,17 +335,21 @@ struct ModelPicker: View {
         let settings = self.settings
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                rail
-                    .frame(width: Self.railWidth)
-                Rectangle()
-                    .fill(Color.themeBorderPopover)
-                    .frame(width: 1)
+                // The search goes through every agent's models, so it stands over the agents too.
                 VStack(spacing: 0) {
                     search(rows: rows, settings: settings)
                     ThemeDivider()
-                    list(listing)
+                    HStack(spacing: 0) {
+                        rail
+                            .frame(width: Self.railWidth)
+                        Rectangle()
+                            .fill(Color.themeBorderPopover)
+                            .frame(width: 1)
+                        list(listing)
+                            .frame(width: Self.listWidth)
+                    }
                 }
-                .frame(width: Self.listWidth)
+                .frame(width: Self.railWidth + 1 + Self.listWidth)
                 Rectangle()
                     .fill(Color.themeBorderPopover)
                     .frame(width: 1)
@@ -381,7 +387,13 @@ struct ModelPicker: View {
         }
         .onChange(of: accessOpen) { _, open in
             shownAccess = nil
-            guard open else { return }
+            guard open else {
+                // Its button has the keys if they opened and closed it; a press left nothing lit.
+                let keeps = accessByKeys && light.navigators[.access]?.highlighted != nil
+                light.navigators[.access]?.set(keeps ? 0 : nil)
+                accessByKeys = false
+                return
+            }
             enter(.access, rows: rows, settings: settings, fromKeys: false)
         }
         .onChange(of: store.composerPickerJump) { _, jump in
@@ -419,9 +431,13 @@ struct ModelPicker: View {
     private var rail: some View {
         VStack(spacing: 0) {
             ForEach(agents, id: \.self) { shown in
+                let inset = EdgeInsets(
+                    top: shown == agents.first ? Self.padding : Self.railGap / 2, leading: Self.padding, bottom: Self.railGap / 2, trailing: Self.padding)
+                let side = Self.railWidth - 2 * Self.padding
                 AgentIcon(agent: shown, size: .lg)
-                    .frame(width: Self.railWidth - 2 * Self.padding, height: Self.railWidth - 2 * Self.padding + 4)
-                    .button(.highlight(radius: DropdownList.lightRadius, selected: query.isEmpty && agent == shown, inset: Self.railLight)) {
+                    .frame(width: side, height: side)
+                    .padding(inset)
+                    .button(.highlight(radius: DropdownList.lightRadius, selected: query.isEmpty && agent == shown, inset: inset)) {
                         agent = shown
                         query = ""
                         light.column = .model
@@ -433,8 +449,6 @@ struct ModelPicker: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Self.padding)
-        .padding(.vertical, Self.padding - 2)
     }
 
     private func search(rows: [Row], settings: [Setting]) -> some View {
@@ -454,7 +468,7 @@ struct ModelPicker: View {
                 }
                 .onLineNavigate { key, mode in navigate(key, mode: mode, rows: rows, settings: settings) }
         }
-        .padding(.leading, DropdownList.searchPadding - Self.searchNudge)
+        .padding(.leading, Self.searchLeading)
         .padding(.trailing, DropdownList.searchPadding)
         .frame(height: DropdownList.searchHeight)
         // All of the row is the field: a click anywhere on it, its icon too, types there.
@@ -480,8 +494,6 @@ struct ModelPicker: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, DropdownList.edges.leading)
-            .padding(.trailing, DropdownList.edges.trailing)
             .frame(height: entry.height)
             .id(entry.id)
         }
@@ -497,7 +509,7 @@ struct ModelPicker: View {
     /// room of its own above it.
     private var sectionDivider: some View {
         ThemeDivider()
-            .padding(.horizontal, 8)
+            .padding(.horizontal, DropdownList.rowPadding)
             .padding(.top, Self.dividerRoom.above)
             .padding(.bottom, Self.dividerRoom.below)
     }
@@ -624,7 +636,8 @@ struct ModelPicker: View {
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(8)
+                    .padding(.horizontal, DropdownList.rowPadding)
+                    .padding(.vertical, 8)
             }
         }
         .padding(DropdownList.edges)
@@ -690,19 +703,28 @@ struct ModelPicker: View {
     /// How far the tabs reach past the words' edges, into the menu's padding.
     private static let accessTabsOutset: CGFloat = 4
 
+    /// A little taller than a regular button, so that the context beside it has room above and below.
+    private static let accessHeight = ControlSize.regular.height + 2
+    /// Its presses reach the card's edges and the line over it.
+    private static let accessMargin = EdgeInsets(top: padding, leading: padding, bottom: padding, trailing: padding)
+
     private var footer: some View {
         let current = target.access
         let open = accessOpen
         return HStack(spacing: 0) {
             if let fill = target.fill {
                 contextFill(fill)
+                    .padding(.vertical, Self.padding)
             }
             Spacer(minLength: 0)
-            ActionButton(current.label, icon: current.symbol, help: current.detail, variant: .ghost, size: .regular, selected: open || light.column == .access, opens: true, open: open, tint: .themeForeground) {
+            ActionButton(current.label, icon: current.symbol, help: current.detail, variant: .ghost, size: .regular, height: Self.accessHeight, selected: open || light.isLit(0, in: .access), opens: true, open: open, tint: .themeForeground, margin: Self.accessMargin) {
                 openAccess(!open)
             }
+            .onHover { inside in
+                guard !inside, !accessOpen else { return }
+                light.navigators[.access]?.leave(0)
+            }
         }
-        .padding(Self.padding)
     }
 
     /// "Context: 22.7K / 200K · 11%" over its bar, as an account's name over its limits.
@@ -726,7 +748,7 @@ struct ModelPicker: View {
     }
 
     /// Over the columns, just above the footer's button, as a menu opens above what opened it.
-    private static let accessMenuLift = padding + ControlSize.regular.height + OpenDropdown.gap
+    private static let accessMenuLift = padding + accessHeight + OpenDropdown.gap
 
     /// The access modes as one row of their symbols, the one under the pointer or the arrow keys
     /// named and told about under it.
@@ -765,15 +787,19 @@ struct ModelPicker: View {
         return Access.allCases[lit]
     }
 
-    private func openAccess(_ open: Bool) {
+    /// Closed by a press, the menu leaves its button unlit, for the pointer to light.
+    private func openAccess(_ open: Bool, fromKeys: Bool = false) {
         accessOpen = open
-        enter(.access, rows: [], settings: [], fromKeys: false)
+        enter(.access, rows: [], settings: [], fromKeys: fromKeys)
         shownAccess = nil
+        guard !open else { return accessByKeys = fromKeys }
+        guard !(fromKeys && accessByKeys) else { return }
+        light.navigators[.access]?.set(nil)
     }
 
-    private func setAccess(_ access: Access) {
+    private func setAccess(_ access: Access, fromKeys: Bool = false) {
         target.setAccess(access)
-        accessOpen = false
+        openAccess(false, fromKeys: fromKeys)
     }
 
     // MARK: Keys
@@ -853,9 +879,9 @@ struct ModelPicker: View {
         case .moved:
             shownAccess = litAccess
         case .activate(let index):
-            setAccess(Access.allCases[index])
+            setAccess(Access.allCases[index], fromKeys: true)
         case .close:
-            openAccess(false)
+            openAccess(false, fromKeys: true)
         default:
             break
         }
@@ -879,7 +905,7 @@ struct ModelPicker: View {
             guard settings.indices.contains(index) else { return }
             pick(settings[index])
         case .access:
-            openAccess(true)
+            openAccess(true, fromKeys: true)
         }
     }
 }

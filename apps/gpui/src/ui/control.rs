@@ -318,6 +318,8 @@ pub struct ControlLabel {
     pub gap: Option<f32>,
     /// The room between its words and its sides where it isn't the one that goes with `size`.
     pub padding: Option<f32>,
+    /// How tall it is where it isn't as tall as `size`.
+    pub height: Option<f32>,
     /// Words cut short lose their middle, as a branch's name does, rather than their end.
     pub middle: bool,
     /// Its digits are all one width, as a count that changes.
@@ -371,6 +373,7 @@ impl ControlLabel {
             symbol_size: None,
             gap: None,
             padding: None,
+            height: None,
             middle: false,
             tabular: false,
             tinted: None,
@@ -566,7 +569,7 @@ impl ControlLabel {
                 label.w_full().when(self.alignment == Alignment::Center, |label| label.justify_center())
             })
             .min_w(px(size.height()))
-            .h(px(size.height()))
+            .h(px(self.height.unwrap_or(size.height())))
             .pl(px(leading + picture_inset))
             .pr(px(trailing))
             .when(wordless, |label| label.justify_center())
@@ -888,6 +891,12 @@ impl ActionButton {
     /// The room between its words and its sides where it isn't the one that goes with its size.
     pub fn padding(mut self, padding: f32) -> Self {
         self.label.padding = Some(padding);
+        self
+    }
+
+    /// How tall it is where it isn't as tall as its size.
+    pub fn height(mut self, height: f32) -> Self {
+        self.label.height = Some(height);
         self
     }
 
