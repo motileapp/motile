@@ -181,10 +181,9 @@ class ControlView: FlippedView {
         symbolSize.map(PlatformImage.symbolSide) ?? size.symbolSide
     }
 
-    /// How much nearer its side its symbol stands than words do, as `ControlSize.symbolOutset`; on
-    /// a pill none, as a pill's round ends want.
+    /// How much nearer its side its symbol stands than words do; on a pill none, as its round ends want.
     private static func symbolOutset(_ size: ControlSize, _ symbolSize: IconSize?, round: Bool) -> CGFloat {
-        round ? 0 : (symbolSide(size, symbolSize) / 5 * 2).rounded() / 2
+        round ? 0 : size.symbolOutset(drawn: symbolSize)
     }
 
     /// How wide it is when nothing cuts its words short.

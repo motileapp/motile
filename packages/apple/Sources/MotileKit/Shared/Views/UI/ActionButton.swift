@@ -322,7 +322,7 @@ struct ControlLabel: View {
             }
         }
         .frame(maxWidth: fills ? .infinity : nil, alignment: Alignment(horizontal: alignment, vertical: .center))
-        .padding(.leading, wordless ? 0 : sidePadding - (icon == nil || round ? 0 : size.symbolOutset) + pictureInset)
+        .padding(.leading, wordless ? 0 : sidePadding - symbolOutset + pictureInset)
         .padding(.trailing, wordless ? 0 : sidePadding - (chevron ? size.chevronOutset : 0))
         .frame(minWidth: size.height)
         .frame(height: size.height)
@@ -334,6 +334,12 @@ struct ControlLabel: View {
     }
 
     private var sidePadding: CGFloat { padding ?? size.padding + (round ? Self.roundEndRoom : 0) }
+
+    private var symbolOutset: CGFloat {
+        guard let icon, !round else { return 0 }
+        guard case .symbol = icon else { return size.symbolOutset }
+        return size.symbolOutset(drawn: symbolSize)
+    }
 
     /// A picture smaller than the square stays centred where the square would be.
     private var pictureInset: CGFloat {

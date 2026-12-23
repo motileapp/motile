@@ -137,6 +137,8 @@ enum class HorizontalEdge { Leading, Trailing }
 /** What a button shows before its words: a symbol, a picture of its own like a logo, or pictures side by side, as wide as they are. */
 sealed interface ControlIcon {
     data class Glyph(val symbol: Symbol) : ControlIcon
+    /** A character of Lucide's font that no `Symbol` names. */
+    data class Character(val character: String) : ControlIcon
     class Picture(val content: @Composable () -> Unit) : ControlIcon
     class Pictures(val content: @Composable () -> Unit) : ControlIcon
 
@@ -405,7 +407,12 @@ fun ControlLabel(
     val waitingTitle = if (pending) pendingTitle else null
     val sidePadding = padding ?: (size.padding + if (round) ROUND_END_ROOM else 0.dp)
     val pictureInset = if (icon is ControlIcon.Picture && symbolSize != null) (size.symbolSide - symbolSide(symbolSize)) / 2 else 0.dp
-    val leading = if (wordless) 0.dp else sidePadding - (if (icon == null || round) 0.dp else size.symbolOutset) + pictureInset
+    val symbolOutset = when {
+        icon == null || round -> 0.dp
+        icon is ControlIcon.Glyph || icon is ControlIcon.Character -> size.symbolOutset(drawn = symbolSize)
+        else -> size.symbolOutset
+    }
+    val leading = if (wordless) 0.dp else sidePadding - symbolOutset + pictureInset
     val trailing = if (wordless) 0.dp else sidePadding - (if (chevron && !prose) size.chevronOutset else 0.dp)
     val width = if (fills) Modifier.fillMaxWidth() else Modifier
     val pictureSide = symbolSide(markSize)
@@ -494,6 +501,7 @@ private fun ControlWords(
             icon is ControlIcon.Glyph && icon.symbol.turns -> TurningSymbol(icon.symbol, turning = pending, size = markSize, presses = presses)
             spins -> Spinner(markSize)
             icon is ControlIcon.Glyph -> Icon(icon.symbol, markSize)
+            icon is ControlIcon.Character -> Glyph(icon.character, pictureSide)
             icon is ControlIcon.Picture -> Box(Modifier.size(pictureSide), contentAlignment = Alignment.Center) {
                 icon.content()
             }
@@ -555,6 +563,7 @@ private fun LabelPieces(
     Layout(content = {
         when (icon) {
             is ControlIcon.Glyph -> Icon(icon.symbol, markSize, Modifier.layoutId(LabelPiece.Icon))
+            is ControlIcon.Character -> Glyph(icon.character, pictureSide, Modifier.layoutId(LabelPiece.Icon))
             is ControlIcon.Picture -> Box(Modifier.layoutId(LabelPiece.Icon).size(pictureSide), contentAlignment = Alignment.Center) { icon.content() }
             is ControlIcon.Pictures -> Box(Modifier.layoutId(LabelPiece.Icon)) { icon.content() }
             null -> Unit
@@ -814,6 +823,8 @@ fun ActionButton(
     title: String? = null,
     icon: Symbol? = null,
     modifier: Modifier = Modifier,
+    /** A character of Lucide's font that no `Symbol` names, in the symbol's place. */
+    glyph: String? = null,
     picture: (@Composable () -> Unit)? = null,
     pictures: (@Composable () -> Unit)? = null,
     detail: Symbol? = null,
@@ -871,7 +882,7 @@ fun ActionButton(
     }
     val label = @Composable {
         ControlLabel(
-            words, ControlIcon.of(icon, picture, pictures), size, chevron = opens || expanded != null,
+            words, glyph?.let { ControlIcon.Character(it) } ?: ControlIcon.of(icon, picture, pictures), size, chevron = opens || expanded != null,
             chevronColor = look.chevronColor(LocalPalette.current, alone = words == null && icon == null && picture == null && pictures == null), pending = pending, presses = presses, pendingTitle = pendingTitle, fills = fills,
             alignment = alignment, symbolSize = symbolSize, gap = gap, padding = padding, detail = detail, detailMark = detailMark, place = place,
             tinted = tinted?.let { tail -> tint?.let { tail to it } }, proxied = proxied, pinned = pinned, chevronUp = expanded == true, prose = prose,
