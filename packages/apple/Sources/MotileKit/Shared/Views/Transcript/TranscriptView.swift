@@ -116,8 +116,6 @@ final class TranscriptView: FlippedView, RowOwner {
 
     /// A page has no composer, so its jump buttons sit closer to the bars.
     static let pageJumpButtonGap: CGFloat = 4
-    /// How long a page's jump buttons take to come and to go.
-    private static let jumpFade: TimeInterval = 0.2
     private var jumpGap: CGFloat { startsAtTop ? Self.pageJumpButtonGap : Self.jumpButtonGap }
 
     /// Above the composer, which starts `composerGap` into the inset.
@@ -253,7 +251,6 @@ final class TranscriptView: FlippedView, RowOwner {
     private var topArrow: SymbolView?
     /// Which of the two shows over a page, instead of the chat's rules.
     private var pageJumps = PageJumps()
-    private var shownPageJump: PageJumps.Way?
     private var pageMovedAt: TimeInterval = 0
     private var pageResting = false
     /// Whether the pointer is on one of the two, which keeps it.
@@ -1413,23 +1410,8 @@ final class TranscriptView: FlippedView, RowOwner {
 
     private func showPageJump() {
         let way = rows.isEmpty || (topTaken && pageJumps.shown == .top) ? nil : pageJumps.shown
-        guard way != shownPageJump else { return }
-        shownPageJump = way
-        fade(topButton, shown: way == .top)
-        fade(jumpButton, shown: way == .bottom)
-    }
-
-    private func fade(_ button: SurfaceView, shown: Bool) {
-        guard shown || !button.isHidden else { return }
-        if button.isHidden { button.opacity = 0 }
-        show(button, true)
-        button.fade(to: shown ? 1 : 0, duration: Self.jumpFade)
-        guard !shown else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.jumpFade) { [weak self, weak button] in
-            guard let self, let button else { return }
-            let back = button === self.topButton ? self.shownPageJump == .top : self.shownPageJump == .bottom
-            if !back { self.show(button, false) }
-        }
+        show(topButton, way == .top)
+        show(jumpButton, way == .bottom)
     }
 
     private func show(_ button: SurfaceView, _ shown: Bool) {

@@ -4,13 +4,11 @@
 use std::time::Duration;
 
 /// How many screens down the page the ways out start to show.
-const FAR: f32 = 5.;
+const FAR: f32 = 3.;
 /// How far a scroll goes the other way before it counts as turned around.
 const TURN: f32 = 24.;
 /// How long after the last scroll they stay.
 pub const REST: Duration = Duration::from_secs(3);
-/// How long they take to come and to go.
-pub const FADE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Way {
@@ -83,18 +81,18 @@ mod tests {
     }
 
     #[test]
-    fn the_way_down_shows_five_screens_down_until_the_last_screen() {
-        assert_eq!(shown(&[300., 499.]), None);
-        assert_eq!(shown(&[300., 500.]), Some(Way::Bottom));
+    fn the_way_down_shows_three_screens_down_until_the_last_screen() {
+        assert_eq!(shown(&[100., 299.]), None);
+        assert_eq!(shown(&[100., 300.]), Some(Way::Bottom));
         assert_eq!(shown(&[300., 1800.]), Some(Way::Bottom));
         assert_eq!(shown(&[300., 1801.]), None);
     }
 
     #[test]
-    fn the_way_up_shows_scrolling_up_until_five_screens_from_the_top() {
+    fn the_way_up_shows_scrolling_up_until_three_screens_from_the_top() {
         assert_eq!(shown(&[1900., 1800.]), Some(Way::Top));
-        assert_eq!(shown(&[1900., 500.]), Some(Way::Top));
-        assert_eq!(shown(&[1900., 499.]), None);
+        assert_eq!(shown(&[1900., 300.]), Some(Way::Top));
+        assert_eq!(shown(&[1900., 299.]), None);
     }
 
     #[test]

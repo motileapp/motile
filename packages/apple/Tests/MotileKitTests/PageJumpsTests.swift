@@ -10,17 +10,17 @@ final class PageJumpsTests: XCTestCase {
         return jumps
     }
 
-    func testTheWayDownShowsFiveScreensDownUntilTheLastScreen() {
-        XCTAssertNil(jumps(300, 499).shown)
-        XCTAssertEqual(jumps(300, 500).shown, .bottom)
+    func testTheWayDownShowsThreeScreensDownUntilTheLastScreen() {
+        XCTAssertNil(jumps(100, 299).shown)
+        XCTAssertEqual(jumps(100, 300).shown, .bottom)
         XCTAssertEqual(jumps(300, 1800).shown, .bottom)
         XCTAssertNil(jumps(300, 1801).shown)
     }
 
-    func testTheWayUpShowsScrollingUpUntilFiveScreensFromTheTop() {
+    func testTheWayUpShowsScrollingUpUntilThreeScreensFromTheTop() {
         XCTAssertEqual(jumps(1900, 1800).shown, .top)
-        XCTAssertEqual(jumps(1900, 500).shown, .top)
-        XCTAssertNil(jumps(1900, 499).shown)
+        XCTAssertEqual(jumps(1900, 300).shown, .top)
+        XCTAssertNil(jumps(1900, 299).shown)
     }
 
     func testAWobbleDoesntTurnItAround() {
