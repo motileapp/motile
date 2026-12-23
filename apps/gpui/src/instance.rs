@@ -141,9 +141,13 @@ pub fn register_scheme() {
         .status();
 }
 
-/// A path as a desktop entry's `Exec` takes it: quoted, with what is special in quotes escaped.
+/// A path as a desktop entry's `Exec` takes it: quoted only if it has to be, as `xdg-open` finds no
+/// quoted program on a desktop it doesn't know, with what is special in quotes escaped.
 #[cfg(target_os = "linux")]
 fn desktop_quoted(path: &str) -> String {
+    if path.chars().all(|character| character.is_alphanumeric() || "/._-+".contains(character)) {
+        return path.to_string();
+    }
     let mut quoted = String::from("\"");
     for character in path.chars() {
         match character {
@@ -242,7 +246,8 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_path_is_quoted_for_a_desktop_entry() {
+    fn a_path_is_quoted_for_a_desktop_entry_only_if_it_has_to_be() {
+        assert_eq!(desktop_quoted("/home/ada/.local/bin/motile-gpui"), "/home/ada/.local/bin/motile-gpui");
         assert_eq!(desktop_quoted("/opt/Motile GPUI/motile-gpui"), "\"/opt/Motile GPUI/motile-gpui\"");
         assert_eq!(desktop_quoted("/home/a$b/100%"), "\"/home/a\\\\$b/100%%\"");
     }

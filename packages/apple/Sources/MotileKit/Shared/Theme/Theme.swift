@@ -307,6 +307,12 @@ enum ControlSize {
 
     /// How much nearer its side a symbol stands than words do, so that both look as far from it.
     var symbolOutset: CGFloat { self == .regular ? 2 : (symbolSide / 5 * 2).rounded() / 2 }
+
+    /// The same for a symbol drawn in `drawn`: a smaller one than its own has less empty room around it to make up for.
+    func symbolOutset(drawn: IconSize?) -> CGFloat {
+        guard let drawn, drawn.rawValue < symbol.rawValue else { return symbolOutset }
+        return 1
+    }
 }
 
 /// What a view lies on: the page, a box on it, a card, a popover, the composer or glass. What is drawn

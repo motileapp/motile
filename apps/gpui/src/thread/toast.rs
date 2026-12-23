@@ -188,7 +188,7 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
                 div()
                     .text_size(TextSize::Xs)
                     .line_height(px(OUTPUT_LINE_HEIGHT))
-                    .font_family(crate::theme::MONO_FONT)
+                    .font_family(crate::theme::mono_font())
                     .text_color(c.muted_foreground)
                     .child(text),
             );

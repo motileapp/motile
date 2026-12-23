@@ -1286,6 +1286,44 @@ impl Core {
         choices
     }
 
+    /// The menu of the `@` word that ends `before_cursor`, in a composer on the server that writes
+    /// in `thread_id`. What it may offer is only gathered once such a word is typed.
+    fn mention_menu(&self, server_id: &str, thread_id: Option<&str>, before_cursor: &str) -> Option<skills::Menu> {
+        skills::mentioned(before_cursor)?;
+        let members = thread_id.and_then(|thread| self.chat_of(thread)).unwrap_or_default();
+        let group = !members.is_empty();
+        // A group chat's members start no agents and work on no other server.
+        let models = || if group { Vec::new() } else { self.known_models(Some(server_id)) };
+        // A bot's chat names only the servers its server controls, where it can start agents.
+        let bot_chat = thread_id.is_some_and(|thread| self.is_bot_chat(thread));
+        let links = self.commanding_links();
+        let controls = |key: &str| key == server_id || server_links::linked(&links, server_id, key);
+        let servers = || {
+            if group {
+                return Vec::new();
+            }
+            let others = self.servers.iter().filter(|server| {
+                let key = server.device.public_key.as_str();
+                !server.removed && key != server_id && (!bot_chat || controls(key))
+            });
+            let mut known: Vec<KnownServer> = others.map(Server::known).collect();
+            let groups = self.account_groups().into_iter().zip(self.known_server_groups());
+            let offered = groups.filter(|(of, _)| !bot_chat || of.members.iter().any(|key| controls(key)));
+            known.extend(offered.map(|(_, group)| group));
+            known
+        };
+        let offered = skills::Mentionable {
+            members: &members,
+            about: &if group { self.known_bots() } else { Vec::new() },
+            bots: &self.bot_choices(server_id, thread_id),
+            servers: &servers(),
+            models: &models(),
+            threads: &self.thread_choices(server_id, thread_id),
+            bots_first: group || bot_chat,
+        };
+        skills::mention_menu(before_cursor, offered)
+    }
+
     /// A new side chat of the thread, as its composer would start a thread: its project, agent,
     /// account, model, effort and access.
     fn side_chat(&self, server_id: &str, parent_id: &str, id: &str) -> Option<NewThread> {
@@ -6583,40 +6621,7 @@ impl Core {
                 self.project_image(id, server_id, project_id, path)
             }
             Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
-                let members = thread_id.as_deref().and_then(|thread| self.chat_of(thread)).unwrap_or_default();
-                let group = !members.is_empty();
-                let threads = || self.thread_choices(&server_id, thread_id.as_deref());
-                let bots = || self.bot_choices(&server_id, thread_id.as_deref());
-                // A group chat's members start no agents and work on no other server.
-                let models = || if group { Vec::new() } else { self.known_models(Some(&server_id)) };
-                // A bot's chat names only the servers its server controls, where it can start agents.
-                let bot_chat = thread_id.as_deref().is_some_and(|thread| self.is_bot_chat(thread));
-                let links = self.commanding_links();
-                let controls = |key: &str| key == server_id || server_links::linked(&links, &server_id, key);
-                let servers = || {
-                    if group {
-                        return Vec::new();
-                    }
-                    let others = self.servers.iter().filter(|server| {
-                        let key = server.device.public_key.as_str();
-                        !server.removed && key != server_id && (!bot_chat || controls(key))
-                    });
-                    let mut known: Vec<KnownServer> = others.map(Server::known).collect();
-                    let groups = self.account_groups().into_iter().zip(self.known_server_groups());
-                    let offered = groups.filter(|(of, _)| !bot_chat || of.members.iter().any(|key| controls(key)));
-                    known.extend(offered.map(|(_, group)| group));
-                    known
-                };
-                let offered = skills::Mentionable {
-                    members: &members,
-                    about: &if group { self.known_bots() } else { Vec::new() },
-                    bots: &bots(),
-                    servers: &servers(),
-                    models: &models(),
-                    threads: &threads(),
-                    bots_first: group || bot_chat,
-                };
-                if let Some(menu) = skills::mention_menu(&before_cursor, offered) {
+                if let Some(menu) = self.mention_menu(&server_id, thread_id.as_deref(), &before_cursor) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
                 }
                 let of = self.skills_of(&server_id, project_id, account, thread_id.as_deref());

@@ -1083,7 +1083,7 @@ impl RunPlace {
             .items_start()
             .gap(px(10.))
             .text_size(TextSize::Xs)
-            .font_family(theme::MONO_FONT)
+            .font_family(theme::mono_font())
             .child(
                 div()
                     .flex_shrink_0()

@@ -408,6 +408,8 @@ final class AppStore {
     @ObservationIgnored var skillMenusAnswered = 0
     /// The menu of the word last typed is asked for and hasn't come.
     @ObservationIgnored var skillMenuAsking = false
+    /// Nothing fit the word when last asked, so its menu isn't said to be loading as more is typed.
+    @ObservationIgnored var skillMenuFitsNothing = false
     /// What a Return or Tab pressed before the menu came does once it has, with no skill to pick.
     @ObservationIgnored var skillPickWaiting: (() -> Void)?
     /// The word whose menu was put away, which stays away until another is typed.

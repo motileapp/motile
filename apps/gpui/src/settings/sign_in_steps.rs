@@ -12,7 +12,7 @@ use motile_protocol::wire::{Agent, AgentAccount, ProviderSignIn, SignInEnd};
 
 use crate::store::Store;
 use crate::store::settings::{SignInLink, SignInStarted, SignedIn};
-use crate::theme::{IconSize, MONO_FONT, TextSize, colors};
+use crate::theme::{IconSize, TextSize, colors, mono_font};
 use crate::ui::{ActionButton, CommandBox, CopyButton, InputField, Spinner};
 
 #[derive(Clone, PartialEq, Default)]
@@ -449,7 +449,7 @@ impl RenderOnce for DeviceCode {
                 div()
                     .text_size(TextSize::Xxl)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .font_family(MONO_FONT)
+                    .font_family(mono_font())
                     .text_color(colors(cx).foreground)
                     .child(self.0),
             )

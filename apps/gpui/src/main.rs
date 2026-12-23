@@ -78,6 +78,7 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
+        theme::find_mono_font(cx);
         // Windows shows a toast only of an app it knows by its AppUserModelID.
         cx.set_app_identity(notifier::APP_ID, "Motile");
         cx.set_quit_mode(QuitMode::LastWindowClosed);

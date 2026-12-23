@@ -143,6 +143,12 @@ pub extern "C" fn motile_collapses(text_utf8: *const c_char) -> bool {
     crate::render::rows::collapses(&text(text_utf8).unwrap_or_default(), &[])
 }
 
+/// Whether the composer has a menu for the word that ends `before_cursor`. On any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn motile_opens_menu(before_cursor_utf8: *const c_char) -> bool {
+    crate::skills::opens_menu(&text(before_cursor_utf8).unwrap_or_default())
+}
+
 /// The last part of a server's path, `x` of `/a/x` and of `C:\\a\\x`, on any thread. The answer
 /// is the caller's to free with `motile_free_string`.
 #[unsafe(no_mangle)]

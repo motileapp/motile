@@ -12,18 +12,18 @@ class PageJumpsTest {
         PageJumps(turn = 24f).apply { above.forEach { to(it, content) } }.shown
 
     @Test
-    fun theWayDownShowsFiveScreensDownUntilTheLastScreen() {
-        assertNull(shown(300f, 499f))
-        assertEquals(PageJumps.Way.Bottom, shown(300f, 500f))
+    fun theWayDownShowsThreeScreensDownUntilTheLastScreen() {
+        assertNull(shown(100f, 299f))
+        assertEquals(PageJumps.Way.Bottom, shown(100f, 300f))
         assertEquals(PageJumps.Way.Bottom, shown(300f, 1800f))
         assertNull(shown(300f, 1801f))
     }
 
     @Test
-    fun theWayUpShowsScrollingUpUntilFiveScreensFromTheTop() {
+    fun theWayUpShowsScrollingUpUntilThreeScreensFromTheTop() {
         assertEquals(PageJumps.Way.Top, shown(1900f, 1800f))
-        assertEquals(PageJumps.Way.Top, shown(1900f, 500f))
-        assertNull(shown(1900f, 499f))
+        assertEquals(PageJumps.Way.Top, shown(1900f, 300f))
+        assertNull(shown(1900f, 299f))
     }
 
     @Test

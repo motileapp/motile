@@ -1725,7 +1725,7 @@ impl PullRequestView {
                     .child(
                         div()
                             .relative()
-                            .font_family(theme::MONO_FONT)
+                            .font_family(theme::mono_font())
                             .text_size(TextSize::Xs)
                             .text_color(c.primary)
                             .child(commit.oid.clone()),
@@ -1851,7 +1851,7 @@ impl PullRequestView {
                 .flex()
                 .items_center()
                 .bg(fill)
-                .font_family(theme::MONO_FONT)
+                .font_family(theme::mono_font())
                 .text_size(TextSize::Xs)
                 .text_color(c.foreground)
                 .whitespace_nowrap()
@@ -2145,7 +2145,7 @@ impl PullRequestView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .font_family(theme::MONO_FONT)
+                            .font_family(theme::mono_font())
                             .text_size(TextSize::Xs)
                             .text_color(c.primary)
                             .child(format!("{}:{}", crate::models::last_component(&comment.path), comment.line)),

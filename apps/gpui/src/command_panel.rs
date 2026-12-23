@@ -2533,7 +2533,7 @@ fn code_line(line: &FoundLine, c: &Colors) -> Div {
                 .flex()
                 .justify_end()
                 .text_size(crate::theme::CODE_SIZE)
-                .font_family(crate::theme::MONO_FONT)
+                .font_family(crate::theme::mono_font())
                 .text_color(c.muted_stronger_foreground)
                 .child(line.line.to_string()),
         )

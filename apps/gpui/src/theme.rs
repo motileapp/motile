@@ -2,6 +2,8 @@
 //! design tokens are generated into `tokens.rs` from `packages/theme/tokens.json`; `colors(cx)`
 //! gives them in the appearance the window has now, with the colours made from them.
 
+use std::sync::OnceLock;
+
 use gpui_kit::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -387,6 +389,14 @@ impl ControlSize {
     pub fn symbol_outset(self) -> f32 {
         if self == ControlSize::Regular { 2. } else { (self.symbol().side() / 5. * 2.).round() / 2. }
     }
+
+    /// The same for a symbol drawn in `drawn`: a smaller one than its own has less empty room around it to make up for.
+    pub fn symbol_outset_drawn(self, drawn: Option<IconSize>) -> f32 {
+        match drawn {
+            Some(drawn) if drawn.side() < self.symbol().side() => 1.,
+            _ => self.symbol_outset(),
+        }
+    }
 }
 
 /// Whether the app is drawn dark now: the setting, or the system's appearance under "System".
@@ -417,7 +427,7 @@ pub fn apply(dark: bool, window: &mut Window, cx: &mut App) {
     let c = colors(cx);
     component::Theme::update(cx, |theme| {
         theme.font_family = UI_FONT.into();
-        theme.mono_font_family = MONO_FONT.into();
+        theme.mono_font_family = mono_font().into();
         theme.font_size = TextSize::Sm.into();
         theme.mono_font_size = CODE_SIZE.into();
         theme.background = c.background;
@@ -467,11 +477,27 @@ pub const UI_FONT: &str = "DM Sans";
 /// How tall a line of text is, for its size.
 pub const LINE_HEIGHT: f32 = 1.21;
 #[cfg(target_os = "macos")]
-pub const MONO_FONT: &str = ".AppleSystemUIFontMonospaced";
+const MONO_FONT: &str = ".AppleSystemUIFontMonospaced";
 #[cfg(windows)]
-pub const MONO_FONT: &str = "Consolas";
+const MONO_FONT: &str = "Consolas";
 #[cfg(not(any(target_os = "macos", windows)))]
-pub const MONO_FONT: &str = "DejaVu Sans Mono";
+const MONO_FONT: &str = "DejaVu Sans Mono";
+
+static INSTALLED_MONO_FONT: OnceLock<SharedString> = OnceLock::new();
+
+/// The typeface of code and of the terminal.
+pub fn mono_font() -> &'static str {
+    INSTALLED_MONO_FONT.get().map_or(MONO_FONT, |family| family.as_str())
+}
+
+/// Not every Linux has `MONO_FONT`. GPUI Kit's theme starts with one this machine has.
+pub fn find_mono_font(cx: &App) {
+    if cfg!(any(target_os = "macos", windows)) {
+        return;
+    }
+    INSTALLED_MONO_FONT.get_or_init(|| component::Theme::global(cx).mono_font_family.clone());
+}
+
 /// The system's own typeface, which the Mac draws numbers in where it says so.
 #[cfg(target_os = "macos")]
 pub const SYSTEM_FONT: &str = ".AppleSystemUIFont";
