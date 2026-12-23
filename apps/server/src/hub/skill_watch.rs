@@ -65,22 +65,19 @@ impl Hub {
         });
     }
 
-    async fn list_changed_skills(&self) {
+    async fn list_changed_skills(self: &Arc<Self>) {
         // A folder just made is watched before it is looked in, so that a skill put in it meanwhile
         // is still noticed.
         self.follow_skill_folders().await;
-        let mut listed: Vec<(String, u64, Instant)> = self
+        let mut listed: Vec<(String, Instant)> = self
             .lock_skills()
             .iter()
             .filter(|(_, listed)| listed.at.elapsed() < RECENT)
-            .map(|(project_id, listed)| (project_id.clone(), listed.folders, listed.at))
+            .map(|(project_id, listed)| (project_id.clone(), listed.at))
             .collect();
-        listed.sort_by_key(|(_, _, at)| std::cmp::Reverse(*at));
-        for (project_id, folders, _) in listed {
-            let Ok(path) = self.skills_path(&project_id).await else { continue };
-            if self.skill_folders_stamp(&path) != folders {
-                self.ask_skills(&project_id, &path).await;
-            }
+        listed.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        for (project_id, _) in listed {
+            let _ = self.list_changed_skills_of(&project_id).await;
         }
     }
 

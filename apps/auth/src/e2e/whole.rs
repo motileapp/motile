@@ -792,10 +792,40 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         })
         .await;
 
+    // The composer's menu offers the project's skills, one added since too, and without the server.
+    let listed_in = client.projects[0].project.id.clone();
+    let menu = || Command::SkillMenu {
+        server_id: server.id.clone(),
+        project_id: listed_in.clone(),
+        account: "claude".into(),
+        before_cursor: "$".into(),
+        thread_id: None,
+    };
+    let offered = |menu: Value| -> Vec<String> {
+        menu["rows"].as_array().unwrap().iter().map(|row| row["name"].as_str().unwrap().to_string()).collect()
+    };
+    let names = offered(client.ask(menu()).await.unwrap());
+    assert!(names.contains(&"review".to_string()) && !names.contains(&"deploy".to_string()), "{names:?}");
+    let skill = project_folder.join(".claude/skills/deploy");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: deploy\ndescription: Deploy the app\n---\n").unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    let names = loop {
+        let names = offered(client.ask(menu()).await.unwrap());
+        if names.contains(&"deploy".to_string()) {
+            break names;
+        }
+        assert!(Instant::now() < deadline, "the skill just added is never offered: {names:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
     client.handle.stop();
     server_endpoint.close().await;
     let mut reopened = Client::start(&client_data, &auth.base, server_port);
     reopened.until("the cached thread is listed", |client| client.threads.contains_key(&thread_id)).await;
+    let menu = tokio::time::timeout(Duration::from_secs(5), reopened.ask(menu())).await;
+    let menu = menu.expect("the menu doesn't wait for the server").unwrap();
+    assert_eq!(offered(menu), names, "the skills are offered without the server");
     assert!(reopened.account.signed_in);
     assert_eq!(reopened.servers[0].name, "build-box");
     assert_eq!(reopened.projects.len(), 1);

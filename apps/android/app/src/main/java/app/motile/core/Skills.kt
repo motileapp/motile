@@ -175,10 +175,17 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
             skillMenu = null
             return@send waiting?.invoke() ?: Unit
         }
-        if (menu.rows.map { it.name } != skillMenu?.rows?.map { it.name }) skillHighlight = 0
+        if (menu.rows.map { it.name } != skillMenu?.rows?.map { it.name }) skillHighlight = litRow(menu)
         skillMenu = menu
         if (waiting != null) pickSkill()
     }
+}
+
+/** The row `menu` opens lit: the first, or the one lit now when only the skills changed. */
+private fun AppStore.litRow(menu: SkillMenu): Int {
+    val shown = skillMenu?.takeIf { it.typed == menu.typed && skillHighlight > 0 } ?: return 0
+    val lit = shown.rows.getOrNull(skillHighlight) ?: return 0
+    return menu.rows.indexOfFirst { it.name == lit.name }.coerceAtLeast(0)
 }
 
 /** Asks for the menu again once the skills of its composer's project changed, while a word is typed that it offers them for. */

@@ -1488,7 +1488,7 @@ mod tests {
         }
 
         let within = SUSPECT_AFTER + PING_WITHIN + Duration::from_secs(5);
-        let request = Request::Skills { project_id: "p".to_string() };
+        let request = Request::Skills { project_id: "p".to_string(), account: None };
         let failed = tokio::time::timeout(within, link.request(&request)).await.expect("the request waited forever");
         let given_up = tokio::time::timeout(Duration::from_secs(5), async {
             while let Some((_, event)) = heard.recv().await {
@@ -1524,7 +1524,7 @@ mod tests {
 
         away.backgrounded();
         let within = SUSPECT_AFTER + PING_WITHIN + Duration::from_secs(5);
-        let request = Request::Skills { project_id: "p".to_string() };
+        let request = Request::Skills { project_id: "p".to_string(), account: None };
         let _ = tokio::time::timeout(within, link.request(&request)).await.expect("the request waited forever");
         let dialing = tokio::time::timeout(Duration::from_secs(5), async {
             while let Some((_, event)) = heard.recv().await {

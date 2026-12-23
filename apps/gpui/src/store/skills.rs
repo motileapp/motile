@@ -276,7 +276,7 @@ impl Store {
             }
             let names = |menu: &SkillMenu| menu.rows.iter().map(|row| row.name.clone()).collect::<Vec<_>>();
             if skills.menu.as_ref().map(names) != Some(names(&menu)) {
-                skills.highlight = 0;
+                skills.highlight = skills.menu.as_ref().map_or(0, |shown| lit_row(shown, skills.highlight, &menu));
             }
             skills.menu = Some(menu);
             if waiting.is_some() {
@@ -441,6 +441,13 @@ impl Store {
     }
 }
 
+/// The row `menu` opens lit: the first, or the one `lit` in the menu `shown` when only the skills
+/// changed.
+fn lit_row(shown: &SkillMenu, lit: usize, menu: &SkillMenu) -> usize {
+    let Some(row) = shown.rows.get(lit).filter(|_| lit > 0 && shown.typed == menu.typed) else { return 0 };
+    menu.rows.iter().position(|other| other.name == row.name).unwrap_or(0)
+}
+
 /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's
 /// or an answer's, or a model's, a server's, a server group's or a bot's mention.
 pub fn may_have_chips(text: &str) -> bool {
@@ -497,7 +504,25 @@ pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
 mod tests {
     use motile_core::render::rows::SkillChip;
 
-    use super::{chips_in, may_have_chips, skill_word, utf16_range};
+    use super::{SkillMenu, chips_in, lit_row, may_have_chips, skill_word, utf16_range};
+
+    #[test]
+    fn the_lit_row_stays_lit_when_a_skill_is_added_and_the_first_is_lit_once_more_is_typed() {
+        let menu = |typed: &str, names: &[&str]| -> SkillMenu {
+            let row = |name: &&str| {
+                serde_json::json!({
+                    "name": name, "label": name, "description": "", "source": "", "source_symbol": "", "symbol": "",
+                })
+            };
+            let rows: Vec<_> = names.iter().map(row).collect();
+            serde_json::from_value(serde_json::json!({ "typed": typed, "rows": rows })).unwrap()
+        };
+        let shown = menu("$", &["docs", "review"]);
+        assert_eq!(lit_row(&shown, 1, &menu("$", &["deploy", "docs", "review"])), 2);
+        assert_eq!(lit_row(&shown, 0, &menu("$", &["deploy", "docs", "review"])), 0);
+        assert_eq!(lit_row(&shown, 1, &menu("$", &["docs"])), 0);
+        assert_eq!(lit_row(&shown, 1, &menu("$r", &["rename", "review"])), 0);
+    }
 
     #[test]
     fn a_text_may_have_chips_with_a_dollar_a_leading_slash_or_a_link_to_a_thread_or_a_reply() {

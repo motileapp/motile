@@ -156,7 +156,8 @@ it lists made-up ones, Fable and gpt-6.1-sol with a default effort of their own.
 (`initialize` for Claude Code, `skills/list` for Codex) it lists the project's, in `.claude/skills`
 for Claude Code and `.agents/skills` for Codex, and made-up ones of the user's, of a plugin and of
 its own. A message that starts one has it say that it followed the skill: Claude Code's last part
-starts with `/name`, Codex's text names `$name`.
+starts with `/name`, Codex's text names `$name`. While the file FAKE_AGENT_SKILLS_HELD_FILE names
+"claude" or "codex", that agent waits to list its skills.
 
 A prompt that tells what the thread said before ends with its message after "User message:", which
 is what picks its turn. "crash before taking this" has it exit before it takes the prompt; in a group
@@ -628,11 +629,25 @@ def use_codex_reset():
             file.write("used")
 
 
+def hold_skills(agent):
+    """Waits to list the skills while the file FAKE_AGENT_SKILLS_HELD_FILE names the agent."""
+    held = os.environ.get("FAKE_AGENT_SKILLS_HELD_FILE")
+    while held:
+        try:
+            with open(held) as file:
+                if file.read().strip() != agent:
+                    return
+        except OSError:
+            return
+        time.sleep(0.02)
+
+
 def answer_control(message):
     """Answers what Claude Code is asked about its login and the limits of its plan, and takes the MCP
     servers it is given."""
     subtype = message["request"].get("subtype")
     if subtype == "initialize":
+        hold_skills("claude")
         answer = {"account": {"email": signed_in_email(), "subscriptionType": "Claude Max"}, "commands": claude_commands()}
     elif subtype == "get_usage":
         limits = [claude_limit("session", 100 if limited("claude") else 34, 3.5), claude_limit("weekly", 61, 98),
@@ -2232,6 +2247,7 @@ class Codex:
             if method == "model/list":
                 emit({"id": message["id"], "result": {"data": self.models(), "nextCursor": None}})
             if method == "skills/list":
+                hold_skills("codex")
                 folders = params.get("cwds") or [os.getcwd()]
                 listed = [{"cwd": folder, "skills": codex_skills(folder), "errors": []} for folder in folders]
                 emit({"id": message["id"], "result": {"data": listed}})
