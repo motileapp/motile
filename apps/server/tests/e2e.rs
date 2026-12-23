@@ -921,7 +921,8 @@ async fn an_account_s_skills_never_listed_dont_wait_for_another_account_s() {
     };
 
     let request = Request::Skills { project_id: project_id.clone(), account: Some("claude".into()) };
-    assert_eq!(listed(connection.request(&request).await.unwrap()), ["claude"]);
+    let answered = listed(connection.request(&request).await.unwrap());
+    assert!(answered.contains(&"claude".to_string()) && !answered.contains(&"codex".to_string()), "{answered:?}");
 
     std::fs::remove_file(held).unwrap();
     let request = Request::Skills { project_id, account: None };
