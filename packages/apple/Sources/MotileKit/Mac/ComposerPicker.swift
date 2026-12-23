@@ -185,8 +185,6 @@ struct ModelPicker: View {
     /// Also around the access button, alike above, below and beside it, its corner concentric with the card's.
     private static let padding = DropdownList.padding
     private static let headerGap: CGFloat = 6
-    /// Its symbol stands in the middle of the agents' column, over their logos.
-    private static let searchLeading = (railWidth - DropdownList.symbol.rawValue) / 2
     /// The room below the title's baseline, which makes the bars look further from the title than `headerGap`.
     private static let titleDescent = -PlatformFont.ui(ControlSize.regular.textSize, weight: .medium).descender
     private static let railGap: CGFloat = 4
@@ -468,8 +466,7 @@ struct ModelPicker: View {
                 }
                 .onLineNavigate { key, mode in navigate(key, mode: mode, rows: rows, settings: settings) }
         }
-        .padding(.leading, Self.searchLeading)
-        .padding(.trailing, DropdownList.searchPadding)
+        .padding(.horizontal, DropdownList.searchPadding)
         .frame(height: DropdownList.searchHeight)
         // All of the row is the field: a click anywhere on it, its icon too, types there.
         .background { TypingArea { searching = true } }

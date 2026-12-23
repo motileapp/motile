@@ -52,8 +52,6 @@ const ACCESS_HEIGHT: f32 = ControlSize::Regular.height() + 2.;
 /// `PADDING` is also around the access button, alike above, below and beside it, its corner
 /// concentric with the card's. The card's line takes part of the room under it.
 const FOOTER_HEIGHT: f32 = ACCESS_HEIGHT + 2. * PADDING - list::LINE;
-/// The search's symbol stands in the middle of the agents' column, over their logos.
-const SEARCH_LEADING: f32 = (RAIL_WIDTH - list::SYMBOL.side()) / 2.;
 const ACCESS_MENU_WIDTH: f32 = 288.;
 /// The access menu's room above and below its parts, and at their sides.
 const ACCESS_MENU_PADDING: (f32, f32) = (12., 14.);
@@ -740,7 +738,6 @@ impl ModelPicker {
 
     fn search(&self, cx: &mut Context<Self>) -> impl IntoElement {
         list::search("picker-search", &self.query, list::on_line(true, true, false, false), cx)
-            .pl(px(SEARCH_LEADING - list::LINE))
     }
 
     /// Takes in what the list shows now, and what of it is new.
