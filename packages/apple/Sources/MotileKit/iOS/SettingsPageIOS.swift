@@ -18,6 +18,9 @@ struct SettingsSections: View {
         @Bindable var store = store
         ScrollViewReader { proxy in
             SettingsList { sections }
+                .overlay(alignment: .top) {
+                    if !store.settingsQuery.isEmpty && store.settingsFound.isEmpty { EmptyNote("No settings found") }
+                }
                 .bottomSearch(text: $store.settingsQuery, prompt: "Search", focusAsked: $store.settingsSearchFocusAsked)
                 .steersSettingsSearch(highlighted: highlighted, open: open)
                 .onChange(of: highlighted.shown) { _, shown in
@@ -61,30 +64,24 @@ struct SettingsSections: View {
         }
     }
 
-    @ViewBuilder private var results: some View {
-        let found = store.settingsFound
-        if found.isEmpty {
-            ContentUnavailableView.search(text: store.settingsQuery)
-                .listRowBackground(Color.clear)
-        } else {
-            Section {
-                ForEach(Array(found.enumerated()), id: \.element.id) { index, entry in
-                    Button { open(entry) } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.title)
-                                    .foregroundStyle(Color.themeForeground)
-                                Text(entry.section.title)
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.themeMutedForeground)
-                            }
-                        } icon: {
-                            SettingsTile(symbol: entry.section.symbol)
+    private var results: some View {
+        Section {
+            ForEach(Array(store.settingsFound.enumerated()), id: \.element.id) { index, entry in
+                Button { open(entry) } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.title)
+                                .foregroundStyle(Color.themeForeground)
+                            Text(entry.section.title)
+                                .font(.footnote)
+                                .foregroundStyle(Color.themeMutedForeground)
                         }
+                    } icon: {
+                        SettingsTile(symbol: entry.section.symbol)
                     }
-                    .listRowBackground(store.shortcuts.shown && highlighted.index == index ? Surface.card.color(.row) : Surface.card.color)
-                    .id(entry.id)
                 }
+                .listRowBackground(store.shortcuts.shown && highlighted.index == index ? Surface.card.color(.row) : Surface.card.color)
+                .id(entry.id)
             }
         }
     }
@@ -626,8 +623,9 @@ struct SettingsPage: View {
         }
         .settingsTarget("projects")
         if found.isEmpty && !projectQuery.isEmpty {
-            ContentUnavailableView.search(text: projectQuery)
+            EmptyNote("No projects found")
                 .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
         }
     }
 

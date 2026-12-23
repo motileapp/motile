@@ -466,21 +466,19 @@ private struct ModelChoicesPage: View {
         let found = choices.matching(query)
         ScrollViewReader { proxy in
             List {
-                if found.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                        .listRowBackground(Color.clear)
-                } else {
-                    ForEach(found, id: \.section.id) { section, models in
-                        Section {
-                            ForEach(models) { model in
-                                ModelChoiceRow(model: model, chosen: target.runs(model, on: choices.account)) { choose(model) }
-                            }
-                        } header: {
-                            if choices.namesProviders { ProviderTitle(section: section) }
+                ForEach(found, id: \.section.id) { section, models in
+                    Section {
+                        ForEach(models) { model in
+                            ModelChoiceRow(model: model, chosen: target.runs(model, on: choices.account)) { choose(model) }
                         }
+                    } header: {
+                        if choices.namesProviders { ProviderTitle(section: section) }
                     }
-                    .listRowBackground(surface.color(.box))
                 }
+                .listRowBackground(surface.color(.box))
+            }
+            .overlay(alignment: .top) {
+                if found.isEmpty { EmptyNote("No models found") }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)

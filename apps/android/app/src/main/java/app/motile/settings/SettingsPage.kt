@@ -78,6 +78,7 @@ import app.motile.ui.MenuPopup
 import app.motile.ui.ProjectIcon
 import app.motile.ui.Spinner
 import app.motile.ui.Switch
+import app.motile.ui.EmptyNote
 import app.motile.ui.Text
 import app.motile.ui.pressPosition
 import app.motile.ui.rememberMenuState
@@ -443,7 +444,7 @@ private fun ProjectsPage() {
                     }
                 }
             }
-            if (found.isEmpty() && query.isNotBlank()) group(bare = true) { row { NoSearchResults(query) } }
+            if (found.isEmpty() && query.isNotBlank()) group(bare = true) { row { EmptyNote("No projects found") } }
         }
     }
 }
