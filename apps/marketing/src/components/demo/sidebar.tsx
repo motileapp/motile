@@ -500,14 +500,21 @@ function excerpt(text: string, query: string) {
   return (start > 0 ? "…" : "") + line.slice(start)
 }
 
-/** The excerpt with each word of the search set off. */
-function Excerpt({ text, query }: { text: string; query: string }) {
-  const long = words(query).filter((word) => word.length >= 3)
-  const escaped = long.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+/** The text with each of the words set off. */
+function Matched({
+  text,
+  words,
+  className,
+}: {
+  text: string
+  words: string[]
+  className: string
+}) {
+  const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
   const pieces = text.split(new RegExp(`(${escaped.join("|")})`, "i"))
   return pieces.map((piece, index) =>
     index % 2 === 1 ? (
-      <span key={index} className="font-semibold text-foreground">
+      <span key={index} className={cn("text-foreground", className)}>
         {piece}
       </span>
     ) : (
@@ -547,22 +554,18 @@ function ResultRow({
       )}
     >
       <span className="flex h-[22px] w-full items-center gap-1.5">
-        <span
-          className={cn(shelved && !highlighted && "opacity-(--opacity-disabled)")}
-        >
-          <ProjectIcon project={thread.project} size={14} />
-        </span>
+        <ProjectIcon project={thread.project} size={14} />
         <span
           className={cn(
             "truncate text-(length:--type-sm) font-medium",
-            highlighted
-              ? "text-foreground"
-              : shelved
-                ? "text-muted-stronger-foreground"
-                : "text-muted-foreground"
+            highlighted ? "text-foreground" : "text-muted-foreground"
           )}
         >
-          {thread.title}
+          <Matched
+            text={thread.title}
+            words={words(query)}
+            className="font-bold"
+          />
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {thread.pullRequest && (
@@ -583,10 +586,14 @@ function ResultRow({
             <span className="font-medium text-muted-foreground">
               {found.byUser ? "You: " : "Agent: "}
             </span>
-            <Excerpt text={found.excerpt} query={query} />
+            <Matched
+              text={found.excerpt}
+              words={words(query).filter((word) => word.length >= 3)}
+              className="font-semibold"
+            />
           </>
         ) : (
-          thread.project.name
+          <span className="text-muted-foreground">{thread.project.name}</span>
         )}
       </span>
     </button>

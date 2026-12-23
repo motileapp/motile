@@ -75,19 +75,18 @@ extension View {
 }
 
 /// Text in the foreground colour while the row it lies on is lit, under the pointer, under a
-/// finger or selected, and `unlit` otherwise.
+/// finger or selected, and muted otherwise.
 private struct RowText: ViewModifier {
-    let unlit: Color
     @Environment(\.row) private var row
 
     func body(content: Content) -> some View {
-        content.foregroundStyle(row != nil ? Color.themeForeground : unlit)
+        content.foregroundStyle(row != nil ? Color.themeForeground : .themeMutedForeground)
     }
 }
 
 extension View {
-    func rowText(unlit: Color = .themeMutedForeground) -> some View {
-        modifier(RowText(unlit: unlit))
+    func rowText() -> some View {
+        modifier(RowText())
     }
 }
 
