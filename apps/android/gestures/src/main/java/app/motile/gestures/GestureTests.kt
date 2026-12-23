@@ -313,6 +313,17 @@ class GestureTests {
         assertTrue(gone(By.text("Rename Thread")))
     }
 
+    @Test
+    fun aBotsDetailsOpenItsChatOverTheSidebar() {
+        openSidebar()
+        val bot = row("Nap") ?: return fail("no row")
+        bot.longClick()
+        press(By.text("Details"))
+        press(By.text("Open Chat"))
+        assertTrue(gone(By.text("Open Chat")))
+        assertTrue(gone(newThread))
+    }
+
     /** Whether the sidebar lists the one thread's row over the other's, once both are drawn. */
     private fun ordered(title: String, other: String): Boolean {
         repeat(10) {

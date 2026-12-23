@@ -11,6 +11,7 @@ import app.motile.core.AppStore
 import app.motile.core.BotInfo
 import app.motile.core.Selection
 import app.motile.core.openBotSettings
+import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.settings.Detail
 import app.motile.settings.DetailRow
@@ -65,10 +66,11 @@ object BotFacts {
     }
 }
 
-/** Opens the bot's own chat from its chip. */
+/** Opens the bot's own chat, over a sidebar or a panel that covers it. */
 fun AppStore.openChat(bot: BotInfo) {
     chipBotID = null
-    select(Selection.Thread(bot.chatID))
+    show(Selection.Thread(bot.chatID))
+    if (Platform.panelCoversThread) rightPanel.isOpen = false
 }
 
 /**

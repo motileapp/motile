@@ -22,7 +22,7 @@ struct GroupMembersSurface: View {
                         ForEach(group.faces) { face in
                             MemberRow(face: face, bot: store.bot(face.botID), speaking: group.speakingName == face.name) {
                                 guard let bot = store.bot(face.botID) else { return }
-                                store.select(.thread(bot.chatID))
+                                store.openChat(of: bot)
                             }
                         }
                     }
