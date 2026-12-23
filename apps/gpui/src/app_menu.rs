@@ -6,10 +6,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use motile_core::api::Section;
+use motile_core::snooze::Choice;
 
 use crate::store::integrations::Integration;
-use crate::store::snooze_presets;
-use crate::store::{ComposerScope, PanelPage, Store};
+use crate::store::settings::SettingsSection;
+use crate::store::{ComposerScope, CustomSnooze, PanelPage, Store};
 
 actions!(
     motile,
@@ -42,12 +43,12 @@ impl Global for Shown {}
 #[action(namespace = motile, no_json)]
 pub struct Perform(pub &'static str);
 
-/// Snoozes the open thread until the time the Snooze menu offers with this label, timed from the click.
+/// Snoozes the open thread until a choice the Snooze menu offers, timed from the click.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = motile, no_json)]
-pub struct SnoozeOpenThread(pub &'static str);
+pub struct SnoozeOpenThread(pub Choice);
 
-actions!(motile, [CustomSnoozeOpenThread, WakeOpenThread]);
+actions!(motile, [CustomSnoozeOpenThread, EditSnoozeTimes, WakeOpenThread]);
 
 /// Opens the command panel on the page of a command that toggles it: the menu only ever opens
 /// it, where its keys open and close it.
@@ -113,11 +114,12 @@ pub fn install(store: &Entity<Store>, cx: &mut App) {
             store.open_new_group(Vec::new());
         }
     });
-    on_store(cx, |action: &SnoozeOpenThread, store, cx| store.snooze_open_thread(action.0, cx));
+    on_store(cx, |action: &SnoozeOpenThread, store, cx| store.snooze_open_thread(&action.0, cx));
     on_store(cx, |_: &CustomSnoozeOpenThread, store, _| {
         let Some(id) = store.changeable_thread().map(|thread| thread.id.clone()) else { return };
-        store.begin_custom_snooze(&[id], false);
+        store.open_panel(PanelPage::Snooze(CustomSnooze { thread_ids: vec![id], from_sidebar: false }));
     });
+    on_store(cx, |_: &EditSnoozeTimes, store, cx| store.open_settings_lit(SettingsSection::General, "snooze", cx));
     on_store(cx, |_: &WakeOpenThread, store, _| {
         let Some(id) = store.selected_thread().map(|thread| thread.id.clone()) else { return };
         store.wake(&[id]);
@@ -294,7 +296,7 @@ fn follow(store: &Entity<Store>, cx: &mut App) {
         chat: store.selected_thread().filter(|thread| thread.is_chat()).map(|thread| thread.asleep.is_some()),
         snooze: store.selected_thread().and_then(|thread| match thread.section {
             Section::Snoozed => Some(SnoozeItem::Wake),
-            _ if store.snoozes(thread) => Some(SnoozeItem::Presets(snooze_presets())),
+            _ if store.snoozes(thread) => Some(SnoozeItem::Presets(store.snooze_menu())),
             _ => None,
         }),
         read_only: store.open_thread_removed() || store.selected_thread().is_some_and(|thread| thread.deleting),
@@ -351,7 +353,7 @@ fn item(title: impl Into<SharedString>, command: &'static str) -> MenuItem {
 /// The open thread's Snooze item: the times to snooze it until, or the way to wake it.
 #[derive(Clone, PartialEq)]
 enum SnoozeItem {
-    Presets(Vec<(&'static str, String)>),
+    Presets(Vec<Vec<(Choice, String)>>),
     Wake,
 }
 
@@ -362,8 +364,16 @@ fn snooze_item(snooze: Option<&SnoozeItem>, read_only: bool) -> MenuItem {
             Menu::new("Snooze").items(
                 presets
                     .iter()
-                    .map(|(label, title)| MenuItem::action(title.clone(), SnoozeOpenThread(label)))
-                    .chain([MenuItem::separator(), MenuItem::action("Custom", CustomSnoozeOpenThread)]),
+                    .flat_map(|section| {
+                        let choices = section
+                            .iter()
+                            .map(|(choice, title)| MenuItem::action(title.clone(), SnoozeOpenThread(choice.clone())));
+                        choices.chain([MenuItem::separator()])
+                    })
+                    .chain([
+                        MenuItem::action("Custom", CustomSnoozeOpenThread),
+                        MenuItem::action("Edit", EditSnoozeTimes),
+                    ]),
             ),
         ),
         None => MenuItem::action("Snooze", WakeOpenThread).disabled(true),

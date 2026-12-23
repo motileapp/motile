@@ -49,8 +49,8 @@ char *motile_path_name(const char *path_utf8);
 // `motile_free_string`.
 char *motile_path_parent(const char *path_utf8);
 
-// The times a snooze menu offers, or when a snooze the user wrote ends (`snooze::snooze_json`),
-// on any thread. Free the answer with `motile_free_string`.
+// What a snooze menu offers, what a written time may mean and when a snooze ends
+// (`snooze::snooze_json`), on any thread. Free the answer with `motile_free_string`.
 char *motile_snooze(const char *input_json);
 
 // Marks up an image (`markup::markup_json`), on any thread; ask `flatten` off the main thread.

@@ -87,6 +87,7 @@ data class SettingsEntry(
             SettingsEntry("messages", "Sent while the agent works", SettingsSection.General, "messages queue steer interrupt"),
             SettingsEntry("working-shelf", "Working shelf", SettingsSection.General, "sidebar working threads shelf section running monitoring"),
             SettingsEntry("auto-archive", "Archive read threads", SettingsSection.General, "threads auto archive automatically read old quiet inactive days clean up sidebar"),
+            SettingsEntry("snooze", "Snooze", SettingsSection.General, "threads remind later wake times hours morning tomorrow next week monday reset"),
             SettingsEntry("turn-changes", "Turn changes", SettingsSection.General, "transcript diff files changed edits end of turn hide"),
             SettingsEntry("storage", "Images and videos", SettingsSection.General, "storage cache clear media disk"),
             SettingsEntry("log", "Log", SettingsSection.General, "troubleshooting debug problem connecting logs file"),

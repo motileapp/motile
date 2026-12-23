@@ -140,6 +140,10 @@ enum PanelPage: Hashable {
     case contents
     /// System, light or dark.
     case appearance
+    /// A time to write, or one of those it suggests, to snooze threads until.
+    case snooze(CustomSnooze)
+    /// The calendar, to snooze threads until a day of it. The Mac has a sheet for it instead.
+    case snoozeDate(CustomSnooze)
 }
 
 /// A project that a server is making or cloning.
@@ -298,8 +302,10 @@ final class AppStore {
     private var knownBranches: [String: [Branch]] = [:]
     /// The project whose changes the commit sheet is open on, with the files it was opened with.
     var committingProject: Project?
-    /// The threads the custom snooze sheet is open for.
-    var customSnooze: CustomSnooze?
+    #if os(macOS)
+    /// The threads the sheet to pick a snooze's date is open for.
+    var snoozeDate: CustomSnooze?
+    #endif
     /// The account the sign-in sheet signs in again, for the thread whose error asked.
     var signingInThread: ThreadSignIn?
     /// The update of a server that can't install it itself, shown with the command that does.
@@ -4201,9 +4207,9 @@ final class AppStore {
         showUndo(UndoNotice(kind: .archive, threadIDs: changed.map(\.id), text: changed.count == 1 ? "Archived" : "Archived \(changed.count) threads"))
     }
 
-    /// Snoozes threads until the time a menu offered, timed from now.
-    func snooze(_ ids: [String], preset: SnoozePreset, fromSidebar: Bool = false) {
-        guard let until = Snooze.until(preset) else { return }
+    /// Snoozes threads until a choice a menu offered, timed from now.
+    func snooze(_ ids: [String], choice: SnoozeChoice, fromSidebar: Bool = false) {
+        guard let until = Snooze.until(choice) else { return }
         snooze(ids, until: until, fromSidebar: fromSidebar)
     }
 

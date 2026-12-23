@@ -24,7 +24,7 @@ pub struct Root {
     full_screen: Option<Entity<crate::screen::picture::ScreenPicture>>,
     panel: Option<Entity<crate::command_panel::CommandPanel>>,
     settings: Option<Entity<crate::settings::SettingsRoute>>,
-    custom_snooze: Option<Entity<crate::snooze::CustomSnoozeSheet>>,
+    snooze_date: Option<Entity<crate::snooze::SnoozeDateSheet>>,
     sign_in_again: Option<Entity<SignInAgainSheet>>,
     appearance: Appearance,
     /// The window is visible: the core has said what it remembers, or something went wrong.
@@ -75,7 +75,7 @@ impl Root {
             full_screen: None,
             panel: None,
             settings: None,
-            custom_snooze: None,
+            snooze_date: None,
             sign_in_again: None,
             appearance: Appearance::System,
             revealed: false,
@@ -146,15 +146,14 @@ impl Root {
         } else if !wants_settings {
             self.settings = None;
         }
-        let snooze = self.store.read(cx).custom_snooze.clone();
+        let snooze = self.store.read(cx).snooze_date.clone();
         match snooze {
-            Some(snooze) if self.custom_snooze.is_none() => {
+            Some(snooze) if self.snooze_date.is_none() => {
                 let store = self.store.clone();
-                self.custom_snooze =
-                    Some(cx.new(|cx| crate::snooze::CustomSnoozeSheet::new(store, snooze, window, cx)));
+                self.snooze_date = Some(cx.new(|cx| crate::snooze::SnoozeDateSheet::new(store, snooze, window, cx)));
             }
             Some(_) => {}
-            None => self.custom_snooze = None,
+            None => self.snooze_date = None,
         }
         let request = self.store.read(cx).signing_in_thread.clone();
         let shown = self.sign_in_again.as_ref().map(|sheet| sheet.read(cx).request.clone());
@@ -236,7 +235,7 @@ impl Render for Root {
         let asked_reset = crate::ui::modal::presented("use-reset", asked_reset, window, cx);
         let adding_server = self.connect.clone().filter(|_| !first_server);
         let adding_server = crate::ui::modal::presented("add-server", adding_server, window, cx);
-        let custom_snooze = crate::ui::modal::presented("custom-snooze", self.custom_snooze.clone(), window, cx);
+        let snooze_date = crate::ui::modal::presented("snooze-date", self.snooze_date.clone(), window, cx);
         let sign_in_again = crate::ui::modal::presented("sign-in-again", self.sign_in_again.clone(), window, cx);
         let adding_provider = crate::ui::modal::present_sheet(
             "add-provider",
@@ -308,12 +307,12 @@ impl Render for Root {
                     .leaving(leaving),
                 )
             })
-            .when_some(custom_snooze, |root, (sheet, leaving)| {
+            .when_some(snooze_date, |root, (sheet, leaving)| {
                 let (store, submit) = (self.store.clone(), sheet.downgrade());
                 root.child(
-                    modal("custom-snooze", sheet, move |_, cx| {
+                    modal("snooze-date", sheet, move |_, cx| {
                         store.update(cx, |store, cx| {
-                            store.custom_snooze = None;
+                            store.snooze_date = None;
                             cx.notify();
                         })
                     })

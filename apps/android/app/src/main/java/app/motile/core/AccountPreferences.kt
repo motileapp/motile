@@ -93,6 +93,7 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
         const val WORKING_SHELF = "sidebar.workingShelf"
         const val TURN_CHANGES = "transcript.turnChanges"
         const val AUTO_ARCHIVE_DAYS = "threads.autoArchiveDays"
+        const val SNOOZE_TIMES = "threads.snoozeTimes"
         const val LAUNCHER = "panel.launcher"
         const val BOT_TABS = "panel.botTabs"
         const val MERGE_METHODS = "pullRequest.methods"

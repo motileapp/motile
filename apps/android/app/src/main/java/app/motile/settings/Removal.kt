@@ -9,6 +9,7 @@ import app.motile.core.GatewayAccount
 import app.motile.core.McpServerRow
 import app.motile.core.Project
 import app.motile.core.Server
+import app.motile.sidebar.resetSnoozeTimes
 import app.motile.ui.Answer
 import app.motile.ui.Asking
 import app.motile.ui.ButtonVariant
@@ -17,7 +18,7 @@ import app.motile.ui.Confirmation
 /**
  * What the settings take away once the user says so: a server, every copy of a server's threads, a
  * project, an agent's account, the account's gateway, one of its accounts or one of its MCP servers,
- * the backup or the relay.
+ * the backup, the relay or the user's snooze times.
  */
 sealed interface Removal {
     data class OfServer(val server: Server) : Removal
@@ -29,6 +30,7 @@ sealed interface Removal {
     data class OfMcpServer(val mcpServer: McpServerRow) : Removal
     data object OfBackup : Removal
     data object OfRelay : Removal
+    data object OfSnoozeTimes : Removal
 
     val title: String
         get() = when (this) {
@@ -41,6 +43,7 @@ sealed interface Removal {
             is OfMcpServer -> "Remove the “${mcpServer.name}” MCP Server?"
             OfBackup -> "Turn Off the Backup?"
             OfRelay -> "Reset the Relay to Default?"
+            OfSnoozeTimes -> "Reset the Snooze Times?"
         }
 
     fun message(store: AppStore): String = when (this) {
@@ -56,6 +59,7 @@ sealed interface Removal {
         is OfMcpServer -> "Agents won't get its tools anymore, and your gateway forgets its login."
         OfBackup -> "Your servers stop backing up to the bucket and sync through your clients again. What is in the bucket stays there."
         OfRelay -> "Every device of your account goes back to Motile's relay when it can't connect directly."
+        OfSnoozeTimes -> "Tomorrow and Next Week go back to the times Motile comes with, on every device."
     }
 
     /** The button that goes ahead. */
@@ -63,7 +67,7 @@ sealed interface Removal {
         is OfServer -> "Unlink"
         is OfServerCompletely -> "Delete"
         OfBackup -> "Turn Off"
-        OfRelay -> "Reset"
+        OfRelay, OfSnoozeTimes -> "Reset"
         else -> "Remove"
     }
 
@@ -77,6 +81,7 @@ sealed interface Removal {
         is OfMcpServer -> store.gateway.mcpServers.remove(mcpServer)
         OfBackup -> store.setBackup(null) { error -> error?.let { store.alert(CoreError(it)) } }
         OfRelay -> store.setRelay(null) { error -> error?.let { store.alert(CoreError(it)) } }
+        OfSnoozeTimes -> store.resetSnoozeTimes()
     }
 }
 

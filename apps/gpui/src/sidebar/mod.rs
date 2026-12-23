@@ -39,7 +39,8 @@ pub use self::stats::{CHIP_WIDTH as STATS_CHIP_WIDTH, mark_symbol, show_stats, s
 pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};
 use crate::models::{Server, ThreadInfo};
-use crate::store::{ComposerScope, ListedDraft, SearchResult, SidebarList, Store, UndoNotice, snooze_presets};
+use crate::store::settings::SettingsSection;
+use crate::store::{ComposerScope, CustomSnooze, ListedDraft, PanelPage, SearchResult, SidebarList, Store, UndoNotice};
 use crate::theme::{self, ControlSize, Layer, colors};
 use crate::thread::prompts::ThreadPrompts;
 use crate::ui::menu::Menu;
@@ -85,22 +86,31 @@ fn first_line_button(button: impl IntoElement, lowered: f32) -> Div {
     div().relative().top(px(BUTTON_INSET - LINE_INSET - lowered)).mr(px(BUTTON_INSET - ROW_PADDING)).child(button)
 }
 
-/// The times to snooze a thread until, as the core offers them when the menu opens, then the way
-/// to pick another.
-fn snooze_menu(store: &Entity<Store>, thread_id: &str) -> Menu {
-    let menu = snooze_presets().into_iter().fold(Menu::new(), |menu, (label, title)| {
-        let (store, id) = (store.clone(), thread_id.to_string());
-        menu.item(title, move |_, cx| {
-            store.update(cx, |store, cx| {
-                store.snooze_until_preset(std::slice::from_ref(&id), label, true, cx);
-                cx.notify();
+/// The times to snooze a thread until, as the core offers them when the menu opens, then the ways to
+/// pick another and to change their times.
+fn snooze_menu(store: &Entity<Store>, thread_id: &str, cx: &App) -> Menu {
+    let menu = store.read(cx).snooze_menu().into_iter().fold(Menu::new(), |menu, section| {
+        let menu = section.into_iter().fold(menu, |menu, (choice, title)| {
+            let (store, id) = (store.clone(), thread_id.to_string());
+            menu.item(title, move |_, cx| {
+                store.update(cx, |store, cx| {
+                    store.snooze_until_choice(std::slice::from_ref(&id), &choice, true, cx);
+                    cx.notify();
+                })
             })
-        })
+        });
+        menu.separator()
     });
-    let (store, id) = (store.clone(), thread_id.to_string());
-    menu.separator().item("Custom", move |_, cx| {
-        store.update(cx, |store, cx| {
-            store.begin_custom_snooze(std::slice::from_ref(&id), true);
+    let (custom, edit, id) = (store.clone(), store.clone(), thread_id.to_string());
+    menu.item("Custom", move |_, cx| {
+        custom.update(cx, |store, cx| {
+            store.open_panel(PanelPage::Snooze(CustomSnooze { thread_ids: vec![id.clone()], from_sidebar: true }));
+            cx.notify();
+        })
+    })
+    .item("Edit", move |_, cx| {
+        edit.update(cx, |store, cx| {
+            store.open_settings_lit(SettingsSection::General, "snooze", cx);
             cx.notify();
         })
     })
@@ -149,7 +159,7 @@ pub fn thread_menu(store: &Entity<Store>, prompts: &Entity<ThreadPrompts>, threa
             })
         })
     } else if snoozes {
-        menu.submenu("Snooze", snooze_menu(store, thread_id))
+        menu.submenu("Snooze", snooze_menu(store, thread_id, cx))
     } else {
         menu
     };

@@ -65,6 +65,7 @@ import androidx.compose.ui.input.key.isMetaPressed
 import app.motile.layout.KeyboardFocus
 import app.motile.layout.keyboard
 import app.motile.platform.Symbol
+import app.motile.sidebar.SnoozeDatePage
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.TextSize
@@ -180,13 +181,13 @@ fun CommandPanel(start: PanelPage, inStack: Boolean = false, onLeave: (() -> Uni
             },
             label = "page",
         ) { shown ->
-            Results(state, shown, onDrag = {
+            if (shown is PanelPage.SnoozeDate) SnoozeDatePage(shown.snooze) else Results(state, shown, onDrag = {
                 focus.clearFocus()
                 keyboard?.hide()
             })
         }
         state.contentStatus?.let { ContentStatusLine(it) }
-        SearchField(state, field)
+        if (page !is PanelPage.SnoozeDate) SearchField(state, field)
     }
 }
 

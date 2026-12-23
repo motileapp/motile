@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The panel that opens over the window to start a thread, open one, add a project, choose a
-/// project's icon, open a file, search the files or run a command, all from the keyboard. ⌘N and
+/// project's icon, open a file, search the files, snooze threads or run a command, all from the keyboard. ⌘N and
 /// the new-thread button open it on the projects when there is more than one, ⌘K on the commands,
 /// ⌘P on the open thread's files and ⌘⇧F on their contents. The core ranks what the commands and
 /// Go To offer.
@@ -149,7 +149,15 @@ struct CommandPanel: View {
         }
     }
 
-    private func screen(_ page: PanelPage) -> some View {
+    @ViewBuilder private func screen(_ page: PanelPage) -> some View {
+        if case .snoozeDate(let snooze) = page {
+            SnoozeDateView(snooze: snooze)
+        } else {
+            searched(page)
+        }
+    }
+
+    private func searched(_ page: PanelPage) -> some View {
         results(page)
             .background(Color.themeBackground.ignoresSafeArea())
             .navigationTitle(title(page))
@@ -196,6 +204,8 @@ struct CommandPanel: View {
         case .files: "Go to File"
         case .contents: "Search Contents"
         case .appearance: "Appearance"
+        case .snooze: "Snooze Until"
+        case .snoozeDate: "Pick a Date"
         }
     }
 
@@ -265,6 +275,8 @@ struct CommandPanel: View {
         case .files: "Search files by name"
         case .contents: "Search in files"
         case .appearance: "Choose an appearance"
+        case .snooze: "Try 4 pm, 2 days or Feb 9"
+        case .snoozeDate: ""
         }
     }
 
@@ -489,6 +501,10 @@ struct CommandPanel: View {
         case .newBot:
             sections = [PanelSection(title: "New Bot", items: newBotItems)]
             narrows = false
+        case .snooze(let snooze):
+            sections = [PanelSection(title: "Snooze Until", items: snoozeItems(snooze))]
+            narrows = false
+        case .snoozeDate: sections = []
         }
         var index = 0
         return sections.compactMap { section -> PanelSection? in
@@ -556,6 +572,23 @@ struct CommandPanel: View {
         let items = sections(page).flatMap(\.items)
         if page == .appearance, let current = items.first(where: { $0.note != nil }) { return current.index }
         return items.first { $0.selectable && !$0.oneLine }?.index ?? 0
+    }
+
+    /// When what is written may mean, then the calendar.
+    private func snoozeItems(_ snooze: CustomSnooze) -> [PanelItem] {
+        let suggestions = store.snoozeSuggestions(query).enumerated().map { position, suggestion in
+            var item = PanelItem(id: "snooze-\(position)", title: suggestion.title, detail: "", icon: .symbol(.alarmClock)) {
+                store.snooze(snooze.threadIDs, until: suggestion.until, fromSidebar: snooze.fromSidebar)
+            }
+            item.note = suggestion.when
+            return item
+        }
+        #if os(macOS)
+        let calendar = PanelItem(id: "snooze-date", title: "Pick a Date", detail: "", icon: .symbol(.calendar)) { store.snoozeDate = snooze }
+        #else
+        let calendar = PanelItem(id: "snooze-date", title: "Pick a Date", detail: "", icon: .symbol(.calendar), keepsOpen: true) { open(.snoozeDate(snooze)) }
+        #endif
+        return suggestions + [calendar]
     }
 
     private var addProject: PanelItem {
@@ -1406,7 +1439,7 @@ private extension PanelPage {
     /// It asks for something to be typed rather than searched.
     var isTyped: Bool {
         switch self {
-        case .newProject, .folder, .newBot, .files, .contents: true
+        case .newProject, .folder, .newBot, .files, .contents, .snooze: true
         default: false
         }
     }

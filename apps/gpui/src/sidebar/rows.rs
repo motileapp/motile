@@ -203,8 +203,8 @@ impl Sidebar {
         let snooze = snoozes.then(|| {
             let (store, thread_id) = (self.store.clone(), id.clone());
             let menu =
-                ActionMenu::icon(SharedString::from(format!("snooze-{id}")), "alarm-clock", "Snooze", move |_, _| {
-                    snooze_menu(&store, &thread_id)
+                ActionMenu::icon(SharedString::from(format!("snooze-{id}")), "alarm-clock", "Snooze", move |_, cx| {
+                    snooze_menu(&store, &thread_id, cx)
                 })
                 .button(|button| button.small().symbol_size(ControlSize::Small.small_symbol()).row(row_layer(selected)))
                 .margin(sharing(GAP, 0, count));
