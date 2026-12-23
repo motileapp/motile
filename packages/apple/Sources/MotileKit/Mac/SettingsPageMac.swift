@@ -153,6 +153,8 @@ struct SettingsPage: View {
             }
         }
 
+        SnoozeSettingsGroup(removal: $removal)
+
         SettingsGroup("turn-changes", "Transcript", item: true) {
             SettingsRow(control: Switch.height) {
                 SettingsLabel("Turn changes", description: turnChangesDescription)
@@ -1047,6 +1049,37 @@ struct SettingsGroup<Content: View>: View {
             }
         }
         .settingsLit(id, item: item)
+    }
+}
+
+/// When the snooze menus' days wake, and the way back to Motile's own times.
+private struct SnoozeSettingsGroup: View {
+    @Environment(AppStore.self) private var store
+    @Binding var removal: Removal?
+
+    var body: some View {
+        @Bindable var store = store
+        SettingsGroup("snooze", "Snooze", caption: SnoozeTimes.caption) {
+            row("Tomorrow", time: $store.snoozeTimes.tomorrow)
+            ThemeDivider()
+            row("Next Week (Monday)", time: $store.snoozeTimes.nextWeek)
+            ThemeDivider()
+            SettingsRow {
+                SettingsLabel("Default times")
+            } trailing: {
+                ActionButton("Reset", variant: .outline, size: .large) { removal = .snoozeTimes }
+                    .disabled(!store.snoozeTimesChanged)
+            }
+        }
+    }
+
+    private func row(_ day: String, time: Binding<String>) -> some View {
+        SettingsRow {
+            SettingsLabel(day)
+        } trailing: {
+            TimeField(time: time, size: .large)
+                .frame(width: 110)
+        }
     }
 }
 

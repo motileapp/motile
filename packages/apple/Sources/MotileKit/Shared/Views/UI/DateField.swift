@@ -39,9 +39,10 @@ struct Day: Hashable, Comparable {
     }
 }
 
-/// A field that shows a day and opens the system's calendar to pick another, held to `earliest`
-/// and `latest`: in a popover on the Mac and on iOS alike. It looks as `InputField` does, with the
-/// calendar's symbol at its end; `text` is the day as the caller writes it.
+#if os(macOS)
+/// A field that shows a day and opens the system's calendar in a popover to pick another, held to
+/// `earliest` and `latest`. It looks as `InputField` does, with the calendar's symbol at its end;
+/// `text` is the day as the caller writes it.
 struct DateField: View {
     private let text: String?
     private let placeholder: String
@@ -90,9 +91,6 @@ struct DateField: View {
             DatePicker("", selection: selection, in: bounds, displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .labelsHidden()
-                #if os(iOS)
-                .frame(width: SystemPickerSize.calendar.width, height: SystemPickerSize.calendar.height)
-                #endif
                 .padding(12)
                 .presentationCompactAdaptation(.popover)
         }
@@ -112,3 +110,4 @@ struct DateField: View {
         return low...max(low, latest?.date ?? .distantFuture)
     }
 }
+#endif

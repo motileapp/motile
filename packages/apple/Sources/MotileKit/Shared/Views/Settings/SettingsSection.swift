@@ -89,6 +89,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "messages", title: "Sent while the agent works", section: .general, keywords: "messages queue steer interrupt"),
         SettingsEntry(id: "working-shelf", title: "Working shelf", section: .general, keywords: "sidebar working threads shelf section running monitoring"),
         SettingsEntry(id: "auto-archive", title: "Archive read threads", section: .general, keywords: "threads auto archive automatically read old quiet inactive days clean up sidebar"),
+        SettingsEntry(id: "snooze", title: "Snooze", section: .general, keywords: "threads remind later wake times hours morning tomorrow next week monday reset"),
         SettingsEntry(id: "turn-changes", title: "Turn changes", section: .general, keywords: "transcript diff files changed edits end of turn hide"),
         SettingsEntry(id: "storage", title: "Images and videos", section: .general, keywords: "storage cache clear media disk"),
         SettingsEntry(id: "log", title: "Log", section: .general, keywords: "troubleshooting debug problem connecting logs file"),

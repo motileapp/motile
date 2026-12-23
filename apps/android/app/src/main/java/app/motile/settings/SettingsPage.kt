@@ -46,6 +46,11 @@ import app.motile.core.matching
 import app.motile.layout.KeyboardFocus
 import app.motile.core.turnChangesDescription
 import app.motile.core.workingShelfDescription
+import app.motile.sidebar.SnoozeTimes
+import app.motile.sidebar.snoozeTimes
+import app.motile.sidebar.snoozeTimesChanged
+import app.motile.ui.TimeField
+import java.time.LocalTime
 import app.motile.core.autoArchiveChoices
 import app.motile.core.autoArchiveDescription
 import app.motile.core.autoArchiveLabel
@@ -99,7 +104,7 @@ fun SettingsPage(section: SettingsSection) {
     LaunchedEffect(Unit) { store.refreshMediaStorage() }
     SettingsList(target = store.settingsTarget, reached = { store.settingsTarget = null }) {
         when (section) {
-            SettingsSection.General -> general(store)
+            SettingsSection.General -> general(store) { removal = it }
             SettingsSection.Servers -> servers(store, navigator, links) { removal = it }
             SettingsSection.Accounts -> agentAccounts(store, edit = { server, account, signsIn -> edited = EditedAccount(server, account, signsIn) }) { removal = it }
             SettingsSection.TextGeneration -> textGeneration(store, navigator)
@@ -113,7 +118,7 @@ fun SettingsPage(section: SettingsSection) {
     Modal(edited, onDismiss = { edited = null }) { AgentAccountSheet(it.server, it.account, it.signsIn) }
 }
 
-private fun SettingsGroups.general(store: AppStore) {
+private fun SettingsGroups.general(store: AppStore, remove: (Removal) -> Unit) {
     group("account", header = "Account") {
         row {
             SettingsLabeled("Signed in as", if (store.account.signedIn) store.account.email else "Not signed in", TextOverflow.MiddleEllipsis)
@@ -139,6 +144,7 @@ private fun SettingsGroups.general(store: AppStore) {
             SettingsPicker("Archive read threads", autoArchiveChoices.map { autoArchiveLabel(it) to it }, store.autoArchiveDays, onSelect = store::changeAutoArchiveDays)
         }
     }
+    snooze(store, remove)
     group("turn-changes", header = "Transcript") {
         row("turn-changes") {
             SettingsRow {
@@ -164,6 +170,24 @@ private fun SettingsGroups.general(store: AppStore) {
         if (store.updater.state != AppUpdater.State.Idle || store.updater.checking) row {
             SettingsRow { AppUpdateRow(store.updater, Modifier.weight(1f), variant = ButtonVariant.Outline) }
         }
+    }
+}
+
+/** When the snooze menus' days wake, and the way back to Motile's own times once they are others. */
+private fun SettingsGroups.snooze(store: AppStore, remove: (Removal) -> Unit) {
+    val times = store.snoozeTimes
+    group("snooze", header = "Snooze", footer = SnoozeTimes.CAPTION) {
+        row { SnoozeTimeRow("Tomorrow", times.tomorrow) { store.snoozeTimes = times.copy(tomorrow = it) } }
+        row { SnoozeTimeRow("Next Week (Monday)", times.nextWeek) { store.snoozeTimes = times.copy(nextWeek = it) } }
+        if (store.snoozeTimesChanged) row { SettingsButton("Reset", destructive = true) { remove(Removal.OfSnoozeTimes) } }
+    }
+}
+
+@Composable
+private fun SnoozeTimeRow(day: String, time: LocalTime, onPick: (LocalTime) -> Unit) {
+    SettingsRow {
+        RowText(day, Modifier.weight(1f))
+        TimeField(time, onPick)
     }
 }
 

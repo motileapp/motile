@@ -408,6 +408,9 @@ enum DemoDriver {
                 guard let project = store.projects.first(where: { !$0.noProject }) else { return }
                 store.openPanel(.icon(project.id))
             case "thread": store.showsThreadSettings = true
+            case "snooze":
+                guard let thread = store.selectedThread else { return }
+                store.openPanel(.snooze(CustomSnooze(threadIDs: [thread.id], fromSidebar: false)))
             case "new bot": store.openNewBot()
             case "new group": store.openNewGroup()
             case "group":

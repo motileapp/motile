@@ -250,7 +250,6 @@ private enum RootSheet: Identifiable {
     case settings
     case usage
     case threadSettings
-    case customSnooze(CustomSnooze)
     case signIn(ThreadSignIn)
     case updateByHand(UpdateByHand)
     case serverStats(Server)
@@ -274,7 +273,6 @@ private enum RootSheet: Identifiable {
         case .settings: "settings"
         case .usage: "usage"
         case .threadSettings: "thread-settings"
-        case .customSnooze(let snooze): "snooze-\(snooze.id)"
         case .signIn(let request): "sign-in-\(request.id)"
         case .updateByHand(let request): "update-by-hand-\(request.id)"
         case .serverStats(let server): "server-stats-\(server.id)"
@@ -336,8 +334,6 @@ struct RootView: View {
                 case .threadSettings:
                     ThreadSettingsSheet()
                         .environment(\.composerScope, store.threadSettingsScope)
-                case .customSnooze(let snooze):
-                    CustomSnoozeSheet(snooze: snooze)
                 case .signIn(let request):
                     SignInAgainSheet(request: request)
                 case .updateByHand(let request):
@@ -413,7 +409,6 @@ struct RootView: View {
             if store.settings != nil { return .settings }
             if store.showsUsage { return .usage }
             if store.showsThreadSettings { return .threadSettings }
-            if let snooze = store.customSnooze { return .customSnooze(snooze) }
             if let request = store.signingInThread { return .signIn(request) }
             if let request = store.updatingByHand { return .updateByHand(request) }
             if let server = store.server(store.statsServerID) { return .serverStats(server) }
@@ -436,7 +431,6 @@ struct RootView: View {
             if store.panel != nil { return store.closePanel() }
             if store.settings != nil { return store.closeSettings() }
             if store.showsUsage { return store.showsUsage = false }
-            if store.customSnooze != nil { return store.customSnooze = nil }
             if store.signingInThread != nil { return store.signingInThread = nil }
             if store.updatingByHand != nil { return store.updatingByHand = nil }
             if store.statsServerID != nil { return store.statsServerID = nil }

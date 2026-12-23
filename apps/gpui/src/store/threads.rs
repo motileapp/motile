@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use motile_core::api::{Command, Pick, Section};
 use motile_core::outbox::Outgoing;
+use motile_core::snooze::{self, Choice, Shows, Times};
 use motile_protocol::wire::{
     Access, AgentAccount, CopiedThread, Interruption, ModelContext, ModelInfo, NewThread, NewWorktree, Request,
     RunSettings, ThreadChange,
@@ -13,8 +14,8 @@ use motile_protocol::wire::{
 
 use super::sidebar::UNDO_FOR;
 use super::{
-    ComposerScope, Continuation, CustomSnooze, PanelPage, Reply, Selection, SendingDraft, StopQuestion, Store,
-    ThreadDraft, UndoKind, UndoNotice, shown_files,
+    ComposerScope, Continuation, PanelPage, Reply, Selection, SendingDraft, StopQuestion, Store, ThreadDraft, UndoKind,
+    UndoNotice, shown_files,
 };
 use crate::models::*;
 use crate::panel::state::PanelTab;
@@ -1106,18 +1107,56 @@ impl Store {
         }
     }
 
-    /// Snoozes the open thread until the time a menu offered as `label`, timed from now.
-    pub fn snooze_open_thread(&mut self, label: &str, cx: &mut Context<Self>) {
+    /// Snoozes the open thread until a choice a menu offered, timed from now.
+    pub fn snooze_open_thread(&mut self, choice: &Choice, cx: &mut Context<Self>) {
         let Some(thread) = self.changeable_thread() else { return };
         let id = thread.id.clone();
-        self.snooze_until_preset(&[id], label, false, cx);
+        self.snooze_until_choice(&[id], choice, false, cx);
     }
 
-    /// Snoozes threads until the time a menu offered as `label`, timed from now: the menu may have
-    /// been built long before, and "In 1 Hour" means an hour from the click.
-    pub fn snooze_until_preset(&mut self, ids: &[String], label: &str, from_sidebar: bool, cx: &mut Context<Self>) {
-        let Some(until) = motile_core::snooze::preset(label, chrono::Local::now()) else { return };
+    /// Snoozes threads until a choice a menu offered, timed from now: the menu may have been built long
+    /// before, and "In 1 Hour" means an hour from the click.
+    pub fn snooze_until_choice(&mut self, ids: &[String], choice: &Choice, from_sidebar: bool, cx: &mut Context<Self>) {
+        let Some(until) = choice.until(chrono::Local::now()) else { return };
         self.snooze(ids, until, from_sidebar, cx);
+    }
+
+    /// When the snooze menus' days wake, which the settings change.
+    pub fn snooze_times(&self) -> Times {
+        snooze::times(self.preferences.get(snooze::TIMES).as_ref())
+    }
+
+    /// Whether the times are other than Motile's own.
+    pub fn snooze_times_changed(&self) -> bool {
+        self.snooze_times() != Times::default()
+    }
+
+    pub fn change_snooze_times(&mut self, change: impl FnOnce(&mut Times)) {
+        let mut times = self.snooze_times();
+        change(&mut times);
+        self.set_preference(snooze::TIMES, times);
+    }
+
+    pub fn reset_snooze_times(&mut self) {
+        self.set_preference(snooze::TIMES, serde_json::Value::Null);
+    }
+
+    /// What a snooze menu offers now, in the sections it draws, each choice with its title: "In 1 Hour",
+    /// "Tomorrow (9:00 AM)", "Next Week (Mon 9:00 AM)".
+    pub fn snooze_menu(&self) -> Vec<Vec<(Choice, String)>> {
+        let titled = |preset: snooze::Preset| {
+            let name = preset.label;
+            let title = match preset.shows {
+                Shows::Nothing => name,
+                Shows::Time => format!("{name} ({})", crate::format::date(preset.until, "jmm", "%H:%M")),
+                Shows::Weekday => format!("{name} ({})", crate::format::date(preset.until, "EEEjmm", "%a %H:%M")),
+            };
+            (preset.choice, title)
+        };
+        snooze::menu(&self.snooze_times(), chrono::Local::now())
+            .into_iter()
+            .map(|section| section.into_iter().map(titled).collect())
+            .collect()
     }
 
     pub fn snoozes(&self, thread: &ThreadInfo) -> bool {
@@ -1125,11 +1164,6 @@ impl Store {
             && !self.on_removed_server(thread)
             && !thread.deleting
             && self.server(Some(&thread.server_id)).is_some_and(Server::snoozes)
-    }
-
-    /// Opens the modal that snoozes threads until a day and a time the user picks.
-    pub fn begin_custom_snooze(&mut self, ids: &[String], from_sidebar: bool) {
-        self.custom_snooze = Some(CustomSnooze { thread_ids: ids.to_vec(), from_sidebar });
     }
 
     /// Leaves the open thread when it is put away, for the next one the sidebar lists.
@@ -1235,26 +1269,6 @@ impl Store {
             }
         });
     }
-}
-
-/// The times a snooze menu offers, as the core picks them, each as its label and its title: "In 1
-/// Hour (3:15 PM)", "Next Week (Mon 9:00 AM)".
-pub fn snooze_presets() -> Vec<(&'static str, String)> {
-    let today = chrono::Local::now().date_naive();
-    motile_core::snooze::presets(chrono::Local::now())
-        .into_iter()
-        .map(|preset| {
-            let day = chrono::DateTime::from_timestamp(preset.until as i64, 0)
-                .map(|time| time.with_timezone(&chrono::Local).date_naive());
-            let soon = day.is_some_and(|day| (day - today).num_days() <= 1);
-            let when = if soon {
-                crate::format::date(preset.until, "jmm", "%H:%M")
-            } else {
-                crate::format::date(preset.until, "EEEjmm", "%a %H:%M")
-            };
-            (preset.label, format!("{} ({when})", preset.label))
-        })
-        .collect()
 }
 
 /// What the client shows of a message's attachments while it travels, kept with it in the outbox.

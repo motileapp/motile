@@ -280,8 +280,8 @@ pub extern "system" fn Java_app_motile_core_Native_modelSearch<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// The times a snooze menu offers, or when a snooze the user wrote ends (`snooze::snooze_json`),
-/// JSON in and out. Synchronous, on any thread.
+/// What a snooze menu offers, what a written time may mean and when a snooze ends
+/// (`snooze::snooze_json`), JSON in and out. Synchronous, on any thread.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_motile_core_Native_snooze<'caller>(
     mut env: EnvUnowned<'caller>,

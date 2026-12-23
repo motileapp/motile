@@ -114,7 +114,7 @@ pub struct SettingsEntry {
 pub const THREAD_ALERTS: &str = "Threads";
 pub const BOT_ALERTS: &str = "Bots";
 
-const ENTRIES: [(&str, &str, SettingsSection, &str); 47] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 48] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
@@ -130,6 +130,12 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 47] = [
         "Archive read threads",
         SettingsSection::General,
         "threads auto archive automatically read old quiet inactive days clean up sidebar",
+    ),
+    (
+        "snooze",
+        "Snooze",
+        SettingsSection::General,
+        "threads remind later wake times hours morning tomorrow next week monday reset",
     ),
     ("turn-changes", "Turn changes", SettingsSection::General, "transcript diff files changed edits end of turn hide"),
     ("storage", "Images and videos", SettingsSection::General, "storage cache clear media disk"),

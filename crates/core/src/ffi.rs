@@ -165,8 +165,8 @@ pub extern "C" fn motile_path_parent(path_utf8: *const c_char) -> *mut c_char {
     CString::new(motile_protocol::paths::parent(&path).unwrap_or_default()).unwrap_or_default().into_raw()
 }
 
-/// The times a snooze menu offers, when one it offered ends if picked now, or when a snooze the user wrote ends (`snooze::snooze_json`):
-/// JSON in, JSON out, on any thread. The answer is the caller's to free with `motile_free_string`.
+/// What a snooze menu offers, what a written time may mean and when a snooze ends
+/// (`snooze::snooze_json`): JSON in, JSON out, on any thread. The answer is the caller's to free with `motile_free_string`.
 #[unsafe(no_mangle)]
 pub extern "C" fn motile_snooze(input_json: *const c_char) -> *mut c_char {
     let answer = crate::snooze::snooze_json(&text(input_json).unwrap_or_default());

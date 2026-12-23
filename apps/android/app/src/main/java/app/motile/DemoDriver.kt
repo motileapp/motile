@@ -9,6 +9,7 @@ import app.motile.core.Agent
 import app.motile.core.MentionedModel
 import app.motile.core.ModelMention
 import app.motile.core.ComposerScope
+import app.motile.core.CustomSnooze
 import app.motile.core.DictationModel
 import app.motile.core.VoiceTarget
 import app.motile.core.CoreError
@@ -456,6 +457,7 @@ object DemoDriver {
                     store.openPanel(PanelPage.Icon(project.id))
                 }
                 "thread" -> store.openThreadSettings()
+                "snooze" -> store.selectedThread?.let { store.openPanel(PanelPage.Snooze(CustomSnooze(listOf(it.id), fromSidebar = false))) }
                 "new bot" -> store.openNewBot()
                 "new group" -> store.openNewGroup()
                 "bot" -> store.selectedBot?.let { store.openBotSettings(it) }

@@ -582,7 +582,7 @@ fun RoutineSheet(bot: BotInfo, routine: RoutineInfo?) {
                             row {
                                 SettingsRow {
                                     RowText("At", Modifier.weight(1f))
-                                    TimeField(time, { time = it }, fills = false)
+                                    TimeField(time, { time = it })
                                 }
                             }
                         }

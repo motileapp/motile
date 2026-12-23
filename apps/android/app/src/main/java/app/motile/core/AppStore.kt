@@ -154,6 +154,10 @@ sealed interface PanelPage {
     data object Contents : PanelPage
     /** System, light or dark. */
     data object Appearance : PanelPage
+    /** A time to write, or one of those it suggests, to snooze threads until. */
+    data class Snooze(val snooze: CustomSnooze) : PanelPage
+    /** The calendar, to snooze threads until a day of it. */
+    data class SnoozeDate(val snooze: CustomSnooze) : PanelPage
 }
 
 /** A project that a server is making or cloning. */
@@ -257,8 +261,6 @@ class AppStore(private val context: Context) {
     private val knownBranches = HashMap<String, List<Branch>>()
     /** The project whose changes the commit sheet is open on, with the files it was opened with. */
     var committingProject by mutableStateOf<Project?>(null)
-    /** The threads the custom snooze sheet is open for. */
-    var customSnooze by mutableStateOf<CustomSnooze?>(null)
     /** The account the sign-in sheet signs in again, for the thread whose error asked. */
     var signingInThread by mutableStateOf<ThreadSignIn?>(null)
     /** The update of a server that can't install it itself, shown with the command that does. */

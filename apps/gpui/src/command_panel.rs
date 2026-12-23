@@ -1,5 +1,5 @@
 //! The panel that opens over the window to start a thread, open one, add a project, choose a
-//! project's icon, open a file, search the files or run a command, all from the keyboard. ⌘N and
+//! project's icon, open a file, search the files, snooze threads or run a command, all from the keyboard. ⌘N and
 //! the new-thread button open it on the projects when there is more than one, ⌘K on the commands,
 //! ⌘P on the files and ⌘⇧F on the files' contents. The core ranks what the commands' page and Go
 //! To offer, with the chats.
@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use chrono::{DateTime, Datelike, Local, TimeZone};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -19,6 +20,7 @@ use motile_core::palette::{self, Chats, ItemKind, RowKind};
 use motile_core::search::Part;
 use motile_protocol::wire::{ContentOptions, GitHubState, Repo, RestartWhen, Speaker};
 
+use crate::format;
 use crate::models::{
     FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, interruption_label, last_component, shortened,
     waiting_phrase,
@@ -26,7 +28,7 @@ use crate::models::{
 use crate::panel::state::{PanelTab, file_symbol};
 use crate::store::project_search::{FoundContents, FoundLine, FoundPaths};
 use crate::store::settings::{SettingsEntry, SettingsSection};
-use crate::store::{AddingProject, ComposerScope, PanelPage, PanelRanking, Store};
+use crate::store::{AddingProject, ComposerScope, CustomSnooze, PanelPage, PanelRanking, Store};
 use crate::theme::{
     Appearance, Colors, ControlSize, IconSize, Layer, Opacity, Radius, ShadowSize, Surface, TextSize, colors,
 };
@@ -443,6 +445,7 @@ impl CommandPanel {
                 narrows = true;
                 vec![section("Appearance", self.appearance_items(cx))]
             }
+            PanelPage::Snooze(snooze) => vec![section("Snooze Until", self.snooze_items(&snooze, &query, cx))],
         };
         let lower = query.to_lowercase();
         let matches = |item: &Item| {
@@ -700,6 +703,31 @@ impl CommandPanel {
                 item
             })
             .collect()
+    }
+
+    /// When what is written may mean, then the calendar.
+    fn snooze_items(&self, snooze: &CustomSnooze, text: &str, cx: &App) -> Vec<Item> {
+        let times = self.store.read(cx).snooze_times();
+        let suggestions = motile_core::snooze::suggestions(text, &times, Local::now());
+        let suggested = suggestions.into_iter().enumerate().map(|(index, suggestion)| {
+            let (CustomSnooze { thread_ids, from_sidebar }, until) = (snooze.clone(), suggestion.until);
+            let mut item = Item::new(
+                format!("snooze-{index}"),
+                suggestion.title,
+                "",
+                ItemIcon::Symbol("alarm-clock"),
+                move |this, _, cx| {
+                    this.store.update(cx, |store, cx| store.snooze(&thread_ids, until, from_sidebar, cx));
+                },
+            );
+            item.note = Some(snooze_when(until));
+            item
+        });
+        let snooze = snooze.clone();
+        let calendar = Item::new("snooze-date", "Pick a Date", "", ItemIcon::Symbol("calendar"), move |this, _, cx| {
+            this.store.update(cx, |store, _| store.snooze_date = Some(snooze.clone()));
+        });
+        suggested.chain([calendar]).collect()
     }
 
     /// The name of the folder the file searches look into: its project's, or the bot's.
@@ -2013,6 +2041,7 @@ impl CommandPanel {
             PanelPage::Files => "Search files by name".into(),
             PanelPage::Contents => "Search in files".into(),
             PanelPage::Appearance => "Choose an appearance".into(),
+            PanelPage::Snooze(_) => "Try 4 pm, 2 days or Feb 9".into(),
         }
     }
 
@@ -2735,6 +2764,16 @@ impl OptionToggle {
             flip: |options| options.regex = !options.regex,
         },
     ];
+}
+
+/// "Wed, Dec 30 at 9:00 AM", with its year when that isn't this one.
+fn snooze_when(until: f64) -> String {
+    let year = |time: DateTime<Local>| time.year();
+    let this_year = Local.timestamp_opt(until as i64, 0).earliest().map(year) == Some(year(Local::now()));
+    if this_year {
+        return format::date(until, "EEEMMMdjmm", "%a, %b %-d, %H:%M");
+    }
+    format::date(until, "EEEyMMMdjmm", "%a, %b %-d, %Y, %H:%M")
 }
 
 /// The symbol the appearance is chosen by.

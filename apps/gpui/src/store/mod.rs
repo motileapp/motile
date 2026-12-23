@@ -72,7 +72,6 @@ pub use self::pull_requests::PullRequests;
 pub use self::settings::{SettingsState, ThreadSignIn};
 pub use self::shortcuts::Shortcuts;
 pub use self::sidebar::{BOTS_EXPANDED, SearchResult, SidebarList, SidebarState, THREADS_EXPANDED};
-pub use self::threads::snooze_presets;
 pub use crate::bridge::CoreError;
 use crate::bridge::{Bridge, Incoming, Read};
 use crate::models::*;
@@ -270,6 +269,8 @@ pub enum PanelPage {
     Contents,
     /// System, light or dark.
     Appearance,
+    /// A time to write, or one of those it suggests, to snooze threads until.
+    Snooze(CustomSnooze),
 }
 
 /// What the core ranked for the command panel's search, for the panel opened as `session`.
@@ -344,8 +345,8 @@ pub struct UndoNotice {
     pub text: String,
 }
 
-/// The threads the custom snooze modal is open for.
-#[derive(Clone, PartialEq, Debug)]
+/// The threads a custom snooze is being set for.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct CustomSnooze {
     pub thread_ids: Vec<String>,
     pub from_sidebar: bool,
@@ -474,8 +475,8 @@ pub struct Store {
     pub bots: bots::Bots,
     /// The bot's page that is open.
     pub pages: pages::Pages,
-    /// The threads the custom snooze modal is open for.
-    pub custom_snooze: Option<CustomSnooze>,
+    /// The threads the modal to pick a snooze's date is open for.
+    pub snooze_date: Option<CustomSnooze>,
     /// The account the sign-in sheet signs in again, for the thread whose error asked.
     pub signing_in_thread: Option<ThreadSignIn>,
     /// The update of a server that can't install it itself, shown with the command that does.
@@ -746,7 +747,7 @@ impl Store {
             lists: ThreadLists::default(),
             bots: bots::Bots::default(),
             pages: pages::Pages::default(),
-            custom_snooze: None,
+            snooze_date: None,
             signing_in_thread: None,
             updating_by_hand: None,
             selection: Selection::Draft(String::new()),
