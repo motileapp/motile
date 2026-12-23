@@ -361,10 +361,10 @@ impl ChoiceDropdown {
         let c = colors(cx);
         let group = SharedString::from(format!("choice-{index}"));
         let (choose, enabled) = (choice.choose, choice.enabled);
-        let row = list::row(("choice", index), group.clone(), cx);
+        let row = list::row(("choice", index), group.clone(), list::CARD, cx);
         list::follow_pointer(row, nav, index)
             .when(choice.detail.is_some(), |row| row.py(px(list::DETAIL_PADDING)))
-            .child(list::light(group, nav.read(cx).is_highlighted(index), cx))
+            .child(list::light(group, nav.read(cx).is_highlighted(index), list::CARD, cx))
             .child(
                 div()
                     .relative()
@@ -461,7 +461,7 @@ impl RenderOnce for ChoiceDropdown {
             let mut rows = Vec::new();
             for (index, choice) in self.choices.into_iter().enumerate() {
                 if let Some((_, title)) = titles.next_if(|(at, _)| *at == index) {
-                    rows.push(list::title(title, None, cx).into_any_element());
+                    rows.push(list::title(title, None, list::CARD, cx).into_any_element());
                 }
                 rows.push(Self::row(index, choice, checks, close.clone(), &nav, cx).into_any_element());
             }

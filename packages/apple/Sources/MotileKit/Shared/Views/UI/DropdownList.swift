@@ -3,11 +3,11 @@ import SwiftUI
 /// How every list a dropdown draws is set: rows as tall as a regular control, the same room around
 /// them, and a search over them whose symbol and words line up with the rows'.
 enum DropdownList {
-    /// The room between the card's edge and its rows.
+    /// The room between the card's edge and its rows' lights.
     static let padding: CGFloat = 4
     static let rowHeight = max(ControlSize.regular.height, Platform.minimumPress)
-    /// The room between a row's side and what it shows.
-    static let rowPadding: CGFloat = 8
+    /// The room between a row's side, which is the card's, and what it shows.
+    static let rowPadding = padding + 8
     /// The room between a row's symbol and its words.
     static let gap: CGFloat = 8
     static let font = Font.ui(.sm)
@@ -17,16 +17,16 @@ enum DropdownList {
     #endif
     static let symbol = IconSize.md
     static let check = IconSize.sm
-    /// The room between two rows' lights: only drawn, so that the rows' presses meet.
-    static let light = EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0)
+    /// The room around a row's light: only drawn, so that the rows' presses meet, and reach the card's sides.
+    static let light = EdgeInsets(top: 1, leading: padding, bottom: 1, trailing: padding)
     /// Around a list of rows, so that the first and last rows' lights stand `padding` from the card's edges.
-    static let edges = EdgeInsets(top: padding - light.top, leading: padding, bottom: padding - light.bottom, trailing: padding)
+    static let edges = EdgeInsets(top: padding - light.top, leading: 0, bottom: padding - light.bottom, trailing: 0)
     static let lightRadius = ControlSize.regular.radius
     /// The card's corners, concentric with its rows' lights.
     static let radius = lightRadius + padding
     /// The search over the list stands where a row would, its symbol over the rows' symbols.
     static let searchHeight = rowHeight + 2 * padding
-    static let searchPadding = padding + rowPadding
+    static let searchPadding = rowPadding
 }
 
 extension View {

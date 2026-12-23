@@ -513,9 +513,9 @@ impl AddProvider {
     /// A row of the step's list, lit while the pointer or the arrow keys have it.
     fn row(&self, index: usize, name: &str, trailing: Option<AnyElement>, cx: &mut Context<Self>) -> Stateful<Div> {
         let group = SharedString::from(format!("add-provider-row-{index}"));
-        list::row(("add-provider-row", index), group.clone(), cx)
+        list::row(("add-provider-row", index), group.clone(), list::CARD, cx)
             .w_full()
-            .child(list::light_on(Surface::Secondary, group, self.nav.is_highlighted(index), cx))
+            .child(list::light_on(Surface::Secondary, group, self.nav.is_highlighted(index), list::CARD, cx))
             .child(div().relative().flex_1().min_w_0().truncate().child(name.to_string()))
             .children(trailing.map(|trailing| div().relative().flex_shrink_0().flex().child(trailing)))
     }

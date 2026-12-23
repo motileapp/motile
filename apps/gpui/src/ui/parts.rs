@@ -1130,9 +1130,9 @@ impl RenderOnce for CheckMenu {
             let rows = self.checks.into_iter().enumerate().map(|(index, check)| {
                 let group = SharedString::from(format!("check-{index}"));
                 let toggle = check.toggle;
-                let row = list::row(("check", index), group.clone(), cx);
+                let row = list::row(("check", index), group.clone(), list::CARD, cx);
                 list::follow_pointer(row, &nav, index)
-                    .child(list::light(group, nav.read(cx).is_highlighted(index), cx))
+                    .child(list::light(group, nav.read(cx).is_highlighted(index), list::CARD, cx))
                     .child(div().relative().flex_1().whitespace_nowrap().pr(px(12.)).child(check.title))
                     .child(list::check(check.checked))
                     .when(open, |row| {

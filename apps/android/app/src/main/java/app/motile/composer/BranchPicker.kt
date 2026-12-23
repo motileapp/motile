@@ -196,7 +196,6 @@ private fun BranchList(choices: List<BranchChoice>, items: List<NavItem>, base: 
         Modifier.fillMaxSize(),
         state = list,
         contentPadding = PaddingValues(
-            start = DropdownList.padding, end = DropdownList.padding,
             top = DropdownList.edges.calculateTopPadding(), bottom = DropdownList.edges.calculateBottomPadding() + 24.dp,
         ),
     ) {

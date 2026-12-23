@@ -1461,9 +1461,9 @@ impl BranchPicker {
     ) -> Stateful<Div> {
         let c = colors(cx);
         let group = SharedString::from(format!("branch-choice-{index}"));
-        let row = list::row(("branch-choice", index), group.clone(), cx)
+        let row = list::row(("branch-choice", index), group.clone(), list::CARD, cx)
             .w_full()
-            .child(list::light(group, self.nav.is_highlighted(index), cx))
+            .child(list::light(group, self.nav.is_highlighted(index), list::CARD, cx))
             .when(working, |row| row.opacity(c.opacity(theme::Opacity::Disabled)))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
@@ -1513,9 +1513,8 @@ impl BranchPicker {
 /// in and out.
 fn placeholder(index: usize, cx: &App) -> impl IntoElement {
     let fill = Surface::Popover.layer(theme::Layer::Control, colors(cx));
-    let row = div()
+    let row = list::row_padded(div(), list::CARD)
         .h(px(list::ROW_HEIGHT))
-        .px(px(list::ROW_PADDING))
         .flex()
         .items_center()
         .gap(px(list::GAP))

@@ -268,6 +268,8 @@ struct ControlLabel: View {
     var gap: CGFloat?
     /// The room between its words and its sides where it isn't the one that goes with `size`.
     var padding: CGFloat?
+    /// How tall it is where it isn't as tall as `size`.
+    var height: CGFloat?
     /// A symbol after a dot behind the words, as the reasoning effort after the model.
     var detail: Symbol?
     /// A picture right after `detail`, as how full the context is after the effort.
@@ -325,7 +327,7 @@ struct ControlLabel: View {
         .padding(.leading, wordless ? 0 : sidePadding - symbolOutset + pictureInset)
         .padding(.trailing, wordless ? 0 : sidePadding - (chevron ? size.chevronOutset : 0))
         .frame(minWidth: size.height)
-        .frame(height: size.height)
+        .frame(height: height ?? size.height)
         .overlay {
             if pending, icon == nil, waitingTitle == nil { Spinner(size: markSize) }
         }
@@ -768,6 +770,7 @@ struct ActionButton: View {
     private let symbolSize: IconSize?
     private var gap: CGFloat?
     private var padding: CGFloat?
+    private var height: CGFloat?
     private let detail: Symbol?
     private var detailMark: AnyView?
     private var place: String?
@@ -793,7 +796,7 @@ struct ActionButton: View {
         _ title: String, tinted: String? = nil, icon: Symbol? = nil, picture: AnyView? = nil, pictures: AnyView? = nil, detail: Symbol? = nil,
         detailMark: AnyView? = nil, place: String? = nil, proxied: Bool = false, pinned: Bool = false, help: String? = nil,
         variant: ButtonVariant = .secondary, size: ControlSize = .regular, symbolSize: IconSize? = nil, gap: CGFloat? = nil,
-        padding: CGFloat? = nil, pending: Bool = false, pendingTitle: String? = nil,
+        padding: CGFloat? = nil, height: CGFloat? = nil, pending: Bool = false, pendingTitle: String? = nil,
         selected: Bool = false, round: Bool = false,
         fills: Bool = false, alignment: HorizontalAlignment = .center, opens: Bool = false, open: Bool = false, joined: HorizontalEdge.Set = [],
         signals: Bool = false, tint: Color? = nil, glass: Bool = false, margin: EdgeInsets = EdgeInsets(), inline: Bool = false,
@@ -821,6 +824,7 @@ struct ActionButton: View {
         self.symbolSize = symbolSize
         self.gap = gap
         self.padding = padding
+        self.height = height
         self.margin = margin
         self.action = action
     }
@@ -886,7 +890,7 @@ struct ActionButton: View {
             title: words, icon: icon, size: look.size, chevron: chevron, chevronTurned: open,
             chevronColor: look.chevronColor(menu: false, alone: words == nil && icon == nil), pending: pending, presses: presses,
             pendingTitle: pendingTitle, fills: fills,
-            alignment: alignment, symbolSize: symbolSize, gap: gap, padding: padding, detail: detail, detailMark: detailMark, place: place,
+            alignment: alignment, symbolSize: symbolSize, gap: gap, padding: padding, height: height, detail: detail, detailMark: detailMark, place: place,
             tinted: look.tint.flatMap { tint in tinted.map { (words: $0, color: tint) } }, proxied: proxied,
             pinned: pinned, round: look.round, compact: compact
         )
