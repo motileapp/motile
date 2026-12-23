@@ -193,12 +193,11 @@ struct SearchResultRow: View {
                     GroupFaces(faces: group.faces, size: .md)
                 } else {
                     ProjectIcon(project: project, size: .md)
-                        .modifier(FadedUnlit(faded: isDone))
                 }
                 Text(titleText)
                     .font(.ui(.sm, weight: .medium))
                     .lineLimit(1)
-                    .rowText(unlit: isDone ? .themeMutedStrongerForeground : .themeMutedForeground)
+                    .rowText()
                     .layoutPriority(1)
                 Spacer(minLength: 6)
                 HStack(spacing: 6) {
@@ -250,12 +249,13 @@ struct SearchResultRow: View {
         guard let parts = store.foundTitle(result), parts.contains(where: \.matched) else { return AttributedString(title) }
         return parts.reduce(into: AttributedString()) { line, part in
             var piece = AttributedString(part.text)
-            if part.matched { piece.font = .ui(.sm, weight: .bold) }
+            if part.matched {
+                piece.font = .ui(.sm, weight: .bold)
+                piece.foregroundColor = .themeForeground
+            }
             line += piece
         }
     }
-
-    private var isDone: Bool { result.thread?.isArchived == true }
 
     @ViewBuilder private func status(project: Project?) -> some View {
         switch result {
@@ -311,7 +311,7 @@ struct SearchResultRow: View {
                 .foregroundStyle(Color.themeMutedStrongerForeground)
         } else {
             Text(project?.name ?? result.thread.map { CoreBridge.pathName($0.cwd) } ?? "No project")
-                .foregroundStyle(Color.themeMutedStrongerForeground)
+                .foregroundStyle(Color.themeMutedForeground)
         }
     }
 
@@ -327,15 +327,5 @@ struct SearchResultRow: View {
             line += piece
         }
         return line
-    }
-}
-
-/// Faded while the row it lies on is unlit.
-private struct FadedUnlit: ViewModifier {
-    let faded: Bool
-    @Environment(\.row) private var row
-
-    func body(content: Content) -> some View {
-        content.opacity(.disabled, when: faded && row == nil)
     }
 }

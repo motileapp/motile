@@ -8,7 +8,7 @@ use motile_core::search::{MatchView, Part};
 use motile_protocol::wire::Speaker;
 
 use super::bots::FoundChat;
-use super::rows::{quieted, thread_status};
+use super::rows::thread_status;
 use super::{BOTTOM_PADDING, FIRST_LINE_HEIGHT, ROW_PADDING, Sidebar, TOP_PADDING, row_margin};
 use crate::models::{ago, last_component};
 use crate::store::SearchResult;
@@ -51,11 +51,8 @@ fn marked_title(title: String, parts: &[Part], c: &Colors) -> AnyElement {
     let mut at = 0;
     for part in parts {
         if part.matched {
-            let style = HighlightStyle {
-                color: Some(c.foreground),
-                font_weight: Some(FontWeight::SEMIBOLD),
-                ..Default::default()
-            };
+            let style =
+                HighlightStyle { color: Some(c.foreground), font_weight: Some(FontWeight::BOLD), ..Default::default() };
             runs.push((at..at + part.text.len(), style));
         }
         at += part.text.len();
@@ -95,13 +92,7 @@ impl Sidebar {
             SearchResult::Draft(_) => &[],
         };
         let done = result.thread().is_some_and(|thread| thread.is_archived());
-        let title_color = if highlighted {
-            c.foreground
-        } else if done {
-            c.muted_stronger_foreground
-        } else {
-            c.muted_foreground
-        };
+        let title_color = if highlighted { c.foreground } else { c.muted_foreground };
         let status = match result {
             SearchResult::Thread(..) if chat_status.is_some() => match (jump.clone(), chat_status.take()) {
                 (Some(jump), _) => div().text_color(c.foreground).child(KeyCaps::new([jump])),
@@ -152,7 +143,7 @@ impl Sidebar {
                     .as_ref()
                     .map(|project| project.name.clone())
                     .or_else(|| result.thread().map(|thread| last_component(&thread.cwd)));
-                div().text_color(c.muted_stronger_foreground).child(name.unwrap_or_else(|| "No project".into()))
+                div().text_color(c.muted_foreground).child(name.unwrap_or_else(|| "No project".into()))
             }
         };
         let key = format!("result-{}", result.id());
@@ -191,11 +182,7 @@ impl Sidebar {
                             .gap(px(6.))
                             .child(match chat_face {
                                 Some(face) => face.into_any_element(),
-                                None => quieted(
-                                    logos::project_icon(project.as_ref(), IconSize::Md, cx),
-                                    done && !highlighted,
-                                    cx,
-                                ),
+                                None => logos::project_icon(project.as_ref(), IconSize::Md, cx),
                             })
                             .child(
                                 div()

@@ -31,12 +31,9 @@ import app.motile.theme.fontSize
 import app.motile.theme.iconSize
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalForeground
-import app.motile.theme.Opacity
 import app.motile.theme.Palette
 import app.motile.theme.Radius
-import app.motile.theme.LocalRow
 import app.motile.theme.Theme
-import app.motile.theme.opacity
 import app.motile.ui.HighlightButton
 import app.motile.ui.Highlight
 import app.motile.ui.Icon
@@ -125,7 +122,6 @@ fun SearchResultRow(
         is SearchResult.Bot -> result.bot.name
         is SearchResult.Group -> result.group.title
     }
-    val isDone = result.threadInfo?.isArchived == true
     HighlightButton(onClick = { open(result) }, modifier = modifier, radius = Radius.md, lit = highlighted, inset = rowMargin, opaque = true, onLongClick = onLongClick) {
         Column(
             Modifier
@@ -134,17 +130,16 @@ fun SearchResultRow(
                 .padding(start = ThreadRow.sidePadding, end = ThreadRow.sidePadding, top = ThreadRow.topPadding, bottom = ThreadRow.bottomPadding),
         ) {
             Row(Modifier.height(scaled(22f).dp), verticalAlignment = Alignment.CenterVertically) {
-                val lit = LocalRow.current != null
                 when (result) {
                     is SearchResult.Bot -> BotFace(result.bot, iconSize(text = TextSize.Sm))
                     is SearchResult.Group -> GroupFaces(result.group.faces, iconSize(text = TextSize.Sm))
-                    else -> ProjectIcon(project, Modifier.opacity(Opacity.Disabled, on = isDone && !lit), size = iconSize(text = TextSize.Sm))
+                    else -> ProjectIcon(project, size = iconSize(text = TextSize.Sm))
                 }
                 val named = result.titleParts
                 Text(
-                    if (named != null) matchedText(named, SpanStyle(color = palette.foreground, fontWeight = FontWeight.SemiBold)) else AnnotatedString(title),
+                    if (named != null) matchedText(named, SpanStyle(color = palette.foreground, fontWeight = FontWeight.Bold)) else AnnotatedString(title),
                     Modifier.weight(1f).padding(start = 6.dp, end = 6.dp), size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1,
-                    color = rowText(unlit = if (isDone) palette.mutedStrongerForeground else palette.mutedForeground),
+                    color = rowText(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     ResultStatus(result, jump)
@@ -162,7 +157,7 @@ fun SearchResultRow(
                 Text(bot.preview.ifEmpty { "Bot" }, detail, size = TextSize.Xs, maxLines = 1, color = palette.mutedStrongerForeground)
             } else {
                 val place = project?.name ?: result.threadInfo?.let { lastComponent(it.cwd) } ?: "No project"
-                Text(place, detail, size = TextSize.Xs, maxLines = 1, color = palette.mutedStrongerForeground)
+                Text(place, detail, size = TextSize.Xs, maxLines = 1, color = palette.mutedForeground)
             }
         }
     }

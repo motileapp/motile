@@ -16,7 +16,7 @@ use crate::models::{
     shortened, waiting_label,
 };
 use crate::store::{ListedDraft, Selection, stage_label};
-use crate::theme::{ControlSize, IconSize, Opacity, Radius, Surface, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
 use crate::ui::logos::{self, PullRequestLabel};
 use crate::ui::menu::Menu;
 use crate::ui::{
@@ -834,14 +834,6 @@ pub fn thread_status(thread: &ThreadInfo, read_only: bool, cx: &App) -> AnyEleme
         .whitespace_nowrap()
         .child(ago(thread.updated_at))
         .into_any_element()
-}
-
-/// Whether an archived or found thread is shown quieter: its project's icon at the disabled opacity.
-pub fn quieted(element: AnyElement, quiet: bool, cx: &App) -> AnyElement {
-    if !quiet {
-        return element;
-    }
-    div().opacity(colors(cx).opacity(Opacity::Disabled)).child(element).into_any_element()
 }
 
 /// The line under the drafts.
