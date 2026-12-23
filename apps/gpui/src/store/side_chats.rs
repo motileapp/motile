@@ -6,6 +6,7 @@ use gpui_kit::prelude::*;
 use motile_core::api::Command;
 use motile_core::limits::ContextFill;
 use motile_core::outbox::Outgoing;
+use motile_core::render::rows::HandoffLabel;
 use motile_protocol::thread_links;
 use motile_protocol::wire::{NewThread, Request, Thread, ThreadParent};
 use serde_json::Value;
@@ -250,7 +251,8 @@ impl Store {
         }
         let text = self.draft(&scope).trim().to_string();
         let attached = self.attachments(&scope);
-        let steers = self.steers() != alternate;
+        let switches_to = self.composer_thread(&scope).and_then(|thread| thread.switches_to().cloned());
+        let steers = self.steers() != alternate && switches_to.is_none();
         let Some(side_chat) = self.side_chat.as_mut() else { return };
         let (thread_id, starts) = (side_chat.thread_id.clone(), !side_chat.opened);
         let steers = steers && !starts;
@@ -290,7 +292,7 @@ impl Store {
         self.set_text(String::new(), &thread_id);
         self.attachments_by_key.remove(&thread_id);
         let files = attached.iter().map(Attachment::attached).collect();
-        self.show_side_chat_message(&text, files, queued, activity, cx);
+        self.show_side_chat_message(&text, files, queued.then_some(switches_to), activity, cx);
         self.ask(command, move |store, result, cx| {
             let Err(error) = result else { return };
             store.set_text(text, &thread_id);
@@ -307,7 +309,7 @@ impl Store {
         &mut self,
         text: &str,
         files: Vec<AttachedFile>,
-        queued: bool,
+        queued: Option<Option<HandoffLabel>>,
         activity: Activity,
         cx: &mut Context<Self>,
     ) {
@@ -354,7 +356,7 @@ impl Store {
         let Some(side_chat) = self.side_chat.as_mut().filter(|side_chat| !side_chat.opened) else { return };
         side_chat.activity = Activity::starting();
         let activity = side_chat.activity.clone();
-        self.show_side_chat_message(question, Vec::new(), false, activity, cx);
+        self.show_side_chat_message(question, Vec::new(), None, activity, cx);
     }
 
     /// A side chat's message the core won't send goes back to its composer.
@@ -492,6 +494,7 @@ fn settings_of(parent: &ThreadInfo, thread_id: &str) -> ThreadInfo {
     };
     ThreadInfo {
         thread,
+        pick: None,
         unread: false,
         woke: false,
         deleting: false,

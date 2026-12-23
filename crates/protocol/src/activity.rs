@@ -169,7 +169,7 @@ impl Use {
 pub fn uses(request: &Request) -> Vec<Use> {
     let one = |used: Use| vec![used];
     match request {
-        Request::Send { thread_id, new_thread, now, context, side_chats, text, .. } => {
+        Request::Send { thread_id, new_thread, now, context, side_chats, text, runs_with, .. } => {
             let variant = match (new_thread, now, context) {
                 (Some(_), _, _) => "new",
                 (None, _, Some(_)) => "program",
@@ -182,6 +182,9 @@ pub fn uses(request: &Request) -> Vec<Use> {
             }
             if !side_chats.is_empty() || !crate::thread_links::links(text).is_empty() {
                 used.push(Use::of("message.threads").thread(thread_id.as_ref()));
+            }
+            if runs_with.is_some() {
+                used.push(Use::of("thread.model").thread(thread_id.as_ref()));
             }
             match new_thread {
                 Some(new_thread) if new_thread.side_chat_of.is_some() => {
@@ -205,7 +208,7 @@ pub fn uses(request: &Request) -> Vec<Use> {
             one(Use::of("approval").variant(variant).thread(Some(thread_id)))
         }
         Request::Stop { thread_id } => one(Use::of("turn.stop").thread(Some(thread_id))),
-        Request::Continue { thread_id } => one(Use::of("thread.continue").thread(Some(thread_id))),
+        Request::Continue { thread_id, .. } => one(Use::of("thread.continue").thread(Some(thread_id))),
         Request::Delete { thread_id } => one(Use::of("thread.delete").thread(Some(thread_id))),
         Request::SendQueued { thread_id, .. } => one(Use::of("queue.send_now").thread(Some(thread_id))),
         Request::CancelQueued { thread_id, .. } => one(Use::of("queue.cancel").thread(Some(thread_id))),
@@ -334,6 +337,7 @@ mod tests {
             message_id: None,
             side_chats: vec![],
             time_zone: None,
+            runs_with: None,
         };
         let new = uses(&send(true, false));
         assert_eq!(

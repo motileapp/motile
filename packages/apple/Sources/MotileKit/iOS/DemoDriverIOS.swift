@@ -13,6 +13,8 @@ import UserNotifications
 ///     continue                          goes on from the open thread of an unlinked server
 ///     type <text>                       writes in the composer
 ///     send                              sends what is written
+///     switch <model id>                 picks the model for the next message
+///     unqueue                           takes the last queued message back into the composer
 ///     quote <words>                     quotes the words of the last reply that has them
 ///     reply                             answers the last turn's reply
 ///     follow quote|reply                taps the last message's chip of a quote or an answer
@@ -549,6 +551,11 @@ enum DemoDriver {
             let keys: [String: SkillMenuKey] = ["up": .up, "down": .down, "pick": .pick(), "dismiss": .dismiss]
             if let key = keys[rest] { store.skillTyping(.main).key(key) }
         case "blur": Platform.endEditing()
+        case "switch":
+            let choices = store.composerChoices(.main).flatMap { choice in choice.models.map { (choice.account, $0) } }
+            guard let (account, model) = choices.first(where: { $0.1.id == rest }) else { return }
+            store.setModel(model, account: account)
+        case "unqueue": store.activity.queued.last.map { store.takeBack(queued: $0.id) }
         case "access": store.setAccess(Access(rawValue: rest) ?? .full)
         case "view" where rest == "composer":
             store.view(store.attachments.compactMap(\.viewed), at: 0)

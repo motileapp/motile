@@ -42,6 +42,7 @@ import java.util.concurrent.Executors
 import android.os.Handler
 import android.os.Looper
 import app.motile.core.GroupFace
+import app.motile.core.HandoffEnd
 
 /**
  * One row of the transcript, decoded from the core's JSON on the event thread. Its text is typeset
@@ -220,7 +221,12 @@ class RowModel(
                 "note_end" -> Kind.NoteEnd
                 "agent" -> Kind.Agent(AgentContent(json))
                 "agents" -> Kind.Agents(AgentsContent(json))
-                "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true, botID = bubble?.member?.botID), attached(json), json.string("status"), json.bool("after_own")))
+                "queued" -> Kind.Queued(
+                    QueuedContent(
+                        MessageText(json, muted = true, botID = bubble?.member?.botID), attached(json), json.string("status"),
+                        json.obj("switches_to")?.let(::HandoffEnd), json.optionalString("sends"), json.bool("after_own"),
+                    ),
+                )
                 "moved" -> MovedThread.of(json)?.let(Kind::Moved) ?: Kind.Unknown
                 "gap" -> Kind.Gap
                 else -> Kind.Unknown
@@ -239,11 +245,11 @@ class RowModel(
         /** A message on its way to the server. One sent while the agent works will wait for it, so it shows as it will once the server has it. */
         fun pending(
             text: String, attachments: List<AttachedFile>, queued: Boolean, skills: List<SkillSpan> = emptyList(), collapsible: Boolean = false,
-            at: Double = Time.now(), underLine: Boolean = false, afterOwn: Boolean = false,
+            at: Double = Time.now(), underLine: Boolean = false, afterOwn: Boolean = false, switchesTo: HandoffEnd? = null,
         ): RowModel {
             val message = MessageText(text, emptyList(), skills, muted = queued)
             val kind = if (queued) {
-                Kind.Queued(QueuedContent(message, attachments, "Queued", afterOwn))
+                Kind.Queued(QueuedContent.pending(message, attachments, switchesTo, afterOwn))
             } else {
                 Kind.User(message, attachments, at, collapsible, afterOwn = afterOwn)
             }
@@ -646,11 +652,23 @@ class ChangesContent(json: JSON) {
 class QueuedContent(
     val text: MessageText,
     val attachments: List<AttachedFile>,
-    /** How it waits: queued or held. */
+    /** How it waits: queued or held, or until the turn ends as it switches the model. */
     val status: String,
+    /** The model it switches the thread to. */
+    val switchesTo: HandoffEnd?,
+    /** What the button that gives it to the agent now says, unless it has to wait for the turn. */
+    val sends: String?,
     /** In a chat it is right under another message of the user's, and keeps a run's gap above it. */
     val afterOwn: Boolean = false,
-)
+) {
+    companion object {
+        /** One on its way to the server, which waits there behind the turn that runs. */
+        fun pending(text: MessageText, attachments: List<AttachedFile>, switchesTo: HandoffEnd?, afterOwn: Boolean): QueuedContent {
+            if (switchesTo == null) return QueuedContent(text, attachments, "Queued", null, "Steer", afterOwn)
+            return QueuedContent(text, attachments, "Switches when this turn ends", switchesTo, null, afterOwn)
+        }
+    }
+}
 
 class TurnEndContent(json: JSON) {
     val durationMs = json.optionalInt("duration_ms")
@@ -773,18 +791,8 @@ data class AgentsContent(
 
 /** The thread went on with another agent or account: the model before and the one after. */
 class HandoffContent(json: JSON) {
-    class End(json: JSON?) {
-        val agent = Agent.of(json?.string("agent")) ?: Agent.Claude
-        val label = json?.string("label") ?: ""
-        val account = json?.optionalString("account")
-        /** The account runs through the gateway, which its symbol after the label says. */
-        val gateway = json?.bool("gateway") ?: false
-        /** The account is pinned to one of the gateway's, which a pin after the gateway's symbol says. */
-        val pinned = json?.bool("pinned") ?: false
-    }
-
-    val from = End(json.obj("from"))
-    val to = End(json.obj("to"))
+    val from = HandoffEnd(json.obj("from"))
+    val to = HandoffEnd(json.obj("to"))
 }
 
 /** An image or a video a reply shows. The core says how large it is, so the row has its place before the file is on this device. */

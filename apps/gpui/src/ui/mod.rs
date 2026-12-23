@@ -40,9 +40,10 @@ pub use date_field::DateField;
 pub use dropdown::{ChoiceDropdown, DropdownChoice};
 pub use parts::{
     CommandBox, CopyButton, FadingScroll, GatewayMark, GlassButton, INFO_CARD_MAX_WIDTH, KeyCaps, PILL_BUTTON,
-    PickMark, anchored_popover, button_pill, dropdown_card, gateway_mark_width, gateway_mark_width_as, info_card,
-    info_line, info_section, limit_pill, pill_button_margin, popover_card, popover_panel, proxied, proxied_as,
-    proxied_dotted, proxied_line, scrolling_info_section, tone_color, tracks_bounds,
+    PickMark, anchored_popover, button_pill, dropdown_card, gateway_mark_after, gateway_mark_width,
+    gateway_mark_width_as, info_card, info_line, info_section, limit_pill, pill_button_margin, popover_card,
+    popover_panel, proxied, proxied_as, proxied_dotted, proxied_line, scrolling_info_section, tone_color,
+    tracks_bounds,
 };
 pub use pick::{OptionCard, PickRow};
 pub use reorder::Reorder;

@@ -107,6 +107,8 @@ enum class ButtonVariant {
     Secondary,
     /** The page's colour inside its border: the buttons of settings rows. */
     Outline,
+    /** The same, lit in its border's colour. */
+    Line,
     /** What can't be taken back. */
     Danger,
     /** What went well, or is done. */
@@ -178,9 +180,9 @@ data class ControlLook(
     val quiet: Boolean = false,
 ) {
     fun foreground(palette: Palette): Color {
-        if (tint != null && (variant == ButtonVariant.Ghost || variant == ButtonVariant.Secondary || variant == ButtonVariant.Outline || variant == ButtonVariant.Stop)) return tint
+        if (tint != null && (variant == ButtonVariant.Ghost || variant == ButtonVariant.Secondary || variant == ButtonVariant.Outline || variant == ButtonVariant.Line || variant == ButtonVariant.Stop)) return tint
         return when (variant) {
-            ButtonVariant.Secondary, ButtonVariant.Outline, ButtonVariant.Stop -> palette.foreground
+            ButtonVariant.Secondary, ButtonVariant.Outline, ButtonVariant.Line, ButtonVariant.Stop -> palette.foreground
             ButtonVariant.Primary -> palette.primaryForeground
             ButtonVariant.Danger -> palette.destructiveForeground
             ButtonVariant.Success -> palette.successForeground
@@ -213,6 +215,7 @@ data class ControlLook(
             ButtonVariant.Primary -> filled(palette.primary)
             ButtonVariant.Secondary -> surface.color(if (selected || lit) Surface.Layer.ControlLit else Surface.Layer.Control, palette)
             ButtonVariant.Outline -> if (selected || lit) surface.color(Surface.Layer.Control, palette) else palette.background
+            ButtonVariant.Line -> if (selected || lit) surface.border(palette) else palette.background
             ButtonVariant.Danger -> filled(palette.destructive)
             ButtonVariant.Success -> filled(palette.success)
             ButtonVariant.Warning -> filled(palette.warning)
@@ -338,7 +341,7 @@ fun Modifier.controlBackground(look: ControlLook, under: Color? = null, revealed
         }
     }
     val border = when (look.variant) {
-        ButtonVariant.Outline -> look.surface.border(palette)
+        ButtonVariant.Outline, ButtonVariant.Line -> look.surface.border(palette)
         ButtonVariant.Secondary -> if (look.surface.edgesControls) look.surface.color(Surface.Layer.ControlLit, palette) else return filled
         ButtonVariant.Overlay -> palette.borderOverlayButton
         ButtonVariant.Choice -> if (look.selected) palette.foreground else return filled

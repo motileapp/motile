@@ -1237,6 +1237,8 @@ impl Hub {
             context: None,
             programs: Vec::new(),
             side_chats: Vec::new(),
+            runs_with: None,
+            switches_to: None,
         };
         let waits = live.preparing.is_some() || live.limited() || live.stopping();
         let Some(run) = live.run.as_ref().filter(|run| run.resting.is_none()).filter(|_| !waits) else {

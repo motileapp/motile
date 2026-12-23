@@ -428,8 +428,15 @@ pub enum RowKind {
         text: String,
         skills: Vec<SkillChip>,
         attachments: Vec<Attached>,
-        /// How it waits: queued or held.
+        /// How it waits: queued or held, or until the turn ends as it switches the model.
         status: &'static str,
+        /// The model it switches the thread to, shown above it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        switches_to: Option<HandoffLabel>,
+        /// What the button that gives it to the agent now says. None while the turn has to end
+        /// first, which another model can't join.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sends: Option<&'static str>,
         /// In a chat it is right under another message of the user's, and keeps a run's gap above it.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         after_own: bool,
@@ -723,7 +730,7 @@ impl AskCard {
 const GATEWAY_ACCOUNT: &str = "Gateway";
 
 impl HandoffLabel {
-    fn new(end: &HandoffEnd) -> Self {
+    pub fn new(end: &HandoffEnd) -> Self {
         let agent_name = crate::usage::agent_name(end.agent);
         let label = match (&end.name, &end.model) {
             (Some(name), _) => short_model_name(name).unwrap_or_else(|| name.clone()),
@@ -1642,11 +1649,23 @@ fn attached(paths: &[String], media: &[Media]) -> Vec<Attached> {
     paths.iter().map(file).collect()
 }
 
+/// How a message waits that another model answers.
+pub const SWITCHES_AFTER: &str = "Switches when this turn ends";
+
+/// How a message waits, and what the button that gives it to the agent now says.
+pub fn waits(held: bool, switches: bool) -> (&'static str, Option<&'static str>) {
+    match (held, switches) {
+        (true, false) => ("Held", Some("Steer")),
+        (true, true) => ("Held", Some("Send")),
+        (false, false) => ("Queued", Some("Steer")),
+        (false, true) => (SWITCHES_AFTER, None),
+    }
+}
+
 /// The queued messages as rows, each saying how it waits.
 fn queued_rows(queued: &[Queued]) -> Vec<Row> {
     // What the agent is told of the agents it started shows once it is told.
     let queued = queued.iter().filter(|message| message.notice.is_none());
-    let status = |message: &Queued| if message.held { "Held" } else { "Queued" };
     let row = |message: &Queued| Row {
         id: format!("queued/{}", message.id),
         item: message.id.clone(),
@@ -1654,11 +1673,14 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         kind: {
             let text = with_side_chats(&message.text, &message.side_chats);
             let skills = skill_chips(&text, &message.skills);
+            let (status, sends) = waits(message.held, message.switches_to.is_some());
             RowKind::Queued {
                 text,
                 skills,
                 attachments: attached(&message.attachments, &message.media),
-                status: status(message),
+                status,
+                switches_to: message.switches_to.as_ref().map(HandoffLabel::new),
+                sends,
                 after_own: false,
             }
         },
@@ -5359,6 +5381,7 @@ mod tests {
 
     #[test]
     fn queued_messages_are_the_last_rows_and_say_how_they_wait() {
+        use motile_protocol::wire::{Agent, HandoffEnd};
         let message = |id: &str, held| Queued {
             id: id.into(),
             text: "Also this".into(),
@@ -5372,6 +5395,8 @@ mod tests {
             context: None,
             programs: Vec::new(),
             side_chats: Vec::new(),
+            runs_with: None,
+            switches_to: None,
         };
         let statuses = |transcript: &Transcript| {
             let rows = transcript.rows().iter().filter_map(|row| match &row.kind {
@@ -5393,6 +5418,25 @@ mod tests {
 
         transcript.set_queued(vec![message("m2", false), message("m3", false)]);
         assert_eq!(statuses(&transcript), ["Queued", "Queued"]);
+
+        let to = HandoffEnd {
+            agent: Agent::Codex,
+            model: Some("gpt-6".into()),
+            name: Some("GPT-6-Sol".into()),
+            account: None,
+            gateway: false,
+            pinned: false,
+        };
+        let switching = |held| Queued { switches_to: Some(to.clone()), ..message("m2", held) };
+        let shown = |queued| match &queued_rows(&[queued])[0].kind {
+            RowKind::Queued { status, sends, switches_to, .. } => {
+                (*status, *sends, switches_to.as_ref().map(|to| to.label.clone()))
+            }
+            _ => panic!("expected a queued message"),
+        };
+        assert_eq!(shown(message("m2", false)), ("Queued", Some("Steer"), None));
+        assert_eq!(shown(switching(false)), (SWITCHES_AFTER, None, Some("6-Sol".into())));
+        assert_eq!(shown(switching(true)), ("Held", Some("Send"), Some("6-Sol".into())));
 
         // What the agent says next goes above the messages that still wait.
         transcript.upsert(assistant("b", 1, "Still working."), true);
@@ -5417,6 +5461,8 @@ mod tests {
             context: None,
             programs: Vec::new(),
             side_chats: Vec::new(),
+            runs_with: None,
+            switches_to: None,
         };
         let mut transcript = Transcript::new("");
         transcript.load(vec![assistant("a", 0, "Working on it.")]);
@@ -5939,6 +5985,8 @@ mod tests {
             context: None,
             programs: Vec::new(),
             side_chats: Vec::new(),
+            runs_with: None,
+            switches_to: None,
         };
         let runs = |chat: &Transcript| {
             let rows = chat.rows().iter().filter_map(|row| match row.kind {

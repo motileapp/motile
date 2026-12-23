@@ -220,7 +220,9 @@ impl Store {
     /// The id of the account the thread works with, or the draft starts with.
     fn composer_account_id(&self, scope: &ComposerScope) -> Option<&str> {
         let id = match self.composer_thread(scope) {
-            Some(thread) => Some(thread.agent_account.as_str()),
+            Some(thread) => {
+                Some(thread.pick.as_ref().map_or(&thread.agent_account, |pick| &pick.settings.agent_account).as_str())
+            }
             None => self.composer_draft(scope)?.agent_account.as_deref(),
         };
         id.filter(|id| !id.is_empty())
@@ -229,7 +231,7 @@ impl Store {
     /// The model id the thread or the draft has.
     fn composer_model_id(&self, scope: &ComposerScope) -> Option<String> {
         match self.composer_thread(scope) {
-            Some(thread) => thread.model.clone(),
+            Some(thread) => thread.next().model,
             None => self.composer_draft(scope).and_then(|draft| draft.model.clone()),
         }
     }
@@ -238,8 +240,9 @@ impl Store {
     /// own isn't.
     pub fn composer_model(&self, scope: &ComposerScope) -> Option<ModelInfo> {
         if let Some(thread) = self.composer_thread(scope) {
-            let (model, effort) = (thread.model.as_deref(), thread.effort.as_deref());
-            return self.composer_server(scope)?.running(model, &thread.agent_account, thread.agent, effort);
+            let next = thread.next();
+            let (model, effort) = (next.model.as_deref(), next.effort.as_deref());
+            return self.composer_server(scope)?.running(model, &next.agent_account, next.agent, effort);
         }
         let id = self.composer_model_id(scope);
         Server::model(id.as_deref(), self.composer_account_id(scope), self.composer_models(scope)).cloned()
@@ -283,7 +286,7 @@ impl Store {
     /// The effort the thread or the draft runs at: "" where the agent applies its own default.
     pub fn composer_effort(&self, scope: &ComposerScope) -> Option<String> {
         let effort = match self.composer_thread(scope) {
-            Some(thread) => thread.effort.clone(),
+            Some(thread) => thread.next().effort,
             None => self.composer_draft(scope).and_then(|draft| draft.effort.clone()),
         };
         let model = self.composer_model(scope)?;

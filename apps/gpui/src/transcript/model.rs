@@ -11,7 +11,7 @@ use gpui_kit::*;
 use motile_core::api::{Event, FindFrom, Lit, ScrollAt};
 use motile_core::render::agents::AgentState;
 use motile_core::render::markdown::{ParaKind, utf16_len};
-use motile_core::render::rows::{After, MessageAvatar, Row, RowKind, SkillChip, searched_text};
+use motile_core::render::rows::{After, HandoffLabel, MessageAvatar, Row, RowKind, SkillChip, searched_text};
 
 use super::find::Marks;
 use super::prose::{self, PreparedProse};
@@ -43,8 +43,13 @@ impl RowModel {
 
     /// A message on its way to the server. One sent while the agent works will wait for it, so
     /// it shows as it will once the server has it: with the chips of the links it has, and of the
-    /// skills and the command its composer showed.
-    pub fn pending(text: String, attachments: Vec<AttachedFile>, queued: bool, shown: Vec<SkillChip>) -> Self {
+    /// skills and the command its composer showed. `queued` is the model it switches to, if any.
+    pub fn pending(
+        text: String,
+        attachments: Vec<AttachedFile>,
+        queued: Option<Option<HandoffLabel>>,
+        shown: Vec<SkillChip>,
+    ) -> Self {
         let attachments: Vec<motile_core::render::rows::Attached> = attachments
             .into_iter()
             .map(|file| motile_core::render::rows::Attached {
@@ -59,8 +64,9 @@ impl RowModel {
         let mut skills = motile_core::render::rows::skill_chips(&text, &[]);
         skills.extend(shown);
         skills.sort_by_key(|chip| chip.start);
-        let kind = if queued {
-            RowKind::Queued { text, skills, attachments, status: "Queued", after_own: false }
+        let kind = if let Some(switches_to) = queued {
+            let (status, sends) = motile_core::render::rows::waits(false, switches_to.is_some());
+            RowKind::Queued { text, skills, attachments, status, switches_to, sends, after_own: false }
         } else {
             RowKind::User {
                 collapsible: motile_core::render::rows::collapses(&text, &skills),
@@ -943,7 +949,7 @@ mod tests {
     use super::*;
 
     fn message(queued: bool) -> Option<RowModel> {
-        Some(RowModel::pending("Hi".into(), Vec::new(), queued, Vec::new()))
+        Some(RowModel::pending("Hi".into(), Vec::new(), queued.then_some(None), Vec::new()))
     }
 
     fn time_after(transcript: &mut Transcript, after: Option<f64>) {
@@ -999,7 +1005,7 @@ mod tests {
         transcript.begin(Some("t".into()), false, false);
         assert_eq!(transcript.settled(true), None, "no rows yet");
 
-        let row = Arc::new(RowModel::pending("Hi".into(), Vec::new(), false, Vec::new()));
+        let row = Arc::new(RowModel::pending("Hi".into(), Vec::new(), None, Vec::new()));
         transcript.apply(true, 0, 0, vec![row], false, None, None);
         assert_eq!(transcript.settled(true), None, "it opened at the end, which the core knows");
 
@@ -1008,7 +1014,7 @@ mod tests {
 
         transcript.drop_kept_rows();
         transcript.begin(Some("u".into()), false, false);
-        let row = Arc::new(RowModel::pending("Yo".into(), Vec::new(), false, Vec::new()));
+        let row = Arc::new(RowModel::pending("Yo".into(), Vec::new(), None, Vec::new()));
         transcript.apply(true, 0, 0, vec![row], false, Some(ScrollAt { row_id: "gone".into(), delta: 0. }), None);
         assert_eq!(transcript.settled(true), Some(("u".into(), None)), "back at the end, after opening above it");
         assert_eq!(transcript.settled(true), None);

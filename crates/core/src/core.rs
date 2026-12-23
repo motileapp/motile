@@ -30,8 +30,8 @@ use motile_protocol::wire::{
     Access, AccountSkills, AccountSwitching, Activity, Actor, Agent, AgentLimits, AllServers, Bot, BotFile, Bucket,
     ComputerUse, ComputerUseState, ContinueSettings, CopiedBot, FileKind, GroupChat, Item, ItemKind, MachineStats,
     Media, MediaAt, Message, NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings, Request,
-    ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick,
-    WriterPurpose, bot_of_project, bot_project_id, group_of_project,
+    RunSettings, ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree,
+    WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, bot_project_id, group_of_project,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -41,8 +41,8 @@ use crate::actions;
 use crate::alerts;
 use crate::all_servers;
 use crate::api::{
-    AccountView, Children, Command, Config, CopiedBotView, Event, FindFrom, Lit, Moved, ProjectView, ScrollAt, Section,
-    ServerView, SyncState, SyncView, ThreadView, WaitingChild,
+    AccountView, Children, Command, Config, CopiedBotView, Event, FindFrom, Lit, Moved, Pick, ProjectView, ScrollAt,
+    Section, ServerView, SyncState, SyncView, ThreadView, WaitingChild,
 };
 use crate::away::{Away, STALE_AFTER};
 use crate::backup::{self, BACKUP_PROTOCOL};
@@ -67,6 +67,7 @@ use crate::media::{self, MediaCache};
 use crate::media_list::{self, Answer, MediaList};
 use crate::model_mentions::KnownModel;
 use crate::outbox::{Outbox, Outgoing};
+use crate::picks::Picks;
 use crate::preferences;
 use crate::pull_request;
 use crate::read_ahead::{self, ReadAhead};
@@ -76,7 +77,7 @@ use crate::render::diff;
 use crate::render::highlight::{self, Spans};
 use crate::render::openui::host::{Out, Programs, TimerKey};
 use crate::render::rows::{
-    OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, short_model_names, with_mentions,
+    HandoffLabel, OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, short_model_names, with_mentions,
 };
 use crate::ricrac;
 use crate::screen::{ScreenStatus, ScreenView};
@@ -808,6 +809,7 @@ struct Core {
     auth: AuthClient,
     cache: Cache,
     outbox: Outbox,
+    picks: Picks,
     /// The user's time in the client, and the stretches of it on their way to the servers.
     engagement: Engagement,
     /// The servers being sent stretches now.
@@ -1080,6 +1082,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         inputs: inputs.clone(),
         link_events,
         outbox: Outbox::load(&cache),
+        picks: Picks::load(&cache),
         engagement: Engagement::load(&cache),
         sending_engaged: HashSet::new(),
         cache,
@@ -2150,6 +2153,7 @@ impl Core {
         self.cache.clear();
         self.preferences.clear();
         self.outbox.clear();
+        self.picks.clear();
         self.emit_outbox();
         self.media.clear();
         if let Err(error) = self.backup.saved.save(None) {
@@ -3700,7 +3704,24 @@ impl Core {
         let moved = Moved::of(thread, |id| self.server_name(id));
         let out_of_reach = server.is_some_and(|server| server.out_of_reach);
         let view = view_of(server_id, thread, seen_at, children, moved, out_of_reach);
-        ThreadView { deleting: self.deleting.contains(&thread.id), ..view }
+        let running = thread.run_settings();
+        let picked = self.picks.of(&thread.id).filter(|picked| **picked != running);
+        let pick = picked.map(|picked| Pick {
+            settings: picked.clone(),
+            switches_to: picked.switches_from(&running).then(|| settings_label(server, picked)),
+        });
+        ThreadView { deleting: self.deleting.contains(&thread.id), pick, ..view }
+    }
+
+    /// Keeps what the user picked for the thread's next message, and shows it.
+    fn pick_settings(&mut self, server_id: &str, thread_id: &str, settings: RunSettings) -> Result<(), String> {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        let thread = server.and_then(|server| server.threads.get(thread_id)).cloned();
+        let thread = thread.ok_or("That thread no longer exists.")?;
+        self.picks.pick(&self.cache, &thread, settings);
+        let view = self.thread_view(server_id, &thread);
+        self.emit(Event::ThreadUpsert { thread: Box::new(view) });
+        Ok(())
     }
 
     /// Answers an ask of a thread once its servers are linked as allowing it needs.
@@ -4584,6 +4605,7 @@ impl Core {
                 for bot_id in &bot_ids {
                     self.read_instructions(server_id, bot_id);
                 }
+                threads.iter().for_each(|thread| self.picks.settle(&self.cache, thread));
                 let views = self.thread_views(server_id, &threads);
                 let Some(server) = self.server_mut(server_id) else { return };
                 // Threads deleted while the client was away are no longer followed.
@@ -4658,6 +4680,7 @@ impl Core {
             }
             Message::ThreadUpsert { thread } => {
                 self.cache.upsert_thread(server_id, &thread);
+                self.picks.settle(&self.cache, &thread);
                 let Some(server) = self.server_mut(server_id) else { return };
                 let thread_id = thread.id.clone();
                 let pull_request = thread.pull_request.clone();
@@ -4679,6 +4702,7 @@ impl Core {
             }
             Message::ThreadDeleted { thread_id } => {
                 self.deleting.remove(&thread_id);
+                self.picks.forget(&self.cache, &thread_id);
                 self.media.remove(&self.cache.remove_thread(&thread_id));
                 self.open.remove(&thread_id);
                 self.followed.remove(&thread_id);
@@ -5805,6 +5829,7 @@ impl Core {
         }
         let Ok(link) = link else { return };
         let thread_id = thread_id.to_string();
+        let runs_with = self.picks.of(&thread_id).cloned();
         tokio::spawn(async move {
             for (text, context) in sends {
                 let request = Request::Send {
@@ -5817,6 +5842,7 @@ impl Core {
                     message_id: None,
                     side_chats: Vec::new(),
                     time_zone: crate::outbox::device_time_zone(),
+                    runs_with: runs_with.clone(),
                 };
                 if let Err(error) = link.request(&request).await {
                     tracing::warn!("couldn't send a program's message: {error:#}");
@@ -5921,7 +5947,13 @@ impl Core {
             let Some(message) = self.outbox.start(&self.cache, &message.id) else { continue };
             let inputs = self.inputs.clone();
             tokio::spawn(async move {
-                let result = link.request_within(&message.request(), OUTBOX_ANSWER_WITHIN).await.map_err(error_text);
+                let sent = async {
+                    if let Some(change) = message.change_first(protocol) {
+                        link.request_within(&change, OUTBOX_ANSWER_WITHIN).await?;
+                    }
+                    link.request_within(&message.request(), OUTBOX_ANSWER_WITHIN).await
+                };
+                let result = sent.await.map_err(error_text);
                 let _ = inputs.send(Input::Delivered { message_id: message.id, result });
             });
         }
@@ -6467,6 +6499,10 @@ impl Core {
                 self.mark_seen(&thread_id);
                 self.reply(id, Ok(json!({})));
             }
+            Command::PickSettings { server_id, thread_id, settings } => {
+                let picked = self.pick_settings(&server_id, &thread_id, settings);
+                self.reply(id, picked.map(|_| json!({})));
+            }
             Command::BotFaces => self.reply(id, Ok(json!({ "faces": bots::face_choices() }))),
             Command::Request { server_id, request: Request::Delete { thread_id } } if self.is_removed(&server_id) => {
                 self.delete_copy(id, &server_id, &thread_id);
@@ -6474,7 +6510,10 @@ impl Core {
             Command::Request { server_id, request: Request::RestoreBots { origin, .. } } => {
                 self.restore_bots(id, &server_id, &origin);
             }
-            Command::Request { server_id, request } => {
+            Command::Request { server_id, mut request } => {
+                if let Request::Continue { thread_id, runs_with } = &mut request {
+                    *runs_with = self.picks.of(thread_id).cloned();
+                }
                 let link = match self.link(&server_id) {
                     Ok(link) => link,
                     Err(error) => return self.reply(id, Err(error)),
@@ -6658,6 +6697,7 @@ impl Core {
                     return self.reply(id, Err("No thread was given.".to_string()));
                 };
                 let message_id = uuid::Uuid::new_v4().to_string();
+                let runs_with = self.picks.of(&thread_id).filter(|_| new_thread.is_none()).cloned();
                 let message = Outgoing {
                     id: message_id.clone(),
                     server_id,
@@ -6668,6 +6708,7 @@ impl Core {
                     now,
                     side_chats: Vec::new(),
                     time_zone: crate::outbox::device_time_zone(),
+                    runs_with,
                     shown,
                     sent_at: motile_protocol::now(),
                     tries: 0,
@@ -9432,6 +9473,14 @@ fn stopped(thread: Thread) -> Thread {
     }
 }
 
+/// The agent, model and account of the settings, as a handoff to them shows them.
+fn settings_label(server: Option<&Server>, settings: &RunSettings) -> HandoffLabel {
+    let info = server.and_then(|server| server.info.as_ref());
+    let (accounts, models) = info.map(|info| (&info.agent_accounts[..], &info.models[..])).unwrap_or_default();
+    let (model, account) = (settings.model.clone(), Some(settings.agent_account.as_str()));
+    HandoffLabel::new(&motile_protocol::models::handoff_end(accounts, models, settings.agent, model, account))
+}
+
 fn view_of(
     server_id: &str,
     thread: &Thread,
@@ -9449,6 +9498,7 @@ fn view_of(
         section: section_of(thread, children.as_ref(), out_of_reach),
         deleting: false,
         long: thread.is_long(),
+        pick: None,
         thread: thread.clone(),
         server_id: server_id.to_string(),
         children,

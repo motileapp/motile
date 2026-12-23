@@ -2,7 +2,8 @@
 //! until its server has it, so that neither a lost connection nor a restart loses it, and carries
 //! an id the server knows it by, so that sending it again never sends it twice.
 
-use motile_protocol::wire::{NewThread, Request};
+use motile_protocol::RUNS_WITH_PROTOCOL;
+use motile_protocol::wire::{NewThread, Request, RunSettings, ThreadChange};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -31,6 +32,9 @@ pub struct Outgoing {
     /// The device's time zone when the user sent it, which the times it gives read in.
     #[serde(default)]
     pub time_zone: Option<String>,
+    /// What the user picked to answer it.
+    #[serde(default)]
+    pub runs_with: Option<RunSettings>,
     /// What the client shows of it, as the client gave it.
     pub shown: Value,
     pub sent_at: f64,
@@ -53,7 +57,21 @@ impl Outgoing {
             message_id: Some(self.id.clone()),
             side_chats: self.side_chats.clone(),
             time_zone: self.time_zone.clone(),
+            runs_with: self.runs_with.clone(),
         }
+    }
+
+    /// The request a server of `protocol` from before messages carried what they run with is sent
+    /// first, to change its thread.
+    pub fn change_first(&self, protocol: u32) -> Option<Request> {
+        let picked = self.runs_with.clone().filter(|_| protocol < RUNS_WITH_PROTOCOL)?;
+        let change = ThreadChange {
+            agent_account: Some(picked.agent_account),
+            model: Some(picked.model.unwrap_or_default()),
+            effort: Some(picked.effort.unwrap_or_default()),
+            ..ThreadChange::default()
+        };
+        Some(Request::Update { thread_id: self.thread_id.clone(), change })
     }
 
     /// Whether a server of `protocol` takes it again without starting it twice, for when it may
@@ -156,12 +174,32 @@ mod tests {
             now: false,
             side_chats: Vec::new(),
             time_zone: Some("Asia/Tokyo".to_string()),
+            runs_with: None,
             shown: Value::Null,
             sent_at: 0.0,
             tries: 0,
             error: None,
             on_the_way: false,
         }
+    }
+
+    #[test]
+    fn a_server_that_does_not_take_what_a_message_picks_is_changed_before_it() {
+        let picked = RunSettings {
+            agent: motile_protocol::wire::Agent::Codex,
+            agent_account: "codex".to_string(),
+            model: Some("gpt-6".to_string()),
+            effort: None,
+        };
+        let sent = Outgoing { runs_with: Some(picked), ..message("a", "studio") };
+
+        let Some(Request::Update { thread_id, change }) = sent.change_first(RUNS_WITH_PROTOCOL - 1) else {
+            panic!("expected an update")
+        };
+        assert_eq!((thread_id.as_str(), change.agent_account.as_deref()), ("thread", Some("codex")));
+        assert_eq!(change.model.as_deref(), Some("gpt-6"));
+        assert_eq!(sent.change_first(RUNS_WITH_PROTOCOL), None);
+        assert_eq!(message("b", "studio").change_first(RUNS_WITH_PROTOCOL - 1), None);
     }
 
     #[test]

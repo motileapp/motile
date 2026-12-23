@@ -873,6 +873,8 @@ impl Composer {
             (false, _) => Variant::Primary,
         };
         let steers = store.steers();
+        let switches_to = store.composer_thread(&self.scope).and_then(|thread| thread.switches_to().cloned());
+        let steerable = running && switches_to.is_none();
         let side_chats = self.scope == ComposerScope::Main && store.starts_side_chats();
         let stop_help = store.shortcuts.help("Stop", "thread.stop");
         let help = store.attachments_hold(&self.scope).map(String::from).unwrap_or_else(|| {
@@ -881,6 +883,9 @@ impl Composer {
             }
             if !running {
                 return "Send".into();
+            }
+            if switches_to.is_some() {
+                return "Queue (switches when this turn ends)".into();
             }
             let what = if steers { "Steer" } else { "Queue" };
             let context = ["composerFocus", "threadOpen", "turnRunning"];
@@ -917,7 +922,7 @@ impl Composer {
                         .context_menu(move |_| {
                             let (alternate, scope, side) = (alternate.clone(), alternate_scope.clone(), side.clone());
                             Menu::new()
-                                .when(running, |menu| {
+                                .when(steerable, |menu| {
                                     let (title, symbol) = if steers { ("Queue", "clock") } else { ("Steer", "zap") };
                                     menu.symbol_item(title, symbol, move |_, cx| {
                                         alternate.update(cx, |store, cx| {

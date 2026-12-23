@@ -1,7 +1,7 @@
 //! The agents' models by their ids: the name of one no account lists any more, and the newer one
 //! that what ran it goes on with.
 
-use crate::wire::ModelInfo;
+use crate::wire::{Agent, AgentAccount, HandoffEnd, ModelInfo};
 
 /// Claude Code's suffix for a model with the larger context window.
 pub const LARGE_CONTEXT: &str = "[1m]";
@@ -94,6 +94,40 @@ fn is_date(part: &str) -> bool {
 fn capitalized(word: &str) -> String {
     let mut letters = word.chars();
     letters.next().map(|first| first.to_ascii_uppercase()).into_iter().chain(letters).collect()
+}
+
+/// The model's name as a server lists it. An agent names a model it runs with its whole id, which
+/// can end in a date or the size of its context.
+pub fn listed_name(models: &[ModelInfo], agent: Agent, model: &str) -> Option<String> {
+    let listed = |id: &str| models.iter().find(|listed| listed.agent == agent && listed.id == id);
+    let base = model.split('[').next().unwrap_or(model);
+    let undated = base.rsplit_once('-').filter(|(_, date)| date.len() == 8).map_or(base, |(undated, _)| undated);
+    let found = [model, base, undated].into_iter().find_map(listed).map(|listed| listed.name.clone());
+    found.or_else(|| (agent == Agent::Claude && model.starts_with("claude-")).then(|| claude_name(undated)))
+}
+
+/// One side of a handoff on a server with these accounts and models: the account is named where its
+/// agent has more than one.
+pub fn handoff_end(
+    accounts: &[AgentAccount],
+    models: &[ModelInfo],
+    agent: Agent,
+    model: Option<String>,
+    account: Option<&str>,
+) -> HandoffEnd {
+    let name = model.as_deref().and_then(|model| listed_name(models, agent, model));
+    let of_agent = || accounts.iter().filter(|kept| kept.agent == agent);
+    let used = of_agent().find(|kept| Some(kept.id.as_str()) == account);
+    let several = of_agent().count() > 1;
+    let named = used.filter(|used| several && (!used.gateway || used.pin.is_some()));
+    HandoffEnd {
+        agent,
+        model,
+        name,
+        account: named.map(|kept| kept.name.clone()),
+        gateway: used.is_some_and(|used| used.gateway),
+        pinned: used.is_some_and(|used| used.pin.is_some()),
+    }
 }
 
 #[cfg(test)]

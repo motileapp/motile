@@ -134,6 +134,7 @@ pub fn bot_chat(view: &BotView) -> ThreadInfo {
     let asleep = view.section == BotSection::Asleep;
     ThreadInfo {
         thread: view.bot.chat(),
+        pick: None,
         server_id: view.server_id.clone(),
         unread: view.unread,
         woke: false,
@@ -181,6 +182,7 @@ pub fn group_chat(view: &GroupView) -> ThreadInfo {
     let asleep = view.section == BotSection::Asleep;
     ThreadInfo {
         thread: view.group.chat(),
+        pick: None,
         server_id: view.server_id.clone(),
         unread: view.unread,
         woke: false,

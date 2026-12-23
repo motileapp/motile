@@ -416,6 +416,7 @@ impl Server {
                 message_id,
                 side_chats,
                 time_zone,
+                runs_with,
             } => {
                 let message = NewMessage {
                     attachments,
@@ -423,6 +424,7 @@ impl Server {
                     context,
                     message_id,
                     side_chats,
+                    runs_with,
                     ..NewMessage::from_client(text, caller.sender())
                 };
                 if let Some(thread_id) = &thread_id {
@@ -458,8 +460,8 @@ impl Server {
             Request::CancelQueued { thread_id, message_id } => {
                 hub.cancel_queued(&thread_id, &message_id).await.map(|_| Message::Ok)
             }
-            Request::Continue { thread_id } => {
-                hub.continue_thread(&thread_id, Ok(caller.sender())).await.map(|_| Message::Ok)
+            Request::Continue { thread_id, runs_with } => {
+                hub.continue_thread(&thread_id, Ok(caller.sender()), runs_with).await.map(|_| Message::Ok)
             }
             Request::Stop { thread_id } => {
                 hub.stop(&thread_id, Actor::device(&caller.device)).await;

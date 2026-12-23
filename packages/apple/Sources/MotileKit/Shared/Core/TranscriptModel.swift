@@ -210,7 +210,7 @@ final class TranscriptModel {
     }
 
     /// Shows the message on its way, cut from the start when it will be once the server has it.
-    func setPending(_ text: String?, attachments: [AttachedFile] = [], queued: Bool = false, skills: [SkillSpan] = []) {
+    func setPending(_ text: String?, attachments: [AttachedFile] = [], queued: Bool = false, skills: [SkillSpan] = [], switchesTo: HandoffEnd? = nil) {
         pendingText = text
         pending = text.map { text in
             let now = Date().timeIntervalSince1970
@@ -223,7 +223,7 @@ final class TranscriptModel {
             let afterOwn = !timed && rows.last?.isUsersOwn == true
             let message = RowModel.pending(
                 text: text, attachments: attachments, queued: queued, skills: skills, collapsible: collapsible, underLine: underLine,
-                afterOwn: afterOwn
+                afterOwn: afterOwn, switchesTo: switchesTo
             )
             guard timed else { return [message] }
             return [RowModel(id: RowModel.pendingID + "/time", itemID: RowModel.pendingID, kind: .time("Today \(Time.clock(now))")), message]
@@ -232,9 +232,9 @@ final class TranscriptModel {
     }
 
     /// Shows the skills of the message on its way as chips, while it is still the one shown.
-    func setPendingSkills(_ skills: [SkillSpan], of text: String, attachments: [AttachedFile], queued: Bool) {
+    func setPendingSkills(_ skills: [SkillSpan], of text: String, attachments: [AttachedFile], queued: Bool, switchesTo: HandoffEnd? = nil) {
         guard !skills.isEmpty, !pending.isEmpty, pendingText == text else { return }
-        setPending(text, attachments: attachments, queued: queued, skills: skills)
+        setPending(text, attachments: attachments, queued: queued, skills: skills, switchesTo: switchesTo)
     }
 
     /// While the view keeps the rows of the thread open before, what this one's agent does waits

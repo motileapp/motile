@@ -31,9 +31,9 @@ use motile_protocol::wire::{
     LineComment, MemoryVersion, MergeMethod, Mergeable, Message, MissedRuns, NewBot, NewGroup, NewRoutine, NewThread,
     NewWorktree, Preference, Preferences, Project, ProviderSignIn, PullRequestAction, PullRequestDetail,
     PullRequestEdit, PullRequestState, Queued, ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter,
-    RunOutcome, RunState, ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention, SkillSource,
-    Thread, ThreadChange, Tokens, ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary,
-    UsageBucket, Variable, WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
+    RunOutcome, RunSettings, RunState, ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention,
+    SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter,
+    TurnSummary, UsageBucket, Variable, WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -547,11 +547,34 @@ async fn send(connection: &Connection, thread_id: Option<String>, new_thread: Op
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     match connection.request(&request).await.unwrap() {
         Message::Sent { thread_id } => thread_id,
         other => panic!("unexpected answer to send: {other:?}"),
     }
+}
+
+/// Sends a message that carries what the user picked to answer it.
+async fn send_picking(connection: &Connection, thread_id: &str, picked: RunSettings, now: bool, text: &str) {
+    let request = Request::Send {
+        thread_id: Some(thread_id.to_string()),
+        new_thread: None,
+        text: text.to_string(),
+        attachments: Vec::new(),
+        now,
+        context: None,
+        message_id: None,
+        side_chats: Vec::new(),
+        time_zone: None,
+        runs_with: Some(picked),
+    };
+    let answer = connection.request(&request).await.unwrap();
+    assert!(matches!(answer, Message::Sent { .. }), "{answer:?}");
+}
+
+fn picking(agent: Agent, model: Option<&str>) -> RunSettings {
+    RunSettings { agent, agent_account: account_of(agent).to_string(), model: model.map(str::to_string), effort: None }
 }
 
 async fn update(connection: &Connection, thread_id: &str, change: ThreadChange) -> Message {
@@ -929,6 +952,7 @@ async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
             message_id: None,
             side_chats: Vec::new(),
             time_zone: None,
+            runs_with: None,
         };
         let refused = connection.request(&request(None, new_thread.clone())).await.unwrap();
         assert!(
@@ -1647,6 +1671,7 @@ async fn a_thread_the_client_names_starts_once_however_often_it_is_sent() {
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     let refused = connection.request(&request).await.unwrap();
     assert!(matches!(refused, Message::Error { .. }), "{refused:?}");
@@ -1663,6 +1688,7 @@ fn outgoing(thread_id: &str, text: &str) -> Outgoing {
         now: false,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
         shown: serde_json::Value::Null,
         sent_at: 0.0,
         tries: 0,
@@ -2955,6 +2981,7 @@ async fn steer(connection: &Connection, thread_id: &str, text: &str) {
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     assert_eq!(connection.request(&request).await.unwrap(), Message::Sent { thread_id: thread_id.to_string() });
 }
@@ -5783,6 +5810,7 @@ async fn attached_files_are_kept_in_the_message_and_go_with_its_thread() {
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     let Message::Sent { thread_id } = connection.request(&request).await.unwrap() else { panic!("not sent") };
     let transcript = finished_transcript(&connection, &thread_id).await;
@@ -5814,6 +5842,7 @@ async fn attached_files_are_kept_in_the_message_and_go_with_its_thread() {
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     assert!(matches!(connection.request(&gone).await.unwrap(), Message::Error { .. }));
 
@@ -5846,6 +5875,7 @@ async fn a_file_attached_before_files_were_kept_is_kept_once_the_server_starts()
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     let Message::Sent { thread_id } = connection.request(&request).await.unwrap() else { panic!("not sent") };
     let sent = finished_transcript(&connection, &thread_id).await.items.remove(0);
@@ -6138,14 +6168,18 @@ async fn no_project_of(connection: &Connection) -> Project {
 
 /// Switches the thread to the default account of `agent`.
 async fn switch_to(connection: &Connection, thread_id: &str, agent: Agent) {
-    let account = match agent {
+    let change = ThreadChange { agent_account: Some(account_of(agent).into()), ..Default::default() };
+    assert_eq!(update(connection, thread_id, change).await, Message::Ok);
+}
+
+/// The agent's own account, which every server has.
+fn account_of(agent: Agent) -> &'static str {
+    match agent {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
         Agent::Antigravity => "antigravity",
         Agent::OpenCode => "opencode",
-    };
-    let change = ThreadChange { agent_account: Some(account.into()), ..Default::default() };
-    assert_eq!(update(connection, thread_id, change).await, Message::Ok);
+    }
 }
 
 /// A thread of `agent` that never waits for approval. Codex works by script: "Run greet.py".
@@ -6422,6 +6456,141 @@ async fn a_handoff_that_may_not_have_arrived_is_given_again_in_a_new_session() {
     let prompt = harness.recorded_prompts().pop().unwrap();
     assert!(prompt.starts_with(FULL_HANDOFF), "{prompt}");
     assert!(prompt.contains("Run greet.py") && prompt.contains("Now crash before taking this"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_switch_whose_turn_its_agent_never_took_still_shows_the_switch_back() {
+    let harness = Harness::with_sessions(fixture(Agent::Claude), &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = full_access(&harness, &connection, Agent::Codex).await;
+    let thread_id = send(&connection, None, new_thread, "Run greet.py").await;
+    finished_transcript(&connection, &thread_id).await;
+    switch_to(&connection, &thread_id, Agent::Claude).await;
+    turn(&connection, &thread_id, "Now crash before taking this").await;
+    switch_to(&connection, &thread_id, Agent::Codex).await;
+    let back = turn(&connection, &thread_id, "Run greet.py again").await;
+
+    assert_eq!(
+        back.handoffs(),
+        [
+            (Agent::Codex, Agent::Claude, "Now crash before taking this"),
+            (Agent::Claude, Agent::Codex, "Run greet.py again")
+        ]
+    );
+    let told = harness.recorded_requests("thread/inject_items").pop().unwrap().to_string();
+    assert!(told.contains("Now crash before taking this"), "Codex is told what it missed: {told}");
+}
+
+#[tokio::test]
+async fn a_message_for_another_model_waits_for_the_turn_and_is_answered_by_it() {
+    let harness = Harness::with_sessions(fixture(Agent::Claude), &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "Run greet.py").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    first_approval(&mut transcript, &mut follow).await;
+
+    let codex = || picking(Agent::Codex, None);
+    send_picking(&connection, &thread_id, codex(), true, "Never mind").await;
+    send_picking(&connection, &thread_id, codex(), true, "Run greet.py again").await;
+    while transcript.queued.len() < 2 {
+        transcript.apply(next(&mut follow).await);
+    }
+    let switches: Vec<Option<Agent>> =
+        transcript.queued.iter().map(|queued| queued.switches_to.as_ref().map(|to| to.agent)).collect();
+    assert_eq!(switches, [Some(Agent::Codex), Some(Agent::Codex)], "it isn't steered into the turn");
+    assert_eq!(harness.hub.thread(&thread_id).await.unwrap().agent, Agent::Claude, "the turn goes on as it was");
+
+    let ids: Vec<String> = transcript.queued.iter().map(|queued| queued.id.clone()).collect();
+    let cancel = Request::CancelQueued { thread_id: thread_id.clone(), message_id: ids[0].clone() };
+    assert_eq!(connection.request(&cancel).await.unwrap(), Message::Ok);
+    let send_now = Request::SendQueued { thread_id: thread_id.clone(), message_id: ids[1].clone() };
+    assert_eq!(connection.request(&send_now).await.unwrap(), Message::Ok);
+    while transcript.queued.len() != 1 {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(messages_and_turn_ends(&transcript), ["Run greet.py"], "it still waits");
+
+    connection.request(&Request::Stop { thread_id: thread_id.clone() }).await.unwrap();
+    transcript.follow_until_idle(&mut follow).await;
+    assert!(transcript.queued[0].held && transcript.queued[0].switches_to.is_some());
+    let access = ThreadChange { access: Some(AgentAccess::Full), ..Default::default() };
+    assert_eq!(update(&connection, &thread_id, access).await, Message::Ok);
+    assert_eq!(connection.request(&send_now).await.unwrap(), Message::Ok);
+    while transcript.turn_ends().len() < 2 {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(transcript.handoffs(), [(Agent::Claude, Agent::Codex, "Run greet.py again")]);
+    assert_eq!(harness.hub.thread(&thread_id).await.unwrap().ran().agent, Agent::Codex);
+}
+
+#[tokio::test]
+async fn a_message_for_another_model_starts_once_the_turn_before_it_ends() {
+    let harness = Harness::with_sessions(fixture(Agent::Claude), &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await.unwrap();
+    let new_thread = NewThread { model: Some("claude-opus-5-5".into()), access: AgentAccess::Full, ..new_thread };
+    let thread_id = send(&connection, None, Some(new_thread), "Look over greet.py").await;
+    let sonnet = picking(Agent::Claude, Some("claude-sonnet-5-5"));
+    send_picking(&connection, &thread_id, sonnet, true, "What is in README.md?").await;
+    send_picking(&connection, &thread_id, picking(Agent::Codex, None), true, "Run greet.py").await;
+
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    while transcript.turn_ends().len() < 3 {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(
+        messages_and_turn_ends(&transcript),
+        ["Look over greet.py", "(turn end)", "What is in README.md?", "(turn end)", "Run greet.py", "(turn end)"]
+    );
+    assert!(harness.recorded_changes().contains(&json!({"subtype": "set_model", "model": "claude-sonnet-5-5"})));
+    assert_eq!(transcript.handoffs(), [(Agent::Claude, Agent::Codex, "Run greet.py")]);
+}
+
+#[tokio::test]
+async fn an_effort_sent_with_a_message_steers_the_turn_that_runs() {
+    let harness = Harness::with_sessions(fixture(Agent::Claude), &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "Run greet.py").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    first_approval(&mut transcript, &mut follow).await;
+
+    let runs = harness.hub.thread(&thread_id).await.unwrap().run_settings();
+    let low = RunSettings { effort: Some("low".into()), ..runs };
+    send_picking(&connection, &thread_id, low, true, "Use single quotes").await;
+    while !messages_and_turn_ends(&transcript).contains(&"Use single quotes") {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert!(transcript.turn_ends().is_empty(), "the turn took it");
+    assert_eq!(harness.hub.thread(&thread_id).await.unwrap().effort.as_deref(), Some("low"));
+}
+
+#[tokio::test]
+async fn a_message_can_not_pick_an_account_the_server_does_not_have() {
+    let harness = Harness::with_sessions(fixture(Agent::Claude), &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = full_access(&harness, &connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "What is in README.md?").await;
+    finished_transcript(&connection, &thread_id).await;
+    let request = Request::Send {
+        thread_id: Some(thread_id.clone()),
+        new_thread: None,
+        text: "And in LICENSE?".to_string(),
+        attachments: Vec::new(),
+        now: false,
+        context: None,
+        message_id: None,
+        side_chats: Vec::new(),
+        time_zone: None,
+        runs_with: Some(RunSettings { agent_account: "gone".to_string(), ..picking(Agent::Claude, None) }),
+    };
+    let refused = connection.request(&request).await.unwrap();
+    assert!(matches!(refused, Message::Error { message } if message.contains("no longer on your server")));
+    assert_eq!(finished_transcript(&connection, &thread_id).await.user_texts(), ["What is in README.md?"]);
 }
 
 #[tokio::test]
@@ -7289,6 +7458,7 @@ async fn a_removed_servers_thread_goes_on_on_another_server_with_its_history() {
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     assert!(matches!(on_b.request(&request).await.unwrap(), Message::Error { .. }));
 }
@@ -7342,6 +7512,7 @@ async fn a_program_keeps_its_state_and_a_message_tells_the_agent_what_it_sent() 
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     assert_eq!(connection.request(&request).await.unwrap(), Message::Sent { thread_id: thread_id.clone() });
     transcript.running = true;
@@ -8354,6 +8525,7 @@ async fn send_pointing_at(connection: &Connection, thread_id: &str, text: &str, 
         message_id: None,
         side_chats: side_chats.iter().map(|id| id.to_string()).collect(),
         time_zone: None,
+        runs_with: None,
     };
     connection.request(&request).await.unwrap()
 }
@@ -8530,6 +8702,7 @@ async fn side_chats_go_with_their_thread_and_start_none_of_their_own() {
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     let refused = connection.request(&nested).await.unwrap();
     assert!(matches!(refused, Message::Error { message } if message.contains("can't start a side chat")));
@@ -9324,6 +9497,7 @@ async fn a_thread_moves_to_a_linked_server_with_its_commits_changes_and_new_file
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     let refused = connection.request(&request).await.unwrap();
     assert!(matches!(refused, Message::Error { message } if message.contains("moved to another server")));
@@ -9932,6 +10106,7 @@ async fn a_bot_makes_a_routine_that_runs_on_schedule_and_a_run_with_nothing_new_
         message_id: None,
         side_chats: Vec::new(),
         time_zone: Some("Asia/Tokyo".into()),
+        runs_with: None,
     };
     assert!(matches!(connection.request(&from_tokyo).await.unwrap(), Message::Sent { .. }));
     let made = bot_where(&mut list, |bot| routine_named(bot, "Check the deploys").is_some()).await;
@@ -10499,6 +10674,7 @@ async fn a_group_chats_members_answer_in_turn_hand_over_and_keep_quiet_with_noth
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     let refused = connection.request(&request).await.unwrap();
     assert!(matches!(refused, Message::Error { .. }), "a group chat of one bot takes no messages");
@@ -10563,6 +10739,7 @@ async fn a_bot_runs_its_own_skills_and_a_group_chat_sends_a_skill_to_the_members
         message_id: None,
         side_chats: Vec::new(),
         time_zone: None,
+        runs_with: None,
     };
     let Message::Error { message, .. } = connection.request(&request).await.unwrap() else {
         panic!("no bot has both skills")

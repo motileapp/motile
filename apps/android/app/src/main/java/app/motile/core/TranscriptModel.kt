@@ -249,6 +249,7 @@ class TranscriptModel {
         queued: Boolean = false,
         skills: List<SkillSpan> = emptyList(),
         collapsible: Boolean = false,
+        switchesTo: HandoffEnd? = null,
     ) {
         pendingText = text
         pendingCollapsible = collapsible
@@ -260,7 +261,7 @@ class TranscriptModel {
             // In a chat, under the end of a turn's work or a line it keeps no gap of its own either, as the core's row won't.
             val underLine = timed || (timeAfter != null && rows.lastOrNull()?.keepsRoomBelow == true)
             val afterOwn = !timed && rows.lastOrNull()?.isUsersOwn == true
-            val message = RowModel.pending(text, attachments, queued, skills, collapsible, at = now, underLine = underLine, afterOwn = afterOwn)
+            val message = RowModel.pending(text, attachments, queued, skills, collapsible, at = now, underLine = underLine, afterOwn = afterOwn, switchesTo = switchesTo)
             if (timed) listOf(RowModel.pendingTime(now), message) else listOf(message)
         } ?: emptyList()
     }
@@ -270,9 +271,9 @@ class TranscriptModel {
         new.zipWithNext().lastOrNull { (above, row) -> row.isSentMessage && above.kind is RowModel.Kind.TimeLine }?.first?.id
 
     /** Shows the skills of the message on its way as chips, while it is still the one shown. */
-    fun setPendingSkills(skills: List<SkillSpan>, text: String, attachments: List<AttachedFile>, queued: Boolean) {
+    fun setPendingSkills(skills: List<SkillSpan>, text: String, attachments: List<AttachedFile>, queued: Boolean, switchesTo: HandoffEnd? = null) {
         if (skills.isEmpty() || pending.isEmpty() || pendingText != text) return
-        setPending(text, attachments, queued, skills, pendingCollapsible)
+        setPending(text, attachments, queued, skills, pendingCollapsible, switchesTo)
     }
 
     fun changeActivity(activity: Activity) {

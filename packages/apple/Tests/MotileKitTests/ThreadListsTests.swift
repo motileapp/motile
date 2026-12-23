@@ -25,6 +25,18 @@ final class ThreadListsTests: XCTestCase {
         XCTAssertEqual(ThreadInfo(json: json).ran, last)
     }
 
+    func testAPickIsWhatTheNextMessageRunsWithAndLeavesWhatTheThreadRuns() {
+        var json: JSON = ["id": "t", "agent": "claude", "agent_account": "claude", "model": "claude-opus-5-5"]
+        XCTAssertEqual(ThreadInfo(json: json).next, ThreadInfo(json: json).runs)
+        json["pick"] = [
+            "agent": "codex", "agent_account": "codex", "model": "gpt-6.1-sol", "switches_to": ["agent": "codex", "label": "6.1-Sol"] as JSON,
+        ] as JSON
+        let picked = ThreadInfo(json: json)
+        XCTAssertEqual(picked.next, RunSettings(agent: .codex, account: "codex", model: "gpt-6.1-sol", effort: nil))
+        XCTAssertEqual(picked.runs.model, "claude-opus-5-5")
+        XCTAssertEqual(picked.pick?.switchesTo?.label, "6.1-Sol")
+    }
+
     func testAThreadWhoseParentIsOnAnotherServerIsNotInTheSidebar() {
         XCTAssertTrue(thread("mine", position: 1).inSidebar)
         XCTAssertFalse(thread("here", position: 1, parentServer: .some(nil)).inSidebar)

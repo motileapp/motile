@@ -491,6 +491,7 @@ mod tests {
         });
         ThreadInfo {
             thread: serde_json::from_value(value).unwrap(),
+            pick: None,
             server_id: String::new(),
             unread: false,
             woke: false,

@@ -872,7 +872,11 @@ final class QueuedRowView: RowView {
     /// How far above the buttons a click still presses them.
     private static let buttonReach: CGFloat = 4
 
+    /// The room above and below the model it switches to, over the dotted line it is set apart by.
+    private static let switchPadding: CGFloat = 12
+
     private let bubble = SurfaceView()
+    private let switchLabel = SwitchLabel()
     private let text = RowTextView.make()
     private let attachments = AttachedFilesView(surface: .secondary)
     private let clock = SymbolView(.clock, size: .sm)
@@ -886,13 +890,15 @@ final class QueuedRowView: RowView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        bubble.stroke = Theme.border
+        bubble.stroke = Theme.borderAccent
         bubble.dotted = true
         bubble.radius = Self.radius
         addSubview(bubble)
+        bubble.addSubview(switchLabel)
         bubble.addSubview(text)
         bubble.addSubview(attachments)
         bubble.addSubview(clock)
+        status.wraps = true
         bubble.addSubview(status)
         sendButton = RowButton(
             title: "Steer",
@@ -942,6 +948,9 @@ final class QueuedRowView: RowView {
         attached = content.attachments
         attachments.show(content.attachments, owner: owner)
         status.string = content.status
+        switchLabel.show(content.switchesTo)
+        sendButton.isHidden = content.sends == nil
+        if let sends = content.sends { sendButton.rename(sends, tip: sends == "Steer" ? "Send as a steer instead" : "Send it now") }
         sendButton.dim()
         cancelButton.dim()
     }
@@ -949,14 +958,27 @@ final class QueuedRowView: RowView {
     override func layout(width: CGFloat) -> CGFloat {
         let padding = BubbleFit.padding
         // The buttons reach the bubble's edge, so they take the padding on that side too.
-        let buttonsWidth = sendButton.width + cancelButton.width
+        let sendWidth = sendButton.isHidden ? 0 : sendButton.width
+        let buttonsWidth = sendWidth + cancelButton.width
         let statusWidth = 18 + ceil(status.string.size(withAttributes: [.font: Theme.smallFont]).width) + 8
         let footWidth = statusWidth + 10 + buttonsWidth - padding
-        let fit = BubbleFit(text: text.content, attachments: attached, width: width, least: max(footWidth, 12), footed: true)
-        let (innerWidth, top, between, files) = (fit.innerWidth, fit.top, fit.between, fit.files)
+        let least = max(footWidth, switchLabel.natural, 12)
+        let fit = BubbleFit(text: text.content, attachments: attached, width: width, least: least, footed: true)
+        let (innerWidth, between, files) = (fit.innerWidth, fit.between, fit.files)
+        let switchHeight = switchLabel.isHidden ? 0 : switchLabel.height(within: innerWidth)
+        let switchRoom = switchLabel.isHidden ? 0 : switchHeight + Self.switchPadding * 2
+        let top = fit.top + switchRoom
+        bubble.divider = switchLabel.isHidden ? nil : switchRoom
+        switchLabel.frame = CGRect(x: padding, y: Self.switchPadding, width: innerWidth, height: switchHeight)
         let textHeight = hasText ? text.height(forWidth: fit.textWidth) : 0
         let footY = top + files.height + between + textHeight
-        let bubbleSize = CGSize(width: innerWidth + padding * 2, height: footY + Self.footHeight)
+        let bubbleWidth = innerWidth + padding * 2
+        let clockSide = PlatformImage.symbolSide(.sm)
+        let statusX = padding + clockSide + 4
+        let statusSize = status.wrapped(within: max(0, bubbleWidth - buttonsWidth - 6 - statusX))
+        let button = RowButton.metrics.height
+        let footRoom = max(button, statusSize.height)
+        let bubbleSize = CGSize(width: bubbleWidth, height: footY + Self.buttonGap + footRoom + Self.buttonMargin)
         let chat = owner?.chat == true
         let above = underLine ? 0 : (chat ? chatAbove : Self.room)
         bubble.frame = CGRect(x: width - bubbleSize.width, y: above, width: bubbleSize.width, height: bubbleSize.height)
@@ -964,22 +986,62 @@ final class QueuedRowView: RowView {
         attachments.layout(width: innerWidth)
         text.place(CGRect(x: padding, y: top + files.height + between, width: fit.textWidth, height: textHeight))
 
-        let buttonsY = footY + Self.buttonGap - Self.buttonReach
-        let buttonsHeight = Self.footHeight - Self.buttonGap + Self.buttonReach
+        let buttonsHeight = Self.buttonReach + button + Self.buttonMargin
+        let buttonsY = bubbleSize.height - buttonsHeight
         cancelButton.frame = CGRect(x: bubbleSize.width - cancelButton.width, y: buttonsY, width: cancelButton.width, height: buttonsHeight)
-        sendButton.frame = CGRect(x: cancelButton.frame.minX - sendButton.width, y: buttonsY, width: sendButton.width, height: buttonsHeight)
-        let statusEnd = sendButton.frame.minX - 6
-        // In the middle of the buttons.
-        let lineHeight = scaled(16)
-        let lineY = footY + Self.buttonGap + ((RowButton.metrics.height - lineHeight) / 2).rounded()
-        let clockSide = PlatformImage.symbolSide(.sm)
-        clock.frame = CGRect(x: padding, y: lineY, width: clockSide, height: lineHeight)
-        let statusX = clock.frame.maxX + 4
-        status.frame = CGRect(x: statusX, y: lineY, width: max(0, statusEnd - statusX), height: lineHeight)
+        sendButton.frame = CGRect(x: cancelButton.frame.minX - sendWidth, y: buttonsY, width: sendWidth, height: buttonsHeight)
+        let statusY = footY + Self.buttonGap + ((footRoom - statusSize.height) / 2).rounded()
+        clock.frame = CGRect(x: padding, y: statusY, width: clockSide, height: status.lineHeight)
+        status.frame = CGRect(origin: CGPoint(x: statusX, y: statusY), size: statusSize)
         return bubbleSize.height + above + (chat ? 0 : Self.room)
     }
 
     override func clearSelection() { text.clearSelection() }
+}
+
+/// The model a queued message switches the thread to, over the message: an arrow, the agent's logo
+/// and the model's name, as the line across the transcript will name it. A long name wraps, with
+/// the arrow and the logo beside its first line.
+final class SwitchLabel: FlippedView {
+    private static let lineHeight = scaled(16)
+    private static let arrowSize = ControlSize.small.smallSymbol
+    private static let arrowSide = PlatformImage.symbolSide(arrowSize)
+    private static let logoSide = PlatformImage.symbolSide(ControlSize.small.symbol)
+    private static let gap = ControlSize.small.gap
+    private static let before = arrowSide + gap + logoSide + gap
+
+    private var agent: Agent?
+    private var words = NSAttributedString()
+
+    /// The width it takes whole.
+    var natural: CGFloat { agent == nil ? 0 : Self.before + ceil(words.size().width) }
+
+    func height(within width: CGFloat) -> CGFloat {
+        Self.lineHeight + max(0, wrapped(within: width).height - ceil(words.size().height))
+    }
+
+    private func wrapped(within width: CGFloat) -> CGSize {
+        let room = ceil(words.balancedWidth(within: max(0, width - Self.before)))
+        return CGSize(width: room, height: ceil(words.bounds(width: room).height))
+    }
+
+    func show(_ end: HandoffEnd?) {
+        isHidden = end == nil
+        agent = end?.agent
+        words = end.map(HandoffRowView.label) ?? NSAttributedString()
+        redraw()
+    }
+
+    override func draw(_ dirtyRect: CGRect) {
+        guard let agent else { return }
+        let arrow = CGRect(x: 0, y: 0, width: Self.arrowSide, height: Self.lineHeight)
+        TintedSymbol.draw(.arrowRight, size: Self.arrowSize, color: Theme.mutedForeground, in: arrow)
+        let logo = CGRect(x: arrow.maxX + Self.gap, y: (Self.lineHeight - Self.logoSide) / 2, width: Self.logoSide, height: Self.logoSide)
+        TintedSymbol.draw(agent.symbol, side: Self.logoSide, color: agent.platformColor, in: logo)
+        let top = ((Self.lineHeight - ceil(words.size().height)) / 2).rounded()
+        let place = CGRect(origin: CGPoint(x: Self.before, y: top), size: wrapped(within: bounds.width))
+        words.draw(with: place, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+    }
 }
 
 final class ProseRowView: RowView {
@@ -2412,7 +2474,7 @@ final class HandoffRowView: RowView {
 
     /// The model, the gateway's symbol where the account runs through it, and the account after a
     /// muted dot, as the model picker shows them.
-    private static func label(_ end: HandoffContent.End) -> NSAttributedString {
+    static func label(_ end: HandoffEnd) -> NSAttributedString {
         let text = { (string: String, color: PlatformColor) in
             NSAttributedString(string: string, attributes: [.font: Theme.smallFont, .foregroundColor: color])
         }
@@ -2462,7 +2524,7 @@ final class HandoffRowView: RowView {
             guard found.count == 4 else { return [] }
             return Self.found(in: label, account: ends[end].account, found[end * 2], found[end * 2 + 1])
         }
-        let drawEnd = { (end: HandoffContent.End, label: NSAttributedString, width: CGFloat, found: [FoundRange]) in
+        let drawEnd = { (end: HandoffEnd, label: NSAttributedString, width: CGFloat, found: [FoundRange]) in
             let side = Self.logoSide
             let logo = CGRect(x: x, y: midY - side / 2, width: side, height: side)
             TintedSymbol.draw(end.agent.symbol, side: side, color: end.agent.platformColor, in: logo)
