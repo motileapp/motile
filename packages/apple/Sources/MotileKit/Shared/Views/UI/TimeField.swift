@@ -1,24 +1,29 @@
 import SwiftUI
 
-/// A field that shows a time of day, written "9:30" in `time`. On iOS it opens the system's wheels
-/// in a popover to pick another and looks as `DateField` does, with a clock at its end; on the Mac it
-/// looks as `Select` does and drops the day's quarter hours, the one it shows in the middle. With a
-/// `label` on iOS it is the system's row of a list instead: the label at its start and the time's
-/// pill at its end.
+/// A time of day to pick, written "9:30" in `time`. On the Mac it is a field that looks as `Select`
+/// does and drops the day's quarter hours, the one it shows in the middle. On iOS it is the system's
+/// row of a list: the `label` at its start and at its end the time's pill, which opens the wheels.
 struct TimeField: View {
     @Binding private var time: String
+    #if os(macOS)
     private let size: ControlSize
-    private let label: String?
     @State private var picking = false
     @State private var hovering = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.surface) private var surface
 
-    init(_ label: String? = nil, time: Binding<String>, size: ControlSize = .regular) {
+    init(time: Binding<String>, size: ControlSize = .regular) {
         _time = time
         self.size = size
+    }
+    #else
+    private let label: String
+
+    init(_ label: String, time: Binding<String>) {
+        _time = time
         self.label = label
     }
+    #endif
 
     var body: some View {
         #if os(macOS)
@@ -53,47 +58,11 @@ struct TimeField: View {
             }
         }
         #else
-        if let label {
-            DatePicker(label, selection: selection, displayedComponents: .hourAndMinute)
-                .datePickerStyle(.compact)
-                .tint(Color.themePrimary)
-        } else {
-            picker
-        }
+        DatePicker(label, selection: selection, displayedComponents: .hourAndMinute)
+            .datePickerStyle(.compact)
+            .tint(Color.themePrimary)
         #endif
     }
-
-    #if os(iOS)
-    private var picker: some View {
-        Button { picking = true } label: {
-            HStack(spacing: size.gap) {
-                Text(clock.formatted(date: .omitted, time: .shortened))
-                    .font(.ui(size.textSize))
-                    .foregroundStyle(Color.themeForeground)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(.clock, size: size.smallSymbol)
-                    .foregroundStyle(Color.themeMutedStrongerForeground)
-            }
-            .padding(.horizontal, size.padding - 2)
-            .frame(height: size.height)
-            .contentShape(Rectangle())
-            .fieldFrame(size)
-        }
-        .buttonStyle(DimButtonStyle())
-        .opacity(.disabled, when: !enabled)
-        .accessibilityLabel("Time")
-        .accessibilityValue(clock.formatted(date: .omitted, time: .shortened))
-        .popover(isPresented: $picking) {
-            DatePicker("", selection: selection, displayedComponents: .hourAndMinute)
-                .datePickerStyle(.wheel)
-                .labelsHidden()
-                .frame(width: SystemPickerSize.wheels.width, height: SystemPickerSize.wheels.height)
-                .padding(12)
-                .presentationCompactAdaptation(.popover)
-        }
-    }
-    #endif
 
     #if os(macOS)
     /// The times a Mac's list offers, a quarter of an hour apart, and `time` where it falls between.

@@ -478,6 +478,7 @@ struct SearchField: View {
 /// Something a row's menu offers.
 struct RowAction {
     let title: String
+    var detail: String?
     var destructive = false
     var disabled = false
     /// A submenu's groups, in place of `perform`.
@@ -519,11 +520,12 @@ extension AppStore {
     func snoozeAction(for thread: ThreadInfo) -> RowAction? {
         if thread.section == .snoozed { return RowAction(title: "Wake") { self.wake([thread.id]) } }
         guard snoozes(thread) else { return nil }
-        let presets = Snooze.presets.map { preset in
-            RowAction(title: preset.title) { self.snooze([thread.id], preset: preset, fromSidebar: true) }
+        let sections = snoozeMenu.map { presets in
+            presets.map { preset in RowAction(title: preset.label, detail: preset.time) { self.snooze([thread.id], choice: preset.choice, fromSidebar: true) } }
         }
-        let custom = RowAction(title: "Custom") { self.customSnooze = CustomSnooze(threadIDs: [thread.id], fromSidebar: true) }
-        return RowAction(title: "Snooze", children: [presets, [custom]])
+        let custom = RowAction(title: "Custom") { self.openPanel(.snooze(CustomSnooze(threadIDs: [thread.id], fromSidebar: true))) }
+        let edit = RowAction(title: "Edit") { self.editSnoozeTimes() }
+        return RowAction(title: "Snooze", children: sections + [[custom, edit]])
     }
 }
 
@@ -554,7 +556,11 @@ struct RowActionItems: View {
                     Menu(action.title) {
                         ForEach(action.children.indices, id: \.self) { index in
                             if index > 0 { Divider() }
-                            ForEach(action.children[index], id: \.title) { Button($0.title, action: $0.perform).disabled($0.disabled) }
+                            let items = action.children[index]
+                            ForEach(items.indices, id: \.self) { item in
+                                DetailedMenuItem(title: items[item].title, detail: items[item].detail, perform: items[item].perform)
+                                    .disabled(items[item].disabled)
+                            }
                         }
                     }
                 }

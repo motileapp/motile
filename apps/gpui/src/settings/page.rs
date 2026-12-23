@@ -12,6 +12,7 @@ use motile_core::api::{SyncState, SyncView};
 use motile_core::bots;
 use motile_core::computer_use::OpenSettings;
 use motile_core::link::State;
+use motile_core::snooze::Times;
 use motile_protocol::wire::{
     AccountSwitching, Agent, AgentAccount, ContinueSettings, PullRequestSettings, WorktreeCleanup, WriterPurpose,
 };
@@ -97,7 +98,7 @@ const SHOW_IN_FILES: &str = if cfg!(target_os = "macos") {
 };
 
 /// What the settings take away once the user says so: a server, a server with every copy of its
-/// threads, a project, an agent's account, the backup or the relay.
+/// threads, a project, an agent's account, the backup, the relay or the user's snooze times.
 #[derive(Clone)]
 enum Removal {
     Server(Box<Server>),
@@ -106,6 +107,7 @@ enum Removal {
     Account(Box<(AgentAccount, Server)>),
     Backup,
     Relay,
+    SnoozeTimes,
 }
 
 impl Removal {
@@ -117,6 +119,7 @@ impl Removal {
             Removal::Account(pair) => format!("Remove “{} · {}”?", agent_name(pair.0.agent), pair.0.name),
             Removal::Backup => "Turn Off the Backup?".into(),
             Removal::Relay => "Reset the Relay to Default?".into(),
+            Removal::SnoozeTimes => "Reset the Snooze Times?".into(),
         }
     }
 
@@ -141,6 +144,7 @@ impl Removal {
             ),
             Removal::Backup => "Your servers stop backing up to the bucket and sync through your clients again. What is in the bucket stays there.".into(),
             Removal::Relay => "Every device of your account goes back to Motile's relay when it can't connect directly.".into(),
+            Removal::SnoozeTimes => "Tomorrow and Next Week go back to the times Motile comes with, on every device.".into(),
         }
     }
 
@@ -149,7 +153,7 @@ impl Removal {
             Removal::ServerCompletely(_) => "Delete",
             Removal::Server(_) => "Unlink",
             Removal::Backup => "Turn Off",
-            Removal::Relay => "Reset",
+            Removal::Relay | Removal::SnoozeTimes => "Reset",
             _ => "Remove",
         }
     }
@@ -162,6 +166,7 @@ impl Removal {
             Removal::Account(pair) => store.remove_agent_account(&pair.0, &pair.1),
             Removal::Backup => store.set_backup(None, |_, _| {}),
             Removal::Relay => store.use_iroh_relays(),
+            Removal::SnoozeTimes => store.reset_snooze_times(),
         }
     }
 }
@@ -263,6 +268,7 @@ impl SettingsPage {
             self.messages(cx),
             self.sidebar(cx),
             self.threads(cx),
+            self.snooze(cx),
             self.transcript(cx),
             self.storage(cx),
             self.log(cx),
@@ -398,6 +404,49 @@ impl SettingsPage {
         let leading = found_label("auto-archive", "Archive read threads", Some(description.into()), cx);
         let rows = vec![row(vec![leading], vec![menu.into_any_element()]).into_any_element()];
         item_group("auto-archive", "Threads", None, true, rows, cx)
+    }
+
+    /// When the snooze menus' days wake, and the way back to Motile's own times.
+    fn snooze(&self, cx: &mut Context<Self>) -> AnyElement {
+        let times = self.store.read(cx).snooze_times();
+        let day = |title: &'static str, menu: ActionMenu| {
+            let leading = label(title, None, None, Cut::Wraps, cx);
+            row(vec![leading], vec![menu.into_any_element()]).into_any_element()
+        };
+        let tomorrow = self.snooze_time("snooze-tomorrow", &times.tomorrow, |times, at| times.tomorrow = at);
+        let next_week = self.snooze_time("snooze-next-week", &times.next_week, |times, at| times.next_week = at);
+        let ask = Self::ask_removal(&cx.weak_entity(), Removal::SnoozeTimes);
+        let reset = large("snooze-reset", "Reset")
+            .disabled(!self.store.read(cx).snooze_times_changed())
+            .on_click(move |_, window, cx| ask(window, cx));
+        let default_times = label("Default times", None, None, Cut::Wraps, cx);
+        let rows = vec![
+            day("Tomorrow", tomorrow),
+            divider_on(Surface::Card, cx).into_any_element(),
+            day("Next Week (Monday)", next_week),
+            divider_on(Surface::Card, cx).into_any_element(),
+            row(vec![default_times], vec![reset.into_any_element()]).into_any_element(),
+        ];
+        let caption = "The time of day a snoozed thread wakes, on every device.";
+        group("snooze", "Snooze", Some(caption), true, rows, cx)
+    }
+
+    /// The menu of a day's times, half an hour apart.
+    fn snooze_time(&self, id: &'static str, at: &str, set: fn(&mut Times, String)) -> ActionMenu {
+        let store = self.store.clone();
+        let menu = ActionMenu::new(id, clock_title(at), move |_, _| {
+            let times = (0..48).map(|half| format!("{:02}:{:02}", half / 2, half % 2 * 30));
+            times.fold(Menu::new(), |menu, at| {
+                let store = store.clone();
+                menu.item(clock_title(&at), move |_, cx| {
+                    store.update(cx, |store, cx| {
+                        store.change_snooze_times(|times| set(times, at.clone()));
+                        cx.notify();
+                    })
+                })
+            })
+        });
+        menu.button(outline)
     }
 
     /// Whether a finished turn ends with the files it changed.
@@ -2277,6 +2326,14 @@ impl Render for SetupSheet {
         .width(440.)
         .leaving(self.leaving)
     }
+}
+
+/// "18:00" as the clock here writes it.
+fn clock_title(at: &str) -> String {
+    let today = chrono::Local::now().date_naive();
+    let time = chrono::NaiveTime::parse_from_str(at, "%H:%M").ok();
+    let time = time.and_then(|time| today.and_time(time).and_local_timezone(chrono::Local).earliest());
+    time.map_or_else(|| at.to_string(), |time| format::date(time.timestamp() as f64, "jmm", "%H:%M"))
 }
 
 /// The choices of how long a read thread stays quiet before it is archived, in days; 0 never.

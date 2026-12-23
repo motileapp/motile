@@ -10,6 +10,7 @@ import app.motile.core.Appearance
 import app.motile.core.BotInfo
 import app.motile.core.ChipFile
 import app.motile.core.ContentOptions
+import app.motile.core.CustomSnooze
 import app.motile.core.FoundContents
 import app.motile.core.FoundPaths
 import app.motile.core.GroupInfo
@@ -39,6 +40,7 @@ import app.motile.core.coreError
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.settings.offlineWord
+import app.motile.sidebar.snoozeSuggestions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -321,6 +323,8 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         PanelPage.Files -> "Go to File"
         PanelPage.Contents -> "Search Contents"
         PanelPage.Appearance -> "Appearance"
+        is PanelPage.Snooze -> "Snooze Until"
+        is PanelPage.SnoozeDate -> "Pick a Date"
     }
 
     fun prompt(page: PanelPage): String = when (page) {
@@ -339,6 +343,8 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         PanelPage.Files -> "Search files by name"
         PanelPage.Contents -> "Search in files"
         PanelPage.Appearance -> "Choose an appearance"
+        is PanelPage.Snooze -> "Try 4 pm, 2 days or Feb 9"
+        is PanelPage.SnoozeDate -> ""
     }
 
     /** What a server refused, or why it couldn't list the repositories again. */
@@ -415,6 +421,11 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 listOf(PanelSection(folderName, contentItems))
             }
             PanelPage.Appearance -> listOf(PanelSection("Appearance", appearanceItems))
+            is PanelPage.Snooze -> {
+                narrows = false
+                listOf(PanelSection("Snooze Until", snoozeItems(page.snooze)))
+            }
+            is PanelPage.SnoozeDate -> emptyList()
             PanelPage.Servers -> listOf(PanelSection("Servers", serverItems))
             is PanelPage.Sources -> {
                 val title = if (store.servers.size > 1) "Add Project on ${serverName(page.serverID)}" else "Add Project"
@@ -764,6 +775,16 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             }
         }
 
+    /** When what is written may mean, then the calendar. */
+    private fun snoozeItems(snooze: CustomSnooze): List<PanelItem> {
+        val suggestions = store.snoozeSuggestions(query).mapIndexed { position, suggestion ->
+            PanelItem("snooze-$position", suggestion.title, "", PanelIcon.Glyph(Symbol.AlarmClock)) {
+                store.snooze(snooze.threadIDs, suggestion.until, snooze.fromSidebar)
+            }.apply { note = suggestion.moment }
+        }
+        return suggestions + PanelItem("snooze-date", "Pick a Date", "", PanelIcon.Glyph(Symbol.Calendar), keepsOpen = true) { open(PanelPage.SnoozeDate(snooze)) }
+    }
+
     private val appearanceItems: List<PanelItem>
         get() = Appearance.entries.map { appearance ->
             PanelItem("appearance-${appearance.raw}", appearance.label, "", PanelIcon.Glyph(appearance.symbol)) { Appearance.choose(appearance) }.apply {
@@ -1013,7 +1034,7 @@ internal val PanelPage.githubID: String? get() = (this as? PanelPage.GitHub)?.se
 
 /** It asks for something to be typed rather than searched. */
 internal val PanelPage.isTyped: Boolean
-    get() = this is PanelPage.NewProject || this is PanelPage.Folder || this == PanelPage.NewBot
+    get() = this is PanelPage.NewProject || this is PanelPage.Folder || this == PanelPage.NewBot || this is PanelPage.Snooze
 
 /** The keyboard comes by itself: the page asks for something to be typed, or searches the files. */
 internal val PanelPage.takesKeyboard: Boolean

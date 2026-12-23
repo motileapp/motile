@@ -389,6 +389,70 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 3))
     }
 
+    /// Opens the thread's menu and the snooze menu in it.
+    private func openSnoozeMenu(of title: String) -> Bool {
+        guard let thread = row(title) else { return false }
+        thread.press(forDuration: 1.2)
+        // The row's swipe has a Snooze of its own, which lies hidden behind the menu.
+        let named = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Snooze'"))
+        guard eventually({ named.allElementsBoundByIndex.contains { $0.isHittable } }) else { return false }
+        named.allElementsBoundByIndex.first { $0.isHittable }?.tap()
+        return app.buttons["In 6 Hours"].waitForExistence(timeout: 15)
+    }
+
+    func testCustomReadsAWrittenTimeAndSnoozesUntilAPickedDateAndEditOpensTheSettings() throws {
+        let nextMonth = try XCTUnwrap(Calendar.current.date(byAdding: .month, value: 1, to: Date())).formatted(.dateTime.month(.wide))
+        openSidebar()
+        XCTAssertTrue(openSnoozeMenu(of: "Screenshot of the Landing Page"))
+        app.buttons["Custom"].tap()
+        XCTAssertTrue(app.navigationBars["Snooze Until"].waitForExistence(timeout: 5))
+        type("7 days 16:00", into: app.textFields["Try 4 pm, 2 days or Feb 9"])
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'In 7 Days'")).firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Pick a Date"].tap()
+        let page = app.navigationBars["Pick a Date"]
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        app.buttons["Next Month"].tap()
+        let day = app.datePickers.buttons.matching(NSPredicate(format: "label CONTAINS %@", "\(nextMonth) 15")).firstMatch
+        XCTAssertTrue(shown(day))
+        day.tap()
+        page.buttons["Snooze"].tap()
+        let undo = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Undo'")).firstMatch
+        XCTAssertTrue(shown(undo))
+        undo.tap()
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 3))
+
+        XCTAssertTrue(openSnoozeMenu(of: "Screenshot of the Landing Page"))
+        app.buttons["Edit"].tap()
+        XCTAssertTrue(app.navigationBars["General"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Next Week (Monday)"].waitForExistence(timeout: 5))
+    }
+
+    func testAChangedSnoozeTimeAsksBeforeItResets() {
+        openSidebar()
+        app.buttons["Account"].tap()
+        XCTAssertTrue(shown(app.buttons["Settings"]))
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(shown(app.navigationBars["Settings"]))
+        app.buttons["General"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["General"].waitForExistence(timeout: 5))
+        let tomorrow = app.datePickers.firstMatch
+        for _ in 0..<4 where !tomorrow.exists || tomorrow.frame.maxY > app.frame.maxY * 0.75 { app.swipeUp(velocity: .slow) }
+        let reset = app.buttons["Reset"]
+        XCTAssertFalse(reset.exists)
+        tomorrow.buttons.firstMatch.tap()
+        let hour = app.pickerWheels.firstMatch
+        XCTAssertTrue(hour.waitForExistence(timeout: 5))
+        let is24Hour = (hour.value as? String)?.hasPrefix("0") == true
+        hour.adjust(toPickerWheelValue: is24Hour ? "07" : "7")
+        app.navigationBars["General"].tap()
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        reset.tap()
+        let asked = app.alerts["Reset the Snooze Times?"]
+        XCTAssertTrue(asked.waitForExistence(timeout: 5))
+        asked.buttons["Reset"].tap()
+        XCTAssertTrue(reset.waitForNonExistence(timeout: 5))
+    }
+
     func testABotsDetailsOpenItsChatOverTheSidebar() {
         openSidebar()
         guard let bot = row("Nap") else { return XCTFail("no row") }

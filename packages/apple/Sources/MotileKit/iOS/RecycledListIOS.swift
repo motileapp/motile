@@ -367,7 +367,7 @@ struct RecycledList<Item: Identifiable, Row: View>: UIViewRepresentable {
                     var attributes = UIMenuElement.Attributes()
                     if action.destructive { attributes.insert(.destructive) }
                     if action.disabled { attributes.insert(.disabled) }
-                    return UIAction(title: action.title, attributes: attributes) { _ in action.perform() }
+                    return UIAction(title: action.title, subtitle: action.detail, attributes: attributes) { _ in action.perform() }
                 })
             })
         }

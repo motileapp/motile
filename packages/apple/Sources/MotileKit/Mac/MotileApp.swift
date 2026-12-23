@@ -396,7 +396,7 @@ private struct WindowSheets: ViewModifier {
                 ConnectServerView(isFirst: false)
                     .frame(width: 620)
             }
-            .modal(item: $store.customSnooze) { CustomSnoozeSheet(snooze: $0) }
+            .modal(item: $store.snoozeDate) { SnoozeDateView(snooze: $0) }
             .modal(item: $store.movingThread) { MoveThreadSheet(choice: $0) }
             .modal(item: $store.signingInThread) { SignInAgainSheet(request: $0) }
             .modal(item: $store.updatingByHand) { UpdateByHandSheet(request: $0) }

@@ -1,4 +1,4 @@
-//! Snoozes threads until a day and a time the user picks: the Mac app's `CustomSnoozeSheet`.
+//! Snoozes threads until a day and a time picked from a calendar: the Mac app's `SnoozeDateView`.
 
 use chrono::{Duration, Local, NaiveDate, TimeZone};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -9,7 +9,7 @@ use crate::store::{CustomSnooze, Store};
 use crate::theme::{TextSize, colors};
 use crate::ui::{ActionButton, DateField, InputField, beside};
 
-pub struct CustomSnoozeSheet {
+pub struct SnoozeDateSheet {
     store: Entity<Store>,
     snooze: CustomSnooze,
     day: NaiveDate,
@@ -18,7 +18,7 @@ pub struct CustomSnoozeSheet {
     _subscription: Subscription,
 }
 
-impl CustomSnoozeSheet {
+impl SnoozeDateSheet {
     pub fn new(store: Entity<Store>, snooze: CustomSnooze, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let time = cx.new(|cx| InputState::new(window, cx).default_value("9:00").placeholder("Time"));
         let subscription = cx.subscribe(&time, |this, _, event: &InputEvent, cx| {
@@ -39,7 +39,7 @@ impl CustomSnoozeSheet {
             Ok(until) => {
                 let CustomSnooze { thread_ids, from_sidebar } = self.snooze.clone();
                 self.store.update(cx, |store, cx| {
-                    store.custom_snooze = None;
+                    store.snooze_date = None;
                     store.snooze(&thread_ids, until, from_sidebar, cx);
                     cx.notify();
                 });
@@ -53,13 +53,13 @@ impl CustomSnoozeSheet {
 
     fn close(&self, cx: &mut App) {
         self.store.update(cx, |store, cx| {
-            store.custom_snooze = None;
+            store.snooze_date = None;
             cx.notify();
         });
     }
 }
 
-impl Render for CustomSnoozeSheet {
+impl Render for SnoozeDateSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let today = Local::now().date_naive();

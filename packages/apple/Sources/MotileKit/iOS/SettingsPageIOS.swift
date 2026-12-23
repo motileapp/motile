@@ -202,6 +202,8 @@ struct SettingsPage: View {
                 .foregroundStyle(Color.themeMutedForeground)
         }
 
+        SnoozeSettingsSection(removal: $removal)
+
         Section {
             Toggle(isOn: Bindable(store).showsTurnChanges) { SettingsItemTitle("Turn changes") }
                 .settingsItem("turn-changes")
@@ -1264,6 +1266,30 @@ struct SettingsList<Content: View>: View {
         .scrollContentBackground(.hidden)
         .background(Color.themeBackground.ignoresSafeArea())
         .tint(Color.themePrimary)
+    }
+}
+
+/// When the snooze menus' days wake, and the way back to Motile's own times once they are others.
+private struct SnoozeSettingsSection: View {
+    @Environment(AppStore.self) private var store
+    @Binding var removal: Removal?
+
+    var body: some View {
+        @Bindable var store = store
+        Section {
+            TimeField("Tomorrow", time: $store.snoozeTimes.tomorrow)
+            TimeField("Next Week (Monday)", time: $store.snoozeTimes.nextWeek)
+            if store.snoozeTimesChanged {
+                Button("Reset", role: .destructive) { removal = .snoozeTimes }
+                    .foregroundStyle(Color.themeDestructive)
+            }
+        } header: {
+            SettingsHeader("Snooze")
+        } footer: {
+            Text(SnoozeTimes.caption)
+                .foregroundStyle(Color.themeMutedForeground)
+        }
+        .settingsTarget("snooze")
     }
 }
 

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What the settings take away once the user says so: a server, every copy of a server's threads,
 /// a project, an agent's account, the account's gateway, one of its accounts, one of its MCP servers,
-/// the backup or the relay.
+/// the backup, the relay or the user's snooze times.
 enum Removal: Identifiable {
     case server(Server)
     case serverCompletely(Server)
@@ -13,6 +13,7 @@ enum Removal: Identifiable {
     case mcpServer(McpServerRow)
     case backup
     case relay
+    case snoozeTimes
 
     var id: String {
         switch self {
@@ -25,6 +26,7 @@ enum Removal: Identifiable {
         case .mcpServer(let mcpServer): "mcp-server/\(mcpServer.id)"
         case .backup: "backup"
         case .relay: "relay"
+        case .snoozeTimes: "snooze-times"
         }
     }
 
@@ -39,6 +41,7 @@ enum Removal: Identifiable {
         case .mcpServer(let mcpServer): "Remove the “\(mcpServer.name)” MCP Server?"
         case .backup: "Turn Off the Backup?"
         case .relay: "Reset the Relay to Default?"
+        case .snoozeTimes: "Reset the Snooze Times?"
         }
     }
 
@@ -62,6 +65,8 @@ enum Removal: Identifiable {
             "Your servers stop backing up to the bucket and sync through your clients again. What is in the bucket stays there."
         case .relay:
             "Every device of your account goes back to Motile's relay when it can't connect directly."
+        case .snoozeTimes:
+            "Tomorrow and Next Week go back to the times Motile comes with, on every device."
         }
     }
 
@@ -71,7 +76,7 @@ enum Removal: Identifiable {
         case .server: "Unlink"
         case .serverCompletely: "Delete"
         case .backup: "Turn Off"
-        case .relay: "Reset"
+        case .relay, .snoozeTimes: "Reset"
         default: "Remove"
         }
     }
@@ -87,6 +92,7 @@ enum Removal: Identifiable {
         case .mcpServer(let mcpServer): store.removeMcpServer(mcpServer)
         case .backup: store.setBackup(nil)
         case .relay: store.useIrohRelays()
+        case .snoozeTimes: store.resetSnoozeTimes()
         }
     }
 }
