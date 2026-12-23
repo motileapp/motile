@@ -31,13 +31,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
 import app.motile.LocalCloseSheet
@@ -54,7 +51,7 @@ import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.Surface
-import app.motile.theme.TextSize
+import app.motile.ui.EmptyNote
 import app.motile.ui.SheetBar
 import app.motile.ui.Highlight
 import app.motile.ui.HighlightButton
@@ -334,7 +331,7 @@ private fun SectionRow(section: SettingsSection, selected: SettingsSection?, cho
 @Composable
 private fun Results(query: String, found: List<SettingsEntry>, highlighted: Int?, modifier: Modifier, open: (SettingsEntry) -> Unit) {
     val palette = LocalPalette.current
-    if (found.isEmpty()) return NoSearchResults(query, modifier)
+    if (found.isEmpty()) return EmptyNote("No settings found", modifier)
     SettingsList(modifier) {
         group {
             found.forEachIndexed { index, entry -> row {
@@ -370,13 +367,4 @@ fun SettingsSearchField(
         icon = Symbol.Search, size = ControlSize.Large, clearable = true, focusRequester = focus,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), onSubmit = onSubmit,
     )
-}
-
-/** What a search that found nothing says. */
-@Composable
-fun NoSearchResults(query: String, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("No results for “$query”", size = TextSize.Xl, weight = FontWeight.SemiBold, align = TextAlign.Center)
-        Text("Check the spelling or try a new search.", size = NOTE_TEXT, color = LocalPalette.current.mutedForeground, align = TextAlign.Center)
-    }
 }

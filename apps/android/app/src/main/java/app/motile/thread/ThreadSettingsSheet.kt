@@ -71,8 +71,8 @@ import app.motile.theme.LocalForeground
 import app.motile.theme.Theme
 import app.motile.ui.AgentIcon
 import app.motile.ui.DimButton
+import app.motile.ui.EmptyNote
 import app.motile.ui.SheetBar
-import app.motile.settings.NoSearchResults
 import app.motile.settings.SettingsSearchField
 import app.motile.settings.SettingsTiles
 import app.motile.settings.settingsTiles
@@ -321,7 +321,7 @@ private fun ColumnScope.ModelGroupPage(settings: ModelSettings, choice: AccountC
         query = it
         list.requestScrollToItem(0)
     })
-    if (found.isEmpty()) return NoSearchResults(query, Modifier.weight(1f))
+    if (found.isEmpty()) return EmptyNote("No models found", Modifier.weight(1f))
     LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(horizontal = rowPadding, vertical = 20.dp)) {
         found.forEachIndexed { index, section ->
             if (choice.namesProviders) {

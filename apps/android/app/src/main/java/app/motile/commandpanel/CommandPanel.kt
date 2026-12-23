@@ -45,7 +45,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
 import app.motile.LocalCloseSheet
@@ -56,6 +55,7 @@ import app.motile.layout.handlePanelShortcut
 import app.motile.theme.IconSize
 import app.motile.ui.ActionButton
 import app.motile.ui.Disabled
+import app.motile.ui.EmptyNote
 import app.motile.ui.Spinner
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -294,13 +294,7 @@ private fun Results(state: PanelState, page: PanelPage, onDrag: () -> Unit) {
         val empty = state.emptyText(page)
         if (items.isEmpty() && empty != null) {
             item("empty") {
-                Text(
-                    empty,
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
-                    size = TextSize.Sm,
-                    color = palette.mutedStrongerForeground,
-                    align = TextAlign.Center,
-                )
+                EmptyNote(empty)
             }
         }
         for (section in sections) {

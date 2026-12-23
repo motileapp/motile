@@ -289,16 +289,9 @@ struct CommandPanel: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if rows == 0 {
-                        Text(emptyText(page))
-                            .font(.ui(.sm))
-                            .foregroundStyle(Color.themeMutedStrongerForeground)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 24)
+                        EmptyNote(emptyText(page))
                             #if os(macOS)
                             .frame(height: height - (refused == nil ? 0 : Self.noticeHeight))
-                            #else
-                            .padding(.vertical, 28)
                             #endif
                     }
                     ForEach(sections) { section in
