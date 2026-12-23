@@ -252,6 +252,20 @@ pub extern "system" fn Java_app_motile_core_Native_collapses<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// Whether the composer has a menu for the word that ends `before_cursor`. Synchronous, on any
+/// thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_motile_core_Native_opensMenu<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    before_cursor: JString<'caller>,
+) -> bool {
+    env.with_env(|_env| -> Result<bool, jni::errors::Error> {
+        Ok(motile_core::skills::opens_menu(&before_cursor.to_string()))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// Which models a model picker's search finds (`model_search::matching_json`), JSON in and out.
 /// Synchronous, on any thread.
 #[unsafe(no_mangle)]

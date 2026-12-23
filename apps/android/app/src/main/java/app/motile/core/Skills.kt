@@ -150,7 +150,7 @@ private fun AppStore.composerThreadID(scope: ComposerScope): String? {
 fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = ComposerScope.Main) {
     if (skillMenuScope != scope && beforeCursor.isEmpty()) return
     skillMenuScope = scope
-    if (!beforeCursor.contains('$') && !beforeCursor.contains('/') && !beforeCursor.contains('@')) {
+    if (!Native.opensMenu(beforeCursor)) {
         skillMenuDismissed = null
         return closeSkillMenu()
     }

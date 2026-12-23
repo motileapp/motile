@@ -204,11 +204,24 @@ fn side_command(text: &str) -> Option<(Range<usize>, &'static str)> {
     Some((start..start + 1 + name.len(), name))
 }
 
+/// Whether the word that ends `before_cursor` is one the composer has a menu for.
+pub fn opens_menu(before_cursor: &str) -> bool {
+    typed(before_cursor).is_some() || mentioned(before_cursor).is_some()
+}
+
+/// The word that ends `before_cursor`, when it starts with `@`.
+pub fn mentioned(before_cursor: &str) -> Option<&str> {
+    Some(last_word(before_cursor)).filter(|word| word.starts_with('@'))
+}
+
+fn last_word(before_cursor: &str) -> &str {
+    before_cursor.rsplit(char::is_whitespace).next().unwrap_or_default()
+}
+
 /// The word that ends `before_cursor` when it starts with `$` or `/` and could go on to be a
 /// skill's name.
 pub fn typed(before_cursor: &str) -> Option<&str> {
-    let start = before_cursor.rfind(char::is_whitespace).map_or(0, |at| at + 1);
-    let word = &before_cursor[start..];
+    let word = last_word(before_cursor);
     let query = word.strip_prefix(['$', '/'])?;
     query.chars().all(is_name_character).then_some(word)
 }
@@ -271,9 +284,8 @@ fn offer_source(offer: &Offered) -> (Cow<'static, str>, &'static str) {
 /// threads whose titles do, the open thread's side chats first, then the most recent; and the bots
 /// whose names do, first in a chat and last elsewhere. `None` when no word starts with `@`.
 pub fn mention_menu(before_cursor: &str, offered: Mentionable<'_>) -> Option<Menu> {
-    let start = before_cursor.rfind(char::is_whitespace).map_or(0, |at| at + 1);
-    let typed = &before_cursor[start..];
-    let query = typed.strip_prefix('@')?.to_lowercase();
+    let typed = mentioned(before_cursor)?;
+    let query = typed[1..].to_lowercase();
     let mut ranked: Vec<(u32, &ThreadChoice)> = offered
         .threads
         .iter()
@@ -541,6 +553,20 @@ mod tests {
         assert_eq!(typed("open /Users/me"), None, "a path");
         assert_eq!(typed("use $ship-it "), None, "the word has ended");
         assert_eq!(typed("a$b"), None);
+    }
+
+    #[test]
+    fn only_the_word_being_typed_opens_the_menu() {
+        for opens in
+            ["/", "$sh", "@", "a pressed/active state, then /si", "mail a@b.co and @yek", "line\n@", "全角\u{3000}@"]
+        {
+            assert!(opens_menu(opens), "{opens}");
+        }
+        for stays_shut in
+            ["", "pressed/active", "pressed/active state", "a@b.co", "it costs $5 or", "open /Users/me", "/side "]
+        {
+            assert!(!opens_menu(stays_shut), "{stays_shut}");
+        }
     }
 
     #[test]
