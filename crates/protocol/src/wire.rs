@@ -2164,9 +2164,13 @@ pub enum Request {
         #[serde(default)]
         fetch: bool,
     },
-    /// The skills each agent's account can run in the project. `Skills` answers.
+    /// The skills each agent's account can run in the project. `Skills` answers at once with those
+    /// known, and what changes comes to those who `WatchSkills`. Skills never listed are waited for:
+    /// those of `account`, whose answer may lack other accounts, or without one every account's.
     Skills {
         project_id: String,
+        #[serde(default)]
+        account: Option<String>,
     },
     /// The skills of each project the server listed them of: `ProjectSkills` answers whenever they
     /// change, until the client stops listening.

@@ -834,7 +834,7 @@ async fn a_message_starts_the_skills_the_agent_lists_in_the_project() {
     std::fs::write(skill.join("SKILL.md"), "---\nname: ship-it\ndescription: Commit and open a pull request\n---\n")
         .unwrap();
 
-    let request = Request::Skills { project_id: new_thread.project_id.clone() };
+    let request = Request::Skills { project_id: new_thread.project_id.clone(), account: None };
     let Message::Skills { accounts } = connection.request(&request).await.unwrap() else { panic!("skills answer") };
     let claude = accounts.iter().find(|listed| listed.account == "claude").unwrap();
     let skill = |name: &str, description: &str, source| Skill {
@@ -879,11 +879,12 @@ async fn a_message_starts_the_skills_the_agent_lists_in_the_project() {
 }
 
 #[tokio::test]
-async fn a_skill_added_after_the_skills_were_listed_is_offered_at_once() {
-    let harness = Harness::with_sessions("fixtures/edit-and-run.jsonl", &[]).await;
+async fn listed_skills_are_offered_at_once_while_a_skill_just_added_is_listed_behind_them() {
+    let holding = [("FAKE_AGENT_SKILLS_HELD_FILE", "held.txt")];
+    let harness = Harness::with_sessions("fixtures/edit-and-run.jsonl", &holding).await;
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Claude).await.unwrap();
-    let request = Request::Skills { project_id: new_thread.project_id.clone() };
+    let request = Request::Skills { project_id: new_thread.project_id.clone(), account: None };
     let claude_skills = |answer: Message| {
         let Message::Skills { accounts } = answer else { panic!("skills answer") };
         let claude = accounts.into_iter().find(|listed| listed.account == "claude").unwrap();
@@ -894,8 +895,37 @@ async fn a_skill_added_after_the_skills_were_listed_is_offered_at_once() {
     let skill = Path::new(&harness.folder("project")).join(".claude/skills/deploy");
     std::fs::create_dir_all(&skill).unwrap();
     std::fs::write(skill.join("SKILL.md"), "---\nname: deploy\ndescription: Deploy the app\n---\n").unwrap();
+    let held = harness.dir.path().join("held.txt");
+    std::fs::write(&held, "claude").unwrap();
+    assert!(!claude_skills(connection.request(&request).await.unwrap()).contains(&"deploy".to_string()));
 
+    // A message that names it waits for it, so that it runs.
+    std::fs::remove_file(held).unwrap();
+    let thread_id = send(&connection, None, Some(new_thread), "$deploy the app").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.texts().last().unwrap(), &"I followed the `deploy` skill for: the app.");
     assert!(claude_skills(connection.request(&request).await.unwrap()).contains(&"deploy".to_string()));
+}
+
+#[tokio::test]
+async fn an_account_s_skills_never_listed_dont_wait_for_another_account_s() {
+    let holding = [("FAKE_AGENT_SKILLS_HELD_FILE", "held.txt")];
+    let harness = Harness::with_sessions("fixtures/edit-and-run.jsonl", &holding).await;
+    let held = harness.dir.path().join("held.txt");
+    std::fs::write(&held, "codex").unwrap();
+    let connection = harness.connect().await;
+    let project_id = harness.new_thread(&connection, Agent::Claude).await.unwrap().project_id;
+    let listed = |answer: Message| {
+        let Message::Skills { accounts } = answer else { panic!("skills answer") };
+        accounts.into_iter().filter(|listed| !listed.skills.is_empty()).map(|listed| listed.account).collect::<Vec<_>>()
+    };
+
+    let request = Request::Skills { project_id: project_id.clone(), account: Some("claude".into()) };
+    assert_eq!(listed(connection.request(&request).await.unwrap()), ["claude"]);
+
+    std::fs::remove_file(held).unwrap();
+    let request = Request::Skills { project_id, account: None };
+    assert_eq!(listed(connection.request(&request).await.unwrap()), ["claude", "codex", "opencode"]);
 }
 
 #[tokio::test]
@@ -905,7 +935,7 @@ async fn a_skill_added_is_listed_and_sent_to_the_clients_that_follow_the_skills_
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Claude).await.unwrap();
     let project_id = new_thread.project_id.clone();
-    connection.request(&Request::Skills { project_id: project_id.clone() }).await.unwrap();
+    connection.request(&Request::Skills { project_id: project_id.clone(), account: None }).await.unwrap();
     let mut follow = connection.follow(&Request::WatchSkills).await.unwrap();
 
     // The client isn't told when the server starts sending, so the skill is written until it is sent.
@@ -921,14 +951,22 @@ async fn a_skill_added_is_listed_and_sent_to_the_clients_that_follow_the_skills_
         }
     });
 
-    let pushed = tokio::time::timeout(TIMEOUT, follow.next()).await.expect("the skills are sent");
+    // Each account's are sent as it answers, so another's may come first.
+    let sent = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let pushed = follow.next().await;
+            let Ok(Some(Message::ProjectSkills { project_id: pushed_project, accounts })) = pushed else {
+                panic!("skills sent: {pushed:?}")
+            };
+            assert_eq!(pushed_project, project_id);
+            let claude = accounts.iter().find(|listed| listed.account == "claude").unwrap();
+            if claude.skills.iter().any(|skill| skill.name == "deploy") {
+                return;
+            }
+        }
+    });
+    sent.await.expect("the skill is sent");
     writing.abort();
-    let Ok(Some(Message::ProjectSkills { project_id: pushed_project, accounts })) = pushed else {
-        panic!("skills sent: {pushed:?}")
-    };
-    assert_eq!(pushed_project, project_id);
-    let claude = accounts.iter().find(|listed| listed.account == "claude").unwrap();
-    assert!(claude.skills.iter().any(|skill| skill.name == "deploy"), "{:?}", claude.skills);
 }
 
 #[tokio::test]
@@ -10715,7 +10753,7 @@ async fn a_bot_runs_its_own_skills_and_a_group_chat_sends_a_skill_to_the_members
     add_skill(&scout, "deploy-check");
     add_skill(&ledger, "close-books");
 
-    let request = Request::Skills { project_id: bot_project_id(&scout.id) };
+    let request = Request::Skills { project_id: bot_project_id(&scout.id), account: None };
     let Message::Skills { accounts } = connection.request(&request).await.unwrap() else { panic!("skills answer") };
     assert_eq!(accounts.len(), 1, "only the bot's account lists its skills");
     let listed: Vec<(&str, SkillSource)> =
@@ -10904,7 +10942,7 @@ async fn the_skills_of_a_project_opencode_has_not_opened_yet_are_all_listed() {
     let skill = Path::new(&harness.folder("project")).join(".opencode/skills/ship-it");
     std::fs::create_dir_all(&skill).unwrap();
     std::fs::write(skill.join("SKILL.md"), "---\nname: ship-it\ndescription: Ship it\n---\n").unwrap();
-    let answer = connection.request(&Request::Skills { project_id }).await.unwrap();
+    let answer = connection.request(&Request::Skills { project_id, account: None }).await.unwrap();
     let Message::Skills { accounts } = answer else { panic!("skills answer") };
     let listed = accounts.iter().find(|listed| listed.account == "opencode").unwrap();
     let names: Vec<&str> = listed.skills.iter().map(|skill| skill.name.as_str()).collect();

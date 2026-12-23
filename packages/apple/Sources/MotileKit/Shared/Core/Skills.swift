@@ -281,7 +281,7 @@ extension AppStore {
                 skillMenu = nil
                 return waiting?() ?? ()
             }
-            if menu.rows.map(\.name) != skillMenu?.rows.map(\.name) { skillHighlight.key(0) }
+            if menu.rows.map(\.name) != skillMenu?.rows.map(\.name) { skillHighlight.key(litRow(in: menu)) }
             skillMenu = menu
             if waiting != nil { pickSkill() }
         }
@@ -289,6 +289,15 @@ extension AppStore {
             guard let self, asked == skillMenusAsked, skillMenusAnswered < asked, skillMenu == nil, skillMenuDismissed == nil, !skillMenuFitsNothing else { return }
             skillMenuLoading = true
         }
+    }
+
+    /// The row `menu` opens lit: the first, or the one lit now when only the skills changed.
+    private func litRow(in menu: SkillMenu) -> Int {
+        guard let shown = skillMenu, shown.typed == menu.typed, skillHighlight.index > 0,
+            shown.rows.indices.contains(skillHighlight.index)
+        else { return 0 }
+        let lit = shown.rows[skillHighlight.index].name
+        return menu.rows.firstIndex { $0.name == lit } ?? 0
     }
 
     /// How long the menu's skills may take before the menu says they are loading.

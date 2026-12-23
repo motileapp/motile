@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use motile_protocol::auth_api::Me;
-use motile_protocol::wire::{Activity, ITEMS_FORMAT, Item, ItemKind, Project, ServerInfo, Thread};
+use motile_protocol::wire::{AccountSkills, Activity, ITEMS_FORMAT, Item, ItemKind, Project, ServerInfo, Thread};
 use rusqlite::{Connection, OptionalExtension, Params, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -53,6 +53,13 @@ CREATE TABLE IF NOT EXISTS held (
 );
 -- Where the client last left each thread's transcript, which it opens at again.
 CREATE TABLE IF NOT EXISTS places (thread_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+-- What each server last listed of its projects' skills, which the composers offer at once.
+CREATE TABLE IF NOT EXISTS skills (
+    server_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (server_id, project_id)
+);
 ";
 
 const MEDIA_SWEPT: &str = "media_swept";
@@ -226,7 +233,7 @@ impl Cache {
     pub fn clear(&self) {
         let _ = self.connection().execute_batch(
             "DELETE FROM kv; DELETE FROM servers; DELETE FROM projects; DELETE FROM threads; DELETE FROM items;
-             DELETE FROM held; DELETE FROM places;",
+             DELETE FROM held; DELETE FROM places; DELETE FROM skills;",
         );
     }
 
@@ -253,8 +260,25 @@ impl Cache {
         let unshown = drop_items(&connection, "SELECT id FROM threads WHERE server_id = ?1", [server_id]);
         let _ = connection.execute("DELETE FROM threads WHERE server_id = ?1", [server_id]);
         let _ = connection.execute("DELETE FROM projects WHERE server_id = ?1", [server_id]);
+        let _ = connection.execute("DELETE FROM skills WHERE server_id = ?1", [server_id]);
         let _ = connection.execute("DELETE FROM servers WHERE id = ?1", [server_id]);
         unshown
+    }
+
+    pub fn skills(&self, server_id: &str, project_id: &str) -> Option<Vec<AccountSkills>> {
+        let select = "SELECT payload FROM skills WHERE server_id = ?1 AND project_id = ?2";
+        let text: Option<String> =
+            self.connection().query_row(select, [server_id, project_id], |row| row.get(0)).optional().ok()?;
+        serde_json::from_str(&text?).ok()
+    }
+
+    pub fn set_skills(&self, server_id: &str, project_id: &str, accounts: &[AccountSkills]) {
+        let text = serde_json::to_string(accounts).unwrap_or_default();
+        let _ = self.connection().execute(
+            "INSERT INTO skills (server_id, project_id, payload) VALUES (?1, ?2, ?3)
+             ON CONFLICT(server_id, project_id) DO UPDATE SET payload = excluded.payload",
+            [server_id, project_id, &text],
+        );
     }
 
     pub fn projects(&self, server_id: &str) -> Vec<Project> {

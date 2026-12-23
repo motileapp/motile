@@ -240,6 +240,8 @@ for tests. `api.rs` is the JSON the client and the core exchange.
   view and the gateway pages.
 - `pull_request.rs`, `linear.rs`, `ricrac.rs`, `git.rs`, `browse.rs`, `skills.rs`, `snooze.rs`,
   `search.rs`, `markup.rs`, `server_stats.rs`: what those parts of the clients show.
+- `core/skill_lists.rs`: the skills the composers offer, at once as last heard, kept in the cache, and
+  asked for again behind the answer.
 - `palette/`: what the command panel (⌘K) and the sidebar's search find, ranked: commands,
   chats, projects, settings and messages. `core/panel.rs` keeps its searches, and
   `project_search.rs` makes Go to File's and Search Project Contents' answers ready to show.
