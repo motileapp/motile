@@ -361,6 +361,11 @@ extension CoreBridge {
         text.withCString { motile_collapses($0) }
     }
 
+    /// Whether the composer has a menu for the word that ends `beforeCursor`, answered at once on any thread.
+    static func opensMenu(_ beforeCursor: String) -> Bool {
+        beforeCursor.withCString { motile_opens_menu($0) }
+    }
+
     /// The last part of a server's path, `x` of `/a/x` and of `C:\a\x`, answered at once on any thread.
     static func pathName(_ path: String) -> String {
         answer(path) { motile_path_name($0) }

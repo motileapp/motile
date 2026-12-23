@@ -38,6 +38,9 @@ char *motile_model_search(const char *input_json);
 // Whether a message of `text_utf8` is shown cut, for the copy shown while it travels, on any thread.
 bool motile_collapses(const char *text_utf8);
 
+// Whether the composer has a menu for the word that ends `before_cursor_utf8`, on any thread.
+bool motile_opens_menu(const char *before_cursor_utf8);
+
 // The last part of a server's path, `x` of `/a/x` and of `C:\a\x`, on any thread. Free the
 // answer with `motile_free_string`.
 char *motile_path_name(const char *path_utf8);

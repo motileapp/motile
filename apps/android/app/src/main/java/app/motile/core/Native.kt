@@ -27,6 +27,9 @@ object Native {
     /** Whether a message of `text` is shown cut, for the copy shown while it travels. Any thread. */
     @JvmStatic external fun collapses(text: String): Boolean
 
+    /** Whether the composer has a menu for the word that ends `beforeCursor`. Any thread. */
+    @JvmStatic external fun opensMenu(beforeCursor: String): Boolean
+
     /** Which models a model picker's search finds, by their places. Any thread. */
     @JvmStatic external fun modelSearch(input: String): String
 

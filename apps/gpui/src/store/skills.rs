@@ -164,6 +164,8 @@ pub struct Skills {
     loading_soon: Option<Task<()>>,
     /// The menu of the word last typed is asked for and hasn't come.
     asking: bool,
+    /// Nothing fit the word when last asked, so its menu isn't said to be loading as more is typed.
+    fits_nothing: bool,
     /// A Return or Tab pressed before the menu came, which picks once it has.
     waiting: Option<SkillKey>,
     /// The word whose menu was put away, which stays away until another is typed.
@@ -227,7 +229,7 @@ impl Store {
             self.close_skill_menu(cx);
             self.skills.scope = scope.clone();
         }
-        if !before_cursor.contains(['$', '/', '@']) {
+        if !motile_core::skills::opens_menu(before_cursor) {
             self.skills.dismissed = None;
             return self.close_skill_menu(cx);
         }
@@ -267,6 +269,7 @@ impl Store {
             if skills.dismissed.as_ref() != Some(&menu.typed) {
                 skills.dismissed = None;
             }
+            skills.fits_nothing = menu.rows.is_empty();
             if menu.rows.is_empty() || skills.dismissed.is_some() {
                 skills.menu = None;
                 return unpicked(store, cx);
@@ -289,6 +292,7 @@ impl Store {
                     || skills.answered >= asked
                     || skills.menu.is_some()
                     || skills.dismissed.is_some()
+                    || skills.fits_nothing
                 {
                     return;
                 }
@@ -317,6 +321,7 @@ impl Store {
         self.skills.asked += 1;
         self.skills.typed = None;
         self.skills.asking = false;
+        self.skills.fits_nothing = false;
         self.skills.waiting = None;
         let loading = std::mem::take(&mut self.skills.loading);
         if self.skills.menu.take().is_some() || loading {

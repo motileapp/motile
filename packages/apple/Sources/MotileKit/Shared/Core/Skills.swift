@@ -252,7 +252,7 @@ extension AppStore {
     func readSkillMenu(beforeCursor: String, in scope: ComposerScope = .main) {
         guard skillMenuScope == scope || !beforeCursor.isEmpty else { return }
         skillMenuScope = scope
-        guard beforeCursor.contains("$") || beforeCursor.contains("/") || beforeCursor.contains("@") else {
+        guard CoreBridge.opensMenu(beforeCursor) else {
             skillMenuDismissed = nil
             return closeSkillMenu()
         }
@@ -276,6 +276,7 @@ extension AppStore {
             guard case .success(let answer) = result else { return waiting?() ?? () }
             let menu = SkillMenu(json: answer)
             if menu.typed != skillMenuDismissed { skillMenuDismissed = nil }
+            skillMenuFitsNothing = menu.rows.isEmpty
             guard !menu.rows.isEmpty, skillMenuDismissed == nil else {
                 skillMenu = nil
                 return waiting?() ?? ()
@@ -285,7 +286,7 @@ extension AppStore {
             if waiting != nil { pickSkill() }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.skillMenuPatience) { [weak self] in
-            guard let self, asked == skillMenusAsked, skillMenusAnswered < asked, skillMenu == nil, skillMenuDismissed == nil else { return }
+            guard let self, asked == skillMenusAsked, skillMenusAnswered < asked, skillMenu == nil, skillMenuDismissed == nil, !skillMenuFitsNothing else { return }
             skillMenuLoading = true
         }
     }
@@ -299,6 +300,7 @@ extension AppStore {
         skillMenu = nil
         skillMenuLoading = false
         skillMenuAsking = false
+        skillMenuFitsNothing = false
         skillPickWaiting = nil
     }
 
