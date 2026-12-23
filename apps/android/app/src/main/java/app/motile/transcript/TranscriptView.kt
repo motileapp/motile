@@ -1,11 +1,7 @@
 package app.motile.transcript
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -108,7 +104,6 @@ import app.motile.theme.Palette
 import app.motile.theme.Theme
 import app.motile.theme.symbolSide
 import app.motile.ui.Icon
-import app.motile.ui.Appearing
 import app.motile.ui.JumpButton
 import app.motile.ui.drawFace
 import app.motile.ui.Text
@@ -854,23 +849,19 @@ fun TranscriptView(
                 }
             }
         }
-        val fade = tween<Float>(PageJumps.FADE)
         val jumpGap = if (startsAtTop) TranscriptView.pageJumpButtonGap else TranscriptView.jumpButtonGap
-        Appearing(
-            if (startsAtTop) pageJumps.shown == PageJumps.Way.Top && !topTaken else topJumps && !topTaken,
-            Modifier.align(Alignment.TopCenter).padding(top = top + jumpGap),
-            enter = if (startsAtTop) fadeIn(fade) else EnterTransition.None,
-            exit = if (startsAtTop) fadeOut(fade) else ExitTransition.None,
-        ) {
-            JumpButton(Symbol.ArrowUp, "Scroll to top", Modifier, pending = follower.loadingStart) { scrollToStart() }
+        val showsTop = if (startsAtTop) pageJumps.shown == PageJumps.Way.Top else topJumps
+        val showsEnd = if (startsAtTop) pageJumps.shown == PageJumps.Way.Bottom else jumps
+        if (showsTop && !topTaken) {
+            JumpButton(
+                Symbol.ArrowUp, "Scroll to top", Modifier.align(Alignment.TopCenter).padding(top = top + jumpGap),
+                pending = follower.loadingStart,
+            ) {
+                scrollToStart()
+            }
         }
-        Appearing(
-            if (startsAtTop) pageJumps.shown == PageJumps.Way.Bottom else jumps,
-            Modifier.align(Alignment.BottomCenter).padding(bottom = TranscriptView.jumpButtonBottom(bottom, jumpGap)),
-            enter = if (startsAtTop) fadeIn(fade) else EnterTransition.None,
-            exit = if (startsAtTop) fadeOut(fade) else ExitTransition.None,
-        ) {
-            JumpButton(Symbol.ArrowDown, "Scroll to end", Modifier) {
+        if (showsEnd) {
+            JumpButton(Symbol.ArrowDown, "Scroll to end", Modifier.align(Alignment.BottomCenter).padding(bottom = TranscriptView.jumpButtonBottom(bottom, jumpGap))) {
                 follower.pinned = true
                 follower.userScrolling = false
                 follower.revealed = null

@@ -6,7 +6,7 @@ struct PageJumps {
     enum Way { case top, bottom }
 
     /// How many screens down the page the ways out start to show.
-    private static let far: CGFloat = 5
+    private static let far: CGFloat = 3
     /// How far a scroll goes the other way before it counts as turned around.
     private static let turn: CGFloat = 24
     /// How long after the last scroll they stay.

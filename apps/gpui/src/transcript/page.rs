@@ -14,7 +14,6 @@ use super::rows::{error_box, row_key};
 use crate::store::Store;
 use crate::theme::{self, ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::jump_button::{PAGE_JUMP_BUTTON_GAP, jump_button};
-use crate::ui::motion::{eased_from, lingering};
 use crate::ui::{ActionButton, Spinner, icons};
 
 pub struct PageRoute {
@@ -135,15 +134,15 @@ impl PageRoute {
         }));
     }
 
-    fn jump(&self, way: Way, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn jump(&self, way: Way, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toast = self.store.read(cx).open_toast().is_some();
-        let shown = self.jumps.shown().filter(|shown| *shown == way && !(way == Way::Top && toast));
+        if self.jumps.shown() != Some(way) || (way == Way::Top && toast) {
+            return None;
+        }
         let (id, symbol, tip) = match way {
             Way::Top => ("page-to-top", "arrow-up", "Scroll to top"),
             Way::Bottom => ("page-to-end", "arrow-down", "Scroll to end"),
         };
-        let (_, leaving) = lingering((id, 0usize), shown, page_jumps::FADE, window, cx)?;
-        let opacity = eased_from((id, 1usize), 0., if leaving { 0. } else { 1. }, page_jumps::FADE, window, cx);
         let button = jump_button(id, symbol, tip, false, cx)
             .on_hover(cx.listener(|this, hovered, _, _| this.jump_hovered = *hovered))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -155,7 +154,7 @@ impl PageRoute {
                 this.jump_hovered = false;
                 cx.notify();
             }));
-        let place = div().absolute().left_0().right_0().flex().justify_center().opacity(opacity).child(button);
+        let place = div().absolute().left_0().right_0().flex().justify_center().child(button);
         let place = match way {
             Way::Top => place.top(px(theme::TOP_BAR + PAGE_JUMP_BUTTON_GAP)),
             Way::Bottom => place.bottom(px(PAGE_JUMP_BUTTON_GAP)),
@@ -237,7 +236,7 @@ impl Render for PageRoute {
         let c = colors(cx);
         self.follow_scroll(cx);
         let program = self.program(window, cx);
-        let jumps = [Way::Top, Way::Bottom].map(|way| self.jump(way, window, cx));
+        let jumps = [Way::Top, Way::Bottom].map(|way| self.jump(way, cx));
         div()
             .id("page-route")
             .size_full()

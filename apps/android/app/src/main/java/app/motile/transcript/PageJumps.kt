@@ -41,10 +41,8 @@ class PageJumps(private val turn: Float) {
 
     companion object {
         /** How many screens down the page the ways out start to show. */
-        private const val FAR = 5
+        private const val FAR = 3
         /** How long after the last scroll they stay, in milliseconds. */
         const val REST = 3000L
-        /** How long they take to come and to go, in milliseconds. */
-        const val FADE = 200
     }
 }
