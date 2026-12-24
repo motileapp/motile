@@ -4851,7 +4851,15 @@ impl Core {
         self.refollow(&server_id, thread_id);
     }
 
+    /// Whether the server counts what agents sent with `send_to_user` among a thread's media.
+    fn counts_sent_media(&self, server_id: &str) -> bool {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        let info = server.and_then(|server| server.info.as_ref());
+        info.is_some_and(|info| info.protocol >= motile_protocol::SENT_MEDIA_PROTOCOL)
+    }
+
     fn thread_message(&mut self, thread_id: &str, message: Message) {
+        let counts_sent = self.open.get(thread_id).is_some_and(|open| self.counts_sent_media(&open.server_id));
         let Some(open) = self.open.get_mut(thread_id) else { return };
         match message {
             Message::Opened { reset, activity, start } => {
@@ -4900,7 +4908,7 @@ impl Core {
                 let cwd = open.transcript.cwd();
                 let mut media_changed = false;
                 for list in open.media.lists() {
-                    media_changed |= list.take_items(&items, cwd);
+                    media_changed |= list.take_items(&items, cwd, counts_sent);
                 }
                 let items: Vec<Item> = items
                     .into_iter()
@@ -9121,7 +9129,7 @@ impl Core {
 
 async fn fetch_media(link: &Link, thread_id: &str, ask: Ask, cwd: String) -> Result<Answer, String> {
     let Ask { at, before, after } = ask;
-    let request = Request::ThreadMedia { thread_id: thread_id.to_string(), at, before, after };
+    let request = Request::ThreadMedia { thread_id: thread_id.to_string(), at, before, after, sent: true };
     match link.request(&request).await.map_err(error_text)? {
         Message::ThreadMedia { total, videos, rev, first, items, found } => {
             let shown = move || items.iter().map(|item| Showing::of(item, &cwd)).collect();

@@ -1042,6 +1042,23 @@ pub struct Item {
     pub kind: ItemKind,
 }
 
+impl Item {
+    /// The images and videos it shows the user as the thread's own, in its order: a message's, a
+    /// reply's or those the agent sent. Plain files, what tool calls showed the agent and what the
+    /// agents it started showed are left out.
+    pub fn shown_media(&self) -> impl Iterator<Item = &Media> {
+        let shows = !self.media.is_empty()
+            && self.parent.is_none()
+            && (matches!(self.kind, ItemKind::User { .. } | ItemKind::Assistant { .. }) || self.is_sent_to_user());
+        self.media.iter().filter(move |media| shows && !media.file)
+    }
+
+    /// Whether it is a message the agent sent the user with `send_to_user`.
+    pub fn is_sent_to_user(&self) -> bool {
+        matches!(&self.kind, ItemKind::Tool { call } if call.sent_to_user().is_some())
+    }
+}
+
 /// Reads the blocks' indexes from the strings JSON keys are, which serde doesn't once a message
 /// that holds the item was buffered to find its type. A key that is no index is left out.
 fn blocks<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<u32, Value>, D::Error> {
@@ -1637,6 +1654,10 @@ pub enum Request {
         at: MediaAt,
         before: u32,
         after: u32,
+        /// Counts those the agent sent with `send_to_user` too, which clients before
+        /// `SENT_MEDIA_PROTOCOL` don't know of.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sent: bool,
     },
     /// Starts a turn, in `thread_id` or in a thread created from `new_thread`. While a turn is
     /// running the message is queued until the turn ends, when it starts the next one. An agent

@@ -84,6 +84,7 @@ class GalleryTest {
     fun theViewerGoesThroughTheMediaTabsInItsOrderAndTheTranscriptsInItsOwn() {
         val newest = Viewing.ofThread("t", ThreadMedia(listOf(a, b)), b.id)!!
         assertEquals("the newest comes first", 0, newest.position)
+        assertEquals("and is the last of them", 1, newest.index)
         assertEquals("next is older", a.viewed, newest.stepped(1).item)
         assertEquals(1, newest.stepped(1).position)
         val grown = newest.taking(ThreadMedia(listOf(a, b, c)), tab)

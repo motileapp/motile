@@ -378,12 +378,14 @@ impl MediaList {
         }
     }
 
-    /// Takes what the items show now, as they come and change. Gives whether any is of the list.
-    pub fn take_items(&mut self, items: &[Item], cwd: &str) -> bool {
+    /// Takes what the items show now, as they come and change, without what the agent sent when the
+    /// server doesn't count that. Gives whether any is of the list.
+    pub fn take_items(&mut self, items: &[Item], cwd: &str, counts_sent: bool) -> bool {
         let mut taken = false;
         for item in items {
             let known = self.items.contains_key(&item.id) || self.arrived.contains_key(&item.id);
-            if !known && !gallery::has_media(item) {
+            let counted = gallery::has_media(item) && (counts_sent || !item.is_sent_to_user());
+            if !known && !counted {
                 continue;
             }
             taken = true;
@@ -493,6 +495,8 @@ fn by_item(items: Vec<Showing>) -> HashMap<String, Showing> {
 
 #[cfg(test)]
 mod tests {
+    use motile_protocol::wire::SEND_TO_USER_TOOL;
+
     use super::*;
     use serde_json::json;
 
@@ -624,7 +628,7 @@ mod tests {
         let mut list = opened(&server, 3);
         list.change();
 
-        assert!(list.take_items(&[server.add()], "/"));
+        assert!(list.take_items(&[server.add()], "/", true));
 
         assert_eq!(list.next_ask(), None);
         let change = list.change().unwrap();
@@ -638,15 +642,15 @@ mod tests {
         let mut list = opened(&server, 5);
         list.change();
 
-        list.take_items(&[item(4, 6, &["4.png"])], "/");
+        list.take_items(&[item(4, 6, &["4.png"])], "/", true);
         assert!(list.change().is_none());
-        list.take_items(&[item(4, 7, &["4.png", "more.png"])], "/");
+        list.take_items(&[item(4, 7, &["4.png", "more.png"])], "/", true);
         assert_eq!(names(&list.change().unwrap().media), ["more"]);
-        list.take_items(&[item(2, 8, &[])], "/");
+        list.take_items(&[item(2, 8, &[])], "/", true);
         let change = list.change().unwrap();
         assert_eq!((change.placed, names(&change.media)), (Placed::All, vec!["0", "1", "3", "4", "more"]));
         assert_eq!(list.next_ask(), None);
-        assert!(!list.take_items(&[item(6, 9, &[])], "/"));
+        assert!(!list.take_items(&[item(6, 9, &[])], "/", true));
     }
 
     #[test]
@@ -656,7 +660,7 @@ mod tests {
         let ask = list.next_ask().unwrap();
         let counted = server.add();
         let answer = server.answer(&ask);
-        list.take_items(&[counted, server.add()], "/");
+        list.take_items(&[counted, server.add()], "/", true);
         list.take(answer);
         assert_eq!(names(&list.change().unwrap().media), ["8", "9", "10", "11"]);
 
@@ -664,7 +668,7 @@ mod tests {
         let ask = list.next_ask().unwrap();
         let unseen = server.add();
         list.take(server.answer(&ask));
-        list.take_items(&[unseen], "/");
+        list.take_items(&[unseen], "/", true);
         server.serve(&mut list);
         let change = list.change().unwrap();
         assert_eq!((change.older, change.newer), (6, 0));
@@ -813,6 +817,25 @@ mod tests {
     }
 
     #[test]
+    fn what_the_agent_sent_is_taken_only_when_the_server_counts_it() {
+        let server = Server::with(3);
+        let input = json!({ "message": "![one](/one.png)" }).to_string();
+        let sent: Item = serde_json::from_value(json!({
+            "id": "sent", "seq": 3, "rev": 4, "created_at": 0.0, "type": "tool",
+            "media": [{ "id": "one.png", "src": "/one.png", "video": false, "size": 1 }],
+            "call": { "id": "sent", "name": SEND_TO_USER_TOOL, "input": input, "output": null, "status": "succeeded" },
+        }))
+        .unwrap();
+        let mut list = opened(&server, 10);
+        list.change();
+
+        assert!(!list.take_items(std::slice::from_ref(&sent), "/", false));
+        assert_eq!(list.change(), None);
+        assert!(list.take_items(&[sent], "/", true));
+        assert_eq!(names(&list.change().unwrap().media), ["one"]);
+    }
+
+    #[test]
     fn one_that_arrives_beyond_what_the_viewer_loaded_changes_only_the_counts() {
         let mut server = Server::with(1_000);
         let mut list = MediaList::around(1, "m500".into(), "500.png".into());
@@ -820,8 +843,8 @@ mod tests {
         list.change();
 
         let new = server.add();
-        list.take_items(std::slice::from_ref(&new), "/");
-        list.take_items(&[new], "/");
+        list.take_items(std::slice::from_ref(&new), "/", true);
+        list.take_items(&[new], "/", true);
         assert_eq!(server.serve(&mut list), 1);
 
         let change = list.change().unwrap();
@@ -836,7 +859,7 @@ mod tests {
         assert_eq!((unkept.items.len(), unkept.total), (3, 10));
         assert!(list.unkept().is_none());
 
-        list.take_items(&[server.add()], "/");
+        list.take_items(&[server.add()], "/", true);
         let unkept = list.unkept().unwrap();
         assert_eq!((unkept.items.len(), unkept.total), (1, 11));
         assert!(unkept.outdated.is_empty());

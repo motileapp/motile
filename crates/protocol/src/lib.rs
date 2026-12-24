@@ -43,7 +43,9 @@ pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
 /// `GATEWAY_ALPN_ZSTD` where a WebSocket's longer messages go compressed both ways
 /// (`frame::write_frame_packed`). The first gateways of `GATEWAY_ALPN_ZSTD` can't read them.
 pub const GATEWAY_ALPN_PACKED: &[u8] = b"motile-gateway/3";
-pub const PROTOCOL_VERSION: u32 = 66;
+pub const PROTOCOL_VERSION: u32 = 67;
+/// The first protocol whose servers count what agents sent with `send_to_user` among a thread's media.
+pub const SENT_MEDIA_PROTOCOL: u32 = 67;
 /// The first protocol whose servers take the model a message was written for with the message.
 pub const RUNS_WITH_PROTOCOL: u32 = 66;
 /// The first protocol whose servers pick the account for new threads and switch accounts at usage
