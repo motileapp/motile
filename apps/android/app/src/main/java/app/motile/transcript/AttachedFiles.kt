@@ -14,9 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -39,6 +40,7 @@ import app.motile.theme.LocalSurface
 import app.motile.theme.Surface
 import app.motile.ui.ContextMenuArea
 import app.motile.ui.MenuBuilder
+import app.motile.ui.Spinner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
@@ -112,13 +114,24 @@ private fun Tile(file: AttachedFile, shownIn: ShownIn?, surface: Surface, edgeLi
     val scope = rememberCoroutineScope()
     val key = file.picture?.let { "tile:$it" }
     val maxPixels = with(LocalDensity.current) { (AttachedFiles.tile * 2).roundToPx() }
-    var pictured by remember(key) { mutableStateOf(key == null || PictureCache.cached(key) != null) }
-    val picture by produceState(PictureCache.cached(key), key) {
-        val id = file.picture ?: return@produceState
-        if (value != null || key == null) return@produceState
-        val fetched = store.mediaFile(id)
-        value = fetched?.let { PictureCache.decode(it, key, maxPixels) }
-        pictured = true
+    var picture by remember(key) { mutableStateOf(PictureCache.cached(key)) }
+    var state by remember(key) { mutableStateOf(if (key == null || picture != null) MediaState.Shown else MediaState.Loading) }
+    var attempt by remember(key) { mutableIntStateOf(0) }
+    LaunchedEffect(key, attempt) {
+        val id = file.picture ?: return@LaunchedEffect
+        if (picture != null || key == null) return@LaunchedEffect
+        state = MediaState.Loading
+        val fetched = store.fetchedMedia(id)
+        val kept = fetched.getOrNull()
+        picture = kept?.let { PictureCache.decode(it, key, maxPixels) }
+        state = when {
+            picture != null -> MediaState.Shown
+            kept == null -> MediaState.Failed(fetched.whyNot())
+            else -> MediaState.Failed("This image couldn't be shown.")
+        }
+    }
+    LaunchedEffect(store.connections) {
+        if (state is MediaState.Failed) attempt += 1
     }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -136,8 +149,14 @@ private fun Tile(file: AttachedFile, shownIn: ShownIn?, surface: Surface, edgeLi
         val rung: (Int) -> Unit = { serial ->
             if (actions.model.rung(serial)) shownIn?.let { store.revealed(it.row) }
         }
-        PictureBox(picture, box, checker = checker, viewed = viewed, surface = surface, lit = hovered || pressed, edgeLit = edgeLit, pictured = pictured, rung = rung) {
-            if (file.video) OverlayButton(Symbol.Play, "Play", ControlSize.Regular, Modifier.align(Alignment.Center), onClick = open)
+        PictureBox(picture, box, checker = checker, viewed = viewed, surface = surface, lit = hovered || pressed, edgeLit = edgeLit, pictured = state != MediaState.Loading, rung = rung) {
+            val middle = Modifier.align(Alignment.Center)
+            when {
+                file.video -> OverlayButton(Symbol.Play, "Play", ControlSize.Regular, middle, onClick = open)
+                state == MediaState.Loading -> Spinner(ControlSize.Large.symbol, middle, LocalPalette.current.mutedForeground)
+                state is MediaState.Failed && store.fetchesAgain ->
+                    OverlayButton(Symbol.RotateCw, "Try Again", ControlSize.Regular, middle) { attempt += 1 }
+            }
         }
     }
 }

@@ -73,6 +73,10 @@ impl Store {
             .filter(|server| server.connected() && !were_connected.contains(&server.id))
             .map(|server| server.id.clone())
             .collect();
+        if !connected.is_empty() {
+            self.connections += 1;
+            crate::media::pictures::Pictures::retry_unfetched(cx);
+        }
         for server_id in connected {
             self.linear_read(&server_id);
             self.ricrac_read(&server_id);

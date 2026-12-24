@@ -361,7 +361,6 @@ class TextLabel: UILabel {
         get { numberOfLines == 0 }
         set {
             numberOfLines = newValue ? 0 : 1
-            lineBreakMode = newValue ? .byWordWrapping : .byTruncatingTail
         }
     }
 

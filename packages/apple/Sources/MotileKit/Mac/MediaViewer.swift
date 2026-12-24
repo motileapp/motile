@@ -12,7 +12,8 @@ struct MediaViewer: View {
     @Environment(AppStore.self) private var store
     let viewing: Viewing
     @State private var loaded: Loaded?
-    @State private var failed = false
+    /// Why it can't be shown.
+    @State private var failure: String?
     @State private var fraction: Double?
     @State private var keys: Any?
     @State private var playerReady = false
@@ -147,6 +148,10 @@ struct MediaViewer: View {
         .onReceive(NotificationCenter.default.publisher(for: .mediaProgress)) { note in
             guard case .media(let id) = item?.source, note.userInfo?["id"] as? String == id else { return }
             fraction = note.userInfo?["fraction"] as? Double
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .serverConnected)) { _ in
+            guard failure != nil else { return }
+            load(item)
         }
         .onAppear {
             keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -323,8 +328,8 @@ struct MediaViewer: View {
             }
         case nil:
             Group {
-                if let item, failed {
-                    Text(item.video ? "This video couldn't be loaded." : "This image couldn't be loaded.")
+                if let failure {
+                    Text(failure)
                 } else if let item, let fraction {
                     Text("Downloading \(item.name) · \(Int(fraction * 100))%").monospacedDigit()
                 } else {
@@ -468,15 +473,13 @@ struct MediaViewer: View {
 
     private func load(_ item: ViewedMedia?) {
         pause()
-        (loaded, failed, fraction, playerReady, videoSize, file, checker, svgSize, pictureSize) =
-            (nil, false, nil, false, nil, nil, nil, nil, nil)
+        (loaded, failure, fraction, playerReady, videoSize, file, checker, svgSize, pictureSize) =
+            (nil, nil, nil, false, nil, nil, nil, nil, nil)
         guard let item else { return }
         let scale = Self.scale
         let ready = Self.decoded(item)
         if let ready { (loaded, checker, svgSize, pictureSize) = (ready.loaded, ready.checker, ready.svgSize, ready.pictureSize) }
-        let show = { (file: URL?) in
-            guard viewing.item == item else { return }
-            guard let file else { return failed = true }
+        let show = { (file: URL) in
             self.file = file
             guard item.video else {
                 guard ready?.sharp != true else { return }
@@ -486,7 +489,7 @@ struct MediaViewer: View {
                     checker = Pictures.isSeenThrough(id) ? Pictures.checker(behind: id) : nil
                     svgSize = Pictures.svgSize(id)
                     loaded = image.map { .image($0, scale: scale) } ?? loaded
-                    failed = loaded == nil
+                    failure = loaded == nil ? "This image couldn't be shown." : nil
                 }
             }
             // A video the Mac's player can't play opens in the app the Mac has for it.
@@ -500,14 +503,21 @@ struct MediaViewer: View {
             Task {
                 let size = await Self.shownSize(of: asset)
                 guard case .video(let shown) = loaded, shown === player else { return }
-                guard let size else { return (loaded, failed) = (nil, true) }
+                guard let size else { return (loaded, failure) = (nil, "This video couldn't be played.") }
                 videoSize = size
                 player.play()
             }
         }
         switch item.source {
         case .file(let file): show(file)
-        case .media(let id): store.media(id, done: show)
+        case .media(let id):
+            store.fetchMedia(id) { fetched in
+                guard viewing.item == item else { return }
+                switch fetched {
+                case .success(let file): show(file)
+                case .failure(let error): failure = FileRowView.firstSentence(of: error.localizedDescription)
+                }
+            }
         }
     }
 }

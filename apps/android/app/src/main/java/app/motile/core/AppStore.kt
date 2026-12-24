@@ -1254,6 +1254,10 @@ class AppStore(private val context: Context) {
         if (!account.signedIn) keepWidgetBots()
     }
 
+    /** How many times a server has connected: each may have what couldn't be fetched before. */
+    var connections by mutableIntStateOf(0)
+        private set
+
     private fun apply(all: List<Server>) {
         val composerWasConnected = composerServer?.state == Server.State.Connected
         val wereConnected = this.servers.filter { it.state == Server.State.Connected }.map { it.id }.toSet()
@@ -1267,6 +1271,7 @@ class AppStore(private val context: Context) {
             if (server.state != Server.State.Connected || server.id in wereConnected) continue
             linear.read(server.id)
             ricrac.read(server.id)
+            connections += 1
         }
         sendDeletions()
         if (!composerWasConnected && composerServer?.state == Server.State.Connected) {

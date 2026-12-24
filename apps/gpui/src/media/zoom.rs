@@ -411,7 +411,7 @@ impl Render for ZoomableImage {
                     .children(marks)
                     .into_any_element()
             }
-            Picture::Failed(_) => div()
+            Picture::Failed(failure) => div()
                 .absolute()
                 .inset_0()
                 .flex()
@@ -419,7 +419,7 @@ impl Render for ZoomableImage {
                 .justify_center()
                 .text_size(TextSize::Sm)
                 .text_color(quiet)
-                .child("This image couldn't be loaded.")
+                .child(failure.words())
                 .into_any_element(),
             Picture::Loading => div()
                 .absolute()

@@ -479,7 +479,8 @@ private struct MediaPage: View {
     /// would hold up the zoom.
     @State private var sharp: Loaded?
     @State private var fetched: URL?
-    @State private var failed = false
+    /// Why it can't be shown.
+    @State private var failure: String?
     @State private var fraction: Double?
     /// The checkerboard behind a picture with see-through parts.
     @State private var checker: Pictures.Checker?
@@ -526,6 +527,10 @@ private struct MediaPage: View {
                 guard case .media(let id) = item.source, note.userInfo?["id"] as? String == id else { return }
                 fraction = note.userInfo?["fraction"] as? Double
             }
+            .onReceive(NotificationCenter.default.publisher(for: .serverConnected)) { _ in
+                guard failure != nil else { return }
+                load()
+            }
             .onDisappear(perform: pause)
     }
 
@@ -563,8 +568,8 @@ private struct MediaPage: View {
             .tappable(tapped)
         case nil:
             Group {
-                if failed {
-                    Text(item.video ? "This video couldn't be loaded." : "This image couldn't be loaded.")
+                if let failure {
+                    Text(failure)
                 } else if let fraction {
                     Text("Downloading \(item.name) · \(Int(fraction * 100))%").monospacedDigit()
                 } else {
@@ -595,13 +600,12 @@ private struct MediaPage: View {
     }
 
     private func load() {
-        (failed, fraction) = (false, nil)
+        (failure, fraction) = (nil, nil)
         showPreview()
         let sharpID: String? = if !item.video, case .media(let id) = item.source { Pictures.viewKey(id) } else { nil }
         let decoded = sharpID.flatMap(Pictures.cached)
         if let sharpID, let decoded { showSharp(decoded, id: sharpID) }
-        let show = { (url: URL?) in
-            guard let url else { return failed = true }
+        let show = { (url: URL) in
             fetched = url
             guard item.video else {
                 guard decoded == nil else { return }
@@ -613,7 +617,13 @@ private struct MediaPage: View {
         }
         switch item.source {
         case .file(let url): show(url)
-        case .media(let id): store.media(id, done: show)
+        case .media(let id):
+            store.fetchMedia(id) { fetched in
+                switch fetched {
+                case .success(let url): show(url)
+                case .failure(let error): failure = FileRowView.firstSentence(of: error.localizedDescription)
+                }
+            }
         }
     }
 
@@ -622,7 +632,7 @@ private struct MediaPage: View {
         let scale = Platform.pixelsPerPoint
         checker = Pictures.isSeenThrough(id) ? Pictures.checker(behind: id) : nil
         svgSize = Pictures.svgSize(id)
-        guard let image else { return failed = loaded == nil }
+        guard let image else { return failure = loaded == nil ? "This image couldn't be shown." : nil }
         guard presentation.closing, loaded != nil else { return loaded = .image(image, scale: scale) }
         sharp = .image(image, scale: scale)
     }

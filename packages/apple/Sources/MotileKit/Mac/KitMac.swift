@@ -318,6 +318,7 @@ class TextLabel: NSTextField {
         set {
             maximumNumberOfLines = newValue ? 0 : 1
             cell?.wraps = newValue
+            cell?.truncatesLastVisibleLine = newValue
             lineBreakMode = newValue ? .byWordWrapping : .byTruncatingTail
         }
     }

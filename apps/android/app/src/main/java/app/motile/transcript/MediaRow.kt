@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
-import app.motile.core.AppStore
 import app.motile.core.ShownIn
 import app.motile.core.ViewedMedia
 import app.motile.core.revealed
@@ -42,10 +41,9 @@ import app.motile.theme.Theme
 import app.motile.ui.ContextMenuArea
 import app.motile.ui.Spinner
 import app.motile.ui.Text
-import java.io.File
 import kotlin.math.max
 
-private sealed interface MediaState {
+sealed interface MediaState {
     data object Loading : MediaState
     data object Shown : MediaState
     data class Failed(val why: String) : MediaState
@@ -87,7 +85,7 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
         val fetched = store.fetchedMedia(pictureID)
         val file = fetched.getOrNull()
         if (file == null) {
-            state = if (media.video) MediaState.Shown else MediaState.Failed(store.fetchFailure(fetched))
+            state = if (media.video) MediaState.Shown else MediaState.Failed(fetched.whyNot())
             pictured = true
             return@LaunchedEffect
         }
@@ -95,6 +93,9 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
         picture = image
         state = if (image == null && !media.video) MediaState.Failed("This image couldn't be shown.") else MediaState.Shown
         pictured = true
+    }
+    LaunchedEffect(store.connections) {
+        if (media.picture != null && picture == null && state != MediaState.Loading) attempt += 1
     }
     val open = {
         if (media.video || (picture ?: preview) != null) actions.viewMedia(listOf(mediaViewed(media, shownIn)), 0)
@@ -122,7 +123,8 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
                     )
                 }
                 when (val shown = state) {
-                    MediaState.Loading -> if (picture == null && preview == null) Column(
+                    // A video's play button lies where they would.
+                    MediaState.Loading -> if (picture == null && preview == null && !media.video) Column(
                         Modifier.align(Alignment.Center),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -133,11 +135,14 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
                         }
                     }
                     is MediaState.Failed -> Column(
-                        Modifier.align(Alignment.Center).padding(horizontal = 12.dp),
+                        Modifier.align(Alignment.Center).padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(shown.why, style = Theme.smallFont, color = palette.mutedForeground, align = TextAlign.Center, maxLines = 1)
+                        Text(
+                            shown.why, Modifier.weight(1f, fill = false),
+                            style = Theme.smallFont, color = palette.mutedForeground, align = TextAlign.Center, overflow = TextOverflow.Ellipsis,
+                        )
                         if (store.fetchesAgain) RowButton("Try Again", "Load the image again", bordered = true) { attempt += 1 }
                     }
                     MediaState.Shown -> Unit
@@ -145,12 +150,6 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
             }
         }
     }
-}
-
-/** Why an image isn't shown: what the core said when it can't be asked for again, as from a removed server, or else that it can be tried again. */
-private fun AppStore.fetchFailure(fetched: Result<File>): String {
-    if (fetchesAgain) return "This image couldn't be loaded."
-    return fetched.exceptionOrNull()?.message ?: "This image couldn't be loaded."
 }
 
 private fun mediaViewed(media: MediaContent, shownIn: ShownIn?) =

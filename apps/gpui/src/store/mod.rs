@@ -542,6 +542,8 @@ pub struct Store {
     viewer_media: Option<gallery::ThreadMedia>,
     /// How far each image or video that is being fetched has arrived.
     pub media_progress: HashMap<String, f64>,
+    /// How many times a server has connected: each may have what couldn't be fetched before.
+    pub connections: u64,
 
     /// Counts up when the folder the open thread works in may have changed: a turn ended there,
     /// or git did something.
@@ -785,6 +787,7 @@ impl Store {
             viewing: None,
             viewer_media: None,
             media_progress: HashMap::new(),
+            connections: 0,
             workspace_version: 0,
             draft_version: 0,
             skills: skills::Skills::default(),
