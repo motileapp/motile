@@ -294,6 +294,22 @@ pub fn link_file(target: &Path, link: &Path) -> io::Result<bool> {
     }
 }
 
+/// Makes `link` lead to `target`, relative to the link or not: a junction to a folder, and a copy of
+/// a file where it can't be linked. One that leads nowhere, or to another machine, is left out.
+pub fn place_link(target: &Path, link: &Path) -> io::Result<()> {
+    let leads_to = link.parent().unwrap_or(link).join(target);
+    if super::local_path(&leads_to).is_err() || !leads_to.exists() {
+        return Ok(());
+    }
+    if leads_to.is_dir() {
+        return link_folder(&leads_to, link);
+    }
+    if link_file(target, link)? {
+        return Ok(());
+    }
+    std::fs::copy(&leads_to, link).map(|_| ())
+}
+
 /// Removes a junction or a link, never what it leads to. Rust doesn't count a junction as a
 /// folder, yet only `remove_dir` removes one.
 pub fn remove_link(link: &Path) -> io::Result<()> {

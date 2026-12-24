@@ -79,6 +79,7 @@ mod linked;
 mod list;
 mod memory_watch;
 mod moved_media;
+pub(crate) mod moved_work;
 mod moves;
 mod pages;
 mod renewals;

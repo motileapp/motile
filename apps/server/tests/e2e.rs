@@ -9610,6 +9610,12 @@ async fn a_thread_moves_to_a_linked_server_with_its_commits_changes_and_new_file
     let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
     workshop.hub.remove_project(&project_of(&workshop, &workshop.connect().await).await.id).await.unwrap();
     let folder = work_on_feature(&studio);
+    let nested = folder.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    git(&nested, &["init", "--quiet"]);
+    std::fs::write(nested.join("own.txt"), "Its own repository.\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("nested", folder.join("linked")).unwrap();
     let thread_id = send(&connection, None, new_thread_in(&project, AgentAccess::Auto), "Say hello").await;
     finished_transcript(&connection, &thread_id).await;
 
@@ -9627,6 +9633,9 @@ async fn a_thread_moves_to_a_linked_server_with_its_commits_changes_and_new_file
         std::fs::read_to_string(folder.join("greet.py")).unwrap()
     );
     assert_eq!(std::fs::read_to_string(there.join("notes.md")).unwrap(), "Greet everyone.\n");
+    assert_eq!(std::fs::read_to_string(there.join("nested").join("own.txt")).unwrap(), "Its own repository.\n");
+    #[cfg(unix)]
+    assert_eq!(std::fs::read_link(there.join("linked")).unwrap(), Path::new("nested"));
     assert!(!there.join("debug.log").exists(), "ignored files stay");
     assert_eq!(git_output(there, &["branch", "--show-current"]), "feature");
     assert_eq!(git_output(there, &["log", "-1", "--format=%s"]), "Greet with an f-string");
@@ -9772,6 +9781,8 @@ async fn a_thread_without_a_project_moves_with_its_folders_files_and_no_remote()
     let folder = PathBuf::from(studio.hub.thread(&thread_id).await.unwrap().cwd);
     std::fs::create_dir_all(folder.join("notes")).unwrap();
     std::fs::write(folder.join("notes").join("plan.md"), "Greet everyone.\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("notes", folder.join("linked")).unwrap();
 
     let request = Request::MoveThread { thread_id: thread_id.clone(), to: workshop.key() };
     let Message::Sent { thread_id: moved_id } = connection.request(&request).await.unwrap() else {
@@ -9784,8 +9795,10 @@ async fn a_thread_without_a_project_moves_with_its_folders_files_and_no_remote()
     let no_project = projects.into_iter().find(|project| project.no_project).expect("every server has No project");
     assert_eq!(moved.project_id, no_project.id, "it goes on without a project there too");
     assert_eq!(Path::new(&moved.cwd).parent().unwrap(), Path::new(&no_project.path), "in a folder of its own");
-    let there = Path::new(&moved.cwd).join("notes").join("plan.md");
-    assert_eq!(std::fs::read_to_string(there).unwrap(), "Greet everyone.\n");
+    let there = Path::new(&moved.cwd);
+    assert_eq!(std::fs::read_to_string(there.join("notes").join("plan.md")).unwrap(), "Greet everyone.\n");
+    #[cfg(unix)]
+    assert_eq!(std::fs::read_link(there.join("linked")).unwrap(), Path::new("notes"));
     assert_eq!(finished_transcript(&theirs, &moved_id).await.user_texts(), ["Say hello"]);
 }
 

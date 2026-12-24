@@ -17,7 +17,7 @@ use motile_protocol::wire::{Actor, ItemKind, NewThread, Project, ServerReason, T
 use tokio::io::AsyncReadExt;
 
 use super::linked::refuse_if_moved;
-use super::{Caller, Hub, Live, NewMessage, TitleSource, file_name, thread_worktree};
+use super::{Caller, Hub, Live, NewMessage, TitleSource, file_name, moved_work, thread_worktree};
 use crate::git;
 use crate::links::Links;
 use crate::relocate;
@@ -178,11 +178,8 @@ impl Hub {
         if in_repository {
             git::pack_work(&thread.cwd, &self.environment, &work).await?;
         } else if project.no_project {
-            let (folder, files) = (PathBuf::from(&thread.cwd), work.join("files"));
-            tokio::task::spawn_blocking(move || {
-                std::fs::create_dir_all(&files).and_then(|()| copy_into(&folder, &files))
-            })
-            .await??;
+            let (folder, work) = (PathBuf::from(&thread.cwd), work.clone());
+            tokio::task::spawn_blocking(move || moved_work::gather(&folder, &[""], &work)).await??;
         }
         let tar = scratch.0.join(WORK);
         let packed = (work.clone(), tar.clone());
@@ -322,11 +319,8 @@ impl Hub {
             .context("This server has no place for threads without a project.")?;
         let source = &moved.thread;
         let folder = self.make_no_project_folder(&source.id, &source.title, super::now())?;
-        let files = work.join("files");
-        if files.is_dir() {
-            let (from, to) = (files, PathBuf::from(&folder));
-            tokio::task::spawn_blocking(move || copy_into(&from, &to)).await??;
-        }
+        let (work, to) = (work.to_path_buf(), PathBuf::from(&folder));
+        tokio::task::spawn_blocking(move || moved_work::place(&work, &to)).await??;
         Ok((project, folder))
     }
 
@@ -394,11 +388,8 @@ impl Hub {
             if patch.metadata().is_ok_and(|patch| patch.len() > 0) {
                 git::apply_patch(&folder, environment, &patch).await?;
             }
-            let files = work.join("files");
-            if files.is_dir() {
-                copy_into(&files, Path::new(&folder))?;
-            }
-            anyhow::Ok(())
+            let (work, to) = (work.to_path_buf(), PathBuf::from(&folder));
+            tokio::task::spawn_blocking(move || moved_work::place(&work, &to)).await?
         };
         if let Err(error) = applied.await {
             let _ = git::remove_worktree(repository, environment, &folder).await;
@@ -429,7 +420,6 @@ fn idle(live: &Live) -> bool {
     !live.busy() && !thread.running && !thread.monitoring && live.activity.approvals.is_empty()
 }
 
-/// Puts the work in a tar, and answers with its size.
 /// The first path in the archive Windows can't hold: a name with `\\ : * ? " < > |`, one of a
 /// device, one ending in a dot or a space, or two that differ only by case.
 fn name_windows_refuses(tar: &Path) -> std::io::Result<Option<String>> {
@@ -453,9 +443,10 @@ fn name_windows_refuses(tar: &Path) -> std::io::Result<Option<String>> {
     Ok(None)
 }
 
+/// Puts the work in a tar, and answers with its size.
 fn pack(work: &Path, into: &Path) -> std::io::Result<u64> {
     let mut builder = tar::Builder::new(std::fs::File::create(into)?);
-    for name in ["commits.bundle", "changes.patch"] {
+    for name in ["commits.bundle", "changes.patch", moved_work::LINKS] {
         if work.join(name).is_file() {
             builder.append_path_with_name(work.join(name), name)?;
         }
@@ -464,20 +455,6 @@ fn pack(work: &Path, into: &Path) -> std::io::Result<u64> {
         builder.append_dir_all("files", work.join("files"))?;
     }
     builder.into_inner()?.metadata().map(|metadata| metadata.len())
-}
-
-fn copy_into(from: &Path, to: &Path) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            std::fs::create_dir_all(&target)?;
-            copy_into(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
 }
 
 fn short(commit: &str) -> &str {
