@@ -164,7 +164,8 @@ fn codex_list(models: Vec<CodexModel>, configured: Option<&str>) -> Vec<ModelInf
 pub async fn antigravity_models(environment: &Environment) -> Option<(Vec<ModelInfo>, Value)> {
     let (mut acp, signed_in) = ask::Acp::signed_in(environment).await.ok()?;
     let session = acp.ask("session/new", json!({"cwd": std::env::temp_dir(), "mcpServers": []})).await.ok()?;
-    let session_id = session["sessionId"].as_str()?.to_string();
+    let _deleted = super::antigravity::Conversation::of(&session, environment)?;
+    let session_id = session["sessionId"].as_str()?;
     let mut models = super::antigravity::models(&session);
     for model in &mut models {
         let params = json!({"sessionId": session_id, "configId": "model", "value": model.id});

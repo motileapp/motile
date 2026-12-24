@@ -1,6 +1,6 @@
 //! Asking an agent's CLI what it knows without running a turn: Claude Code answers control
-//! requests, `codex app-server` and `agy acp` JSON-RPC requests, one JSON object a line. None of
-//! them spends tokens.
+//! requests, `codex app-server` and `agy acp` JSON-RPC requests, one JSON object a line. Only
+//! `Acp::prompt` spends tokens.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -115,8 +115,7 @@ impl Acp {
     pub async fn ask(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
         self.asked += 1;
         let id = self.asked;
-        let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        self.stdin.write_all(format!("{request}\n").as_bytes()).await?;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})).await?;
         let answer = async {
             loop {
                 let Some(line) = self.lines.next_line().await? else { anyhow::bail!("It stopped before it answered.") };
@@ -131,6 +130,44 @@ impl Acp {
             }
         };
         tokio::time::timeout(ANSWER_WITHIN, answer).await.map_err(|_| anyhow::anyhow!("It didn't answer in time."))?
+    }
+}
+
+impl Acp {
+    /// What a prompt in the session is answered, and the usage its turn reports. Whatever the turn
+    /// asks is refused.
+    pub async fn prompt(&mut self, session: &str, text: &str) -> anyhow::Result<(String, Value)> {
+        self.asked += 1;
+        let id = self.asked;
+        let params = json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": params})).await?;
+        let mut said = String::new();
+        loop {
+            let Some(line) = self.lines.next_line().await? else { anyhow::bail!("It stopped before it answered.") };
+            let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+            let update = &message["params"]["update"];
+            if update["sessionUpdate"] == "agent_message_chunk" {
+                said.push_str(update["content"]["text"].as_str().unwrap_or_default());
+                continue;
+            }
+            if message["method"].is_string() {
+                if !message["id"].is_null() {
+                    self.send(&super::antigravity::refusal(&message)).await?;
+                }
+                continue;
+            }
+            if message["id"] != id {
+                continue;
+            }
+            if let Some(error) = message["error"]["message"].as_str() {
+                anyhow::bail!("{error}");
+            }
+            return Ok((said, message["result"]["usage"].clone()));
+        }
+    }
+
+    async fn send(&mut self, message: &Value) -> anyhow::Result<()> {
+        Ok(self.stdin.write_all(format!("{message}\n").as_bytes()).await?)
     }
 }
 

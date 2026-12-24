@@ -2041,7 +2041,9 @@ async fn an_antigravity_turn_runs_through_its_acp_server_and_resumes_its_session
     let turns = harness.recorded_turns();
     assert_eq!(turns.len(), 2, "{turns:?}");
     assert!(turns.iter().all(|turn| turn.starts_with("acp\n--gemini-dir\n")), "{turns:?}");
-    let asked = harness.recorded_changes();
+    let mut asked = harness.recorded_changes();
+    // Its title is written in a conversation of its own.
+    asked.retain(|line| line.get("written").is_none());
     let method = |line: &serde_json::Value| line.as_object().and_then(|line| line.keys().next().cloned());
     let methods: Vec<String> = asked.iter().filter_map(method).collect();
     assert_eq!(
@@ -2068,6 +2070,50 @@ async fn an_antigravity_turn_runs_through_its_acp_server_and_resumes_its_session
     assert!(servers.contains(&"motile"), "{servers:?}");
     assert_eq!(asked[3]["session/set_config_option"]["value"], "gemini-fake-flash");
     assert_eq!(asked[7]["session/resume"]["sessionId"], asked[9]["session/prompt"]["sessionId"]);
+}
+
+#[tokio::test]
+async fn antigravity_writes_with_its_tools_refused_and_leaves_no_conversation() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let titled = async |list: &mut Follow| {
+        let new_thread = harness.new_thread(&connection, Agent::Antigravity).await;
+        let thread_id = send(&connection, None, new_thread, "Add a rate limiter").await;
+        thread_where(list, |thread| thread.id == thread_id && thread.title == "Add API Rate Limiting").await;
+    };
+    titled(&mut list).await;
+    let [title] = &written(&connection, Agent::Antigravity).await[..] else { panic!("one model wrote") };
+    assert_eq!(title.model, "gemini-fake-flash");
+    assert_eq!(title.tokens, Tokens { input: 5834, cache_read: 9672, cache_write: 0, output: 24 });
+
+    let pick = Request::SetWriter {
+        purpose: WriterPurpose::Text,
+        model: Some("gemini-fake-pro".into()),
+        effort: Some("low".into()),
+    };
+    assert_eq!(connection.request(&pick).await.unwrap(), Message::Ok);
+    titled(&mut list).await;
+    let ran = |model: &str, effort: &str| json!({"model": model, "thought_level": effort, "mode": "default"});
+    assert_eq!(
+        harness.recorded_requests("written"),
+        [ran("gemini-fake-flash", "medium"), ran("gemini-fake-pro", "low")],
+        "an automatic model, then the picked one"
+    );
+    let mut cleaned = Vec::new();
+    for _ in 0..TIMEOUT.as_millis() / 50 {
+        cleaned = harness.recorded_turns_in("cleaned.txt");
+        if cleaned.len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(cleaned.len(), 3, "the two that wrote, and the one that listed the models");
+    assert!(
+        cleaned.iter().all(|cleaned| cleaned.strip_prefix("--yes\n").is_some_and(|id| !id.is_empty())),
+        "{cleaned:?}"
+    );
 }
 
 #[tokio::test]
@@ -6022,16 +6068,31 @@ async fn what_the_agents_spend_is_kept_by_model_and_counted_once() {
     let twice = Tokens { input: 2 * 2512, cache_read: 2 * 12288, cache_write: 0, output: 2 * 240 };
     assert_eq!((codex.model.as_str(), codex.tokens, codex.cost_usd), ("gpt-fake", twice, None));
 
-    // Each thread's title was written by its agent's lightest model, which is kept apart.
+    // Each thread's title was written by its agent's automatic model, which is kept apart.
     let [title] = &written(&connection, Agent::Claude).await[..] else { panic!("one model wrote for Claude") };
-    assert_eq!((title.model.as_str(), &title.project_id), ("claude-haiku-4-5", &project_id));
+    assert_eq!((title.model.as_str(), &title.project_id), ("claude-sonnet-5-5", &project_id));
     assert_eq!(title.tokens, Tokens { input: 19, cache_read: 7279, cache_write: 0, output: 120 });
     assert_eq!(title.cost_usd, Some(0.0013));
     let [title] = &written(&connection, Agent::Codex).await[..] else { panic!("one model wrote for Codex") };
+    assert_eq!(title.model, "gpt-6.1-sol");
     assert_eq!(title.tokens, Tokens { input: 2211, cache_read: 12000, cache_write: 0, output: 19 });
 
     assert_eq!(connection.request(&Request::Delete { thread_id }).await.unwrap(), Message::Ok);
     assert_eq!(spent(&connection, Agent::Claude).await, vec![claude.clone()], "it was spent all the same");
+}
+
+#[tokio::test]
+async fn a_title_is_written_by_the_agents_default_when_its_automatic_model_is_refused() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity] {
+        let new_thread = NewThread { agent, ..harness.new_thread(&connection, Agent::Claude).await.unwrap() };
+        let thread_id = send(&connection, None, Some(new_thread), "Lose the model that writes").await;
+        thread_where(&mut list, |thread| thread.id == thread_id && thread.title == "Written by the Default Model")
+            .await;
+    }
 }
 
 /// Stands in for GitHub: it knows one pull request.
@@ -11397,7 +11458,10 @@ async fn opencode_compacts_writes_titles_and_says_what_each_cost() {
     finished_transcript(&connection, &thread_id).await;
     let written =
         harness.recorded_requests("session").into_iter().find(|session| session["title"] == "Motile").unwrap();
-    assert_eq!(written["model"]["id"], "tiny-pickle-mini", "the lightest of the default model's provider");
+    assert_eq!(
+        written["model"]["id"], "tiny-pickle-mini",
+        "a light one, as the default model's provider has no Sonnet"
+    );
 
     let transcript = turn(&connection, &thread_id, "/compact").await;
     assert_eq!(transcript.compactions(), [(Some(5_560), Some(1_200))]);

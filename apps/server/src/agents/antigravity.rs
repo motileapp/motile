@@ -7,8 +7,10 @@
 //! Google allows Antigravity in other apps only through this unmodified server signed in with its
 //! own `agy acp --login`, so it runs on the server's own accounts and never through the gateway.
 
+pub mod leftovers;
+
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -18,6 +20,7 @@ use motile_protocol::wire::{
 };
 use serde_json::{Value, json};
 
+use super::ask::Acp;
 use super::environment::Environment;
 use super::{AgentEvent, ModelUsage, Settings, ToolImage, Turn};
 
@@ -48,6 +51,8 @@ const VERIFY: &str = "Google wants this Google account verified before Antigravi
 
 /// How long `agy login --status` and `agy logout` may take.
 const CLI_ANSWERS_WITHIN: Duration = Duration::from_secs(30);
+/// How long deleting conversations may take: it is waited for by no one, and stalls at times.
+const CLI_DELETES_WITHIN: Duration = Duration::from_secs(5 * 60);
 
 /// The folder an Antigravity account keeps its sign-in and conversations in.
 pub const FOLDER_VARIABLE: &str = "GEMINI_HOME";
@@ -125,6 +130,23 @@ fn status_email(line: &str) -> Option<String> {
 /// folder and use `~/.gemini`, so they run with a home whose `.gemini` is the account's folder, and
 /// like `agy acp` here, with the sign-in kept in that folder rather than in the keychain.
 async fn cli(environment: &Environment, arguments: &[&str]) -> anyhow::Result<std::process::Output> {
+    cli_within(CLI_ANSWERS_WITHIN, environment, arguments).await
+}
+
+/// Deletes the conversations of `ids`, of which there must be one: without any it would take all.
+async fn delete(environment: &Environment, ids: &[&str]) -> anyhow::Result<()> {
+    anyhow::ensure!(!ids.is_empty() && ids.iter().all(|id| !id.is_empty()), "No conversation to delete.");
+    let arguments = [&["conversations", "clean", "--yes"], ids].concat();
+    let output = cli_within(CLI_DELETES_WITHIN, environment, &arguments).await?;
+    anyhow::ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
+    Ok(())
+}
+
+async fn cli_within(
+    limit: Duration,
+    environment: &Environment,
+    arguments: &[&str],
+) -> anyhow::Result<std::process::Output> {
     let executable = environment.executable(Agent::Antigravity).context("Antigravity isn't installed.")?;
     let folder = folder(environment);
     let usual = folder.file_name().is_some_and(|name| name == ".gemini");
@@ -156,11 +178,82 @@ async fn cli(environment: &Environment, arguments: &[&str]) -> anyhow::Result<st
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
-    let output = tokio::time::timeout(CLI_ANSWERS_WITHIN, running).await;
+    let output = tokio::time::timeout(limit, running).await;
     if let Some(linked) = &linked {
         let _ = crate::platform::remove_link(&linked.path().join(".gemini"));
     }
     output.map_err(|_| anyhow::anyhow!("Antigravity didn't answer in time."))?.map_err(Into::into)
+}
+
+/// What the model answers to `prompt` in `folder`, and what that took, in a conversation of its own
+/// that is deleted after. Every tool that asks is refused.
+pub async fn write(
+    environment: &Environment,
+    folder: &Path,
+    model: Option<&str>,
+    effort: Option<&str>,
+    prompt: &str,
+) -> anyhow::Result<(String, Vec<ModelUsage>)> {
+    let (mut acp, _) = Acp::signed_in(environment).await?;
+    let mut session = acp.ask("session/new", json!({"cwd": folder, "mcpServers": []})).await?;
+    let conversation = Conversation::of(&session, environment).context("Antigravity started no session.")?;
+    let id = conversation.id.as_str();
+    let options = [("mode", mode(Access::Supervised)), ("model", model), ("thought_level", effort)];
+    for (option, value) in options {
+        let Some(value) = value else { continue };
+        let params = json!({"sessionId": id, "configId": option, "value": value});
+        session = acp.ask("session/set_config_option", params).await?;
+    }
+    let (answer, usage) = acp.prompt(id, prompt).await?;
+    let model = current(&session, "model").unwrap_or_default();
+    Ok((answer, vec![ModelUsage { model, tokens: tokens(&usage), cost_usd: None }]))
+}
+
+/// A conversation deleted once what it was for is over, however that ended.
+pub struct Conversation {
+    id: String,
+    environment: Environment,
+}
+
+impl Conversation {
+    /// The one `session/new` answered with.
+    pub fn of(session: &Value, environment: &Environment) -> Option<Self> {
+        let id = session["sessionId"].as_str().filter(|id| !id.is_empty())?.to_string();
+        Some(Self { id, environment: environment.clone() })
+    }
+}
+
+impl Drop for Conversation {
+    fn drop(&mut self) {
+        let (id, environment) = (std::mem::take(&mut self.id), self.environment.clone());
+        tokio::spawn(async move {
+            if let Err(error) = delete(&environment, &[&id]).await {
+                tracing::debug!("couldn't delete Antigravity's conversation {id}: {error:#}");
+            }
+        });
+    }
+}
+
+/// Its input leaves out what came from the cache, and its output holds the thinking.
+fn tokens(usage: &Value) -> Tokens {
+    let count = |name: &str| usage[name].as_u64().unwrap_or_default();
+    Tokens {
+        input: count("inputTokens"),
+        cache_read: count("cachedReadTokens"),
+        cache_write: count("cachedWriteTokens"),
+        output: count("outputTokens"),
+    }
+}
+
+/// Refuses what `request` asks, with the option for that where it offers one.
+pub fn refusal(request: &Value) -> Value {
+    let options = request["params"]["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let refuses = options.iter().find(|option| option["kind"].as_str().is_some_and(|kind| kind.starts_with("reject")));
+    let outcome = match refuses {
+        Some(option) => json!({"outcome": "selected", "optionId": option["optionId"]}),
+        None => json!({"outcome": "cancelled"}),
+    };
+    json!({"jsonrpc": "2.0", "id": request["id"], "result": {"outcome": outcome}})
 }
 
 fn line(message: Value) -> String {
@@ -531,14 +624,7 @@ impl Parser {
     }
 
     fn usage(&self, usage: &Value) -> Option<AgentEvent> {
-        // Its input leaves out what came from the cache, and its output holds the thinking.
-        let count = |name: &str| usage[name].as_u64().unwrap_or_default();
-        let tokens = Tokens {
-            input: count("inputTokens"),
-            cache_read: count("cachedReadTokens"),
-            cache_write: count("cachedWriteTokens"),
-            output: count("outputTokens"),
-        };
+        let tokens = tokens(usage);
         if tokens == Tokens::default() {
             return None;
         }

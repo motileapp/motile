@@ -1,6 +1,8 @@
 //! The agents' models by their ids: the name of one no account lists any more, and the newer one
 //! that what ran it goes on with.
 
+use std::cmp::Reverse;
+
 use crate::wire::{Agent, AgentAccount, HandoffEnd, ModelInfo};
 
 /// Claude Code's suffix for a model with the larger context window.
@@ -54,6 +56,20 @@ pub fn successor<'a>(id: &str, listed: &[&'a ModelInfo]) -> Option<&'a ModelInfo
         lineage.family == old.family && lineage.version > old.version
     });
     newer.max_by_key(|model| Lineage::of(&model.id).version)
+}
+
+/// The newest model among `listed` with `family` as a word of its id, "sonnet" or "sol". A plain
+/// one goes before a variant, as `gpt-6.2-sol` before `gpt-6.2-sol-healthcare`.
+pub fn newest_of_family<'a>(family: &str, listed: &[&'a ModelInfo]) -> Option<&'a ModelInfo> {
+    let is_of_family = |model: &&ModelInfo| {
+        let mut words = model.id.split(|character: char| !character.is_ascii_alphanumeric());
+        words.any(|word| word.eq_ignore_ascii_case(family))
+    };
+    let of_family = listed.iter().copied().filter(is_of_family);
+    of_family.min_by_key(|model| {
+        let lineage = Lineage::of(&model.id);
+        (lineage.family.len(), Reverse(lineage.version))
+    })
 }
 
 /// What the agent is told to run to go on from `id` with `model`: with the context window `id`
@@ -194,6 +210,21 @@ mod tests {
         let both = model("claude-opus-5-5", &[("claude-opus-5-5", false), ("claude-opus-5-5[1m]", true)]);
         let newer = model("claude-opus-5-6", &[]);
         assert_eq!(successor("claude-opus-5-5[1m]", &[&both, &newer]), None);
+    }
+
+    #[test]
+    fn the_newest_of_a_family_is_found_by_its_version() {
+        let newest = |family: &str, listed: &[&str]| {
+            let listed: Vec<ModelInfo> = listed.iter().map(|id| model(id, &[])).collect();
+            newest_of_family(family, &listed.iter().collect::<Vec<_>>()).map(|model| model.id.clone())
+        };
+        let sol = ["gpt-6.2-sol", "gpt-6.10-sol", "gpt-6.11-sol-healthcare", "gpt-7-astra"];
+        assert_eq!(newest("sol", &sol).as_deref(), Some("gpt-6.10-sol"));
+        assert_eq!(
+            newest("sonnet", &["claude-sonnet-4-20250514", "claude-sonnet-4-5"]).as_deref(),
+            Some("claude-sonnet-4-5")
+        );
+        assert_eq!(newest("mini", &["gemini-4-pro"]), None);
     }
 
     #[test]

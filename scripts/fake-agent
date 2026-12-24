@@ -171,10 +171,13 @@ records them as it records a changed setting. Codex takes what a thread said bef
 
 Asked for a thread title (`--json-schema` for Claude Code, `--output-last-message` for Codex) it
 answers with FAKE_AGENT_TITLE, and asked the same way for a commit message, a pull request's text
-or a branch's name it writes one. FAKE_AGENT_ARGUMENTS_FILE records how it was called, one JSON array
+or a branch's name it writes one. "lose the model that writes" has it refuse to
+with any model it is told to. Antigravity, which is asked for one in a prompt, asks to run a command first and
+writes only once that is refused. FAKE_AGENT_ARGUMENTS_FILE records how it was called, one JSON array
 per call (for Codex, once it is asked for a thread), and what it was told while it ran, one JSON object each: the settings Claude Code was
 told to change, and the threads and turns Codex was asked for. FAKE_AGENT_PROMPTS_FILE records
-every prompt Claude Code reads, one JSON string each. FAKE_AGENT_ENDS_FILE gets how each Claude
+every prompt Claude Code reads, one JSON string each. The conversations Antigravity is told to delete are kept in
+`cleaned.txt` beside FAKE_AGENT_ARGUMENTS_FILE. FAKE_AGENT_ENDS_FILE gets how each Claude
 Code whose input closes was called, one JSON array each, as it exits.
 
 Called as `login --device-auth` it signs Codex in as `codex login --device-auth` does: it prints the
@@ -771,6 +774,10 @@ def argument(name):
     return value
 
 
+if sys.argv[1:3] == ["conversations", "clean"]:
+    record(sys.argv[3:], arguments_file and os.path.join(os.path.dirname(arguments_file), "cleaned.txt"))
+    sys.exit(0)
+
 # `codex app-server` and `agy acp` take JSON-RPC rather than a prompt.
 APP_SERVER = sys.argv[1:2] in (["app-server"], ["acp"])
 # The session this process works in: the one it resumes, or a new one when sessions are kept.
@@ -791,7 +798,7 @@ prompt = "" if APP_SERVER else read_prompt()
 delay = float(os.environ.get("FAKE_AGENT_DELAY", "0.02"))
 
 
-def title_answer():
+def title_answer(prompt):
     if prompt.startswith("Write the git commit message"):
         subject = "Add the rate limiter" if "limiter" in prompt else "Greet with an f-string"
         return {"subject": subject + ".", "body": "", "branch": "Greet F-String"}
@@ -859,6 +866,8 @@ def title_answer():
         title = "Pick the Button's Color"
     if "ask two agents" in message:
         title = "Read and Test greet.py"
+    if "lose the model that writes" in message:
+        title = "Written by the Default Model"
     if "why does greet" in message:
         title = "Why Greet Joins Strings"
     if "resolve the package" in message:
@@ -866,17 +875,22 @@ def title_answer():
     return {"title": os.environ.get("FAKE_AGENT_TITLE", title), "needsRefinement": "fix this" in message}
 
 
+WRITES = "--json-schema" in sys.argv or "--output-last-message" in sys.argv
+if WRITES and "--model" in sys.argv and "lose the model that writes" in prompt.lower():
+    print("That model isn't available to this account.", file=sys.stderr)
+    sys.exit(1)
+
 if "--json-schema" in sys.argv:
     usage = {"inputTokens": 19, "outputTokens": 120, "cacheReadInputTokens": 7279, "cacheCreationInputTokens": 0,
              "costUSD": 0.0013}
-    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "structured_output": title_answer(),
-                      "total_cost_usd": usage["costUSD"], "modelUsage": {"claude-haiku-4-5": usage}}))
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "structured_output": title_answer(prompt),
+                      "total_cost_usd": usage["costUSD"], "modelUsage": {MODEL: usage}}))
     sys.exit(0)
 
 if "--output-last-message" in sys.argv:
     path = sys.argv[sys.argv.index("--output-last-message") + 1]
     with open(path, "w") as f:
-        json.dump(title_answer(), f)
+        json.dump(title_answer(prompt), f)
     if "--json" in sys.argv:
         usage = {"input_tokens": 14211, "cached_input_tokens": 12000, "cache_write_input_tokens": 0,
                  "output_tokens": 19, "reasoning_output_tokens": 0}
@@ -2598,6 +2612,7 @@ class Antigravity:
         # What it was asked before its first prompt, kept until then: a process that is only asked
         # what models there are runs no turn, and records nothing.
         self.unrecorded = [sys.argv[1:]]
+        self.told_model = False
 
     def note(self, what):
         if self.unrecorded is None:
@@ -2628,6 +2643,12 @@ class Antigravity:
             if method is None:
                 self.answers.put(message)
                 continue
+            if method == "session/prompt" and "matches this JSON schema" in json.dumps(params):
+                self.unrecorded = []
+                threading.Thread(target=self.write, args=(message,), daemon=True).start()
+                continue
+            if method == "session/set_config_option" and params["configId"] == "model":
+                self.told_model = True
             if method == "session/prompt" and self.unrecorded is not None:
                 for what in self.unrecorded:
                     record(what)
@@ -2661,6 +2682,21 @@ class Antigravity:
             elif "id" in message:
                 self.refuse(message, -32601, f"Method not found: {method}")
         self.prompts.put(None)
+
+    def write(self, message):
+        """Answers what is asked for a title or a commit message as JSON, once it was refused a tool."""
+        prompt = "".join(block.get("text", "") for block in message["params"]["prompt"])
+        if self.told_model and "lose the model that writes" in prompt.lower():
+            self.refuse(message, -32603, "That model isn't available to this account.")
+            return
+        options = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                   {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]
+        if self.ask({"toolCallId": f"{self.process}-write", "title": "Run command", "kind": "execute"}, options) != "deny":
+            self.refuse(message, -32603, "What writes ran a command.")
+            return
+        self.say(json.dumps(title_answer(prompt)), piece=9)
+        record({"written": self.settings})
+        self.answer(message, {"stopReason": "end_turn", "usage": {"inputTokens": 5834, "cachedReadTokens": 9672, "outputTokens": 24}})
 
     def update(self, update, pause=None):
         emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": self.session_id, "update": update}})

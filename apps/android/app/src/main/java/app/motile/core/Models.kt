@@ -102,8 +102,8 @@ data class ModelInfo(
         provider = json.optionalString("provider"),
     )
 
-    /** The name with its provider's, for a list of models without a section for each. */
-    val nameWithProvider: String get() = listOfNotNull(name, provider).joinToString(" · ")
+    /** The name with its provider's, for a list of models without a section for each. Antigravity runs Claude's models too. */
+    val nameWithProvider: String get() = listOfNotNull(name, provider ?: agent.title.takeIf { agent == Agent.Antigravity }).joinToString(" · ")
 
     /** One the server doesn't list, of which only what runs it says anything. */
     constructor(unlisted: String, name: String, agent: Agent, account: String, effort: String?) : this(
@@ -414,16 +414,12 @@ data class Server(
     /** Whether the account is its agent's default: the first of its agent's accounts. */
     fun isDefault(account: AgentAccount): Boolean = accounts(account.agent).firstOrNull()?.id == account.id
 
-    /** Each model once, however many accounts run it, for picking one by its id. */
-    val distinctModels: List<ModelInfo>
+    /** The models its writer runs, each once however many accounts run it, for picking one by its id. */
+    val writerModels: List<ModelInfo>
         get() {
             val seen = HashSet<String>()
             return models.filter { seen.add(it.id) }
         }
-
-    /** The models its writer runs: Antigravity only runs the user's own turns. */
-    val writerModels: List<ModelInfo>
-        get() = distinctModels.filter { it.agent != Agent.Antigravity }
 
     /** The account with that id, or the agent's default one. */
     fun account(id: String?, of: Agent): AgentAccount? =

@@ -2352,7 +2352,7 @@ pub enum Request {
         blob: Option<String>,
     },
     /// Picks the model that writes thread titles, commit messages and pull requests on this
-    /// server. `None` goes back to the lightest model of the thread's agent.
+    /// server. `None` goes back to an automatic one of the thread's agent.
     SetTextModel {
         model: Option<String>,
     },

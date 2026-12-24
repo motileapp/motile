@@ -125,9 +125,11 @@ struct ModelInfo: Equatable, Identifiable {
         provider = nil
     }
 
-    /// The name with its provider's, for a list of models without a section for each.
+    /// The name with its provider's, for a list of models without a section for each. Antigravity
+    /// runs Claude's models too.
     var nameWithProvider: String {
-        provider.map { "\(name) · \($0)" } ?? name
+        let provider = provider ?? (agent == .antigravity ? agent.name : nil)
+        return provider.map { "\(name) · \($0)" } ?? name
     }
 
     /// Whether `id` names it, under its own id or one of its context windows'.
@@ -715,15 +717,10 @@ struct Server: Equatable, Identifiable {
         agentAccounts.filter { $0.agent == agent && $0.pin == nil }
     }
 
-    /// Each model once, however many accounts run it, for picking one by its id.
-    var distinctModels: [ModelInfo] {
+    /// The models its writer runs, each once however many accounts run it, for picking one by its id.
+    var writerModels: [ModelInfo] {
         var seen = Set<String>()
         return models.filter { seen.insert($0.id).inserted }
-    }
-
-    /// The models its writer runs: Antigravity only runs the user's own turns.
-    var writerModels: [ModelInfo] {
-        distinctModels.filter { $0.agent != .antigravity }
     }
 
     /// The account with that id, or the agent's default one.

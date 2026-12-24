@@ -507,7 +507,8 @@ pub trait ModelInfoExt {
     fn named(&self, id: Option<&str>) -> bool;
     /// The context window `id` asks for, or the one it runs with by default.
     fn context(&self, id: Option<&str>) -> Option<&ModelContext>;
-    /// The name with its provider's, for a list of models without a section for each.
+    /// The name with its provider's, for a list of models without a section for each. Antigravity
+    /// runs Claude's models too.
     fn name_with_provider(&self) -> String;
 }
 
@@ -533,7 +534,8 @@ impl ModelInfoExt for ModelInfo {
     }
 
     fn name_with_provider(&self) -> String {
-        match &self.provider {
+        let antigravity = (self.agent == Agent::Antigravity).then(|| agent_name(self.agent));
+        match self.provider.as_deref().or(antigravity) {
             Some(provider) => format!("{} · {provider}", self.name),
             None => self.name.clone(),
         }
@@ -698,15 +700,10 @@ impl Server {
         self.agent_accounts.iter().filter(|account| account.agent == agent && account.pin.is_none()).collect()
     }
 
-    /// Each model once, however many accounts run it, for picking one by its id.
-    pub fn distinct_models(&self) -> Vec<&ModelInfo> {
+    /// The models its writer runs, each once however many accounts run it, for picking one by its id.
+    pub fn writer_models(&self) -> Vec<&ModelInfo> {
         let mut seen = std::collections::HashSet::new();
         self.models.iter().filter(|model| seen.insert(model.id.as_str())).collect()
-    }
-
-    /// The models its writer runs: Antigravity only runs the user's own turns.
-    pub fn writer_models(&self) -> Vec<&ModelInfo> {
-        self.distinct_models().into_iter().filter(|model| model.agent != Agent::Antigravity).collect()
     }
 
     pub fn writer(&self, purpose: WriterPurpose) -> &WriterPick {
