@@ -16,18 +16,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -36,11 +42,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
+import app.motile.core.AppStore
 import app.motile.core.GalleryMedia
 import app.motile.core.ThreadMedia
 import app.motile.core.addToMessage
 import app.motile.core.showInChat
-import app.motile.core.wantMedia
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
@@ -53,30 +59,26 @@ import app.motile.transcript.PictureCache
 import app.motile.transcript.mediaFile
 import app.motile.ui.ContextMenuArea
 import app.motile.ui.Icon
+import app.motile.ui.Spinner
 import app.motile.ui.Text
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val EMPTY = "The images and videos of the thread show up here."
 
 /**
  * The images and videos of the thread, the newest first, in squares that fill the panel's width.
- * They are counted as the panel comes into view, and fetched as their squares do.
+ * The core loads them ahead of where the grid is scrolled to, first those kept on this device.
  */
 @Composable
 fun MediaSurface(threadID: String?) {
-    val store = LocalStore.current
-    val counted = threadID?.takeIf { store.rightPanel.isOpen }
-    LaunchedEffect(counted) { counted?.let(store::countThreadMedia) }
-    val media = threadID?.let { store.threadMedia[it] }
-    when {
-        threadID == null -> PanelMessage(EMPTY)
-        media == null -> PanelLoading()
-        media.total == 0 -> PanelMessage(EMPTY)
-        else -> MediaGrid(threadID, media)
-    }
+    if (threadID == null) return PanelMessage(EMPTY)
+    val media = LocalStore.current.threadMedia[threadID]
+    key(threadID) { MediaGrid(threadID, media) }
 }
 
 object MediaGrid {
@@ -87,6 +89,18 @@ object MediaGrid {
     val gap = 2.dp
 
     fun columns(width: Float): Int = max(FEWEST_COLUMNS, (width / SMALLEST_SIDE).toInt())
+
+    /** How many rows are in sight at once. */
+    fun screen(height: Float, side: Float): Int = max(ceil(height / side).toInt(), 1)
+
+    /**
+     * How many to have loaded with that row at the top: at first three screens, then two more whenever
+     * fewer than two are left.
+     */
+    fun wanted(row: Int, screen: Int, columns: Int): Int {
+        val page = 2 * screen
+        return (3 * screen + (row + page - 1) / page * page) * columns
+    }
 
     /**
      * How large a picture is decoded on its longer side, for its shorter one to fill a square `side`
@@ -102,31 +116,78 @@ object MediaGrid {
 }
 
 @Composable
-private fun MediaGrid(threadID: String, media: ThreadMedia) {
+private fun MediaGrid(threadID: String, media: ThreadMedia?) {
     val store = LocalStore.current
     val palette = LocalPalette.current
+    val density = LocalDensity.current.density
+    val grid = rememberLazyGridState()
     Column(Modifier.fillMaxSize()) {
-        PanelBar {
-            Text(media.summary, Modifier.weight(1f), size = TextSize.Xs, weight = FontWeight.Medium, color = palette.mutedForeground, maxLines = 1)
+        if (media != null && media.count > 0) {
+            PanelBar {
+                Text(media.summary, Modifier.weight(1f), size = TextSize.Xs, weight = FontWeight.Medium, color = palette.mutedForeground, maxLines = 1)
+            }
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // Half a gap at the edges, which the squares' own halves make as wide as the gap between them.
             val edge = MediaGrid.gap / 2
-            val width = maxWidth - MediaGrid.gap
-            val columns = MediaGrid.columns(width.value)
-            val side = width / columns
+            val columns = MediaGrid.columns((maxWidth - MediaGrid.gap).value)
+            val side = (maxWidth - MediaGrid.gap) / columns
+            val screen = MediaGrid.screen(maxHeight.value, side.value)
+            val row by remember(columns) { derivedStateOf { grid.firstVisibleItemIndex / columns } }
+            val wanted = MediaGrid.wanted(row, screen, columns).takeIf { store.rightPanel.isOpen }
+            LaunchedEffect(wanted) { wanted?.let { store.listThreadMedia(threadID, it) } }
+            when {
+                media == null -> return@BoxWithConstraints PanelLoading()
+                media.count == 0 -> return@BoxWithConstraints PanelMessage(EMPTY)
+            }
+            val newestFirst = remember(media) { media.items.asReversed() }
+            // The grid would stay on the one that was the newest, with the new one out of sight above it.
+            DisposableEffect(newestFirst.firstOrNull()?.id) {
+                if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0) grid.requestScrollToItem(0)
+                onDispose {}
+            }
+            ReadAhead(newestFirst, (row + screen) * columns, 2 * screen * columns) { MediaGrid.decodedPixels(side.value, density, it.pixels) }
             val padding = PaddingValues(start = edge, end = edge, top = edge, bottom = panelEndRoom)
-            LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize(), contentPadding = padding) {
-                items(media.total, key = media::placeOfCell) { cell ->
-                    val place = media.placeOfCell(cell)
-                    val shown = media.known[place]
-                    if (shown == null) return@items EmptySquare { store.wantMedia(threadID, place) }
-                    MediaSquare(shown, side) { store.viewThreadMedia(threadID, place) }
+            LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize(), grid, contentPadding = padding) {
+                items(newestFirst, key = { it.id }) { shown ->
+                    MediaSquare(shown, side) { store.viewThreadMedia(threadID, shown.id) }
+                }
+                if (media.older > 0) {
+                    item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.padding(top = panelEndRoom), contentAlignment = Alignment.Center) {
+                            Spinner(ControlSize.Large.symbol, color = palette.mutedStrongerForeground)
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+/** Reads the pictures of the squares `from` there on, for them to be there once they are scrolled to. */
+@Composable
+private fun ReadAhead(media: List<GalleryMedia>, from: Int, count: Int, pixels: (GalleryMedia) -> Int) {
+    val store = LocalStore.current
+    LaunchedEffect(media, from, count) {
+        for (shown in media.drop(from).take(count)) {
+            val id = shown.picture ?: continue
+            launch { decoded(store, id, pixels(shown)) }
+        }
+    }
+}
+
+/** How long a square is there before its picture is fetched, so that flying past thousands fetches none. */
+private const val SETTLES = 50L
+
+/** The picture as a square shows it, decoded off the main thread, or null when it can't be had. */
+private suspend fun decoded(store: AppStore, id: String, pixels: Int): ImageBitmap? {
+    val key = squareKey(id, pixels)
+    PictureCache.cached(key)?.let { return it }
+    delay(SETTLES)
+    return store.mediaFile(id)?.let { PictureCache.decode(it, key, pixels) }
+}
+
+private fun squareKey(id: String, pixels: Int) = "$id#square$pixels"
 
 /**
  * One image or video, cropped to a square, its picture decoded off the main thread at the square's size
@@ -137,15 +198,13 @@ private fun MediaSquare(media: GalleryMedia, side: Dp, open: () -> Unit) {
     val store = LocalStore.current
     val palette = LocalPalette.current
     val pixels = MediaGrid.decodedPixels(side.value, LocalDensity.current.density, media.pixels)
-    val key = media.picture?.let { "$it#square$pixels" }
+    val key = media.picture?.let { squareKey(it, pixels) }
     // What was decoded for another size stays until the picture for this one is there.
     var picture by remember(media.picture) { mutableStateOf(PictureCache.cached(key)) }
     var failed by remember(media.picture) { mutableStateOf(false) }
     LaunchedEffect(key) {
         val id = media.picture ?: return@LaunchedEffect
-        val kept = key ?: return@LaunchedEffect
-        val decoded = PictureCache.cached(kept) ?: store.mediaFile(id)?.let { PictureCache.decode(it, kept, pixels) }
-        if (decoded != null) picture = decoded
+        picture = decoded(store, id, pixels) ?: picture
         failed = picture == null
     }
     val interaction = remember { MutableInteractionSource() }
@@ -172,13 +231,6 @@ private fun MediaSquare(media: GalleryMedia, side: Dp, open: () -> Unit) {
             }
         }
     }
-}
-
-/** The square of one whose place the core is still fetching, which it asks for as it shows. */
-@Composable
-private fun EmptySquare(want: () -> Unit) {
-    LaunchedEffect(Unit) { want() }
-    Box(Modifier.aspectRatio(1f).padding(MediaGrid.gap / 2).background(LocalPalette.current.backgroundSecondary))
 }
 
 /** What a video's square shows over its poster, as a reply's video does. */

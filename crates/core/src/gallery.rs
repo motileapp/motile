@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use motile_protocol::wire::{Item, ItemKind, Media};
 use serde::{Deserialize, Serialize};
 
@@ -7,6 +9,9 @@ use crate::render::rows::{file_name, rendered};
 /// reply showed. What tool calls showed their agent is left out.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Shown {
+    /// Its own in the thread, whatever is shown before it: its item's id, its file's and, when the
+    /// item shows the file more than once, which of them it is.
+    pub id: String,
     pub media: String,
     /// The row it is shown in, which Show in Chat brings into sight, and that row's item.
     pub row: String,
@@ -40,7 +45,19 @@ pub fn of_item(item: &Item, cwd: &str) -> Vec<Shown> {
         let row = rows.iter().find(|row| row.shows_picture(&media.id)).or(rows.first());
         row.map_or_else(|| item.id.clone(), |row| row.id.clone())
     };
-    item.media.iter().filter(|media| !media.file).map(|media| shown(item, row_of(media), media)).collect()
+    let mut times: HashMap<&str, usize> = HashMap::new();
+    let media = item.media.iter().filter(|media| !media.file);
+    media
+        .map(|media| {
+            let before = times.entry(&media.id).or_default();
+            *before += 1;
+            let id = match before {
+                1 => format!("{}/{}", item.id, media.id),
+                time => format!("{}/{}/{time}", item.id, media.id),
+            };
+            shown(item, id, row_of(media), media)
+        })
+        .collect()
 }
 
 /// Whether the item shows an image or a video the gallery has.
@@ -50,8 +67,9 @@ pub fn has_media(item: &Item) -> bool {
         && item.media.iter().any(|media| !media.file)
 }
 
-fn shown(item: &Item, row: String, media: &Media) -> Shown {
+fn shown(item: &Item, id: String, row: String, media: &Media) -> Shown {
     Shown {
+        id,
         media: media.id.clone(),
         row,
         item: item.id.clone(),
@@ -113,6 +131,22 @@ mod tests {
         assert_eq!(ids(&shown), [("a.png", "u/0"), ("s.png", "r/1"), ("c.mp4", "r/3")]);
         assert!(shown[2].video);
         assert_eq!((shown[0].name.as_str(), shown[0].at), ("a.png", 1.0));
+    }
+
+    #[test]
+    fn the_same_file_shown_twice_has_two_ids() {
+        let twice = item(
+            "r",
+            1,
+            json!({
+                "type": "assistant", "text": "![one](/a.png)\n\n![other](/a.png)",
+                "media": [media("a.png", "/a.png"), media("a.png", "/a.png")],
+            }),
+        );
+
+        let ids: Vec<String> = gallery(&[twice], "/tmp").into_iter().map(|shown| shown.id).collect();
+
+        assert_eq!(ids, ["r/a.png", "r/a.png/2"]);
     }
 
     #[test]

@@ -566,12 +566,12 @@ enum DemoDriver {
         case "gallery":
             let words = rest.split(separator: " ").map(String.init)
             guard let threadID = store.transcript.threadID, let media = store.threadMedia[threadID],
-                let cell = words.last.flatMap(Int.init), let shown = media.known[media.place(ofCell: cell)]
+                let cell = words.last.flatMap(Int.init), let shown = media.items.reversed().dropFirst(cell).first
             else { return }
             switch words.first {
             case "show": store.showInChat(shown.viewed)
             case "add": store.addToMessage(shown.media, name: shown.name)
-            default: store.view(threadMedia: threadID, at: shown.place)
+            default: store.view(threadMedia: threadID, shown.id)
             }
         case "pan": views(ZoomingScrollView.self).last?.pan(toward: rest)
         case "zoom":

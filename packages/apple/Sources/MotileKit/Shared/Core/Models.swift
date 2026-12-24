@@ -2129,47 +2129,74 @@ extension ViewedMedia {
     }
 }
 
-/// What the viewer has open: the images and videos of the composer or of one message, or every
-/// one of a thread's, of which only those around where it is are known, and which is shown.
+/// What the viewer has open: the images and videos of the composer, of one message or of a whole
+/// thread, the oldest first, and which of them is shown.
 struct Viewing: Equatable {
-    /// Those known, by their place.
-    private(set) var known: [Int: ViewedMedia]
-    private(set) var count: Int
-    var index: Int
-    /// The thread whose every image and video it goes through.
+    private(set) var items: [ViewedMedia]
+    /// How many there are on either side of `items`, which aren't loaded yet.
+    private(set) var older = 0
+    private(set) var newer = 0
+    /// Which it shows, among all of them.
+    private(set) var index: Int
+    /// The thread it was opened from, and the list of its images and videos it goes through, once
+    /// it does.
     let threadID: String?
+    private(set) var list: ThreadMedia.List?
 
-    init(items: [ViewedMedia], index: Int) {
-        known = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.offset, $0.element) })
-        count = items.count
-        self.index = index
-        threadID = nil
+    init(items: [ViewedMedia], index: Int, threadID: String? = nil) {
+        (self.items, self.index, self.threadID) = (items, index, threadID)
     }
 
-    init(threadID: String, count: Int, index: Int, known: [Int: ViewedMedia]) {
-        self.known = known
-        self.count = count
-        self.index = index
-        self.threadID = threadID
+    /// The thread's image or video among all of them.
+    init?(_ id: GalleryMedia.ID, in media: ThreadMedia, of threadID: String) {
+        guard let place = media.items.firstIndex(where: { $0.id == id }) else { return nil }
+        self.init(items: media.items.map(\.viewed), index: media.older + place, threadID: threadID)
+        (older, newer, list) = (media.older, media.newer, .tab)
     }
 
-    /// What is shown, unless it isn't known yet.
-    var item: ViewedMedia? { known[index] }
+    var count: Int { older + items.count + newer }
+    var item: ViewedMedia? { item(at: index) }
+    /// The places of those that are loaded.
+    var loaded: Range<Int> { older..<(older + items.count) }
 
-    /// Takes those the core sent of the thread. A reset forgets all but what is shown, which
-    /// follows its image or video to its new place when they say where it is. The one already
-    /// known at a place is kept when it is the same, so that its view isn't made again.
-    mutating func take(_ media: [Int: ViewedMedia], count: Int, reset: Bool) {
-        self.count = count
-        if reset {
-            let shown = item
-            if let shown, let moved = media.first(where: { $0.value.isSame(as: shown) })?.key { index = moved }
-            known = index < count ? shown.map { [index: $0] } ?? [:] : [:]
-            index = min(index, max(count - 1, 0))
+    func item(at index: Int) -> ViewedMedia? {
+        loaded.contains(index) ? items[index - older] : nil
+    }
+
+    /// Goes to the one `step` away, around the ends. Gives whether it is loaded.
+    mutating func go(_ step: Int) -> Bool {
+        guard count > 0 else { return false }
+        let to = (index + step % count + count) % count
+        guard loaded.contains(to) else { return false }
+        index = to
+        return true
+    }
+
+    /// How many more are loaded before the one shown, and after it.
+    var left: (older: Int, newer: Int) { (index - loaded.lowerBound, loaded.upperBound - 1 - index) }
+
+    /// Takes what the core has loaded of the thread now, and stays on what is shown wherever it now
+    /// is. Once that is gone, it shows what took its place. One that isn't among them stays alone.
+    mutating func take(_ media: ThreadMedia, from list: ThreadMedia.List) {
+        let all = media.items.map(\.viewed)
+        let shown = item
+        let near = self.list == nil ? nil : index - media.older
+        guard let shown, let place = Self.place(of: shown, in: all, near: near) else {
+            guard self.list != nil else { return }
+            (items, older, newer) = (all, media.older, media.newer)
+            index = min(max(index, loaded.lowerBound), max(loaded.upperBound - 1, 0))
+            return
         }
-        for (place, one) in media where place < count && known[place]?.isSame(as: one) != true {
-            known[place] = one
-        }
+        (items, older, newer, self.list) = (all, media.older, media.newer, list)
+        index = older + place
+        items[place] = shown
+    }
+
+    /// A message can show the same file twice, so where it was comes first.
+    private static func place(of media: ViewedMedia, in all: [ViewedMedia], near index: Int?) -> Int? {
+        if let index, all.indices.contains(index), all[index].isSame(as: media) { return index }
+        return all.firstIndex { $0.isSame(as: media) }
+            ?? all.firstIndex { $0.source == media.source && $0.shownIn?.item == media.shownIn?.item }
     }
 }
 

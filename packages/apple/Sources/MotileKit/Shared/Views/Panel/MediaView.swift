@@ -1,105 +1,124 @@
 import SwiftUI
 
 /// The images and videos of the thread, the newest first, in squares that fill the panel's width.
-/// The core counts them as the panel comes into view, and sends those around the squares shown.
+/// The core loads them ahead of where the grid is scrolled to, first those kept on this device.
 struct MediaSurface: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.panelInView) private var inView
     let threadID: String?
 
     var body: some View {
-        Group {
-            if let threadID {
-                if let media = store.threadMedia[threadID] {
-                    MediaGrid(threadID: threadID, media: media)
-                } else {
-                    PanelLoading()
-                }
-            } else {
-                PanelMessage(text: "The images and videos of the thread show up here.")
-            }
-        }
-        .onChange(of: counted, initial: true) {
-            counted.map { store.countMedia($0) }
-        }
-    }
-
-    private var counted: String? { inView ? threadID : nil }
-}
-
-private struct MediaGrid: View {
-    /// How narrow a square gets before a column goes.
-    private static let smallestSide: CGFloat = 128
-    private static let fewestColumns = 3
-
-    @Environment(AppStore.self) private var store
-    let threadID: String
-    let media: ThreadMedia
-
-    var body: some View {
-        if media.total == 0 {
-            PanelMessage(text: "The images and videos of the thread show up here.")
-        } else {
+        if let threadID {
+            let media = store.threadMedia[threadID]
             VStack(spacing: 0) {
-                PanelBar {
-                    Text(summary)
-                        .font(.ui(.xs, weight: .medium))
-                        .foregroundStyle(Color.themeMutedForeground)
-                    Spacer()
-                }
-                GeometryReader { space in
-                    let width = space.size.width - MediaSquare.gap
-                    let columns = max(Self.fewestColumns, Int(width / Self.smallestSide))
-                    let side = width / CGFloat(columns)
-                    ScrollView {
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(side), spacing: 0), count: columns), spacing: 0) {
-                            ForEach((0..<media.total).reversed(), id: \.self) { place in
-                                Group {
-                                    if let shown = media.known[place] {
-                                        MediaSquare(media: shown, side: side) { store.view(threadMedia: threadID, at: place) }
-                                            .id(shown.id)
-                                    } else {
-                                        Color.themeBackgroundSecondary
-                                            .frame(width: side - MediaSquare.gap, height: side - MediaSquare.gap)
-                                            .frame(width: side, height: side)
-                                            .accessibilityHidden(true)
-                                    }
-                                }
-                                .onAppear { store.wantMedia(threadID, at: place) }
-                            }
-                        }
-                        // The squares' own halves of the gap and this make it as wide at the edges as between them.
-                        .padding([.horizontal, .top], MediaSquare.gap / 2)
-                        .padding(.bottom, panelEndRoom)
+                if let media, media.count > 0 {
+                    PanelBar {
+                        Text(Self.summary(media))
+                            .font(.ui(.xs, weight: .medium))
+                            .foregroundStyle(Color.themeMutedForeground)
+                        Spacer()
                     }
                 }
+                GeometryReader { space in
+                    MediaGrid(threadID: threadID, media: media, layout: MediaGridLayout(size: space.size))
+                }
             }
+            .id(threadID)
+        } else {
+            NoMedia()
         }
     }
 
-    private var summary: String {
-        let videos = media.videos
-        let images = media.total - videos
-        let parts = [(images, "image"), (videos, "video")].filter { $0.0 > 0 }
+    private static func summary(_ media: ThreadMedia) -> String {
+        let parts = [(media.count - media.videos, "image"), (media.videos, "video")].filter { $0.0 > 0 }
         return parts.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " · ")
     }
 }
 
+private struct NoMedia: View {
+    var body: some View {
+        PanelMessage(text: "The images and videos of the thread show up here.")
+    }
+}
+
+/// Only the squares in sight and those close by are there, each at its place.
+private struct MediaGrid: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.panelInView) private var inView
+    let threadID: String
+    let media: ThreadMedia?
+    let layout: MediaGridLayout
+    /// The row at the top of what is in sight.
+    @State private var row = 0
+
+    var body: some View {
+        Group {
+            if let media, media.count > 0 {
+                ScrollView { squares(media) }
+            } else if media != nil {
+                NoMedia()
+            } else {
+                PanelLoading()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: inView ? layout.wanted(from: row) : nil, initial: true) { _, wanted in
+            if let wanted { store.listMedia(threadID, count: wanted) }
+        }
+    }
+
+    private func squares(_ media: ThreadMedia) -> some View {
+        let count = media.items.count
+        let side = layout.side
+        return VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                ForEach(layout.drawn(from: row, of: count).map { Square(index: $0, media: media.items[count - 1 - $0]) }) { square in
+                    let place = layout.place(of: square.index)
+                    MediaSquare(threadID: threadID, media: square.media, side: side)
+                        .equatable()
+                        .offset(x: place.x, y: place.y)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: CGFloat(layout.rows(count)) * side, alignment: .topLeading)
+            .onGeometryChange(for: Int.self) { Int((-$0.frame(in: .scrollView).minY / side).rounded(.down)) } action: { row = max($0, 0) }
+            if media.older > 0 {
+                Spinner(size: ControlSize.large.symbol)
+                    .foregroundStyle(Color.themeMutedStrongerForeground)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, panelEndRoom)
+            }
+        }
+        .padding(.bottom, panelEndRoom)
+    }
+
+    private struct Square: Identifiable {
+        let index: Int
+        let media: GalleryMedia
+        var id: String { media.id }
+    }
+}
+
 /// One image or video, cropped to a square. The gap around it is only drawn: the square takes
-/// clicks up to its neighbours'.
-private struct MediaSquare: View {
+/// clicks up to its neighbours'. Equatable, so that only those that change are made again as the grid scrolls.
+private struct MediaSquare: View, Equatable {
     static let gap: CGFloat = 2
+    /// How long it is there before its picture is fetched, so that flying past thousands fetches none.
+    private static let settles: Duration = .milliseconds(50)
 
     @Environment(AppStore.self) private var store
+    let threadID: String
     let media: GalleryMedia
     let side: CGFloat
-    let open: () -> Void
-    @State private var image: CGImage?
+    @State private var decoded: CGImage?
     @State private var failed = false
     @State private var hovering = false
 
+    static func == (one: Self, other: Self) -> Bool {
+        one.threadID == other.threadID && one.media == other.media && one.side == other.side
+    }
+
     var body: some View {
         let shown = side - Self.gap
+        let image = decoded ?? kept
         ZStack {
             Color.themeBackgroundSecondary
             if let image {
@@ -141,7 +160,11 @@ private struct MediaSquare: View {
         .accessibilityLabel(media.name)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { open() }
-        .task(id: decodedPixels) { load() }
+        .task(id: decodedPixels) { await load() }
+    }
+
+    private func open() {
+        store.view(threadMedia: threadID, media.id)
     }
 
     /// How large the picture is decoded on its longer side, for its shorter one to fill the
@@ -154,19 +177,25 @@ private struct MediaSquare: View {
         return (square * min(ratio, 4)).rounded()
     }
 
-    private func load() {
-        guard let picture = media.picture else { return }
+    private var key: String? { media.picture.map { "\($0)#square\(Int(decodedPixels))" } }
+
+    /// The picture as a square that was here before decoded it, for this one to show at once.
+    private var kept: CGImage? { key.flatMap(Pictures.cached) }
+
+    /// Fetches and decodes the picture, unless the square is scrolled past at once.
+    private func load() async {
+        guard let picture = media.picture, let key else { return }
         let pixels = decodedPixels
-        let key = "\(picture)#square\(Int(pixels))"
-        if let cached = Pictures.cached(key) {
-            image = cached
+        if let kept {
+            decoded = kept
             return
         }
+        guard (try? await Task.sleep(for: Self.settles)) != nil else { return }
         store.fetchMedia(picture) { fetched in
             guard case .success(let file) = fetched else { return failed = true }
-            Pictures.decode(file, id: key, of: picture, maxPixels: pixels) { decoded in
-                image = decoded
-                failed = decoded == nil
+            Pictures.decode(file, id: key, of: picture, maxPixels: pixels) { image in
+                decoded = image
+                failed = image == nil
             }
         }
     }

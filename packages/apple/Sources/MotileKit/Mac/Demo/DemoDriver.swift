@@ -308,7 +308,7 @@ private final class Demo {
         let panelOpen = store.rightPanel.isOpen
         store.rightPanel.open(.media)
         await expect("the Media tab lists the image the agent showed") {
-            store.transcript.threadID.flatMap { store.threadMedia[$0] }.map { $0.total == 1 && $0.known.count == 1 } == true
+            store.transcript.threadID.flatMap { store.threadMedia[$0] }?.count == 1
         }
         await shoot("07-media")
         store.rightPanel.close(.media)

@@ -8,99 +8,90 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GalleryTest {
-    private fun shown(media: String, row: String, video: Boolean = false, poster: String? = null, width: Int? = null, height: Int? = null) = mapOf(
-        "media" to media, "row" to row, "item" to "item-$row", "name" to "$media.png", "video" to video.takeIf { it },
-        "poster" to poster, "width" to width, "height" to height, "size" to 1024, "at" to 1700000000.5,
-    )
-
-    private fun change(total: Int, start: Int, vararg media: Map<String, Any?>, reset: Boolean = false, videos: Int = 0) = ThreadMediaChange.of(
-        json("thread_id" to "t", "total" to total, "videos" to videos, "reset" to reset, "start" to start, "media" to media.toList()),
-    )
+    private fun shown(media: String, row: String, video: Boolean = false, poster: String? = null, width: Int? = null, height: Int? = null) =
+        GalleryMedia.of(
+            json(
+                "id" to "item-$row/$media", "media" to media, "row" to row, "item" to "item-$row", "name" to "$media.png",
+                "video" to video.takeIf { it }, "poster" to poster, "width" to width, "height" to height, "size" to 1024, "at" to 1700000000.5,
+            ),
+        )
 
     @Test
-    fun theThreadMediaEventReadsAsImagesAndVideosAtTheirPlacesWithWhereEachIsShown() {
-        val event = change(
-            40, 10,
-            shown("clip", "r2", video = true, poster = "clip-poster", width = 1280, height = 720),
-            shown("shot", "r1", width = 800, height = 600),
-            shown("shot", "r1"),
-            reset = true, videos = 3,
-        )
-        assertEquals("t", event.threadID)
-        assertTrue(event.reset)
-        val media = ThreadMedia().taking(event)
-        assertEquals(40, media.total)
-        assertEquals(3, media.videos)
-        assertEquals(setOf(10, 11, 12), media.known.keys)
-        val clip = media.known.getValue(10)
-        val shot = media.known.getValue(11)
+    fun anImageOrAVideoIsReadWithWhereItIsShown() {
+        val clip = shown("clip", "r2", video = true, poster = "clip-poster", width = 1280, height = 720)
+        val shot = shown("shot", "r1")
+        assertEquals("item-r2/clip", clip.id)
         assertTrue(clip.video)
         assertEquals("clip-poster", clip.picture)
         assertEquals(1280f to 720f, clip.pixels)
-        assertFalse(shot.video)
-        assertEquals("shot", shot.picture)
-        assertEquals(ShownIn("item-r1", "r1"), shot.shownIn)
-        assertEquals(1700000000.5, shot.at, 0.0)
-        assertNull(media.known.getValue(12).pixels)
         assertEquals(ViewedMedia.Source.Media("clip"), clip.viewed.source)
         assertEquals(ShownIn("item-r2", "r2"), clip.viewed.shownIn)
+        assertFalse(shot.video)
+        assertEquals("shot", shot.picture)
+        assertNull(shot.pixels)
+        assertEquals(1700000000.5, shot.at, 0.0)
+    }
+
+    private fun change(placed: String, media: List<GalleryMedia>, older: Int = 0, newer: Int = 0) =
+        ThreadMedia.Change(placed, media, older, newer, videos = 0)
+
+    private val a = shown("a", "r1")
+    private val b = shown("b", "r2")
+    private val c = shown("c", "r3")
+    private val tab = ThreadMedia.Listed.Tab
+    private val viewer = ThreadMedia.Listed.Viewer
+
+    @Test
+    fun pagesGoOnTheListAtTheirSide() {
+        val first = ThreadMedia.taking(change("all", listOf(b), older = 1), null)
+        val media = ThreadMedia.taking(change("newer", listOf(c)), ThreadMedia.taking(change("older", listOf(a)), first))
+        assertEquals(ThreadMedia(listOf(a, b, c)), media)
+        assertNull(ThreadMedia.taking(change("older", listOf(a)), null))
     }
 
     @Test
-    fun anEventAddsToThePlacesKnownUntilOneResetsThem() {
-        val first = ThreadMedia().taking(change(100, 0, shown("a", "r1"), shown("b", "r2")))
-        val more = first.taking(change(100, 50, shown("c", "r3")))
-        assertEquals(setOf(0, 1, 50), more.known.keys)
-        val reset = more.taking(change(101, 99, shown("d", "r4"), shown("e", "r5"), reset = true))
-        assertEquals(101, reset.total)
-        assertEquals(setOf(99, 100), reset.known.keys)
+    fun mediaOpenedFromItsRowGoesOnAmongTheThreadsKeepingWhatItCameWith() {
+        val opened = b.viewed.copy(drawnSize = 40f to 30f)
+        val viewing = Viewing(listOf(opened), 0, "t")
+        assertEquals(viewing, viewing.taking(ThreadMedia(listOf(a), older = 3), viewer))
+        val among = viewing.taking(ThreadMedia(listOf(a, b, c), older = 172, newer = 15), viewer)
+        assertEquals(173, among.index)
+        assertEquals(190, among.count)
+        assertEquals(opened, among.item)
     }
 
     @Test
-    fun theMediaTabShowsTheNewestFirst() {
-        val media = ThreadMedia(total = 5)
-        assertEquals(4, media.placeOfCell(0))
-        assertEquals(0, media.placeOfCell(4))
+    fun theViewerStaysOnWhatItShowsAsPagesLoadAndOthersComeAndGo() {
+        val viewing = Viewing.ofThread("t", ThreadMedia(listOf(b), older = 1), b.id)!!
+        assertEquals(1, viewing.index)
+        assertEquals(viewing.item, viewing.taking(ThreadMedia(listOf(a, b, c)), tab).item)
+        val moved = viewing.taking(ThreadMedia(listOf(b, c)), tab)
+        assertEquals(0, moved.index)
+        assertEquals(b.viewed, moved.item)
+        assertEquals(c.viewed, viewing.taking(ThreadMedia(listOf(a, c)), tab).item)
+        assertEquals(a.viewed, viewing.taking(ThreadMedia(listOf(a)), tab).item)
     }
 
     @Test
-    fun mediaOpenedFromItsRowOpensAmongTheThreadsAtItsPlaceKeepingWhatItCameWith() {
-        val thread = ThreadMedia().taking(change(2000, 1000, shown("a", "r1"), shown("shot", "r3"), shown("b", "r4")))
-        val opened = ViewedMedia("shot.png", false, ViewedMedia.Source.Media("shot"), drawnSize = 40f to 30f, shownIn = ShownIn("item-r3", "r3"))
-        val viewing = Viewing.ofThread("t", thread, 2000, 1001, opened)
-        assertEquals(1001, viewing.index)
-        assertEquals(2000, viewing.count)
-        assertEquals(opened, viewing.item)
-        assertEquals(thread.known.getValue(1000).viewed, viewing.known[1000])
-        assertNull(viewing.known[999])
-
-        val later = viewing.taking(thread.taking(change(2000, 1003, shown("c", "r5"))))
-        assertEquals(opened, later.item)
-        assertEquals(ViewedMedia.Source.Media("c"), later.known[1003]?.source)
-        assertEquals(1002, later.stepped(1).index)
-        assertEquals(1999, Viewing.ofThread("t", thread, 2000, 0, null).stepped(-1).index)
-    }
-
-    @Test
-    fun theViewerKeepsWhatItShowsThroughAResetAndStaysWithinTheThreadWhenItShrinks() {
-        val thread = ThreadMedia().taking(change(10, 4, shown("a", "r1"), shown("b", "r2")))
-        val viewing = Viewing.ofThread("t", thread, 10, 5, null)
-        val reset = viewing.taking(thread.taking(change(10, 0, shown("x", "r9"), reset = true)))
-        assertEquals(viewing.item, reset.item)
-        assertNull(reset.known[4])
-
-        val shrunk = viewing.taking(thread.taking(change(3, 0, shown("x", "r9"), reset = true)))
-        assertEquals(2, shrunk.index)
-        assertEquals(3, shrunk.count)
-        assertNull(shrunk.item)
+    fun theViewerGoesAroundTheEndsOnlyToWhatIsLoaded() {
+        val viewing = Viewing.ofThread("t", ThreadMedia(listOf(b, c), older = 1), c.id)!!
+        assertEquals(viewing, viewing.stepped(1))
+        assertEquals(b.viewed, viewing.stepped(-1).item)
+        assertEquals(a.viewed, viewing.taking(ThreadMedia(listOf(a, b, c)), tab).stepped(1).item)
     }
 
     @Test
     fun theSummaryCountsImagesAndVideosLeavingOutWhatThereIsNoneOf() {
-        assertEquals("1 image", ThreadMedia(1, 0).summary)
-        assertEquals("1 video", ThreadMedia(1, 1).summary)
-        assertEquals("2 images · 1 video", ThreadMedia(3, 1).summary)
-        assertEquals("3 videos", ThreadMedia(3, 3).summary)
+        assertEquals("165 images · 11 videos", ThreadMedia(listOf(a), older = 175, videos = 11).summary)
+        assertEquals("1 image", ThreadMedia(listOf(a)).summary)
+        assertEquals("2 videos", ThreadMedia(listOf(a), older = 1, videos = 2).summary)
+    }
+
+    @Test
+    fun twoMoreScreensAreAskedForBeforeFewerThanTwoAreLeft() {
+        assertEquals(4, MediaGrid.screen(500f, 133f))
+        assertEquals(listOf(36, 60, 60, 84), listOf(0, 1, 8, 9).map { MediaGrid.wanted(it, 4, 3) })
+        assertTrue((0 until 100).all { MediaGrid.wanted(it, 4, 3) >= (it + 12) * 3 })
     }
 
     @Test

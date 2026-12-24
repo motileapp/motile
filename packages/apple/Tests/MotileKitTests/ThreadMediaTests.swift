@@ -2,51 +2,111 @@ import XCTest
 
 @testable import MotileKit
 
-/// A thread's images and videos as the core sends them, a few places at a time, and the viewer
-/// going through all of them.
+/// The Media tab's grid and the viewer as a thread's images and videos load, come and go.
 final class ThreadMediaTests: XCTestCase {
-    private func shown(_ media: String, row: String = "r", at place: Int) -> GalleryMedia {
-        GalleryMedia(json: ["media": media, "item": "i", "row": row, "name": media], place: place)
+    private func change(_ placed: String, _ media: [String], older: Int = 0, newer: Int = 0) -> ThreadMedia.Change {
+        let media = media.map { ["id": "i/\($0)", "media": $0, "item": "i", "row": "r", "name": $0] }
+        return ThreadMedia.Change(json: ["placed": placed, "media": media, "older": older, "newer": newer, "videos": 0])
+    }
+
+    private func loaded(_ media: [String], older: Int = 0, newer: Int = 0) -> ThreadMedia {
+        var loaded = ThreadMedia()
+        loaded.take(change("all", media, older: older, newer: newer))
+        return loaded
     }
 
     private func viewed(_ media: String, row: String = "r") -> ViewedMedia {
         ViewedMedia(name: media, video: false, source: .media(media), shownIn: ShownIn(item: "i", row: row))
     }
 
-    func testPlacesSentLaterAddToThoseKnownUntilAReset() {
-        var media = ThreadMedia()
-        media.take(total: 100, videos: 2, reset: true, media: [shown("a", at: 40), shown("b", at: 41)])
-        media.take(total: 100, videos: 2, reset: false, media: [shown("c", at: 42)])
-        XCTAssertEqual(media.known.keys.sorted(), [40, 41, 42])
-        XCTAssertEqual(media.place(ofCell: 0), 99, "the first cell shows the newest")
+    func testPagesGoOnTheListAtTheirSide() {
+        var media = ThreadMedia.taking(change("all", ["c", "d"], older: 2), to: nil)
+        media = ThreadMedia.taking(change("older", ["a", "b"]), to: media)
+        media = ThreadMedia.taking(change("newer", ["e"]), to: media)
 
-        media.take(total: 3, videos: 0, reset: true, media: [shown("d", at: 2), shown("e", at: 3)])
-        XCTAssertEqual(media.known.keys.sorted(), [2], "a reset forgets the rest, and none past the last is kept")
-        XCTAssertEqual(media.known[2]?.media, "d")
+        XCTAssertEqual(media?.items.map(\.media), ["a", "b", "c", "d", "e"])
+        XCTAssertEqual(media?.count, 5)
+        XCTAssertNil(ThreadMedia.taking(change("older", ["a"]), to: nil))
     }
 
-    func testTheViewerKeepsWhatItShowsAndItsOwnFieldsAsPlacesArrive() {
+    func testTheGridAsksForTwoMoreScreensBeforeFewerThanTwoAreLeft() {
+        let grid = MediaGridLayout(size: CGSize(width: 400, height: 500))
+        XCTAssertEqual(grid.columns, 3)
+        XCTAssertEqual(grid.screen, 4)
+
+        XCTAssertEqual(grid.wanted(from: 0), 36)
+        XCTAssertEqual(grid.wanted(from: 1), 60)
+        XCTAssertEqual(grid.wanted(from: 8), 60)
+        XCTAssertEqual(grid.wanted(from: 9), 84)
+        for row in 0..<100 { XCTAssertGreaterThanOrEqual(grid.wanted(from: row), (row + 3 * grid.screen) * grid.columns) }
+    }
+
+    func testTheGridDrawsOnlyWhatIsInSightAndCloseBy() {
+        let grid = MediaGridLayout(size: CGSize(width: 400, height: 500))
+
+        XCTAssertEqual(grid.drawn(from: 0, of: 10_000), 0..<39)
+        XCTAssertEqual(grid.drawn(from: 1000, of: 10_000), 2988..<3039)
+        XCTAssertEqual(grid.drawn(from: 3333, of: 10_000), 9987..<10_000)
+        XCTAssertEqual(grid.drawn(from: 50, of: 4), 4..<4)
+        XCTAssertEqual(grid.rows(10_000), 3334)
+    }
+
+    func testOneOpenedFromItsRowGoesOnAmongTheThreadsAndKeepsItsOwnFields() {
         var pressed = viewed("b")
         pressed.drawnSize = CGSize(width: 40, height: 40)
-        var viewing = Viewing(threadID: "t", count: 10, index: 5, known: [5: pressed])
+        var viewing = Viewing(items: [pressed], index: 0, threadID: "t")
 
-        viewing.take([4: viewed("a"), 5: viewed("b"), 6: viewed("c")], count: 10, reset: false)
-
+        viewing.take(loaded(["x", "y"], older: 3), from: .viewer)
+        XCTAssertNil(viewing.list)
         XCTAssertEqual(viewing.item, pressed)
-        XCTAssertEqual(viewing.known.keys.sorted(), [4, 5, 6])
-        XCTAssertNil(viewing.known[7])
+
+        viewing.take(loaded(["a", "b", "c"], older: 173, newer: 14), from: .viewer)
+        XCTAssertEqual(viewing.item, pressed)
+        XCTAssertEqual(viewing.index, 174)
+        XCTAssertEqual(viewing.count, 190)
     }
 
-    func testAResetFollowsWhatIsShownToItsNewPlaceOrClampsToTheLast() {
-        var viewing = Viewing(threadID: "t", count: 10, index: 5, known: [4: viewed("a"), 5: viewed("b")])
-        viewing.take([3: viewed("b"), 4: viewed("c")], count: 9, reset: true)
-        XCTAssertEqual(viewing.index, 3)
-        XCTAssertEqual(viewing.known.keys.sorted(), [3, 4])
+    func testTheViewerStaysOnWhatItShowsAsPagesLoadAndOthersComeAndGo() {
+        var viewing = Viewing("i/c", in: loaded(["b", "c"], older: 1), of: "t")!
+        XCTAssertEqual(viewing.index, 2)
+
+        viewing.take(loaded(["a", "b", "c"]), from: .tab)
+        XCTAssertEqual(viewing.index, 2)
+        viewing.take(loaded(["a", "b", "c", "d"]), from: .tab)
+        XCTAssertEqual(viewing.count, 4)
+        viewing.take(loaded(["b", "c", "d"]), from: .tab)
+        XCTAssertEqual(viewing.index, 1)
+        XCTAssertEqual(viewing.item, viewed("c"))
+    }
+
+    func testTheViewerShowsWhatTookThePlaceOfOneThatIsGone() {
+        var viewing = Viewing("i/c", in: loaded(["a", "b", "c"]), of: "t")!
+
+        viewing.take(loaded(["a", "b"]), from: .tab)
+
+        XCTAssertEqual(viewing.item, viewed("b"))
+    }
+
+    func testTheSameFileShownTwiceStaysTheOneShown() {
+        var viewing = Viewing(items: [viewed("a"), viewed("a")], index: 1, threadID: "t")
+        viewing.take(loaded(["a", "a"]), from: .viewer)
+        XCTAssertTrue(viewing.go(1))
+
+        viewing.take(loaded(["a", "a", "b"]), from: .viewer)
+
+        XCTAssertEqual(viewing.index, 1)
+    }
+
+    func testGoesAroundTheEndsOnlyToWhatIsLoaded() {
+        var viewing = Viewing("i/c", in: loaded(["b", "c"], older: 1), of: "t")!
+
+        XCTAssertFalse(viewing.go(1))
+        XCTAssertTrue(viewing.go(-1))
+        XCTAssertFalse(viewing.go(-1))
         XCTAssertEqual(viewing.item, viewed("b"))
 
-        viewing.take([0: viewed("z")], count: 2, reset: true)
-        XCTAssertEqual(viewing.index, 1)
-        XCTAssertNil(viewing.item, "what was shown is gone, and the last isn't known yet")
-        XCTAssertEqual(viewing.count, 2)
+        viewing.take(loaded(["a", "b", "c"]), from: .tab)
+        XCTAssertTrue(viewing.go(-2))
+        XCTAssertEqual(viewing.item, viewed("c"))
     }
 }

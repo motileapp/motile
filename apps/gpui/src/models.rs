@@ -12,6 +12,7 @@ use motile_core::computer_use::{ComputerUseView, FullDiskAccessView, ScreenSetup
 use motile_core::connection::PathKind;
 use motile_core::git::Control;
 use motile_core::link::State;
+use motile_core::media_list::Listed;
 use motile_core::render::agents::AgentView;
 use motile_core::render::rows::{HandoffLabel, Waiting};
 use motile_core::server_stats::MachineView;
@@ -1599,21 +1600,19 @@ pub struct ShownIn {
     pub row: String,
 }
 
-/// What the viewer has open, and the place of the one shown among them.
+/// What the viewer has open: the images and videos of the composer, of one message or of a whole
+/// thread as far as they are loaded, the oldest first, and which of all of them is shown.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Viewing {
-    pub among: Among,
+    pub items: Vec<ViewedMedia>,
+    /// How many there are on either side of `items`, which aren't loaded yet.
+    pub older: usize,
+    pub newer: usize,
     pub index: usize,
-}
-
-/// What the viewer steps through.
-#[derive(Clone, PartialEq, Debug)]
-pub enum Among {
-    /// The images and videos of one message or of the composer, all here.
-    Listed(Vec<ViewedMedia>),
-    /// All of a thread's, by their place, the oldest first, as the core fetches them. The one
-    /// pressed keeps what it opened with, at the place it opened at.
-    Thread { thread_id: String, opened: Option<(usize, ViewedMedia)> },
+    /// The thread it was opened from, and the list of its images and videos it goes through, once
+    /// it does.
+    pub thread_id: Option<String>,
+    pub list: Option<Listed>,
 }
 
 /// A command to run on a server's machine, with its colours as the core's `[start, length, palette

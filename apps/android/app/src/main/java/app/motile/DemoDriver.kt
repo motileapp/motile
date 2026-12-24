@@ -575,12 +575,11 @@ object DemoDriver {
             "gallery" -> {
                 val threadID = store.transcript.threadID ?: return
                 val media = store.threadMedia[threadID] ?: return
-                val place = media.placeOfCell(rest.substringAfterLast(' ').toIntOrNull() ?: return)
-                val shown = media.known[place] ?: return
+                val shown = media.items.asReversed().getOrNull(rest.substringAfterLast(' ').toIntOrNull() ?: return) ?: return
                 when (rest.substringBefore(' ')) {
                     "show" -> store.showInChat(shown.viewed)
                     "add" -> store.addToMessage(shown.media, shown.name)
-                    else -> store.viewThreadMedia(threadID, place)
+                    else -> store.viewThreadMedia(threadID, shown.id)
                 }
             }
             "markup" -> DemoHooks.markup?.invoke(rest)

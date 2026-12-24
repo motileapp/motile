@@ -41,10 +41,10 @@ struct MediaViewer: View {
     var body: some View {
         let item = viewing.item
         ZStack {
-            MediaPager(count: viewing.count, index: $page, swipes: markup == nil) { position in
+            MediaPager(places: viewing.loaded, index: $page, swipes: markup == nil) { position in
                 let current = position == page
                 return Group {
-                    if let item = viewing.known[position] {
+                    if let item = viewing.item(at: position) {
                         MediaPage(
                             item: item, shown: current, zoomed: $zoomed,
                             file: current ? $shared : .constant(nil), picture: current ? $picture : .constant(nil),
@@ -53,11 +53,6 @@ struct MediaViewer: View {
                             controls: current && markup != nil ? Self.markupControls : EdgeInsets(), tapped: toggleChrome
                         )
                         .id(item.identity)
-                    } else {
-                        Spinner(size: ControlSize.large.symbol)
-                            .foregroundStyle(Color.themeMutedForegroundOverPicture)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .tappable(toggleChrome)
                     }
                 }
                 .environment(store)
@@ -100,7 +95,7 @@ struct MediaViewer: View {
         }
         .onChange(of: page) {
             guard page != viewing.index else { return }
-            store.viewNext(page - viewing.index)
+            if !store.viewNext(page - viewing.index) { page = viewing.index }
         }
         .onChange(of: viewing.index) {
             page = viewing.index
@@ -349,7 +344,8 @@ private extension View {
 private struct MediaPager<Page: View>: UIViewControllerRepresentable {
     private static var gap: CGFloat { 24 }
 
-    let count: Int
+    /// Those there are pages for, which go on at either end as more are loaded.
+    let places: Range<Int>
     @Binding var index: Int
     let swipes: Bool
     let page: (Int) -> Page
@@ -366,14 +362,14 @@ private struct MediaPager<Page: View>: UIViewControllerRepresentable {
 
     func updateUIViewController(_ pager: UIPageViewController, context: Context) {
         let coordinator = context.coordinator
-        let recounted = coordinator.pager.count != count
+        let changed = coordinator.pager.places != places
         coordinator.pager = self
         let shown = pager.viewControllers?.first as? PageController
-        if recounted, let shown, shown.index != index { coordinator.move(shown, to: index) }
+        if changed, let shown, shown.index != index { coordinator.move(shown, to: index) }
         coordinator.refresh()
-        pager.dataSource = swipes && count > 1 ? coordinator : nil
-        // Set again when the count changes, too, for the pages beside to be asked for again.
-        guard let shown, shown.index != index || recounted else { return }
+        pager.dataSource = swipes && places.count > 1 ? coordinator : nil
+        // Set again when the places change, too, for the pages beside to be asked for again.
+        guard let shown, shown.index != index || changed else { return }
         pager.setViewControllers([coordinator.controller(at: index)], direction: index >= shown.index ? .forward : .reverse, animated: false)
     }
 
@@ -422,12 +418,12 @@ private struct MediaPager<Page: View>: UIViewControllerRepresentable {
         }
 
         func pageViewController(_ pageViewController: UIPageViewController, viewControllerBefore viewController: UIViewController) -> UIViewController? {
-            guard let page = viewController as? PageController, page.index > 0 else { return nil }
+            guard let page = viewController as? PageController, page.index > pager.places.lowerBound else { return nil }
             return controller(at: page.index - 1)
         }
 
         func pageViewController(_ pageViewController: UIPageViewController, viewControllerAfter viewController: UIViewController) -> UIViewController? {
-            guard let page = viewController as? PageController, page.index < pager.count - 1 else { return nil }
+            guard let page = viewController as? PageController, page.index < pager.places.upperBound - 1 else { return nil }
             return controller(at: page.index + 1)
         }
 

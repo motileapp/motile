@@ -195,6 +195,7 @@ impl Store {
     pub(super) fn leave_side_chat(&mut self, cx: &mut Context<Self>) {
         let Some(side_chat) = self.side_chat.take() else { return };
         if side_chat.opened {
+            self.thread_media.remove(&side_chat.thread_id);
             self.send(Command::CloseThread { thread_id: side_chat.thread_id });
         }
         self.side_transcript.update(cx, |transcript, cx| {

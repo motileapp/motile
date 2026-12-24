@@ -387,16 +387,17 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
         if (session.selected != null) session.deselect() else cancelMarkup()
     }
     // The file is fetched with the viewer, not with its page, so that copy and share are there as it opens.
-    LaunchedEffect(pager.currentPage, viewing.known[pager.currentPage]) {
+    LaunchedEffect(pager.currentPage, viewing.itemAt(pager.currentPage)) {
         val shown = pager.currentPage
         if (files[shown] != null) return@LaunchedEffect
-        val file = when (val source = viewing.known[shown]?.source ?: return@LaunchedEffect) {
+        val file = when (val source = viewing.itemAt(shown)?.source ?: return@LaunchedEffect) {
             is ViewedMedia.Source.LocalFile -> source.file
             is ViewedMedia.Source.Media -> store.mediaFile(source.id)
         }
         if (file != null && files[shown] == null) files[shown] = file
     }
-    LaunchedEffect(pager.settledPage) {
+    // One swiped to before it was loaded is gone to once it is.
+    LaunchedEffect(pager.settledPage, viewing.loaded) {
         if (pager.settledPage != viewing.index) store.viewNext(pager.settledPage - viewing.index)
     }
     LaunchedEffect(viewing.index) {
@@ -557,10 +558,10 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                 translationY = pulled.value
             },
             userScrollEnabled = !zoomed && markup == null,
-            key = { place -> "$place ${viewing.known[place]?.sourceKey}" },
+            key = { place -> "$place ${viewing.itemAt(place)?.sourceKey}" },
         ) { shown ->
             val current = shown == pager.currentPage
-            val media = viewing.known[shown]
+            val media = viewing.itemAt(shown)
             if (media == null) return@HorizontalPager WaitingPage { chrome = !chrome }
             MediaPage(
                 media,

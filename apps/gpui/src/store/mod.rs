@@ -495,7 +495,7 @@ pub struct Store {
     pub transcript_is_empty: bool,
     /// The agents the open thread's agent has started, in the order it started them.
     pub agents: Vec<AgentView>,
-    /// What the core has sent of each thread's images and videos, by the thread's id.
+    /// The images and videos of the threads open, as far as their Media tabs have them loaded.
     pub thread_media: HashMap<String, gallery::ThreadMedia>,
     /// The row Show in Chat looks for, which the thread shows it looks for once that takes a moment.
     pub finding: Option<gallery::Finding>,
@@ -534,9 +534,8 @@ pub struct Store {
     attachments_by_key: HashMap<String, Vec<Attachment>>,
     /// The images and videos the viewer has open over the window.
     pub viewing: Option<Viewing>,
-    /// The viewer goes on among all of the thread's images and videos once the core says where the
-    /// one it opened is among them.
-    viewer_opening: Option<uuid::Uuid>,
+    /// Those of the thread around the one the viewer shows, when it was opened from the thread.
+    viewer_media: Option<gallery::ThreadMedia>,
     /// How far each image or video that is being fetched has arrived.
     pub media_progress: HashMap<String, f64>,
 
@@ -779,7 +778,7 @@ impl Store {
             drafts: HashMap::new(),
             attachments_by_key: HashMap::new(),
             viewing: None,
-            viewer_opening: None,
+            viewer_media: None,
             media_progress: HashMap::new(),
             workspace_version: 0,
             draft_version: 0,
@@ -954,6 +953,7 @@ impl Store {
         self.leave_side_chat(cx);
         let Some(open) = self.open_thread_id.take() else { return };
         self.keep_place(open.clone(), None, cx);
+        self.thread_media.remove(&open);
         self.send(Command::CloseThread { thread_id: open });
     }
 
@@ -1279,8 +1279,11 @@ impl Store {
             Event::Reveal { thread_id, row_id, range, lit, media } => {
                 self.apply_reveal(thread_id, row_id, range, lit, media, cx)
             }
-            Event::ThreadMedia { thread_id, total, videos, reset, start, media } => {
-                self.apply_thread_media(thread_id, total, videos, reset, start, media)
+            Event::ThreadMedia { thread_id, list, change } => {
+                let shown = [&self.transcript, &self.side_transcript];
+                if shown.iter().any(|shown| shown.read(cx).thread_id.as_ref() == Some(&thread_id)) {
+                    self.apply_thread_media(thread_id, list, change);
+                }
             }
             Event::Backup { backup } => self.backup = Some(backup),
             Event::AllServers { all_servers } => self.all_servers = all_servers,
