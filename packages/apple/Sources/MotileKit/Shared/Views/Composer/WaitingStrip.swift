@@ -133,22 +133,18 @@ private struct AskCardView: View {
     @ViewBuilder private var notes: some View {
         switch card {
         case .link(let ask):
-            note(.link, "This lets \(ask.fromName)'s agents work on \(ask.toName), with no more access than they already have.")
+            note("This lets \(ask.fromName)'s agents work on \(ask.toName), with no more access than they already have.")
         case .move(let ask):
-            note(.arrowRightLeft, movedThreadNote)
-            if let first = ask.linksFirst { note(.link2, first) }
+            note(movedThreadNote)
+            if let first = ask.linksFirst { note(first) }
         }
     }
 
-    private func note(_ symbol: Symbol, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(symbol, size: .sm)
-                .levelWithFirstLine(.xs)
-            Text(text)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(.ui(.xs))
-        .foregroundStyle(Color.themeMutedForeground)
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.ui(.xs))
+            .foregroundStyle(Color.themeMutedForeground)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var buttons: some View {

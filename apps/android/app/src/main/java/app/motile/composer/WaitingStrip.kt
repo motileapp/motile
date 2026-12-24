@@ -117,12 +117,7 @@ private fun AskCardView(approval: Approval, card: AskCard, count: Int) {
                     )
                 }
             }
-            is AskCard.Move -> card.linksFirst?.let { note ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Symbol.Link, iconSize(text = TextSize.Xs), color = palette.mutedForeground)
-                    Text(note, size = TextSize.Xs, color = palette.mutedForeground)
-                }
-            }
+            is AskCard.Move -> card.linksFirst?.let { Text(it, size = TextSize.Xs, color = palette.mutedForeground) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             ActionButton(approval.refuseLabel, margin = beside(end = ComposerStrip.gap), disabled = answering) {
