@@ -71,15 +71,26 @@ impl Viewing {
         self.older + self.items.len() + self.newer
     }
 
+    /// Where the one shown comes as the viewer goes through them: the Media tab's from the newest to
+    /// the oldest, as the tab shows them.
+    pub fn position(&self) -> usize {
+        if self.newest_first() { self.count().saturating_sub(self.index + 1) } else { self.index }
+    }
+
+    fn newest_first(&self) -> bool {
+        self.list == Some(Listed::Tab)
+    }
+
     pub fn item(&self) -> Option<&ViewedMedia> {
         self.items.get(self.index.checked_sub(self.older)?)
     }
 
-    /// Goes to the one `step` away, around the ends, unless it isn't loaded.
+    /// Goes `step` further through them, around the ends, unless that one isn't loaded.
     pub fn go(&mut self, step: isize) -> bool {
         if self.count() == 0 {
             return false;
         }
+        let step = if self.newest_first() { -step } else { step };
         let to = (self.index as isize + step).rem_euclid(self.count() as isize) as usize;
         let loaded = (self.older..self.older + self.items.len()).contains(&to);
         if loaded {
@@ -186,7 +197,7 @@ impl Store {
         self.load_around_viewed(true);
     }
 
-    /// Opens the thread's image or video among all of them.
+    /// Opens the thread's image or video among all of them, in the Media tab's order.
     pub fn view_thread_media(&mut self, thread_id: &str, id: &str) {
         let viewing = self.thread_media.get(thread_id).and_then(|media| Viewing::among(id, media, thread_id));
         let Some(viewing) = viewing else { return };
@@ -419,13 +430,30 @@ mod tests {
     #[test]
     fn the_viewer_goes_around_the_ends_only_to_what_is_loaded() {
         let mut viewing = Viewing::among("c/c", &loaded(&["b", "c"], 1, 0), "t").unwrap();
-        assert!(!viewing.go(1));
-        assert!(viewing.go(-1));
         assert!(!viewing.go(-1));
+        assert!(viewing.go(1));
+        assert!(!viewing.go(1));
 
         viewing.take(&loaded(&["a", "b", "c"], 0, 0), Listed::Tab);
-        assert!(viewing.go(-2));
+        assert!(viewing.go(2));
         assert_eq!(viewing.index, 2);
+    }
+
+    #[test]
+    fn the_viewer_goes_through_the_media_tabs_in_its_order_and_the_transcripts_in_its_own() {
+        let name = |viewing: &Viewing| viewing.item().unwrap().name.clone();
+        let mut tab = Viewing::among("c/c", &loaded(&["a", "b", "c"], 0, 0), "t").unwrap();
+        assert_eq!(tab.position(), 0, "the newest comes first");
+        assert!(tab.go(1));
+        assert_eq!((name(&tab), tab.position()), ("b".into(), 1), "next is older");
+        tab.take(&loaded(&["a", "b", "c", "d"], 0, 0), Listed::Tab);
+        assert_eq!((name(&tab), tab.position()), ("b".into(), 2), "a new one comes before it");
+
+        let mut transcript = Viewing::of(vec![viewed(&shown("b", false))], 0, Some("t".into()));
+        transcript.take(&loaded(&["a", "b", "c"], 0, 0), Listed::Viewer);
+        assert_eq!(transcript.position(), 1);
+        assert!(transcript.go(1));
+        assert_eq!(name(&transcript), "c", "next is newer");
     }
 
     #[test]

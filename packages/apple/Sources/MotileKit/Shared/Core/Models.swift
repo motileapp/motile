@@ -2158,15 +2158,21 @@ struct Viewing: Equatable {
     var item: ViewedMedia? { item(at: index) }
     /// The places of those that are loaded.
     var loaded: Range<Int> { older..<(older + items.count) }
+    /// Whether it goes from the newest to the oldest, as the Media tab shows them.
+    var newestFirst: Bool { list == .tab }
+    /// Where the one shown comes as the viewer goes through them.
+    var position: Int { position(of: index) }
+
+    func position(of place: Int) -> Int { newestFirst ? count - 1 - place : place }
 
     func item(at index: Int) -> ViewedMedia? {
         loaded.contains(index) ? items[index - older] : nil
     }
 
-    /// Goes to the one `step` away, around the ends. Gives whether it is loaded.
+    /// Goes `step` further through them, around the ends. Gives whether it is loaded.
     mutating func go(_ step: Int) -> Bool {
         guard count > 0 else { return false }
-        let to = (index + step % count + count) % count
+        let to = (index + (newestFirst ? -step : step) % count + count) % count
         guard loaded.contains(to) else { return false }
         index = to
         return true

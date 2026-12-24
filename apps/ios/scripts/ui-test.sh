@@ -9,6 +9,11 @@ source ../macos/scripts/dev-stack.sh
 SIM="${MOTILE_SIM:-iPhone 17}"
 
 start_stack
+# The tests press the screen's keyboard, which hides while the simulator takes the Mac's for one with keys.
+xcrun simctl bootstatus "$SIM" -b > /dev/null
+for domain in com.apple.Preferences com.apple.keyboard.preferences; do
+    xcrun simctl spawn "$SIM" defaults write "$domain" AutomaticMinimizationEnabled -bool NO
+done
 TEST_RUNNER_MOTILE_AUTH_URL="$AUTH_URL" TEST_RUNNER_MOTILE_LOCAL=1 \
     TEST_RUNNER_MOTILE_SERVER_ADDR="127.0.0.1:$SERVER_PORT" TEST_RUNNER_MOTILE_DEMO_SIGN_IN=demo@motile.app \
     xcodebuild test -project Motile.xcodeproj -scheme Motile SWIFT_OPTIMIZATION_LEVEL=-O -destination "platform=iOS Simulator,name=$SIM" \

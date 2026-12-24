@@ -4627,7 +4627,7 @@ final class AppStore {
         loadAroundViewed(again: true)
     }
 
-    /// Opens the thread's image or video among all of them.
+    /// Opens the thread's image or video among all of them, in the Media tab's order.
     func view(threadMedia threadID: String, _ id: GalleryMedia.ID) {
         guard let viewing = threadMedia[threadID].flatMap({ Viewing(id, in: $0, of: threadID) }) else { return }
         show(viewing)

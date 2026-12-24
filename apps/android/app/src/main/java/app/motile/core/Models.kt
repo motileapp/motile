@@ -1989,15 +1989,23 @@ data class Viewing(
     val item: ViewedMedia? get() = itemAt(index)
     /** The places of those that are loaded. */
     val loaded: IntRange get() = older until older + items.size
+    /** Whether it goes from the newest to the oldest, as the Media tab shows them. */
+    private val newestFirst: Boolean get() = list == ThreadMedia.Listed.Tab
+    /** Where the one shown comes as the viewer goes through them. */
+    val position: Int get() = positionOf(index)
     /** Whether more are to be loaded before the viewer comes to the last of those that are. */
     val runsOut: Boolean get() = index - loaded.first < FEW && older > 0 || loaded.last - index < FEW && newer > 0
 
     fun itemAt(place: Int): ViewedMedia? = items.getOrNull(place - older)
 
-    /** At the one `step` away, around the ends, or as it is while that one isn't loaded. */
+    fun positionOf(place: Int): Int = if (newestFirst) count - 1 - place else place
+
+    fun placeAt(position: Int): Int = if (newestFirst) count - 1 - position else position
+
+    /** `step` further through them, around the ends, or as it is while that one isn't loaded. */
     fun stepped(step: Int): Viewing {
         if (count == 0) return this
-        val to = Math.floorMod(index + step, count)
+        val to = placeAt(Math.floorMod(position + step, count))
         return if (to in loaded) copy(index = to) else this
     }
 

@@ -75,9 +75,24 @@ class GalleryTest {
     @Test
     fun theViewerGoesAroundTheEndsOnlyToWhatIsLoaded() {
         val viewing = Viewing.ofThread("t", ThreadMedia(listOf(b, c), older = 1), c.id)!!
-        assertEquals(viewing, viewing.stepped(1))
-        assertEquals(b.viewed, viewing.stepped(-1).item)
-        assertEquals(a.viewed, viewing.taking(ThreadMedia(listOf(a, b, c)), tab).stepped(1).item)
+        assertEquals(viewing, viewing.stepped(-1))
+        assertEquals(b.viewed, viewing.stepped(1).item)
+        assertEquals(a.viewed, viewing.taking(ThreadMedia(listOf(a, b, c)), tab).stepped(-1).item)
+    }
+
+    @Test
+    fun theViewerGoesThroughTheMediaTabsInItsOrderAndTheTranscriptsInItsOwn() {
+        val newest = Viewing.ofThread("t", ThreadMedia(listOf(a, b)), b.id)!!
+        assertEquals("the newest comes first", 0, newest.position)
+        assertEquals("next is older", a.viewed, newest.stepped(1).item)
+        assertEquals(1, newest.stepped(1).position)
+        val grown = newest.taking(ThreadMedia(listOf(a, b, c)), tab)
+        assertEquals("what is shown stays as a new one comes before it", b.viewed, grown.item)
+        assertEquals(1, grown.position)
+
+        val transcript = Viewing(listOf(b.viewed), 0, "t").taking(ThreadMedia(listOf(a, b, c)), viewer)
+        assertEquals(1, transcript.position)
+        assertEquals("next is newer", c.viewed, transcript.stepped(1).item)
     }
 
     @Test

@@ -15,7 +15,7 @@ struct MediaViewer: View {
     @Environment(AppStore.self) private var store
     @Environment(ViewerPresentation.self) private var presentation
     let viewing: Viewing
-    /// The page swiped to, once the swipe has settled.
+    /// The place swiped to, once the swipe has settled.
     @State private var page: Int
     @State private var zoomed = false
     @State private var shared: URL?
@@ -41,7 +41,7 @@ struct MediaViewer: View {
     var body: some View {
         let item = viewing.item
         ZStack {
-            MediaPager(places: viewing.loaded, index: $page, swipes: markup == nil) { position in
+            MediaPager(places: viewing.loaded, newestFirst: viewing.newestFirst, index: $page, swipes: markup == nil) { position in
                 let current = position == page
                 return Group {
                     if let item = viewing.item(at: position) {
@@ -95,7 +95,7 @@ struct MediaViewer: View {
         }
         .onChange(of: page) {
             guard page != viewing.index else { return }
-            if !store.viewNext(page - viewing.index) { page = viewing.index }
+            if !store.viewNext(viewing.position(of: page) - viewing.position) { page = viewing.index }
         }
         .onChange(of: viewing.index) {
             page = viewing.index
@@ -304,7 +304,7 @@ struct MediaViewer: View {
                     .truncationMode(.middle)
             }
             if viewing.count > 1 {
-                Text("\(viewing.index + 1) of \(viewing.count)")
+                Text("\(viewing.position + 1) of \(viewing.count)")
                     .font(.ui(.xxs))
                     .foregroundStyle(Color.themeMutedForeground)
             }
@@ -346,6 +346,7 @@ private struct MediaPager<Page: View>: UIViewControllerRepresentable {
 
     /// Those there are pages for, which go on at either end as more are loaded.
     let places: Range<Int>
+    let newestFirst: Bool
     @Binding var index: Int
     let swipes: Bool
     let page: (Int) -> Page
@@ -370,7 +371,7 @@ private struct MediaPager<Page: View>: UIViewControllerRepresentable {
         pager.dataSource = swipes && places.count > 1 ? coordinator : nil
         // Set again when the places change, too, for the pages beside to be asked for again.
         guard let shown, shown.index != index || changed else { return }
-        pager.setViewControllers([coordinator.controller(at: index)], direction: index >= shown.index ? .forward : .reverse, animated: false)
+        pager.setViewControllers([coordinator.controller(at: index)], direction: (index >= shown.index) != newestFirst ? .forward : .reverse, animated: false)
     }
 
     final class PageController: UIHostingController<Page> {
@@ -418,13 +419,17 @@ private struct MediaPager<Page: View>: UIViewControllerRepresentable {
         }
 
         func pageViewController(_ pageViewController: UIPageViewController, viewControllerBefore viewController: UIViewController) -> UIViewController? {
-            guard let page = viewController as? PageController, page.index > pager.places.lowerBound else { return nil }
-            return controller(at: page.index - 1)
+            controller(-1, from: viewController)
         }
 
         func pageViewController(_ pageViewController: UIPageViewController, viewControllerAfter viewController: UIViewController) -> UIViewController? {
-            guard let page = viewController as? PageController, page.index < pager.places.upperBound - 1 else { return nil }
-            return controller(at: page.index + 1)
+            controller(1, from: viewController)
+        }
+
+        private func controller(_ step: Int, from viewController: UIViewController) -> UIViewController? {
+            guard let page = viewController as? PageController else { return nil }
+            let place = page.index + (pager.newestFirst ? -step : step)
+            return pager.places.contains(place) ? controller(at: place) : nil
         }
 
         func pageViewController(

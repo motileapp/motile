@@ -204,6 +204,7 @@ class GestureTests {
 
     @Test
     fun thePanelsBackButtonHidesIt() {
+        openThread("Use an F-String in Greet")
         press(By.desc("Files and changes"))
         assertTrue(shown(back))
         press(back)
@@ -231,6 +232,7 @@ class GestureTests {
 
     @Test
     fun theSystemBackHidesThePanel() {
+        openThread("Use an F-String in Greet")
         press(By.desc("Files and changes"))
         assertTrue(shown(back))
         device.pressBack()
@@ -262,6 +264,52 @@ class GestureTests {
         assertTrue(shown(show))
         press(show)
         assertTrue(gone(back))
+    }
+
+    @Test
+    fun aTapOnTheThreadLandsWhileTheSidebarStillSlidesAway() {
+        openThread("Use an F-String in Greet")
+        val panel = device.findObject(By.desc("Files and changes")).visibleCenter
+        openSidebar()
+        val thread = row("Use an F-String in Greet")?.visibleCenter ?: return fail("no row")
+        try {
+            // Ten times as slow, the thread is all but in place well before it is still.
+            device.executeShellCommand("settings put global animator_duration_scale 10")
+            Thread.sleep(500)
+            device.click(thread.x, thread.y)
+            Thread.sleep(2_600)
+            device.click(panel.x, panel.y)
+        } finally {
+            device.executeShellCommand("settings put global animator_duration_scale 1")
+        }
+        assertTrue(shown(back, 10_000))
+        press(back)
+    }
+
+    @Test
+    fun swipesInTheViewerGoThroughTheMediaTabsPicturesInItsOrder() {
+        try {
+            openSidebar()
+            press(newThread)
+            assertTrue(gone(newThread))
+            send("show the icons")
+            openPanel("Media")
+            val newest = By.desc("mark-white.svg")
+            assertTrue(shown(newest, 10_000))
+            press(newest)
+            assertTrue(shown(By.text("1 of 5"), 10_000))
+            val (left, right, y) = Triple(device.displayWidth / 10, device.displayWidth * 9 / 10, device.displayHeight / 2)
+            device.swipe(right, y, left, y, 20)
+            assertTrue(shown(By.text("2 of 5")))
+            assertTrue(shown(By.text("mark-black.svg")))
+            device.swipe(left, y, right, y, 20)
+            assertTrue(shown(By.text("1 of 5")))
+            assertTrue(shown(By.text("mark-white.svg")))
+            device.pressBack()
+            press(back)
+        } finally {
+            deleteThread("Effort Level Icons")
+        }
     }
 
     @Test

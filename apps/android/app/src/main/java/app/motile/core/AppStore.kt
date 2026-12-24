@@ -4576,7 +4576,7 @@ class AppStore(private val context: Context) {
         loadAroundViewed(again = true)
     }
 
-    /** Opens the thread's image or video among all of them. */
+    /** Opens the thread's image or video among all of them, in the Media tab's order. */
     fun viewThreadMedia(threadID: String, id: String) {
         show(threadMedia[threadID]?.let { Viewing.ofThread(threadID, it, id) } ?: return)
         loadAroundViewed()
