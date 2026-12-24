@@ -66,7 +66,7 @@ struct RelaySheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                SheetConfirmButton(help: "Save", pending: saving, action: save)
+                SheetConfirmButton("Save", pending: saving, action: save)
             }
         }
         #endif

@@ -5474,7 +5474,7 @@ async fn a_thread_works_in_a_worktree_of_its_own_on_a_branch_named_for_it() {
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
     assert_eq!(server.branch_instructions.text, server.branch_instructions.default);
-    assert!(server.branch_instructions.default.contains("motile/"));
+    assert!(server.branch_instructions.default.contains("fix/login-redirect-ae9d"));
 
     // The worktree goes with its thread, and the branch stays.
     connection.request(&Request::Delete { thread_id }).await.unwrap();

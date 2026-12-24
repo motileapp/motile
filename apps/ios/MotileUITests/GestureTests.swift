@@ -706,7 +706,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(shown(app.navigationBars["Servers"]))
         swipeFromTheEdge()
         XCTAssertTrue(shown(title))
-        app.buttons["Close"].tap()
+        title.buttons["Close"].tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 3))
         XCTAssertTrue(shown(newThread))
     }
@@ -759,7 +759,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(shown(app.navigationBars["Add Project"]))
         swipeFromTheEdge()
         XCTAssertTrue(shown(title))
-        app.buttons["Close"].tap()
+        title.buttons["Close"].tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 3))
         XCTAssertTrue(shown(newThread))
     }
@@ -787,7 +787,7 @@ final class GestureTests: XCTestCase {
         app.buttons["Commands"].tap()
         XCTAssertTrue(shown(app.navigationBars["Commands"]))
         XCTAssertFalse(find.exists)
-        app.buttons["Close"].tap()
+        app.navigationBars["Commands"].buttons["Close"].tap()
         guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
         thread.tap()
         openSidebar()

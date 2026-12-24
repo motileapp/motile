@@ -377,7 +377,7 @@ struct BotSettingsView: View {
             .toolbar {
                 GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() }
                 ToolbarItem(placement: .confirmationAction) {
-                    SheetConfirmButton(help: "Save", pending: saving) { save() }
+                    SheetConfirmButton("Save", pending: saving) { save() }
                         .disabled(!changed)
                 }
             }

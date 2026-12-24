@@ -181,7 +181,7 @@ struct RoutineForm: View {
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
                 ToolbarItem(placement: .confirmationAction) {
-                    SheetConfirmButton(help: routine == nil ? "Create routine" : "Save routine", pending: creating) { submit() }
+                    SheetConfirmButton(routine == nil ? "Create" : "Save", help: routine == nil ? "Create routine" : "Save routine", pending: creating) { submit() }
                         .disabled(!complete)
                 }
             }

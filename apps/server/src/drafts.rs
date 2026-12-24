@@ -38,8 +38,10 @@ const BRANCH_PROMPT: &str = "Name the git branch for the work the message below 
 Return JSON with key branch.";
 
 /// How the writer names a branch until the user says otherwise.
-pub const BRANCH_INSTRUCTIONS: &str = "Name the branch after the work, in 2 to 5 lowercase words joined by hyphens.
-Start it with motile/, as in motile/fix-login-redirect.";
+pub const BRANCH_INSTRUCTIONS: &str = "Name the branch after the work, in 2 to 5 lowercase words joined by hyphens. Start it with the type of work and a slash, and end it with a hyphen and 4 random lowercase hex characters. Like this:
+
+fix/login-redirect-ae9d
+feat/gitlab-repos-bd4f";
 
 const MAX_MESSAGE_CHARS: usize = 8000;
 const MAX_BRANCH_CHARS: usize = 80;

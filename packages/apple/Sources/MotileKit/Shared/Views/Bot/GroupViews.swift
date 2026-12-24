@@ -247,7 +247,7 @@ struct NewGroupView: View {
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
                 ToolbarItem(placement: .confirmationAction) {
-                    SheetConfirmButton(help: "Create group chat", pending: new.creating) { store.createGroup() }
+                    SheetConfirmButton("Create", help: "Create group chat", pending: new.creating) { store.createGroup() }
                         .disabled(new.members.count < 2)
                 }
             }
@@ -412,7 +412,7 @@ struct GroupSettingsView: View {
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
                 ToolbarItem(placement: .confirmationAction) {
-                    SheetConfirmButton(help: "Save") { save() }
+                    SheetConfirmButton("Save") { save() }
                         .disabled(!changed || !enough)
                 }
             }
