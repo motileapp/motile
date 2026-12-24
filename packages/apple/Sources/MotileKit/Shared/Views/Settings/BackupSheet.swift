@@ -50,12 +50,8 @@ struct BackupSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        Spinner(size: .xl)
-                    } else {
-                        Button("Save") { save() }
-                            .disabled(!bucket.isComplete)
-                    }
+                    SheetConfirmButton("Save", pending: saving) { save() }
+                        .disabled(!bucket.isComplete)
                 }
             }
         #endif

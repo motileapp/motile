@@ -62,7 +62,8 @@ struct ConfirmationView: View {
                 GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() }
                 if let last {
                     ToolbarItem(placement: .confirmationAction) {
-                        SheetConfirmButton(help: last.title, destructive: last.variant == .danger) { answer(last) }
+                        let deletes = last.variant == .danger
+                        SheetConfirmButton(last.title, symbol: deletes ? .trash2 : .check, destructive: deletes) { answer(last) }
                             .disabled(!confirmation.matches(text))
                     }
                 }

@@ -176,12 +176,10 @@ struct AgentAccountSheet: View {
                 .toolbar {
                     GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() }
                     ToolbarItem(placement: .confirmationAction) {
-                        if saving {
-                            Spinner(size: .xl)
-                        } else if savedAsIs {
-                            Button("Done") { close() }
+                        if savedAsIs, !saving {
+                            SheetConfirmButton("Done") { close() }
                         } else {
-                            Button("Save") { save() }
+                            SheetConfirmButton("Save", pending: saving) { save() }
                                 .disabled(!canSave)
                         }
                     }

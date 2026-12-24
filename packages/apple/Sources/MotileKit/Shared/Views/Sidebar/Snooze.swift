@@ -249,7 +249,7 @@ struct SnoozeDateView: View {
         .navigationTitle("Pick a Date")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) { SheetConfirmButton(help: "Snooze") { submit() } }
+            ToolbarItem(placement: .confirmationAction) { SheetConfirmButton("Snooze") { submit() } }
         }
         .onChange(of: day) { error = nil }
         .onChange(of: time) { error = nil }

@@ -194,7 +194,7 @@ struct SignInAgainSheet: View {
                 GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() }
                 if signedIn || !signsInHere {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Continue", action: goOn)
+                        SheetConfirmButton("Continue", action: goOn)
                     }
                 }
             }

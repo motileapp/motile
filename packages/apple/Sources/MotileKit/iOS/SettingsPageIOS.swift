@@ -1118,7 +1118,7 @@ private struct WorktreeSetupPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
+                SheetConfirmButton("Save") {
                     store.setSetup(of: project, to: script)
                     dismiss()
                 }
@@ -1209,7 +1209,7 @@ private struct BranchNamesPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
+                SheetConfirmButton("Save") {
                     guard let server = store.server(serverID) else { return }
                     store.setBranchInstructions(text, on: server)
                     dismiss()

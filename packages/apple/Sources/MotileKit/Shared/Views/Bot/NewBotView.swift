@@ -204,7 +204,7 @@ struct NewBotSheet: View {
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
                 ToolbarItem(placement: .confirmationAction) {
-                    SheetConfirmButton(help: "Create bot", pending: new.creating) { store.createBot() }
+                    SheetConfirmButton("Create", help: "Create bot", pending: new.creating) { store.createBot() }
                         .disabled(new.trimmedName.isEmpty || servers.isEmpty)
                 }
             }

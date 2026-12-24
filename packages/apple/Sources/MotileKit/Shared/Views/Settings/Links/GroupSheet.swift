@@ -182,7 +182,7 @@ struct GroupSheet: View {
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
                 ToolbarItem(placement: .confirmationAction) {
-                    SheetConfirmButton(help: "Save group", action: done)
+                    SheetConfirmButton("Save", help: "Save group", action: done)
                 }
             }
         }

@@ -38,28 +38,47 @@ struct SheetButton: View {
     }
 }
 
-/// What a sheet that edits something is for, at its bar's end, as the system's own sheets confirm:
-/// a check on the accent's glass, or a bin on the destructive colour's for what deletes, or a
-/// spinner while it waits. Goes in a `.confirmationAction`.
+/// What a sheet that edits something is for, at its bar's end: its word on the accent's glass, or the
+/// destructive colour's, or a spinner while it waits. One whose words may be too long for the bar
+/// shows a symbol instead. Goes in a `.confirmationAction`.
 struct SheetConfirmButton: View {
+    let title: String
     let help: String
-    var pending = false
-    var destructive = false
+    let symbol: Symbol?
+    let pending: Bool
+    let destructive: Bool
     let action: () -> Void
+
+    init(_ title: String, help: String? = nil, symbol: Symbol? = nil, pending: Bool = false, destructive: Bool = false, action: @escaping () -> Void) {
+        self.title = title
+        self.help = help ?? title
+        self.symbol = symbol
+        self.pending = pending
+        self.destructive = destructive
+        self.action = action
+    }
 
     var body: some View {
         if pending {
             Spinner(size: .xl)
         } else {
-            let button = Button(action: action) { Image(destructive ? .trash2 : .check, size: .lg) }
+            let button = Button(action: action) { label }
                 .accessibilityLabel(help)
                 .tint(destructive ? Color.themeDestructive : Color.themePrimary)
             if #available(iOS 26, *) {
                 button.buttonStyle(.glassProminent)
             } else {
                 button.buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.circle)
+                    .buttonBorderShape(symbol == nil ? .capsule : .circle)
             }
+        }
+    }
+
+    @ViewBuilder private var label: some View {
+        if let symbol {
+            Image(symbol, size: .lg)
+        } else {
+            Text(title).fontWeight(.semibold)
         }
     }
 }

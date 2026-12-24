@@ -546,7 +546,7 @@ private struct VoiceKeyPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save", action: save)
+                SheetConfirmButton("Save", action: save)
                     .disabled(trimmed.isEmpty)
             }
         }
