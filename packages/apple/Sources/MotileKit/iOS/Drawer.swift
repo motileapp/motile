@@ -229,6 +229,8 @@ final class DrawerController: UIViewController, UIGestureRecognizerDelegate {
         let target: CGFloat = side == .sidebar ? 1 : side == .panel ? -1 : 0
         guard open != side || progress != target else { return }
         open = side
+        // The thread takes taps again as soon as it slides back, not only once it is still.
+        shade.isUserInteractionEnabled = side != nil
         if side != nil { view.endEditing(true) }
         onChange?(side)
         guard animated, view.window != nil else {

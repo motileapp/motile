@@ -1974,12 +1974,27 @@ data class ShownIn(val item: String, val row: String)
  * What the viewer has open: the images and videos of the thread, one message or the composer, and
  * the place shown. Of a thread's, only those `known` yet; a place without one waits for it.
  */
-data class Viewing(val index: Int, val count: Int, val known: Map<Int, ViewedMedia>, val threadID: String? = null) {
+data class Viewing(
+    val index: Int,
+    val count: Int,
+    val known: Map<Int, ViewedMedia>,
+    val threadID: String? = null,
+    /** Whether it goes from the newest to the oldest, as the Media tab shows them. */
+    val newestFirst: Boolean = false,
+) {
     constructor(items: List<ViewedMedia>, index: Int) : this(index, items.size, items.withIndex().associate { it.index to it.value })
 
     val item: ViewedMedia? get() = known[index]
 
-    fun stepped(step: Int): Viewing = copy(index = Math.floorMod(index + step, count))
+    /** Where the one shown comes as the viewer goes through them. */
+    val position: Int get() = positionOf(index)
+
+    fun positionOf(place: Int): Int = if (newestFirst) count - 1 - place else place
+
+    fun placeAt(position: Int): Int = if (newestFirst) count - 1 - position else position
+
+    /** `step` further through them, around the ends. */
+    fun stepped(step: Int): Viewing = copy(index = placeAt(Math.floorMod(position + step, count)))
 
     /**
      * With what the thread has now. Each one known before stays as it was while it is still at its
@@ -1998,9 +2013,11 @@ data class Viewing(val index: Int, val count: Int, val known: Map<Int, ViewedMed
 
     companion object {
         /** The thread's images and videos, `total` of them, open at the place, where `opened`, when given, keeps what it came with. */
-        fun ofThread(threadID: String, media: ThreadMedia?, total: Int, place: Int, opened: ViewedMedia?): Viewing {
+        fun ofThread(
+            threadID: String, media: ThreadMedia?, total: Int, place: Int, opened: ViewedMedia?, newestFirst: Boolean = false,
+        ): Viewing {
             val known = media?.known.orEmpty().mapValues { it.value.viewed }
-            return Viewing(place, total, if (opened == null) known else known + (place to opened), threadID)
+            return Viewing(place, total, if (opened == null) known else known + (place to opened), threadID, newestFirst)
         }
     }
 }

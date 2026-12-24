@@ -723,8 +723,9 @@ impl Render for MediaViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = crate::window_frame::content_size(window);
         let store = self.store.read(cx);
-        let Some(index) = store.viewing.as_ref().map(|viewing| viewing.index) else { return div().into_any_element() };
+        let Some(viewing) = store.viewing.as_ref() else { return div().into_any_element() };
         let (item, count) = (store.viewed(), store.viewing_count());
+        let position = viewing.position(count);
         let progress = match item.as_ref().map(|item| &item.source) {
             Some(MediaSource::Media(id)) => store.media_progress.get(id).copied(),
             _ => None,
@@ -761,7 +762,9 @@ impl Render for MediaViewer {
             .text_color(c.foreground)
             .when_some(item.as_ref(), |title, item| title.child(crate::ui::middle_truncated(item.name.clone())))
             .when(many, |title| {
-                title.child(div().flex_none().text_color(c.muted_foreground).child(format!("{} of {count}", index + 1)))
+                title.child(
+                    div().flex_none().text_color(c.muted_foreground).child(format!("{} of {count}", position + 1)),
+                )
             });
 
         let trailing = CORNER_INSET + crate::window_frame::trailing_room(window, cx);

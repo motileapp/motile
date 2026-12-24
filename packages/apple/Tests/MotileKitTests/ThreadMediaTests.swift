@@ -37,6 +37,26 @@ final class ThreadMediaTests: XCTestCase {
         XCTAssertNil(viewing.known[7])
     }
 
+    func testTheViewerGoesThroughTheMediaTabsInItsOrderAndTheTranscriptsInItsOwn() {
+        let known = [8: viewed("a"), 9: viewed("b")]
+        var tab = Viewing(threadID: "t", count: 10, index: 9, known: known, newestFirst: true)
+        XCTAssertEqual(tab.position, 0, "the newest comes first")
+        tab.move(by: 1)
+        XCTAssertEqual(tab.index, 8, "next is older")
+        XCTAssertEqual(tab.position, 1)
+        XCTAssertEqual(tab.place(at: 1), 8)
+        tab.take([10: viewed("c")], count: 11, reset: true)
+        XCTAssertEqual(tab.item, viewed("a"), "what is shown stays as a new one comes before it")
+        XCTAssertEqual(tab.position, 2)
+        tab.move(by: -3)
+        XCTAssertEqual(tab.index, 0, "around the end")
+
+        var transcript = Viewing(threadID: "t", count: 10, index: 8, known: known)
+        XCTAssertEqual(transcript.position, 8)
+        transcript.move(by: 1)
+        XCTAssertEqual(transcript.index, 9, "next is newer")
+    }
+
     func testAResetFollowsWhatIsShownToItsNewPlaceOrClampsToTheLast() {
         var viewing = Viewing(threadID: "t", count: 10, index: 5, known: [4: viewed("a"), 5: viewed("b")])
         viewing.take([3: viewed("b"), 4: viewed("c")], count: 9, reset: true)

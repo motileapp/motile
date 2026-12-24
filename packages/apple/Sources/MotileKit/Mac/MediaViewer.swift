@@ -89,7 +89,7 @@ struct MediaViewer: View {
                             .truncationMode(.middle)
                     }
                     if viewing.count > 1 {
-                        Text("\(viewing.index + 1) of \(viewing.count)")
+                        Text("\(viewing.position + 1) of \(viewing.count)")
                             .foregroundStyle(Color.themeMutedForeground)
                     }
                 }

@@ -4586,11 +4586,11 @@ class AppStore(private val context: Context) {
         }
     }
 
-    /** Opens the thread's image or video at the place among all of the thread's. */
+    /** Opens the thread's image or video at the place among all of the thread's, in the Media tab's order. */
     fun viewThreadMedia(threadID: String, place: Int) {
         val media = threadMedia[threadID] ?: return
         if (place !in media.known) return
-        show(Viewing.ofThread(threadID, media, media.total, place, null))
+        show(Viewing.ofThread(threadID, media, media.total, place, null, newestFirst = true))
         wantMedia(threadID, place)
     }
 

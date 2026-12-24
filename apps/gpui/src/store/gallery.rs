@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::{ComposerScope, Store};
 use crate::media::MediaFiles;
-use crate::models::{Among, MediaSource, ShownIn, ViewedMedia, Viewing};
+use crate::models::{Among, MediaSource, Order, ShownIn, ViewedMedia, Viewing};
 
 /// What the core has sent of a thread's images and videos: how many there are, and those it
 /// fetched, by their place, the oldest first.
@@ -123,16 +123,16 @@ impl Store {
             if store.viewer_opening != Some(opening) || store.viewed().as_ref() != Some(&opened) {
                 return;
             }
-            let among = Among::Thread { thread_id, opened: Some((place, opened)) };
+            let among = Among::Thread { thread_id, opened: Some((place, opened)), order: Order::OldestFirst };
             store.show_viewer(Viewing { among, index: place });
             cx.notify();
         });
     }
 
-    /// Opens the image or video at the place among all of the thread's.
+    /// Opens the image or video at the place among all of the thread's, in the Media tab's order.
     pub fn view_thread_media(&mut self, thread_id: &str, place: usize) {
         self.show_viewer(Viewing {
-            among: Among::Thread { thread_id: thread_id.to_string(), opened: None },
+            among: Among::Thread { thread_id: thread_id.to_string(), opened: None, order: Order::NewestFirst },
             index: place,
         });
         self.want_media(thread_id, place);
@@ -192,7 +192,7 @@ impl Store {
         let viewing = self.viewing.as_ref()?;
         match &viewing.among {
             Among::Listed(items) => items.get(viewing.index).cloned(),
-            Among::Thread { thread_id, opened } => {
+            Among::Thread { thread_id, opened, .. } => {
                 let media = self.thread_media.get(thread_id)?;
                 media.viewed_at(viewing.index, opened.as_ref())
             }
@@ -310,7 +310,7 @@ fn attachable_copy(file: &Path, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{Shown, ThreadMedia, attachable_copy, place_of_cell, summary};
-    use crate::models::{MediaSource, ShownIn, ViewedMedia};
+    use crate::models::{Among, MediaSource, Order, ShownIn, ViewedMedia, Viewing};
 
     fn shown(media: &str, video: bool) -> Shown {
         Shown {
@@ -383,6 +383,27 @@ mod tests {
 
         assert_eq!(media.viewed_at(5, Some(&pressed)), Some(opened("b.svg")));
         assert!(media.viewed_at(6, Some(&pressed)).unwrap().video);
+    }
+
+    fn viewing(order: Order, index: usize) -> Viewing {
+        Viewing { among: Among::Thread { thread_id: "t".into(), opened: None, order }, index }
+    }
+
+    #[test]
+    fn the_viewer_goes_through_the_media_tabs_in_its_order_and_the_transcripts_in_its_own() {
+        let mut tab = viewing(Order::NewestFirst, 9);
+        assert_eq!(tab.position(10), 0, "the newest comes first");
+        tab.move_by(1, 10);
+        assert_eq!((tab.index, tab.position(10)), (8, 1), "next is older");
+        assert_eq!(tab.position(11), 2, "a new one comes before it");
+        tab.move_by(-2, 10);
+        assert_eq!((tab.index, tab.position(10)), (0, 9), "around the end");
+
+        let mut transcript = viewing(Order::OldestFirst, 8);
+        transcript.move_by(1, 10);
+        assert_eq!((transcript.index, transcript.position(10)), (9, 9), "next is newer");
+        transcript.move_by(1, 10);
+        assert_eq!(transcript.index, 0);
     }
 
     #[test]

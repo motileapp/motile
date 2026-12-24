@@ -4640,10 +4640,10 @@ final class AppStore {
         }
     }
 
-    /// Opens the thread's image or video at the place among all of them.
+    /// Opens the thread's image or video at the place among all of them, in the Media tab's order.
     func view(threadMedia threadID: String, at place: Int) {
         guard let media = threadMedia[threadID], (0..<media.total).contains(place) else { return }
-        show(Viewing(threadID: threadID, count: media.total, index: place, known: media.known.mapValues(\.viewed)))
+        show(Viewing(threadID: threadID, count: media.total, index: place, known: media.known.mapValues(\.viewed), newestFirst: true))
         wantMedia(threadID, at: place)
     }
 
@@ -4663,10 +4663,10 @@ final class AppStore {
 
     /// Shows the image or video before or after the one that is shown, around the ends.
     func viewNext(_ step: Int) {
-        guard let count = viewing?.count, count > 1, let index = viewing?.index else { return }
-        let next = (index + step % count + count) % count
-        viewing?.index = next
-        if let threadID = viewing?.threadID { wantMedia(threadID, at: next) }
+        guard var next = viewing, next.count > 1 else { return }
+        next.move(by: step)
+        viewing = next
+        if let threadID = next.threadID { wantMedia(threadID, at: next.index) }
     }
 
     func closeViewer() {
