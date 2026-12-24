@@ -20,6 +20,12 @@ let slimRowHeight = CGFloat(doneRowHeight + rowGap)
 #else
 let slimRowHeight: CGFloat = 44
 #endif
+/// How tall a line under the list is: the servers', an update's and the offer to undo.
+#if os(macOS)
+let shelfLineHeight = CGFloat(doneRowHeight + 4)
+#else
+let shelfLineHeight: CGFloat = 44
+#endif
 /// How far an Update button on a server's line reaches past the rows' edge, to look in line with it.
 let serverButtonOutset: CGFloat = 4
 /// One clock for every "5m" in the sidebar, so that they all change at once.
@@ -944,7 +950,7 @@ struct UndoRow: View {
                         .foregroundStyle(Color.themeMutedStrongerForeground)
                 }
                 .padding(.horizontal, sidebarEdge)
-                .frame(height: doneRowHeight + 8)
+                .frame(height: shelfLineHeight)
             }
             .buttonStyle(.highlight(radius: 0))
         }
@@ -959,7 +965,7 @@ struct UndoRow: View {
 private struct Shelf<Item: Identifiable, Header: View, Row: View>: View {
     private static var rowHeight: Double { doneRowHeight }
     /// The header's line, and a row of a list of `lines`.
-    private static var lineHeight: Double { rowHeight + 6 }
+    private static var lineHeight: Double { shelfLineHeight }
 
     let items: [Item]
     let maxHeight: Double
@@ -999,9 +1005,7 @@ private struct Shelf<Item: Identifiable, Header: View, Row: View>: View {
             } label: {
                 header()
                 .padding(.horizontal, sidebarEdge)
-                .frame(height: Self.rowHeight)
-                .padding(.top, 3)
-                .padding(.bottom, expanded && !lines ? 3 - rowGap / 2 : 3)
+                .frame(height: Self.lineHeight)
             }
             .buttonStyle(.highlight(radius: 0))
 
@@ -1056,8 +1060,7 @@ private struct ServersShelf: View {
                     ServerLine(server: servers[0])
                         .padding(.leading, sidebarEdge)
                         .padding(.trailing, sidebarEdge - serverButtonOutset)
-                        .frame(height: doneRowHeight)
-                        .padding(.vertical, 3)
+                        .frame(height: shelfLineHeight)
                 }
                 ServerErrors(servers: servers)
             }
@@ -1601,6 +1604,8 @@ struct SidebarFooter: View {
     /// Its buttons are as far from its sides as from the line over it. It keeps its own distance
     /// from the sides, apart from the list's.
     private static let edge: CGFloat = 16
+    /// The room over and under what an update's row says, which makes it as tall as the servers' lines.
+    private static let updateInset = (shelfLineHeight - ControlSize.small.height) / 2
 
     @Environment(AppStore.self) private var store
 
@@ -1608,14 +1613,18 @@ struct SidebarFooter: View {
     private var routeOpen: Bool { store.showsUsage || store.settings != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if GatewayUpdateRow.shows(store) {
+        let gatewayUpdate = GatewayUpdateRow.shows(store)
+        let appUpdate = ![.idle, .upToDate].contains(store.updater.state)
+        VStack(alignment: .leading, spacing: 0) {
+            if gatewayUpdate {
                 GatewayUpdateRow()
+                    .padding(.vertical, Self.updateInset)
                     .padding(.leading, sidebarEdge - Self.edge)
                     .padding(.trailing, sidebarEdge - Self.edge - serverButtonOutset)
             }
-            if ![.idle, .upToDate].contains(store.updater.state) {
+            if appUpdate {
                 AppUpdateRow(updater: store.updater)
+                    .padding(.vertical, Self.updateInset)
                     .padding(.leading, sidebarEdge - Self.edge)
                     .padding(.trailing, sidebarEdge - Self.edge - serverButtonOutset)
             }
@@ -1654,9 +1663,10 @@ struct SidebarFooter: View {
             }
             .padding(.horizontal, -Self.symbolInset - Self.reach.leading)
             .padding(.vertical, -Self.reach.top)
+            .padding(.top, gatewayUpdate || appUpdate ? 0 : Self.edge - Self.symbolInset)
         }
         .padding(.horizontal, Self.edge)
-        .padding(.vertical, Self.edge - Self.symbolInset)
+        .padding(.bottom, Self.edge - Self.symbolInset)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

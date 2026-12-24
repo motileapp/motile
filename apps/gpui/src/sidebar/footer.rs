@@ -4,12 +4,15 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::shelves::LINE_HEIGHT;
 use super::updates::{AppUpdateRow, GatewayUpdateRow, UpdateLabel};
 use super::{BUTTON_OUTSET, SIDEBAR_EDGE};
 
 /// Its buttons are as far from its sides as from the line over it. It keeps its own distance from
 /// the sides, apart from the list's.
 const FOOTER_EDGE: f32 = 16.;
+/// The room over and under what an update's row says, which makes it as tall as the servers' lines.
+const UPDATE_INSET: f32 = (LINE_HEIGHT - ControlSize::Small.height()) / 2.;
 use crate::store::Store;
 use crate::theme::{ControlSize, IconSize, TextSize, colors};
 use crate::ui::control::Alignment;
@@ -187,15 +190,15 @@ impl Render for SidebarFooter {
         div()
             .w_full()
             .px(px(FOOTER_EDGE))
-            .py(px(FOOTER_EDGE - symbol_inset()))
+            .pb(px(FOOTER_EDGE - symbol_inset()))
             .flex()
             .flex_col()
-            .gap(px(8.))
             .when(gateway_update, |footer| {
                 footer.child(
                     div()
                         .ml(px(SIDEBAR_EDGE - FOOTER_EDGE))
                         .mr(px(SIDEBAR_EDGE - FOOTER_EDGE - BUTTON_OUTSET))
+                        .py(px(UPDATE_INSET))
                         .child(GatewayUpdateRow::new(&self.store)),
                 )
             })
@@ -204,9 +207,14 @@ impl Render for SidebarFooter {
                     div()
                         .ml(px(SIDEBAR_EDGE - FOOTER_EDGE))
                         .mr(px(SIDEBAR_EDGE - FOOTER_EDGE - BUTTON_OUTSET))
+                        .py(px(UPDATE_INSET))
                         .child(AppUpdateRow::new(&self.store)),
                 )
             })
-            .child(buttons)
+            .child(
+                div()
+                    .when(!gateway_update && !state.shows_row(), |line| line.pt(px(FOOTER_EDGE - symbol_inset())))
+                    .child(buttons),
+            )
     }
 }

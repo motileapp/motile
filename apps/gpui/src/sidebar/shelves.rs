@@ -23,12 +23,12 @@ use crate::ui::{Highlight, divider, ease_out, icons, tabular_numbers, tooltip};
 
 /// How many rows a shelf's list shows at least, when there is room, and before it is resized.
 const SHELF_MIN_ROWS: f32 = 4.;
-/// A shelf's line, and a server's line in its list.
-const LINE_HEIGHT: f32 = DONE_ROW_HEIGHT + 6.;
+/// A line under the list: the servers', an update's and the offer to undo.
+pub(super) const LINE_HEIGHT: f32 = DONE_ROW_HEIGHT + 4.;
 const SHELF_DEFAULT_HEIGHT: f32 = 250.;
 /// How long the offer to undo takes to come and go.
 pub const UNDO_FADE: Duration = Duration::from_millis(150);
-const UNDO_HEIGHT: f32 = 1. + DONE_ROW_HEIGHT + 8.;
+const UNDO_HEIGHT: f32 = 1. + LINE_HEIGHT;
 
 impl Shelf {
     /// The parts of the list under the active threads, in the order they stand.
@@ -348,7 +348,7 @@ impl Sidebar {
                     .id(("undo-line", serial))
                     .group(group)
                     .relative()
-                    .h(px(DONE_ROW_HEIGHT + 8.))
+                    .h(px(LINE_HEIGHT))
                     .flex_shrink_0()
                     .child(Highlight::new().radius(0.).render(group, cx))
                     .child(
@@ -472,13 +472,11 @@ impl Sidebar {
             .w_full()
             .flex_shrink_0()
             .on_hover(self.row_hover(group.into(), None, cx))
-            .pt(px(3.))
-            .pb(px(if expanded && !shelf.lines() { 3. - ROW_GAP / 2. } else { 3. }))
             .child(Highlight::new().radius(0.).render(group, cx))
             .child(
                 div()
                     .relative()
-                    .h(px(DONE_ROW_HEIGHT))
+                    .h(px(LINE_HEIGHT))
                     .px(px(SIDEBAR_EDGE))
                     .flex()
                     .items_center()
@@ -592,7 +590,7 @@ impl Sidebar {
             - 2. * SIDEBAR_EDGE
             - IconSize::Md.side()
             - 7.;
-        let height = |server: &Server| DONE_ROW_HEIGHT + error_lines(server, room, cx) as f32 * ERROR_LINE_HEIGHT;
+        let height = |server: &Server| LINE_HEIGHT + error_lines(server, room, cx) as f32 * ERROR_LINE_HEIGHT;
         if let [server] = servers.as_slice() {
             let line = div()
                 .relative()
@@ -610,7 +608,7 @@ impl Sidebar {
                     cx.notify();
                 })
             });
-            return div().flex().flex_col().flex_shrink_0().child(divider(cx)).child(button.py(px(3.)).child(line));
+            return div().flex().flex_col().flex_shrink_0().child(divider(cx)).child(button.child(line));
         }
         let expanded = Shelf::Servers.expanded(&self.store.read(cx).prefs);
         let group = Shelf::Servers.group();
@@ -635,7 +633,7 @@ impl Sidebar {
         if self.list_mut(Shelf::Servers).set_ids(servers.iter().map(|server| server.id.clone()).collect()) {
             self.server_order.cancel();
         }
-        let heights = servers.iter().map(|server| height(server) + LINE_HEIGHT - DONE_ROW_HEIGHT).collect();
+        let heights = servers.iter().map(height).collect();
         let layout = Layout::new(heights, 0., 0.);
         let mut rows = Vec::new();
         if expanded {
@@ -670,7 +668,6 @@ impl Sidebar {
         div()
             .relative()
             .size_full()
-            .py(px((LINE_HEIGHT - DONE_ROW_HEIGHT) / 2.))
             .pl(px(SIDEBAR_EDGE))
             .pr(px(SIDEBAR_EDGE - BUTTON_OUTSET))
             .flex()
@@ -748,6 +745,6 @@ mod tests {
         assert_eq!(heights(Shelf::Archived, 2, 400.), (72., 72.));
         assert_eq!(heights(Shelf::Archived, 20, 400.), (140., 400.));
         assert_eq!(heights(Shelf::Archived, 20, 100.), (100., 100.));
-        assert_eq!(heights(Shelf::Servers, 3, 400.), (114., 114.));
+        assert_eq!(heights(Shelf::Servers, 3, 400.), (108., 108.));
     }
 }
