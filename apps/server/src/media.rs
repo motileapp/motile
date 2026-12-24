@@ -13,6 +13,7 @@ use motile_protocol::file_links;
 use motile_protocol::media::{MAX_SIZE, Namer, bracket_spaced_images, extension, is_id, kind};
 use motile_protocol::wire::Media;
 use pulldown_cmark::{Event, Options, Parser, Tag};
+use tokio::io::AsyncWriteExt;
 
 /// The image a client made to stand for a video it attached, in the video's folder.
 pub const POSTER: &str = ".poster.jpg";
@@ -274,6 +275,11 @@ impl MediaStore {
         is_id(id) && self.folder.join(id).is_file()
     }
 
+    /// The file's size, if the store still has it.
+    pub fn size(&self, id: &str) -> Option<u64> {
+        is_id(id).then(|| std::fs::metadata(self.folder.join(id)).ok())?.map(|file| file.len())
+    }
+
     pub async fn open(&self, id: &str) -> anyhow::Result<(tokio::fs::File, u64)> {
         if !is_id(id) {
             bail!("{id} isn't the name of a file your server keeps.");
@@ -281,6 +287,17 @@ impl MediaStore {
         let file = tokio::fs::File::open(self.folder.join(id)).await.context("Your server no longer has that file.")?;
         let size = file.metadata().await?.len();
         Ok((file, size))
+    }
+
+    /// Takes in a file another server has, piece by piece.
+    pub async fn receive(&self, id: &str) -> anyhow::Result<Incoming> {
+        if !is_id(id) {
+            bail!("{id} isn't the name of a file a server keeps.");
+        }
+        tokio::fs::create_dir_all(&self.folder).await?;
+        let path = self.folder.join(format!("{}.part", uuid::Uuid::new_v4().simple()));
+        let file = tokio::fs::File::create(&path).await?;
+        Ok(Incoming { id: id.to_string(), named: self.folder.join(id), path, file, namer: Namer::default() })
     }
 
     pub fn remove(&self, id: &str) {
@@ -322,6 +339,43 @@ impl MediaStore {
 
     fn removed(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.removed.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// A file on its way into the store, gone unless it is kept.
+pub struct Incoming {
+    id: String,
+    named: PathBuf,
+    path: PathBuf,
+    file: tokio::fs::File,
+    namer: Namer,
+}
+
+impl Incoming {
+    /// Where what has come so far can be read.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub async fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.namer.update(bytes);
+        self.file.write_all(bytes).await?;
+        self.file.flush().await
+    }
+
+    /// Keeps the file now that all of it has come. `false` when it isn't what its name says.
+    pub fn keep(mut self) -> std::io::Result<bool> {
+        let extension = self.id.split_once('.').map_or("", |(_, extension)| extension);
+        if std::mem::take(&mut self.namer).id(extension) != self.id {
+            return Ok(false);
+        }
+        keep_as(&self.path, &self.named).map(|()| true)
+    }
+}
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 

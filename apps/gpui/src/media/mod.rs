@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::rows::RowKind;
-use pictures::{Failure, Picture, Pictures};
+use pictures::{Picture, Pictures};
 
 use crate::models::{AttachedFile, MediaSource, ShownIn, ViewedMedia};
 use crate::store::Store;
@@ -38,6 +38,8 @@ const MAX_HEIGHT: f32 = 480.;
 const GAP: f32 = 6.;
 /// The room between the spinner and its percentage, and the message and its button.
 const STACK_GAP: f32 = 10.;
+/// The room around the message in its box.
+const MESSAGE_INSET: f32 = 12.;
 const LINE_HEIGHT: f32 = 16.;
 const TILE: f32 = 96.;
 /// The smallest box a picture is shown in, so that a small one can be made out and pressed.
@@ -365,13 +367,15 @@ pub fn attached_files(
                     };
                     let play = open.clone();
                     let lit = c.opacity(Opacity::LitPicture);
-                    let tile_shown = file.picture().is_none_or(|id| {
-                        matches!(
-                            Pictures::known(&format!("tile:{id}"), cx),
-                            Some(Picture::Ready(_) | Picture::Failed(_))
-                        )
-                    });
-                    let lit_at = ctx.media_lit_at(row_id, &media, tile_shown, cx);
+                    let tile_key = file.picture().map(|id| format!("tile:{id}"));
+                    let picture = tile_key.as_ref().map(|key| Pictures::known(key, cx).unwrap_or(Picture::Loading));
+                    let loading = matches!(picture, Some(Picture::Loading));
+                    let failure = match picture {
+                        Some(Picture::Failed(failure)) if !video => Some(failure.words()),
+                        _ => None,
+                    };
+                    let retry = tile_key.filter(|_| failure.is_some() && !ctx.removed);
+                    let lit_at = ctx.media_lit_at(row_id, &media, !loading, cx);
                     let tile = div()
                         .id(SharedString::from(format!("attached-{media}-{index}")))
                         .relative()
@@ -396,21 +400,32 @@ pub fn attached_files(
                                     ),
                             )
                         })
+                        .when(loading && !video, |tile| tile.child(centred(picture_spinner(cx))))
+                        .when_some(retry, |tile, key| {
+                            tile.child(centred(
+                                ActionButton::icon(
+                                    SharedString::from(format!("retry-{media}-{index}")),
+                                    "rotate-cw",
+                                    "Try Again",
+                                )
+                                .overlay()
+                                .round(true)
+                                .on_click(move |_, _, cx| {
+                                    Pictures::retry(&key, cx);
+                                    cx.refresh_windows();
+                                }),
+                            ))
+                        })
                         .when(file.video, |tile| {
-                            tile.child(
-                                div().absolute().inset_0().flex().items_center().justify_center().child(
-                                    ActionButton::icon(
-                                        SharedString::from(format!("play-{media}-{index}")),
-                                        "play",
-                                        "Play",
-                                    )
+                            let id = SharedString::from(format!("play-{media}-{index}"));
+                            tile.child(centred(
+                                ActionButton::icon(id, "play", "Play")
                                     .overlay()
                                     .round(true)
                                     .on_click(move |_, _, cx| play(cx)),
-                                ),
-                            )
+                            ))
                         })
-                        .tooltip(crate::ui::tooltip(file.name.clone()))
+                        .tooltip(crate::ui::tooltip(failure.unwrap_or_else(|| file.name.clone().into())))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             open(cx)
@@ -427,6 +442,22 @@ pub fn attached_files(
             files.child(div().flex().flex_col().items_start().gap(px(TILE_GAP)).children(card_lines))
         })
         .into_any_element()
+}
+
+/// What lies in the middle of a tile, over its picture.
+fn centred(shown: impl IntoElement) -> Div {
+    div().absolute().inset_0().flex().items_center().justify_center().child(shown)
+}
+
+/// What turns while a picture is on its way.
+fn picture_spinner(cx: &App) -> Div {
+    div()
+        .size(px(ControlSize::Large.symbol().side()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(colors(cx).muted_foreground)
+        .child(Spinner::new(ControlSize::Large.symbol()).render(cx))
 }
 
 /// The size an SVG opens at in the viewer: its row's, which the core enlarged if it was small.
@@ -564,12 +595,8 @@ pub fn picture_box(shown: Shown, ctx: &RowContext, window: &mut Window, cx: &mut
     let retry_key = picture_id.clone().unwrap_or_default();
     let (menu_store, menu_media, menu_name) = (ctx.store.clone(), media.clone(), name.clone());
     let retries = !ctx.removed;
-    let message: SharedString = match failure.clone() {
-        Some(Failure::Fetch(reason)) if ctx.removed => reason,
-        Some(Failure::Fetch(_)) => "This image couldn't be loaded.".into(),
-        Some(Failure::Decode) => "This image couldn't be shown.".into(),
-        None => "".into(),
-    };
+    let under_words = if retries { STACK_GAP + RowButton::METRICS.height() } else { 0. };
+    let message_lines = ((box_height - MESSAGE_INSET * 2. - under_words) / LINE_HEIGHT).max(1.) as usize;
 
     let states = div()
         .absolute()
@@ -578,40 +605,32 @@ pub fn picture_box(shown: Shown, ctx: &RowContext, window: &mut Window, cx: &mut
         .flex_col()
         .items_center()
         .justify_center()
-        .when(loading, |states| {
-            states
-                .child(
+        // A video's play button lies where they would.
+        .when(loading && !video, |states| {
+            states.child(picture_spinner(cx)).when_some(fraction, |states, fraction| {
+                states.child(
                     div()
-                        .size(px(ControlSize::Large.symbol().side()))
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                        .mt(px(STACK_GAP))
+                        .h(px(LINE_HEIGHT))
+                        .text_size(TextSize::Xs)
+                        .font_features(crate::ui::tabular_numbers())
                         .text_color(c.muted_foreground)
-                        .child(Spinner::new(ControlSize::Large.symbol()).render(cx)),
+                        .child(format!("{}%", (fraction * 100.) as u32)),
                 )
-                .when_some(fraction, |states, fraction| {
-                    states.child(
-                        div()
-                            .mt(px(STACK_GAP))
-                            .h(px(LINE_HEIGHT))
-                            .text_size(TextSize::Xs)
-                            .font_features(crate::ui::tabular_numbers())
-                            .text_color(c.muted_foreground)
-                            .child(format!("{}%", (fraction * 100.) as u32)),
-                    )
-                })
+            })
         })
-        .when(failure.is_some(), |states| {
+        .when_some(failure, |states, failure| {
             states
                 .child(
                     div()
                         .max_w_full()
-                        .px(px(12.))
-                        .h(px(LINE_HEIGHT))
+                        .px(px(MESSAGE_INSET))
+                        .line_height(px(LINE_HEIGHT))
+                        .text_center()
                         .text_size(TextSize::Xs)
                         .text_color(c.muted_foreground)
-                        .truncate()
-                        .child(message),
+                        .line_clamp(message_lines)
+                        .child(failure.words()),
                 )
                 .when(retries, |states| {
                     states.child(

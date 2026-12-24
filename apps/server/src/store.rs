@@ -70,6 +70,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0053_thread_last_run.sql"),
     include_str!("../migrations/0054_session_uses_screen.sql"),
     include_str!("../migrations/0055_items_sent_media.sql"),
+    include_str!("../migrations/0056_moved_media.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -79,6 +80,11 @@ const READERS: usize = 4;
 /// How long the keys of the notices heard from other servers are kept, in seconds: far longer than
 /// a notice is sent again for.
 const HEARD_KEPT: f64 = 30.0 * 24.0 * 60.0 * 60.0;
+
+/// How long the files of a moved thread are waited for, and kept for the server it moved to, in seconds.
+const MOVED_MEDIA_KEPT: f64 = 30.0 * 24.0 * 60.0 * 60.0;
+/// A file over this many bytes comes after the smaller ones of every moved thread.
+const LARGE_MEDIA: u64 = 5_000_000;
 
 pub struct Store {
     connection: Mutex<Connection>,
@@ -239,6 +245,14 @@ pub struct StoredProject {
     pub voice_words: Vec<VoiceWord>,
 }
 
+/// A file of a thread that moved here, which `server` still has to send.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DueMedia {
+    pub id: String,
+    pub server: String,
+    pub large: bool,
+}
+
 pub struct ThreadSummary {
     pub title: String,
     pub project: String,
@@ -266,6 +280,10 @@ fn items_media(table: &str) -> String {
          FROM {table}, json_each({table}.payload, '$.media') AS m
          WHERE instr({table}.payload, '\"media\":[') > 0"
     )
+}
+
+fn due_media(row: &rusqlite::Row) -> rusqlite::Result<DueMedia> {
+    Ok(DueMedia { id: row.get(0)?, server: row.get(1)?, large: row.get(2)? })
 }
 
 impl Store {
@@ -561,16 +579,106 @@ impl Store {
         )
     }
 
-    /// Whether any thread still shows the file.
+    /// Whether any thread still shows the file, or a server one moved to has yet to get it.
     pub fn shows_media(&self, media_id: &str) -> rusqlite::Result<bool> {
-        self.connection().query_row("SELECT EXISTS (SELECT 1 FROM media WHERE id = ?1)", [media_id], |row| row.get(0))
+        self.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM media WHERE id = ?1) OR EXISTS (SELECT 1 FROM owed_media WHERE id = ?1)",
+            [media_id],
+            |row| row.get(0),
+        )
     }
 
-    /// Every file a thread shows, of the server's own threads and of its copies of the others'.
+    /// Keeps the files `items` show, latest first, as still to come from `server`, where their thread was.
+    pub fn await_media(&self, thread_id: &str, server: &str, items: &[Item]) -> rusqlite::Result<()> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT OR IGNORE INTO due_media (thread_id, id, server, large, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for media in items.iter().rev().flat_map(|item| &item.media) {
+                let files = media.poster.iter().map(|poster| (poster, false));
+                for (id, large) in files.chain([(&media.id, media.size > LARGE_MEDIA)]) {
+                    insert.execute(params![thread_id, id, server, large, motile_protocol::now()])?;
+                }
+            }
+        }
+        transaction.commit()
+    }
+
+    /// The first file still to come that `wanted` takes: the small ones first, then as they were kept.
+    pub fn next_due_media(&self, wanted: impl Fn(&DueMedia) -> bool) -> rusqlite::Result<Option<DueMedia>> {
+        let connection = self.reader();
+        let mut statement = connection.prepare("SELECT id, server, large FROM due_media ORDER BY large, rowid")?;
+        let mut due = statement.query_map([], due_media)?;
+        due.find(|due| !matches!(due, Ok(due) if !wanted(due))).transpose()
+    }
+
+    /// The file, if it is still to come.
+    pub fn media_due(&self, media_id: &str) -> rusqlite::Result<Option<DueMedia>> {
+        self.connection()
+            .query_row(
+                "SELECT id, server, large FROM due_media WHERE id = ?1 ORDER BY at DESC LIMIT 1",
+                [media_id],
+                due_media,
+            )
+            .optional()
+    }
+
+    /// The file is here, or with `server`, won't come from it.
+    pub fn forget_due_media(&self, media_id: &str, server: Option<&str>) -> rusqlite::Result<()> {
+        self.connection().execute(
+            "DELETE FROM due_media WHERE id = ?1 AND server = COALESCE(?2, server)",
+            params![media_id, server],
+        )?;
+        Ok(())
+    }
+
+    /// Keeps the files `items` show for `server`, where their thread moves, until it has them.
+    pub fn owe_media(&self, server: &str, items: &[Item]) -> rusqlite::Result<()> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        for id in items.iter().flat_map(Item::media_ids) {
+            transaction.execute(
+                "INSERT INTO owed_media (server, id, at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(server, id) DO UPDATE SET at = excluded.at",
+                params![server, id, motile_protocol::now()],
+            )?;
+        }
+        transaction.commit()
+    }
+
+    /// Whether `server` may have the file: a thread that shows it moved there.
+    pub fn owes_media(&self, server: &str, media_id: &str) -> rusqlite::Result<bool> {
+        self.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM owed_media WHERE server = ?1 AND id = ?2)
+                 OR EXISTS (SELECT 1 FROM media m JOIN threads t ON t.id = m.thread_id
+                            WHERE m.id = ?2 AND json_extract(t.moved_to, '$.server') = ?1)",
+            [server, media_id],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn forget_owed_media(&self, server: &str, media_id: &str) -> rusqlite::Result<()> {
+        self.connection().execute("DELETE FROM owed_media WHERE server = ?1 AND id = ?2", [server, media_id])?;
+        Ok(())
+    }
+
+    /// Stops waiting for the files of moved threads that never came, and keeping those never asked for.
+    pub fn forget_old_moved_media(&self) -> rusqlite::Result<()> {
+        let before = motile_protocol::now() - MOVED_MEDIA_KEPT;
+        let connection = self.connection();
+        connection.execute("DELETE FROM due_media WHERE at < ?1", [before])?;
+        connection.execute("DELETE FROM owed_media WHERE at < ?1", [before])?;
+        Ok(())
+    }
+
+    /// Every file a thread shows, of the server's own threads and of its copies of the others', and
+    /// those kept for the servers threads moved to.
     pub fn shown_media(&self) -> rusqlite::Result<HashSet<String>> {
         let connection = self.reader();
         let mut shown = HashSet::new();
-        let mut kept = connection.prepare("SELECT id, NULL FROM media")?;
+        let mut kept = connection.prepare("SELECT id, NULL FROM media UNION SELECT id, NULL FROM owed_media")?;
         let mut items = connection.prepare(&items_media("items"))?;
         let mut copied = connection.prepare(&items_media("copied_items"))?;
         for statement in [&mut kept, &mut items, &mut copied] {
@@ -1760,5 +1868,89 @@ mod tests {
         assert!(store.forget_queued_update("laptop", Some("0.1.12")).unwrap());
         assert!(store.forget_queued_update("desktop", None).unwrap());
         assert_eq!(kept(&store).count(), 0);
+    }
+
+    fn showing(id: &str, size: u64, poster: Option<&str>) -> Item {
+        let media = serde_json::json!({
+            "id": id, "src": id, "video": poster.is_some(), "size": size, "width": null, "height": null,
+            "poster": poster,
+        });
+        let item = serde_json::json!({
+            "id": id, "seq": 0, "rev": 0, "created_at": 0.0, "media": [media], "type": "assistant", "text": "",
+        });
+        serde_json::from_value(item).unwrap()
+    }
+
+    fn due_in_order(store: &Store) -> Vec<String> {
+        let mut seen = Vec::new();
+        while let Some(due) = store.next_due_media(|due| !seen.contains(&due.id)).unwrap() {
+            seen.push(due.id);
+        }
+        seen
+    }
+
+    fn put_thread(connection: &Connection, id: &str, moved_from: Option<&str>) {
+        let insert = "INSERT INTO threads (id, title, title_source, project_id, cwd, agent, access, created_at,
+                                           updated_at, moved_from)
+                      VALUES (?1, 'Title', 'user', 'p', '/tmp', 'claude', 'full', 0, 0, ?2)";
+        connection.execute(insert, [Some(id), moved_from]).unwrap();
+    }
+
+    #[test]
+    fn a_moved_threads_files_are_due_latest_first_with_the_large_ones_after_the_rest() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
+        put_thread(&store.connection(), "t", None);
+        let items = [
+            showing("first.png", 10, None),
+            showing("film.mp4", 9_000_000, Some("poster.jpg")),
+            showing("last.png", 10, None),
+        ];
+        store.await_media("t", "studio", &items).unwrap();
+        assert_eq!(due_in_order(&store), ["last.png", "poster.jpg", "first.png", "film.mp4"]);
+
+        store.forget_due_media("last.png", Some("another")).unwrap();
+        assert!(store.media_due("last.png").unwrap().is_some());
+        store.forget_due_media("last.png", None).unwrap();
+        assert_eq!(due_in_order(&store), ["poster.jpg", "first.png", "film.mp4"]);
+        store.delete_thread("t").unwrap();
+        assert_eq!(due_in_order(&store), [""; 0]);
+    }
+
+    #[test]
+    fn the_files_of_threads_that_moved_here_before_are_due_once_the_server_updates() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("motile.db");
+        {
+            let connection = Connection::open(&path).unwrap();
+            for (index, migration) in MIGRATIONS.iter().take(55).enumerate() {
+                connection.execute_batch(&format!("{migration} PRAGMA user_version = {};", index + 1)).unwrap();
+            }
+            put_thread(&connection, "moved", Some(r#"{"server": "studio", "thread_id": "before"}"#));
+            put_thread(&connection, "own", None);
+            let film = showing("film.mp4", 9_000_000, Some("poster.jpg"));
+            for (thread, item) in [("moved", film), ("own", showing("own.png", 10, None))] {
+                let insert = "INSERT INTO items (thread_id, id, seq, rev, payload) VALUES (?1, ?2, 0, 0, ?3)";
+                connection.execute(insert, [thread, &item.id, &serde_json::to_string(&item).unwrap()]).unwrap();
+            }
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(due_in_order(&store), ["poster.jpg", "film.mp4"]);
+        let film = DueMedia { id: "film.mp4".to_string(), server: "studio".to_string(), large: true };
+        assert_eq!(store.media_due("film.mp4").unwrap(), Some(film));
+        assert_eq!(store.media_of("moved").unwrap().len(), 2, "deleting another thread leaves them");
+    }
+
+    #[test]
+    fn a_moved_threads_files_are_kept_once_it_is_deleted_until_the_other_server_has_them() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.sqlite")).unwrap();
+        store.owe_media("workshop", &[showing("shot.png", 10, None)]).unwrap();
+        assert!(store.owes_media("workshop", "shot.png").unwrap() && !store.owes_media("attic", "shot.png").unwrap());
+        assert!(store.shows_media("shot.png").unwrap() && store.shown_media().unwrap().contains("shot.png"));
+        store.forget_old_moved_media().unwrap();
+        assert!(store.shows_media("shot.png").unwrap(), "it has only just moved");
+        store.forget_owed_media("workshop", "shot.png").unwrap();
+        assert!(!store.shows_media("shot.png").unwrap() && !store.shown_media().unwrap().contains("shot.png"));
     }
 }

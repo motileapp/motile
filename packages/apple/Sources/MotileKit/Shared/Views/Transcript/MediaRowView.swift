@@ -64,6 +64,8 @@ struct MediaContent {
 extension Notification.Name {
     /// A download of an image or a video went on. `userInfo` has its `id` and its `fraction`.
     static let mediaProgress = Notification.Name("motile.mediaProgress")
+    /// A server connected, which may have what couldn't be fetched before.
+    static let serverConnected = Notification.Name("motile.serverConnected")
 }
 
 /// Decodes images off the main thread, at the size they are shown, and keeps the latest ones.
@@ -451,6 +453,7 @@ final class MediaRowView: RowView {
 /// showed its agent. It loads the file, says when it can't, and opens in the viewer.
 final class MediaBox: FlippedView {
     private static let stackGap: CGFloat = 10
+    private static let inset: CGFloat = 12
     private static let lineHeight = scaled(16)
 
     private weak var owner: RowOwner?
@@ -465,7 +468,7 @@ final class MediaBox: FlippedView {
     /// The row it is in, by which the viewer finds it among the thread's images and videos.
     private var shownIn: ShownIn?
     private var file: URL?
-    private var progressWatch: NSObjectProtocol?
+    private var watches: [NSObjectProtocol] = []
 
     private enum State {
         case loading(fraction: Double?)
@@ -499,6 +502,7 @@ final class MediaBox: FlippedView {
         progress.centered = true
         addSubview(progress)
         message.centered = true
+        message.wraps = true
         addSubview(message)
         retryButton = RowButton(
             title: "Try Again",
@@ -523,17 +527,23 @@ final class MediaBox: FlippedView {
         #if os(iOS)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (box: Self, _: UITraitCollection) in box.appearanceChanged() }
         #endif
-        progressWatch = NotificationCenter.default.addObserver(forName: .mediaProgress, object: nil, queue: .main) { [weak self] note in
+        let progressed = NotificationCenter.default.addObserver(forName: .mediaProgress, object: nil, queue: .main) { [weak self] note in
             guard let self, let id = self.content?.id, note.userInfo?["id"] as? String == id else { return }
             guard case .loading = self.state, let fraction = note.userInfo?["fraction"] as? Double else { return }
             self.state = .loading(fraction: fraction)
         }
+        let connected = NotificationCenter.default.addObserver(forName: .serverConnected, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.content?.picture != nil, self.picture.picture == nil else { return }
+            if case .loading = self.state { return }
+            self.retry()
+        }
+        watches = [progressed, connected]
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
-        if let progressWatch { NotificationCenter.default.removeObserver(progressWatch) }
+        watches.forEach(NotificationCenter.default.removeObserver)
     }
 
     func show(_ media: MediaContent, owner: RowOwner?, shownIn: ShownIn? = nil) {
@@ -586,7 +596,12 @@ final class MediaBox: FlippedView {
         if picture.picture == nil { state = .loading(fraction: nil) }
         let decode = { [weak self] (fetched: Result<URL, Error>) in
             guard let self, self.content?.id == media.id else { return }
-            guard case .success(let file) = fetched else { return self.state = media.video ? .shown : self.failure(fetched) }
+            let file: URL
+            switch fetched {
+            case .success(let fetched): file = fetched
+            case .failure(let error):
+                return self.state = media.video ? .shown : .failed(FileRowView.firstSentence(of: error.localizedDescription))
+            }
             Pictures.decode(file, id: pictureID, maxPixels: maxPixels) { image in
                 guard self.content?.id == media.id else { return }
                 self.picture.picture = image
@@ -597,13 +612,6 @@ final class MediaBox: FlippedView {
         guard media.video else { return fetch(decode) }
         guard let owner else { return decode(.failure(CoreBridge.CoreError(message: "Something went wrong."))) }
         owner.fetchFile(id: pictureID, done: decode)
-    }
-
-    /// Why the image isn't shown: what the core said when it can't be asked for again, as from a
-    /// removed server, or else that it can be tried again.
-    private func failure(_ fetched: Result<URL, Error>) -> State {
-        guard case .failure(let error) = fetched, owner?.fetchesAgain == false else { return .failed("This image couldn't be loaded.") }
-        return .failed(error.localizedDescription)
     }
 
     private func retry() {
@@ -627,8 +635,10 @@ final class MediaBox: FlippedView {
             failed = true
             message.string = why
         }
-        spinner.isHidden = !loading
-        progress.isHidden = !loading || progress.string.isEmpty
+        // A video's play button lies where they would.
+        let video = content?.video == true
+        spinner.isHidden = !loading || video
+        progress.isHidden = !loading || video || progress.string.isEmpty
         message.isHidden = !failed
         retryButton.isHidden = !failed || owner?.fetchesAgain == false
         placeStates()
@@ -663,13 +673,15 @@ final class MediaBox: FlippedView {
         var y = (box.midY - spinnerStack / 2).rounded()
         spinner.frame = CGRect(x: (box.midX - spinnerSide / 2).rounded(), y: y, width: spinnerSide, height: spinnerSide)
         progress.frame = CGRect(x: box.minX, y: y + spinnerSide + Self.stackGap, width: box.width, height: Self.lineHeight)
-        let buttonHeight = RowButton.metrics.height
-        let messageStack = Self.lineHeight + (retryButton.isHidden ? 0 : Self.stackGap + buttonHeight)
-        y = (box.midY - messageStack / 2).rounded()
-        message.frame = CGRect(x: box.minX + 12, y: y, width: max(0, box.width - 24), height: Self.lineHeight)
-        let buttonWidth = retryButton.width
+        guard !message.isHidden else { return }
+        let button = CGSize(width: retryButton.width, height: RowButton.metrics.height)
+        let underWords = retryButton.isHidden ? 0 : Self.stackGap + button.height
+        var words = message.wrapped(within: max(0, box.width - Self.inset * 2))
+        words.height = min(words.height, max(Self.lineHeight, box.height - Self.inset * 2 - underWords))
+        y = (box.midY - (words.height + underWords) / 2).rounded()
+        message.frame = CGRect(x: (box.midX - words.width / 2).rounded(), y: y, width: words.width, height: words.height)
         retryButton.frame = CGRect(
-            x: (box.midX - buttonWidth / 2).rounded(), y: y + Self.lineHeight + Self.stackGap, width: buttonWidth, height: buttonHeight
+            x: (box.midX - button.width / 2).rounded(), y: message.frame.maxY + Self.stackGap, width: button.width, height: button.height
         )
     }
 

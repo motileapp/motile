@@ -34,6 +34,9 @@ suspend fun AppStore.fetchedMedia(id: String): Result<File> = suspendCancellable
     fetchMedia(id) { result -> if (waiting.isActive) waiting.resume(result) }
 }
 
+/** Why the file couldn't be had, for the user. */
+fun Result<File>.whyNot(): String = firstSentence(exceptionOrNull()?.message ?: "Something went wrong.")
+
 /** Decodes pictures off the main thread, at the size they are shown, and keeps the latest ones. */
 object PictureCache {
     private val cache = object : LruCache<String, ImageBitmap>(256 * 1024 * 1024) {

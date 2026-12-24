@@ -1053,6 +1053,11 @@ impl Item {
         self.media.iter().filter(move |media| shows && !media.file)
     }
 
+    /// The ids of every file it has, with the images that stand for its videos.
+    pub fn media_ids(&self) -> impl Iterator<Item = &String> {
+        self.media.iter().flat_map(|media| std::iter::once(&media.id).chain(&media.poster))
+    }
+
     /// Whether it is a message the agent sent the user with `send_to_user`.
     pub fn is_sent_to_user(&self) -> bool {
         matches!(&self.kind, ItemKind::Tool { call } if call.sent_to_user().is_some())

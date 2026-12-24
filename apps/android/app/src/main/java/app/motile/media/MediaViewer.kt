@@ -136,7 +136,9 @@ import app.motile.theme.value
 import app.motile.transcript.MediaFiles
 import app.motile.transcript.Checker
 import app.motile.transcript.PictureCache
+import app.motile.transcript.fetchedMedia
 import app.motile.transcript.mediaFile
+import app.motile.transcript.whyNot
 import app.motile.ui.ActionButton
 import app.motile.ui.Answer
 import app.motile.ui.Asking
@@ -827,16 +829,23 @@ private fun MediaPage(
     val palette = LocalPalette.current
     val checker = (loaded as? Loaded.Picture)?.ink?.let { PictureCache.checker(it, palette) }
     LaunchedEffect(checker) { onChecker(checker) }
-    var failed by remember(item) { mutableStateOf(false) }
-    LaunchedEffect(item) {
+    var failure by remember(item) { mutableStateOf<String?>(null) }
+    var attempt by remember(item) { mutableIntStateOf(0) }
+    LaunchedEffect(store.connections) {
+        if (failure != null) attempt += 1
+    }
+    LaunchedEffect(item, attempt) {
+        failure = null
         (loaded as? Loaded.Picture)?.image?.let(onPicture)
         val file = when (val source = item.source) {
             is ViewedMedia.Source.LocalFile -> source.file
-            is ViewedMedia.Source.Media -> store.mediaFile(source.id)
-        }
-        if (file == null) {
-            failed = true
-            return@LaunchedEffect
+            is ViewedMedia.Source.Media -> {
+                val fetched = store.fetchedMedia(source.id)
+                fetched.getOrNull() ?: run {
+                    failure = fetched.whyNot()
+                    return@LaunchedEffect
+                }
+            }
         }
         onFile(file)
         if (item.video) {
@@ -847,7 +856,7 @@ private fun MediaPage(
         val picture = keptPicture(key)
             ?: PictureCache.decode(file, key, 6144)?.let { Loaded.Picture(it, PictureCache.ink(key), PictureCache.svgSize(key)) }
         if (picture != null) loaded = picture
-        failed = picture == null
+        failure = if (picture == null) "This image couldn't be shown." else null
         picture?.image?.let(onPicture)
     }
     val tapping = Modifier.fillMaxSize().pointerInput(tapped) { detectTapGestures(onTap = { tapped() }) }
@@ -873,11 +882,9 @@ private fun MediaPage(
         null -> Box(tapping.padding(horizontal = 48.dp), contentAlignment = Alignment.Center) {
             val id = (item.source as? ViewedMedia.Source.Media)?.id
             val fraction = id?.let { store.mediaProgress[it] }
+            val why = failure
             when {
-                failed -> Text(
-                    if (item.video) "This video couldn't be loaded." else "This image couldn't be loaded.",
-                    size = TextSize.Sm, color = OverPicture.mutedForeground, align = TextAlign.Center,
-                )
+                why != null -> Text(why, size = TextSize.Sm, color = OverPicture.mutedForeground, align = TextAlign.Center)
                 fraction != null -> Text(
                     "Downloading ${item.name} · ${(fraction * 100).toInt()}%",
                     style = app.motile.theme.Theme.uiDigits(TextSize.Sm), color = OverPicture.mutedForeground, align = TextAlign.Center,

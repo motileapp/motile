@@ -24,6 +24,16 @@ pub enum Failure {
     Decode,
 }
 
+impl Failure {
+    /// What the user is told.
+    pub fn words(&self) -> SharedString {
+        match self {
+            Self::Fetch(reason) => super::file::first_sentence(reason).into(),
+            Self::Decode => "This image couldn't be shown.".into(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum Picture {
     Loading,
@@ -338,6 +348,11 @@ impl Pictures {
     pub fn retry(key: &str, cx: &mut App) {
         let key = keyed(key, cx);
         cx.default_global::<Pictures>().failed.remove(&key);
+    }
+
+    /// Forgets the images whose files couldn't be had, as a server that connected may have them.
+    pub fn retry_unfetched(cx: &mut App) {
+        cx.default_global::<Pictures>().failed.retain(|_, failure| !matches!(failure, Failure::Fetch(_)));
     }
 
     /// The image kept under `key`, or its failure or its load under way, without starting one.
@@ -714,7 +729,7 @@ mod tests {
 
     use gpui_kit::SvgRenderer;
 
-    use super::{Checker, SVG_MAX_PIXELS, Shown, inked, read};
+    use super::{Checker, Failure, SVG_MAX_PIXELS, Shown, inked, read};
     use crate::theme::{DARK, LIGHT};
 
     fn read_svg(svg: &str, color: &str) -> Shown {
@@ -723,6 +738,14 @@ mod tests {
         let shown = read(&file, 64, &SvgRenderer::new(Arc::new(())), color);
         let _ = std::fs::remove_file(&file);
         shown.expect("the SVG is drawn")
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_had_says_why_in_one_sentence() {
+        let away = "This is still on studio, which can't be reached. Try again when studio is online.";
+        assert_eq!(Failure::Fetch(away.into()).words(), "This is still on studio, which can't be reached.");
+        assert_eq!(Failure::Fetch("Only “studio” had this.".into()).words(), "Only “studio” had this.");
+        assert_eq!(Failure::Decode.words(), "This image couldn't be shown.");
     }
 
     #[test]

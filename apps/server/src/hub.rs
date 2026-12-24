@@ -78,6 +78,7 @@ mod groups;
 mod linked;
 mod list;
 mod memory_watch;
+mod moved_media;
 mod moves;
 mod pages;
 mod renewals;
@@ -317,6 +318,10 @@ pub struct Hub {
     link_use: std::sync::Mutex<linked::LinkUse>,
     /// Wakes the task that delivers the notices other servers wait for.
     notices_due: tokio::sync::Notify,
+    /// The files of moved threads being fetched from the servers they were on, by id.
+    coming_media: std::sync::Mutex<moved_media::ComingMedia>,
+    /// Wakes the task that fetches them.
+    moved_media_due: tokio::sync::Notify,
     link_use_changed: tokio::sync::Notify,
     /// The agents' `read_thread` calls that may read at once.
     thread_reads: tokio::sync::Semaphore,
@@ -793,6 +798,8 @@ impl Hub {
             links: std::sync::OnceLock::new(),
             link_use: std::sync::Mutex::new(link_use),
             notices_due: tokio::sync::Notify::new(),
+            coming_media: std::sync::Mutex::default(),
+            moved_media_due: tokio::sync::Notify::new(),
             link_use_changed: tokio::sync::Notify::new(),
             thread_reads: tokio::sync::Semaphore::new(THREAD_READS),
             updates_due: tokio::sync::Notify::new(),
@@ -2858,6 +2865,9 @@ impl Hub {
         match self.store.attachments(None) {
             Ok(kept) => files::sweep_uploads(&self.attachments_folder, &kept, UNSENT_UPLOADS_STAY),
             Err(error) => tracing::error!("couldn't read the attachments: {error:#}"),
+        }
+        if let Err(error) = self.store.forget_old_moved_media() {
+            tracing::error!("couldn't let go of the files of moved threads: {error:#}");
         }
         match self.store.shown_media() {
             Ok(shown) => self.media.sweep(&shown, UNSHOWN_MEDIA_STAYS),
@@ -8041,6 +8051,9 @@ impl Live {
             self.stored.next_seq += 1;
             let item = Item { seq, rev: self.next_rev(), ..item };
             store.save_item(&self.stored.thread.id, &item)?;
+            for id in item.media_ids() {
+                store.save_media(&self.stored.thread.id, id)?;
+            }
             if item.parent.is_none() && matches!(item.kind, ItemKind::User { .. }) {
                 self.stored.thread.user_messages += 1;
             }

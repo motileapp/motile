@@ -284,7 +284,7 @@ fn save_in_downloads(file: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// The words that say what went wrong, without the system's reasons after them.
-fn first_sentence(reason: &str) -> String {
+pub fn first_sentence(reason: &str) -> String {
     match reason.find(". ") {
         Some(end) => format!("{}.", &reason[..end]),
         None => reason.to_string(),

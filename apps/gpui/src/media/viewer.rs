@@ -53,7 +53,10 @@ pub struct MediaViewer {
     shown: Option<ViewedMedia>,
     /// The file of what is shown, once it is on this device.
     file: Option<PathBuf>,
-    failed: bool,
+    /// Why it can't be shown.
+    failure: Option<SharedString>,
+    /// The store's `connections` when it was asked for, after which one that failed is asked for again.
+    asked_at: u64,
     #[cfg(target_os = "macos")]
     player: Option<Entity<super::video::VideoPlayer>>,
     /// The image shown, which zooms.
@@ -97,7 +100,8 @@ impl MediaViewer {
             focus,
             shown: None,
             file: None,
-            failed: false,
+            failure: None,
+            asked_at: 0,
             #[cfg(target_os = "macos")]
             player: None,
             image: None,
@@ -116,16 +120,19 @@ impl MediaViewer {
     }
 
     fn follow_store(&mut self, cx: &mut Context<Self>) {
-        let item = self.store.read(cx).viewed();
-        if item == self.shown {
+        let store = self.store.read(cx);
+        let (item, connections) = (store.viewed(), store.connections);
+        let retries = self.failure.is_some() && connections != self.asked_at;
+        if item == self.shown && !retries {
             return;
         }
+        self.asked_at = connections;
         self.pause(cx);
         self.end_markup(cx);
         self.shown = item.clone();
         self.file = None;
         markup::read(None);
-        self.failed = false;
+        self.failure = None;
         #[cfg(target_os = "macos")]
         {
             self.player = None;
@@ -153,9 +160,12 @@ impl MediaViewer {
         if self.shown.as_ref() != Some(&item) {
             return;
         }
-        let Ok(file) = file else {
-            self.failed = true;
-            return cx.notify();
+        let file = match file {
+            Ok(file) => file,
+            Err(reason) => {
+                self.failure = Some(super::file::first_sentence(&reason).into());
+                return cx.notify();
+            }
         };
         self.file = Some(file.clone());
         if !item.video {
@@ -691,12 +701,10 @@ impl MediaViewer {
 
     /// What shows in place of the image or video before it does. Nothing is known yet of one that
     /// is still on its way from the server.
-    fn status(&self, item: Option<&ViewedMedia>, progress: Option<f64>, failed: bool, cx: &App) -> Div {
+    fn status(&self, item: Option<&ViewedMedia>, progress: Option<f64>, cx: &App) -> Div {
         let c = colors(cx);
-        let words: AnyElement = if let Some(item) = item.filter(|_| failed) {
-            div()
-                .child(if item.video { "This video couldn't be loaded." } else { "This image couldn't be loaded." })
-                .into_any_element()
+        let words: AnyElement = if let Some(failure) = self.failure.clone() {
+            div().child(failure).into_any_element()
         } else if let Some((item, fraction)) = item.zip(progress) {
             div()
                 .font_features(crate::ui::tabular_numbers())
@@ -743,7 +751,7 @@ impl Render for MediaViewer {
         } else {
             match self.video(viewport, full_screen, cx) {
                 Some(video) => video,
-                None => self.status(item.as_ref(), progress, self.failed, cx).into_any_element(),
+                None => self.status(item.as_ref(), progress, cx).into_any_element(),
             }
         };
 

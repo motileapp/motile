@@ -22,13 +22,21 @@ final class AttachedFilesView: FlippedView {
     private var cards: [FileCard] = []
     /// What they lie on: a sent message's bubble, or the page under a queued one's outline.
     private let surface: Surface
+    private var connectionWatch: NSObjectProtocol?
 
     init(surface: Surface) {
         self.surface = surface
         super.init(frame: .zero)
+        connectionWatch = NotificationCenter.default.addObserver(forName: .serverConnected, object: nil, queue: .main) { [weak self] _ in
+            self?.tiles.forEach { $0.retryFailed() }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit {
+        if let connectionWatch { NotificationCenter.default.removeObserver(connectionWatch) }
+    }
 
     /// What the files add to the height of a row that is `width` wide, to place rows nobody has
     /// scrolled to yet.
@@ -131,11 +139,21 @@ final class AttachedFilesView: FlippedView {
     /// One image or video: all of its picture, fitted in the tile, with a play sign on a video.
     private final class TileView: FlippedView {
         private let picture = PictureView()
+        private let spinner = SpinnerView(size: ControlSize.large.symbol)
         private var playButton: OverlayButton!
+        private var retryButton: OverlayButton!
+        private weak var owner: RowOwner?
         private var shown: AttachedFile?
-        /// Its picture is on its way, which a ring waits for.
-        private var loading = false
         private let surface: Surface
+
+        private enum State: Equatable {
+            /// Its picture is on its way, which a ring waits for.
+            case loading
+            case shown
+            case failed(String)
+        }
+
+        private var state = State.shown { didSet { showState() } }
 
         init(surface: Surface) {
             self.surface = surface
@@ -145,6 +163,10 @@ final class AttachedFilesView: FlippedView {
             addSubview(picture)
             playButton = OverlayButton(.play, size: .regular, tooltip: "Play") { [weak self] in self?.onPress?(.zero) }
             addSubview(playButton)
+            addSubview(spinner)
+            retryButton = OverlayButton(.rotateCw, size: .regular, tooltip: "Try Again") { [weak self] in self?.load() }
+            addSubview(retryButton)
+            showState()
             onHover = { [weak self] point in self?.picture.lit = point != nil }
         }
 
@@ -165,43 +187,63 @@ final class AttachedFilesView: FlippedView {
                     }
                 }
             }
-            tip = file.name
+            self.owner = owner
             describe(file.name)
             MediaSources.mark(picture, as: file.viewed(shownIn: shownIn))
             playButton.isHidden = !file.video
             guard file != shown || picture.picture == nil else { return }
             if file != shown { picture.unlightEdge() }
             shown = file
-            loading = false
-            guard let id = file.picture else {
+            load()
+        }
+
+        func retryFailed() {
+            guard case .failed = state else { return }
+            load()
+        }
+
+        private func load() {
+            guard let file = shown, let id = file.picture else {
                 picture.picture = nil
+                state = .shown
                 return
             }
             let key = "tile:\(id)"
             show(Pictures.cached(key), key: key)
-            guard picture.picture == nil, let owner else { return }
+            guard picture.picture == nil, let owner else {
+                state = .shown
+                return
+            }
             let maxPixels = AttachedFilesView.tile.width * 2 * Platform.pixelsPerPoint
-            loading = true
-            owner.media(id: id) { [weak self] url in
-                guard let url else {
+            state = .loading
+            owner.fetchFile(id: id) { [weak self] fetched in
+                switch fetched {
+                case .success(let url):
+                    Pictures.decode(url, id: key, maxPixels: maxPixels) { image in
+                        guard let self, self.shown == file else { return }
+                        self.show(image, key: key)
+                        self.state = image == nil ? .failed("This image couldn't be shown.") : .shown
+                    }
+                case .failure(let error):
                     guard let self, self.shown == file else { return }
-                    return self.loaded(nil, key: key)
-                }
-                Pictures.decode(url, id: key, maxPixels: maxPixels) { image in
-                    guard let self, self.shown == file else { return }
-                    self.loaded(image, key: key)
+                    self.state = .failed(FileRowView.firstSentence(of: error.localizedDescription))
                 }
             }
         }
 
-        private func loaded(_ image: CGImage?, key: String) {
-            loading = false
-            show(image, key: key)
-            if image == nil { picture.pictureWontCome() }
+        /// A video has its play button in place of the spinner and the one to try again.
+        private func showState() {
+            let video = !playButton.isHidden
+            var failure: String?
+            if case .failed(let why) = state { failure = why }
+            spinner.isHidden = state != .loading || video
+            retryButton.isHidden = failure == nil || video || owner?.fetchesAgain == false
+            tip = video ? shown?.name : failure ?? shown?.name
+            if state != .loading { picture.pictureWontCome() }
         }
 
         func lightEdge(then lit: @escaping () -> Void) {
-            picture.lightEdge(coming: loading, then: lit)
+            picture.lightEdge(coming: state == .loading, then: lit)
         }
 
         func forgetLighting() { picture.forgetLighting() }
@@ -214,12 +256,17 @@ final class AttachedFilesView: FlippedView {
 
         override func layoutNow() {
             picture.frame = bounds
-            let side = playButton.size.height
-            playButton.frame = CGRect(x: (bounds.midX - side / 2).rounded(), y: (bounds.midY - side / 2).rounded(), width: side, height: side)
+            let centred = { [bounds] (side: CGFloat) in
+                CGRect(x: (bounds.midX - side / 2).rounded(), y: (bounds.midY - side / 2).rounded(), width: side, height: side)
+            }
+            playButton.frame = centred(playButton.size.height)
+            retryButton.frame = centred(retryButton.size.height)
+            spinner.frame = centred(ControlSize.large.symbolSide)
         }
 
         override func takesPress(at point: CGPoint) -> Bool {
-            bounds.contains(point) && (playButton.isHidden || !playButton.frame.contains(point))
+            let buttons = [playButton!, retryButton!].filter { !$0.isHidden }
+            return bounds.contains(point) && !buttons.contains { $0.frame.contains(point) }
         }
     }
 }

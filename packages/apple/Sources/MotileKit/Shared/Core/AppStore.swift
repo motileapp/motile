@@ -1326,6 +1326,7 @@ final class AppStore {
         for server in servers where server.state == .connected && !wereConnected.contains(server.id) {
             linear.read(server.id)
             ricrac.read(server.id)
+            NotificationCenter.default.post(name: .serverConnected, object: nil)
         }
         sendDeletions()
         if !composerWasConnected, composerServer?.state == .connected {
