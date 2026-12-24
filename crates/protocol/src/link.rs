@@ -1,7 +1,7 @@
 //! What the account's servers say to each other on `LINK_ALPN`. A server accepts a connection only
 //! from another server of its account, and each stream carries one `LinkRequest` and its `LinkReply`,
 //! allowed only along a link the account has: a `Tool` or a `Move` from a server that links to this
-//! one, a `Notice` from a server this one links to.
+//! one, a `Notice` or a `Media` from a server this one links to.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -107,6 +107,14 @@ pub enum LinkRequest {
     Move {
         moved: Box<MovedThread>,
     },
+    /// Asks for a file of a thread that moved from the server that hears it to the sender. It
+    /// follows the answer on the stream, and the sender then says `true` once it has it.
+    Media {
+        id: String,
+        /// Someone waits for it: it goes ahead of the ones nobody asked for yet.
+        #[serde(default)]
+        urgent: bool,
+    },
     Ping,
     /// Updates the server that hears it to `version`, as a client asked while it was off.
     Update {
@@ -126,6 +134,10 @@ pub enum LinkReply {
     /// The moved thread's id where it goes on.
     Moved {
         thread_id: String,
+    },
+    /// The file asked for, `size` bytes that follow on the stream.
+    Media {
+        size: u64,
     },
     Error {
         message: String,

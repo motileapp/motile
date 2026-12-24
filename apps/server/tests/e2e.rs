@@ -9652,6 +9652,115 @@ async fn a_thread_moves_to_a_linked_server_with_its_commits_changes_and_new_file
     assert!(matches!(refused, Message::Error { message } if message.contains("moved to another server")));
 }
 
+const FILM_BYTES: u64 = 8_000_000;
+
+/// Moves the thread, and answers with its id on `to`.
+async fn move_to(connection: &Connection, thread_id: &str, to: &Harness) -> String {
+    let request = Request::MoveThread { thread_id: thread_id.to_string(), to: to.key() };
+    let answer = connection.request(&request).await.unwrap();
+    let Message::Sent { thread_id: moved_id } = answer else { panic!("the thread moves: {answer:?}") };
+    moved_id
+}
+
+/// The first image the thread shows, and its bytes as its server sends them.
+async fn shown_image(server: &Harness, thread_id: &str) -> (String, anyhow::Result<Vec<u8>>) {
+    let connection = server.connect().await;
+    let transcript = finished_transcript(&connection, thread_id).await;
+    let id = transcript.items.iter().find_map(|item| item.media.first()).expect("the thread shows an image").id.clone();
+    let fetched = server.dir.path().join("fetched.png");
+    let sent = connection.media(&id, &fetched, |_, _| {}).await;
+    (id, sent.map(|()| std::fs::read(&fetched).unwrap()))
+}
+
+#[tokio::test]
+async fn a_moved_threads_images_are_on_the_server_it_moved_to_though_the_old_thread_is_deleted_at_once() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let thread_id = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Show the screenshot").await;
+    let (id, shown) = shown_image(&studio, &thread_id).await;
+    let shown = shown.unwrap();
+
+    let moved_id = move_to(&connection, &thread_id, &workshop).await;
+    assert_eq!(connection.request(&Request::Delete { thread_id }).await.unwrap(), Message::Ok);
+    let (moved_image, sent) = shown_image(&workshop, &moved_id).await;
+    assert_eq!((moved_image, sent.unwrap()), (id, shown));
+}
+
+#[tokio::test]
+async fn a_moved_threads_images_come_by_themselves_once_the_server_they_are_on_is_back() {
+    let (mut studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let thread_id = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Show the screenshot").await;
+    let (id, shown) = shown_image(&studio, &thread_id).await;
+    let moved_id = move_to(&connection, &thread_id, &workshop).await;
+    assert!(eventually(|| workshop.hub.media.has(&id)).await, "it comes though no client asks for it");
+    assert!(eventually(|| workshop.hub.store().media_due(&id).unwrap().is_none()).await);
+
+    // As if studio had stopped before it could send it.
+    studio.stop().await;
+    let items = finished_transcript(&workshop.connect().await, &moved_id).await.items;
+    workshop.hub.media.remove(&id);
+    workshop.hub.store().await_media(&moved_id, &studio.key(), &items).unwrap();
+    let (_, unsent) = shown_image(&workshop, &moved_id).await;
+    let why = unsent.unwrap_err().to_string();
+    assert_eq!(why, "This is still on studio, which can't be reached. Try again when studio is online.");
+
+    // The old server's way to the others holds its port, so it comes back on another.
+    studio.address.direct.as_mut().unwrap().set_port(0);
+    studio.restart().await;
+    workshop.hub.links().unwrap().set_address(&studio.key(), studio.address.direct.unwrap());
+    assert!(eventually(|| workshop.hub.media.has(&id)).await, "it comes once studio is back");
+    assert_eq!(shown_image(&workshop, &moved_id).await.1.unwrap(), shown.unwrap());
+}
+
+#[tokio::test]
+async fn a_video_asked_for_while_its_moved_thread_waits_for_it_is_passed_on_as_it_comes() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let film = studio.dir.path().join("film.mp4");
+    let bytes: Vec<u8> = (0..FILM_BYTES).map(|at| (at.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    std::fs::write(&film, &bytes).unwrap();
+    let (uploaded, _) = connection.upload(&film, None, |_, _| {}).await.unwrap();
+    let request = Request::Send {
+        thread_id: None,
+        new_thread: new_thread_in(&project, AgentAccess::Full).map(Box::new),
+        text: "Say hello".into(),
+        attachments: vec![uploaded],
+        now: false,
+        context: None,
+        message_id: None,
+        side_chats: Vec::new(),
+        time_zone: None,
+        runs_with: None,
+    };
+    let Message::Sent { thread_id } = connection.request(&request).await.unwrap() else { panic!("it is sent") };
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    let id = transcript.items.iter().find_map(|item| item.media.first()).unwrap().id.clone();
+
+    let theirs = workshop.connect().await;
+    move_to(&connection, &thread_id, &workshop).await;
+    let fetched = workshop.dir.path().join("fetched.mp4");
+    let mut progress = Vec::new();
+    theirs.media(&id, &fetched, |received, size| progress.push((received, size))).await.unwrap();
+    assert_eq!(std::fs::read(&fetched).unwrap(), bytes);
+    assert_eq!(progress.last(), Some(&(FILM_BYTES, FILM_BYTES)));
+    assert!(eventually(|| workshop.hub.media.has(&id)).await, "it is kept, not only passed on");
+}
+
+#[tokio::test]
+async fn a_server_gets_only_the_files_of_the_threads_that_moved_to_it() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let thread_id = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Show the screenshot").await;
+    let (id, _) = shown_image(&studio, &thread_id).await;
+    let links = workshop.hub.links().unwrap();
+    let ask = LinkRequest::Media { id: id.clone(), urgent: true };
+
+    let refused = links.request(&studio.key(), &ask).await.unwrap();
+    let message = "No thread that moved there shows that file.".to_string();
+    assert_eq!(refused, LinkReply::Error { message });
+
+    move_to(&connection, &thread_id, &workshop).await;
+    let given = links.request(&studio.key(), &ask).await.unwrap();
+    assert_eq!(given, LinkReply::Media { size: studio.hub.media.size(&id).unwrap() });
+}
+
 #[tokio::test]
 async fn a_thread_without_a_project_moves_with_its_folders_files_and_no_remote() {
     let (studio, workshop, connection, _) = linked_servers(&[(0, 1)]).await;

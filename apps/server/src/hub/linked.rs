@@ -149,6 +149,7 @@ impl Hub {
         tokio::spawn(self.clone().keep_link_use_told());
         tokio::spawn(self.clone().deliver_link_notices(links.clone()));
         tokio::spawn(self.clone().deliver_queued_updates(links.clone()));
+        tokio::spawn(self.clone().fetch_moved_media());
         tokio::spawn(self.clone().check_remote_agents(links.clone(), None));
         tokio::spawn(Self::say_back(links.clone()));
         tokio::spawn(Self::say_back_on_wake(links));
@@ -277,7 +278,7 @@ impl Hub {
         format!("\n\nIt works on {name}: give `server` \"{name}\" to reach it.")
     }
 
-    async fn server_name(&self, links: &Links, key: &str) -> String {
+    pub(super) async fn server_name(&self, links: &Links, key: &str) -> String {
         let servers = links.access.account_servers().await;
         servers.get(key).map(|server| server.name.clone()).unwrap_or_else(|| key.chars().take(8).collect())
     }
@@ -1093,7 +1094,8 @@ impl Hub {
     }
 
     /// Answers a request of another server of the account, along a link the account has: a call or
-    /// a move from a server that links to this one, a notice from one this one links to.
+    /// a move from a server that links to this one, a notice or a moved thread's file from one this
+    /// one links to.
     pub async fn answer_link(self: &Arc<Self>, from: &str, request: LinkRequest, recv: &mut RecvStream) -> LinkReply {
         let Some(links) = self.links() else { return LinkReply::Error { message: NO_LINKS.to_string() } };
         let me = links.me().to_string();
@@ -1102,7 +1104,7 @@ impl Hub {
         }
         let (source, target) = match &request {
             LinkRequest::Tool { .. } | LinkRequest::Move { .. } => (from, me.as_str()),
-            LinkRequest::Notice { .. } => (me.as_str(), from),
+            LinkRequest::Notice { .. } | LinkRequest::Media { .. } => (me.as_str(), from),
             LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back => return LinkReply::Ok,
         };
         if !links.access.links_to(source, target).await {
@@ -1110,7 +1112,12 @@ impl Hub {
             links.access.refresh().await;
         }
         if !links.access.links_to(source, target).await {
-            return LinkReply::Error { message: "These servers aren't linked that way.".to_string() };
+            let message = "These servers aren't linked that way.".to_string();
+            return match request {
+                // They may be linked again.
+                LinkRequest::Media { .. } => LinkReply::Retry { message },
+                _ => LinkReply::Error { message },
+            };
         }
         let answered = match request {
             LinkRequest::Tool { caller, tool, arguments } => {
@@ -1131,6 +1138,7 @@ impl Hub {
             LinkRequest::Move { moved } => {
                 self.receive_move(from, *moved, recv).await.map(|thread_id| LinkReply::Moved { thread_id })
             }
+            LinkRequest::Media { id, .. } => self.offer_media(from, &id),
             LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back => Ok(LinkReply::Ok),
         };
         answered.unwrap_or_else(|error| match error.downcast_ref::<TryAgain>() {
@@ -1269,7 +1277,7 @@ const GIVE_UP_AFTER: f64 = 24.0 * 60.0 * 60.0;
 
 /// What another server asked couldn't be done now, but can be later: it is to send it again.
 #[derive(Debug)]
-struct TryAgain;
+pub(super) struct TryAgain;
 
 impl std::fmt::Display for TryAgain {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

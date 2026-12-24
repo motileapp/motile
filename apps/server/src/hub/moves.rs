@@ -1,6 +1,7 @@
 //! Moving a thread to another server it links to: its conversation, its commits the remote doesn't
 //! have, its uncommitted changes and its new files go over the link, and it goes on there in a
-//! worktree of its own on its branch, while it stays here to read. Ignored files stay.
+//! worktree of its own on its branch, while it stays here to read. Ignored files stay. The images,
+//! videos and files it shows follow after it, as `moved_media.rs` has it.
 //!
 //! And moving one to another project of its own server, between a project and No project, where
 //! its files stay.
@@ -186,9 +187,11 @@ impl Hub {
         let tar = scratch.0.join(WORK);
         let packed = (work.clone(), tar.clone());
         let work_bytes = tokio::task::spawn_blocking(move || pack(&packed.0, &packed.1)).await??;
+        let items = self.store.items_since(&thread.id, 0)?;
+        self.store.owe_media(to, &items)?;
         let moved = MovedThread {
             thread: thread.clone(),
-            items: self.store.items_since(&thread.id, 0)?,
+            items,
             origin: project.origin.clone(),
             project_name: project.name.clone(),
             branch: match in_repository {
@@ -274,6 +277,7 @@ impl Hub {
         stored.worktree = branch.map(|branch| StoredWorktree::new(branch, base));
         self.store.save_thread(&stored)?;
         let thread_id = stored.thread.id.clone();
+        self.store.await_media(&thread_id, from, &moved.items)?;
         if let Some((thread_id, worktree)) = thread_worktree(&stored) {
             self.lock_worktrees().insert(thread_id, worktree);
         }
@@ -281,6 +285,7 @@ impl Hub {
         live.take_history(&self.store, moved.items)?;
         self.announce(&live.stored.thread);
         self.add_thread(live);
+        self.moved_media_due.notify_one();
         // The agent asked to move to go on with its task here.
         if let Actor::Agent { .. } = moved.by {
             let server = match self.links() {

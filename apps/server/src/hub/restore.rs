@@ -192,7 +192,7 @@ impl Hub {
         let chats: Vec<String> = taken.chats.iter().map(|(stored, _)| stored.thread.id.clone()).collect();
         let bot_ids: Vec<String> = taken.bots.iter().map(|(bot, _)| bot.id.clone()).collect();
         let media: HashSet<String> =
-            taken.chats.iter().flat_map(|(_, items)| items.iter().flat_map(shown_media)).collect();
+            taken.chats.iter().flat_map(|(_, items)| items.iter().flat_map(Item::media_ids)).cloned().collect();
         let written = (|| {
             let mut connection = self.store.connection();
             let transaction = connection.transaction()?;
@@ -201,7 +201,7 @@ impl Hub {
             }
             write_taken(&transaction, &taken)?;
             for (stored, items) in &taken.chats {
-                for id in items.iter().flat_map(shown_media) {
+                for id in items.iter().flat_map(Item::media_ids) {
                     transaction.execute(
                         "INSERT OR IGNORE INTO media (thread_id, id) VALUES (?1, ?2)",
                         [stored.thread.id.as_str(), id.as_str()],
@@ -420,14 +420,6 @@ fn group_record(group: CopiedGroup) -> GroupRecord {
         created_at: group.created_at,
         updated_at: group.updated_at,
     }
-}
-
-/// The ids of the images and videos an item shows, and of their posters.
-fn shown_media(item: &Item) -> Vec<String> {
-    let value = serde_json::to_value(item).unwrap_or_default();
-    let Some(media) = value.get("media").and_then(|media| media.as_array()) else { return Vec::new() };
-    let ids = media.iter().flat_map(|media| [media.get("id"), media.get("poster")]);
-    ids.flatten().filter_map(|id| id.as_str().map(String::from)).collect()
 }
 
 #[cfg(test)]

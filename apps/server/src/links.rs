@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
@@ -30,7 +30,15 @@ pub struct Links {
     endpoint: Endpoint,
     pub access: Arc<Access>,
     addresses: std::sync::Mutex<HashMap<String, SocketAddr>>,
-    connections: Mutex<HashMap<String, Connection>>,
+    lines: std::sync::Mutex<HashMap<String, Arc<Mutex<Line>>>>,
+}
+
+/// The connection to one of the servers, locked while it is dialled.
+#[derive(Default)]
+struct Line {
+    connection: Option<Connection>,
+    /// When it was last dialled without an answer.
+    failed_at: Option<Instant>,
 }
 
 impl Links {
@@ -41,7 +49,7 @@ impl Links {
             endpoint,
             access,
             addresses: std::sync::Mutex::new(addresses),
-            connections: Mutex::default(),
+            lines: std::sync::Mutex::default(),
         })
     }
 
@@ -92,10 +100,27 @@ impl Links {
     }
 
     async fn connection(&self, to: &str, again: bool) -> anyhow::Result<Connection> {
-        let mut kept = self.connections.lock().await;
-        if let Some(connection) = kept.get(to).filter(|connection| !again && connection.close_reason().is_none()) {
+        let line = {
+            let mut lines = self.lines.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            lines.entry(to.to_string()).or_default().clone()
+        };
+        let asked = Instant::now();
+        let mut line = line.lock().await;
+        let open = line.connection.as_ref().filter(|connection| !again && connection.close_reason().is_none());
+        if let Some(connection) = open {
             return Ok(connection.clone());
         }
+        // Everyone who waited on a dial that failed hears so, instead of each dialling in turn.
+        if line.failed_at.is_some_and(|at| at > asked) {
+            bail!("The other server can't be reached.");
+        }
+        let dialled = self.dial(to).await;
+        line.failed_at = dialled.is_err().then(Instant::now);
+        line.connection = dialled.as_ref().ok().cloned();
+        dialled
+    }
+
+    async fn dial(&self, to: &str) -> anyhow::Result<Connection> {
         let id = EndpointId::from_str(to).context("That server's key isn't one.")?;
         let mut address = EndpointAddr::new(id);
         let direct = self.addresses.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(to).copied();
@@ -103,10 +128,7 @@ impl Links {
             address = address.with_ip_addr(direct);
         }
         let dialled = tokio::time::timeout(DIAL_WITHIN, self.endpoint.connect(address, LINK_ALPN)).await;
-        let connection =
-            dialled.context("The other server didn't answer.")?.context("The other server can't be reached.")?;
-        kept.insert(to.to_string(), connection.clone());
-        Ok(connection)
+        dialled.context("The other server didn't answer.")?.context("The other server can't be reached.")
     }
 }
 

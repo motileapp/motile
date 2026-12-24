@@ -28,7 +28,6 @@ use crate::activity::{self as kept, Sender};
 use crate::alerts::{Alerts, ConnectionActivity};
 use crate::backup::Backup;
 use crate::hub::{FolderTaken, GitRun, Hub, NewMessage, ThreadSubscription};
-use crate::media::MediaStore;
 use crate::{files, history, linear, ricrac, stats, ui_tools, update};
 
 const NOT_LINKED: u32 = 403;
@@ -384,14 +383,7 @@ impl Server {
                 let run = GitRun { action, thread_id, message, paths, new_branch };
                 return git_run(send, hub.clone(), project_id, run).await;
             }
-            Request::Media { id } => {
-                if !hub.media.has(&id)
-                    && let Err(error) = self.backup.fetch_media(&id).await
-                {
-                    tracing::warn!(id, "couldn't fetch a file from the bucket: {error:#}");
-                }
-                return send_media(send, &hub.media, &id).await;
-            }
+            Request::Media { id } => return send_media(send, hub, &self.backup, &id).await,
             Request::SetBackup { bucket } => self.backup.set(bucket).await.map(|_| Message::Ok),
             Request::ReadFile { project_id, thread_id, path, blob } => {
                 return send_file(send, hub, &project_id, thread_id.as_deref(), &path, blob.as_deref()).await;
@@ -866,8 +858,15 @@ impl Server {
 /// Answers one request of another server of the account.
 async fn answer_link(hub: Arc<Hub>, server: &str, mut send: SendStream, mut recv: RecvStream) -> anyhow::Result<()> {
     let request: LinkRequest = read_frame(&mut recv).await?.context("The stream ended before a request.")?;
+    let media = match &request {
+        LinkRequest::Media { id, urgent } => Some((id.clone(), *urgent)),
+        _ => None,
+    };
     let reply: LinkReply = hub.answer_link(server, request, &mut recv).await;
     write_frame(&mut send, &reply).await?;
+    if let (Some((id, urgent)), LinkReply::Media { .. }) = (media, reply) {
+        return hub.give_media(server, &id, urgent, send, recv).await;
+    }
     send.finish()?;
     Ok(())
 }
@@ -1080,11 +1079,26 @@ async fn git_run(mut send: SendStream, hub: Arc<Hub>, project_id: String, run: G
     Ok(())
 }
 
-async fn send_media(mut send: SendStream, media: &MediaStore, id: &str) -> anyhow::Result<()> {
-    let (file, size) = match media.open(id).await {
+/// Sends the file, one of a moved thread as it comes from the server the thread was on.
+async fn send_media(mut send: SendStream, hub: &Arc<Hub>, backup: &Backup, id: &str) -> anyhow::Result<()> {
+    if !hub.media.has(id) {
+        if let Some(arriving) = hub.media_arriving(id).await {
+            write_frame(&mut send, &Message::Media { size: arriving.size }).await?;
+            arriving.pass_on(&mut send).await?;
+            send.finish()?;
+            return Ok(());
+        }
+        if !hub.media.has(id)
+            && let Err(error) = backup.fetch_media(id).await
+        {
+            tracing::warn!(id, "couldn't fetch a file from the bucket: {error:#}");
+        }
+    }
+    let (file, size) = match hub.media.open(id).await {
         Ok(opened) => opened,
         Err(error) => {
-            write_frame(&mut send, &Message::Error { message: error_text(&error) }).await?;
+            let message = hub.why_media_waits(id).await.unwrap_or_else(|| error_text(&error));
+            write_frame(&mut send, &Message::Error { message }).await?;
             send.finish()?;
             return Ok(());
         }
