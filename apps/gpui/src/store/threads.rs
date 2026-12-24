@@ -12,7 +12,10 @@ use motile_protocol::wire::{
     RunSettings, ThreadChange,
 };
 
+use super::composer::AfterSending;
+use super::git::Toast;
 use super::sidebar::UNDO_FOR;
+use super::thread_lists::following;
 use super::{
     ComposerScope, Continuation, PanelPage, Reply, Selection, SendingDraft, StopQuestion, Store, ThreadDraft, UndoKind,
     UndoNotice, shown_files,
@@ -20,6 +23,14 @@ use super::{
 use crate::models::*;
 use crate::panel::state::PanelTab;
 use crate::transcript::model::RowModel;
+
+/// Where to go once a message is sent: the first of the `following` threads that is still awake, or
+/// a new thread in the project, set up like the draft that was `sent`.
+struct GoingOn {
+    following: Vec<String>,
+    project_id: Option<String>,
+    sent: Option<ThreadDraft>,
+}
 
 impl Store {
     /// Whether a message sent while the agent works steers the turn that runs instead of
@@ -118,6 +129,9 @@ impl Store {
         self.close_find(cx);
         self.leave_dictation(&ComposerScope::Main, cx);
         if let Some(open) = self.open_thread_id.take() {
+            if self.activity.running {
+                self.keep_follow_up(&open);
+            }
             self.keep_place(open.clone(), None, cx);
             self.thread_media.remove(&open);
             self.send(Command::CloseThread { thread_id: open });
@@ -349,8 +363,69 @@ impl Store {
         self.open_empty_draft(cx);
     }
 
-    /// Sends what the open thread's or draft's composer holds.
-    pub(super) fn send_in_thread(&mut self, alternate: bool, cx: &mut Context<Self>) {
+    /// What to open once the core has the message of the open thread or draft, worked out before it
+    /// is sent: sending can move the thread in the sidebar.
+    fn going_on(&self, next: AfterSending) -> Option<GoingOn> {
+        if next == AfterSending::Stay {
+            return None;
+        }
+        let open = self.selected_thread();
+        let project = self.composer_project(&ComposerScope::Main).filter(|_| !open.is_some_and(ThreadInfo::is_chat));
+        let following = match open {
+            Some(open) if next == AfterSending::NextThread => following(&open.id, &self.jump_threads()),
+            _ => Vec::new(),
+        };
+        Some(GoingOn {
+            following,
+            project_id: project.and_then(|project| self.preferred_copy(&project.key)).map(|project| project.id.clone()),
+            sent: self.selected_draft().cloned(),
+        })
+    }
+
+    fn go_on_to(&mut self, next: GoingOn, cx: &mut Context<Self>) {
+        let awake = |id: &&String| self.threads.get(*id).is_some_and(ThreadInfo::is_awake);
+        if let Some(id) = next.following.iter().find(awake).cloned() {
+            return self.select(Selection::Thread(id), cx);
+        }
+        self.start_new_thread(next.project_id, cx);
+        let Some(sent) = next.sent else { return };
+        self.start_like(&sent, cx);
+        if self.open_toast().is_some_and(|toast| toast.failed || toast.pending) {
+            return;
+        }
+        let started = Toast { thread_id: Some(sent.id), ..Toast::new("Started in the background".to_string(), None) };
+        self.show_toast_for(started, Duration::from_secs(5), cx);
+    }
+
+    /// Has the open draft start in a worktree as `sent` did, from the same branch.
+    fn start_like(&mut self, sent: &ThreadDraft, cx: &mut Context<Self>) {
+        let Some(draft) = self.selected_draft() else { return };
+        let base = if draft.project_id == sent.project_id { sent.base.clone() } else { draft.base.clone() };
+        if draft.worktree == sent.worktree && draft.base == base {
+            return;
+        }
+        self.update_draft(|draft| {
+            draft.worktree = sent.worktree;
+            draft.base = base;
+        });
+        self.read_git(true, None::<fn(&mut Store, Vec<motile_protocol::wire::ChangedFile>, &mut Context<Store>)>, cx);
+    }
+
+    /// Opens the thread the toast says started, or the draft it is still sent from.
+    pub fn open_toast_thread(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.toast.as_ref().and_then(|toast| toast.thread_id.clone()) else { return };
+        self.clear_toast();
+        if self.threads.contains_key(&id) {
+            return self.select(Selection::Thread(id), cx);
+        }
+        if self.thread_drafts.iter().any(|draft| draft.id == id) {
+            self.select(Selection::Draft(id), cx);
+        }
+    }
+
+    /// Sends what the open thread's or draft's composer holds. Once the core has it, the app goes
+    /// on to `next`.
+    pub(super) fn send_in_thread(&mut self, alternate: bool, next: AfterSending, cx: &mut Context<Self>) {
         let main = ComposerScope::Main;
         if let Some(asking) = self.asking(&main).cloned() {
             return self.go_on(&asking);
@@ -440,9 +515,11 @@ impl Store {
             });
             command
         };
+        let going_on = self.going_on(next);
         self.set_draft(&main, String::new());
         self.draft_version += 1;
         self.attachments_by_key.remove(&key);
+        self.drop_empty_follow_ups();
         if asks_on_the_side {
             let question = motile_core::skills::side_question(&text).unwrap_or_default().to_string();
             return self.ask_on_the_side(command, key, text, question, attached);
@@ -469,7 +546,7 @@ impl Store {
         self.transcript_is_empty = false;
         if existing.is_none() {
             self.ask(command, move |store, result, cx| {
-                let Err(error) = result else { return };
+                let Err(error) = result else { return store.sent_from(&key, going_on, cx) };
                 store.unsend(&key, cx);
                 store.fail(error);
             });
@@ -479,7 +556,7 @@ impl Store {
         // The core keeps the message until its server has it, so only a server it doesn't know
         // refuses it here.
         self.ask(command, move |store, result, cx| {
-            let Err(error) = result else { return };
+            let Err(error) = result else { return store.sent_from(&key, going_on, cx) };
             // The message goes back to where it was written, wherever the app is now.
             store.set_text(text, &key);
             store.draft_version += 1;
@@ -500,6 +577,13 @@ impl Store {
             });
             store.transcript_is_empty = is_empty;
         });
+    }
+
+    /// The core has the message written under `key`: the app goes on, unless it left already.
+    fn sent_from(&mut self, key: &str, going_on: Option<GoingOn>, cx: &mut Context<Self>) {
+        let Some(next) = going_on.filter(|_| self.draft_key() == key) else { return };
+        self.go_on_to(next, cx);
+        cx.notify();
     }
 
     /// Starts a side chat of the open thread with what is written, and the files attached.

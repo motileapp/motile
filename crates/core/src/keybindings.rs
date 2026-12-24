@@ -75,6 +75,9 @@ const COMMANDS: &[(&str, &str, usize)] = &[
     ("pullRequest.copyLink", "Copy the Pull Request's Link", 1),
     ("pullRequest.copyNumber", "Copy the Pull Request's Number", 1),
     ("composer.sendAlternate", "Send the Other Way: Queue or Steer", 2),
+    ("composer.sendAndNextThread", "Send and Go to Next Thread", 2),
+    ("composer.sendAndNewThread", "Send and Start New Thread", 2),
+    ("composer.sendBackground", "Start in Background", 2),
     ("composer.sendSideChat", "Send as Side Chat", 2),
     ("modelPicker.toggle", "Choose the Model", 2),
     ("modelPicker.previousProvider", "Model Picker: Previous Provider", 2),
@@ -186,6 +189,9 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("mod+shift+c", "pullRequest.copyLink", None),
     ("mod+shift+k", "pullRequest.copyNumber", None),
     ("mod+enter", "composer.sendAlternate", Some("composerFocus && turnRunning")),
+    ("mod+enter", "composer.sendAndNextThread", Some("composerFocus && threadOpen && !turnRunning")),
+    ("mod+enter", "composer.sendBackground", Some("composerFocus && !threadOpen")),
+    ("mod+alt+enter", "composer.sendBackground", Some("composerFocus && !threadOpen")),
     ("mod+alt+enter", "composer.sendSideChat", Some("composerFocus && threadOpen")),
     ("mod+shift+m", "modelPicker.toggle", None),
     ("mod+shift+arrowup", "modelPicker.previousProvider", Some("modelPickerOpen")),
@@ -1092,6 +1098,23 @@ mod tests {
         assert_eq!(keys_of(&bindings.view(), "thread.jump.1"), vec!["mod+1"]);
         bindings.reset("modelPicker.jump.1").unwrap();
         assert_eq!(keys_of(&bindings.view(), "modelPicker.jump.1"), vec!["mod+1"]);
+    }
+
+    #[test]
+    fn the_send_keys_never_take_each_others() {
+        let (_dir, keybindings) = loaded(None);
+        let view = keybindings.view();
+        let rows: Vec<_> = view.groups.iter().flat_map(|group| &group.rows).collect();
+        for command in
+            ["composer.sendAlternate", "composer.sendAndNextThread", "composer.sendSideChat", "composer.sendBackground"]
+        {
+            let rows: Vec<_> = rows.iter().filter(|row| row.command == command).collect();
+            assert!(!rows.is_empty(), "{command}");
+            assert!(rows.iter().all(|row| row.conflicts.is_empty()), "{command}");
+        }
+        assert_eq!(keys_of(&view, "composer.sendAndNextThread"), vec!["mod+enter"]);
+        assert_eq!(keys_of(&view, "composer.sendBackground"), vec!["mod+enter", "mod+alt+enter"]);
+        assert_eq!(keys_of(&view, "composer.sendAndNewThread"), vec![""]);
     }
 
     #[test]

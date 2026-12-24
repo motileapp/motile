@@ -1090,6 +1090,11 @@ impl ThreadInfo {
         self.archived_at.is_some()
     }
 
+    /// Neither archived nor snoozed.
+    pub fn is_awake(&self) -> bool {
+        matches!(self.section, Section::Active | Section::Working)
+    }
+
     /// The agent's process is still there, working or monitoring.
     pub fn busy(&self) -> bool {
         self.running || self.monitoring

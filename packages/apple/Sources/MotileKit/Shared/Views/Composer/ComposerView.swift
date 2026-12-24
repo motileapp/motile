@@ -128,6 +128,9 @@ struct ComposerView: View {
         )
         #if os(macOS)
         text.scope = scope
+        #else
+        text.sendKeys = { store.sendKeys }
+        text.onSendKeys = { store.send(with: $0, in: scope) }
         #endif
         text.pending = store.dictation.pending(in: scope)
         text.struck = store.dictation.phase(in: scope) != nil && store.dictation.hold == .cancel

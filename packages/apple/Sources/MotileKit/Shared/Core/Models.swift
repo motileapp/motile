@@ -1017,6 +1017,8 @@ struct Toast: Equatable {
     var next: String?
     /// The project to open a thread in.
     var projectID: String?
+    /// The thread that started, to open.
+    var threadID: String?
     /// The server that can't be reached.
     var serverID: String?
     /// The alert whose thread it opens.
@@ -1421,6 +1423,14 @@ struct ThreadInfo: Equatable, Identifiable {
     }
 
     var isArchived: Bool { archivedAt != nil }
+    /// Neither archived nor snoozed.
+    var isAwake: Bool { section == .active || section == .working }
+
+    /// The ids of the threads listed after the one with `id`.
+    static func following(_ id: String?, in listed: [ThreadInfo]) -> [String] {
+        guard let index = listed.firstIndex(where: { $0.id == id }) else { return [] }
+        return listed[(index + 1)...].map(\.id)
+    }
 
     var runs: RunSettings { RunSettings(agent: agent, account: agentAccount, model: model, effort: effort) }
 

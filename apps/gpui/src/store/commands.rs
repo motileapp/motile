@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::composer::AfterSending;
 use super::integrations::Integration;
 use super::shortcuts::ShortcutContext;
 use super::usage::{UsageMeasure, UsagePeriod, UsageTab};
@@ -303,6 +304,22 @@ impl Store {
                     return false;
                 }
                 self.send_message(&scope, true, cx);
+            }
+            "composer.sendAndNextThread" | "composer.sendAndNewThread" | "composer.sendBackground" => {
+                let main = ComposerScope::Main;
+                let starts = command == "composer.sendBackground";
+                if self.typing_in != main
+                    || self.selected_thread().is_none() != starts
+                    || self.asking(&main).is_some()
+                    || !self.can_send(&main)
+                {
+                    return false;
+                }
+                if command == "composer.sendAndNextThread" {
+                    self.send_and_show_next_thread(cx);
+                } else {
+                    self.send_in_thread(false, AfterSending::NewThread, cx);
+                }
             }
             "composer.sendSideChat" => {
                 if self.typing_in != ComposerScope::Main

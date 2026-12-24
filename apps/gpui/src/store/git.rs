@@ -30,6 +30,8 @@ pub struct Toast {
     pub next: Option<GitAction>,
     /// The project to open a thread in.
     pub project_id: Option<String>,
+    /// The thread that started, to open.
+    pub thread_id: Option<String>,
     /// The server that can't be reached.
     pub server_id: Option<String>,
     /// The clone to try again into another folder, when the one it would have is taken.

@@ -590,6 +590,10 @@ class AppStore(private val context: Context) {
         private set
     /** The agent shown at work since a message was sent to it, until its server says how it is. */
     private var startedBySending: Activity? = null
+
+    /** The threads whose message was begun while a turn ran, which sending it doesn't leave. */
+    internal var followUps = emptySet<String>()
+        private set
     /** The errors of the outbox's messages already shown, by message and error. */
     private val alertedOutbox = mutableSetOf<String>()
     /** The threads drafts started under another id than theirs, with their drafts. */
@@ -1175,6 +1179,7 @@ class AppStore(private val context: Context) {
                 return {
                     if (sideChats.transcript.threadID == threadID) sideChats.transcript.changeActivity(activity)
                     if (transcript.threadID == threadID) {
+                        if (this.activity.running && !activity.running) keepFollowUp(threadID)
                         if (this.activity != activity) this.activity = activity
                         transcript.changeActivity(activity)
                     }
@@ -2042,7 +2047,18 @@ class AppStore(private val context: Context) {
     fun setText(text: String, key: String) {
         if (written(key) != text) typedSinceUndo = true
         drafts = if (text.isEmpty()) drafts - key else drafts + (key to text)
+        if (text.isEmpty()) dropEmptyFollowUps()
         Preferences.set("drafts", drafts)
+    }
+
+    private fun holdsMessage(key: String): Boolean = written(key).isNotBlank() || !attachmentsByKey[key].isNullOrEmpty()
+
+    private fun keepFollowUp(key: String) {
+        if (holdsMessage(key)) followUps = followUps + key
+    }
+
+    private fun dropEmptyFollowUps() {
+        followUps = followUps.filterTo(mutableSetOf(), ::holdsMessage)
     }
 
     // Preferences
@@ -3350,6 +3366,7 @@ class AppStore(private val context: Context) {
         if (new == selection && !reopens) return
         closeFind()
         openThreadID?.let {
+            if (activity.running) keepFollowUp(it)
             transcript.leave { place -> keepPlace(place, it) }
             core.send("close_thread", json("thread_id" to it))
             threadMedia -= it
@@ -3436,6 +3453,14 @@ class AppStore(private val context: Context) {
         openEmptyDraft()
         if (project != null && startsThreads(project)) setNewThreadProject(project.id)
         threadsShown += 1
+    }
+
+    /** Opens the thread a toast says started, or the draft it is still sent from. */
+    fun openToastThread() {
+        val id = toast?.threadID ?: return
+        toast = null
+        if (anyThread(id) != null) return show(Selection.Thread(id))
+        if (threadDrafts.any { it.id == id }) show(Selection.Draft(id))
     }
 
     /** Whether a thread can start in the project: it is one of the account's servers'. */
@@ -3679,8 +3704,38 @@ class AppStore(private val context: Context) {
         }
     }
 
-    /** Sends what is written. While the agent works, an `alternate` message steers when the setting queues, and queues when it steers. */
-    fun send(alternate: Boolean = false) {
+    /** What opens the place to go on to from the open thread or draft, worked out before it is left. */
+    private fun goingOn(next: AfterSending): (() -> Unit)? {
+        if (next == AfterSending.Stay) return null
+        val open = selectedThread
+        val sent = selectedDraft
+        val project = if (open != null && isChat(open.id)) null else composerProject?.let { preferredCopy(it.key) }
+        val following = if (next == AfterSending.NextThread) ThreadInfo.following(open?.id, jumpThreads) else emptyList()
+        return fun() {
+            val thread = following.firstNotNullOfOrNull { id -> anyThread(id)?.takeIf { it.isAwake } }
+            if (thread != null) return show(Selection.Thread(thread.id))
+            startNewThread(project)
+            if (sent == null) return
+            startLike(sent)
+            if (openToast?.let { it.failed || it.pending } == true) return
+            show(Toast(title = "Started in the background", threadID = sent.id), lastingMillis = 5_000)
+        }
+    }
+
+    /** Has the open draft start in a worktree as `sent` did, from the same branch. */
+    private fun startLike(sent: ThreadDraft) {
+        val draft = selectedDraft ?: return
+        val base = if (draft.projectID == sent.projectID) sent.base else draft.base
+        if (draft.worktree == sent.worktree && draft.base == base) return
+        updateDraft { it.copy(worktree = sent.worktree, base = base) }
+        readGit(fetch = true)
+    }
+
+    /**
+     * Sends what is written. While the agent works, an `alternate` message steers when the setting queues, and queues when it steers.
+     * Once the core has it, the client goes on to `next`.
+     */
+    fun send(alternate: Boolean = false, next: AfterSending = AfterSending.Stay) {
         asking?.let { return goOn(it) }
         if (!canSend) return
         val written = draft
@@ -3728,8 +3783,11 @@ class AppStore(private val context: Context) {
             transcript.changeActivity(activity)
         }
         if (existing != null) command["shown"] = OutgoingMessage.shown(attached.map { it.attached }, null)
+        // Sending can move the thread in the sidebar.
+        val goOn = goingOn(next)
         this.draft = ""
         attachmentsByKey = attachmentsByKey - key
+        dropEmptyFollowUps()
         // The server queues what is sent while the agent works, unless the message steers it.
         val queued = existing != null && activity.running && !steers
         // Otherwise the message starts the agent, which shows at work under it at once, as it will
@@ -3748,7 +3806,11 @@ class AppStore(private val context: Context) {
 
         // The core keeps the message in its outbox until the server has it; `unsent` says if it won't be sent.
         core.send("send", command) { result ->
-            val error = result.coreError ?: return@send
+            val error = result.coreError
+            if (error == null) {
+                if (draftKey == key) goOn?.invoke()
+                return@send
+            }
             alert(error)
             if (existing == null) return@send unsend(key)
             // The message goes back to where it was written, wherever the client is now.
@@ -4503,6 +4565,7 @@ class AppStore(private val context: Context) {
         if (attached.firstOrNull { it.id == id }?.state is Attachment.State.Uploading) core.send("cancel_upload", json("key" to id))
         val left = attached.filter { it.id != id }
         attachmentsByKey = if (left.isEmpty()) attachmentsByKey - key else attachmentsByKey + (key to left)
+        dropEmptyFollowUps()
     }
 
     fun retryAttachment(id: String) = upload(id)

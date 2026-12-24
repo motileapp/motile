@@ -6,6 +6,11 @@ use motile_core::api::Section;
 
 use crate::models::ThreadInfo;
 
+/// The ids of the threads listed after the one with `id`.
+pub(super) fn following(id: &str, listed: &[ThreadInfo]) -> Vec<String> {
+    listed.iter().skip_while(|thread| thread.id != id).skip(1).map(|thread| thread.id.clone()).collect()
+}
+
 #[derive(Default)]
 pub(super) struct ThreadLists {
     pub bots: Vec<ThreadInfo>,
@@ -133,6 +138,14 @@ mod tests {
 
     fn ids(list: &[ThreadInfo]) -> Vec<&str> {
         list.iter().map(|thread| thread.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_threads_after_one_never_go_back_to_the_top() {
+        let listed = [thread("first", 3.), thread("second", 2.), thread("third", 1.)];
+        assert_eq!(following("first", &listed), ["second", "third"]);
+        assert!(following("third", &listed).is_empty());
+        assert!(following("archived", &listed).is_empty());
     }
 
     #[test]

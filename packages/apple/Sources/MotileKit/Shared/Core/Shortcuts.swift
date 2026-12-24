@@ -163,6 +163,12 @@ struct Shortcuts: Equatable {
         return found
     }
 
+    /// Whether a key of the command also runs one of `others`, wherever each applies.
+    func shareKeys(_ command: String, with others: Set<String>) -> Bool {
+        let keys = rules.filter { $0.command == command }.map(\.keys)
+        return rules.contains { others.contains($0.command) && keys.contains($0.keys) }
+    }
+
     /// The keys of the command, as said in a tooltip: "⌘B".
     func label(_ command: String, in context: Set<String> = []) -> String? {
         guard shown else { return nil }

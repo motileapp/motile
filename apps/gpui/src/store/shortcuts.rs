@@ -430,6 +430,13 @@ impl Shortcuts {
         self.label_in(command, &[])
     }
 
+    /// Whether a key of the command also runs one of `others`, wherever each applies.
+    pub fn share_keys(&self, command: &str, others: &[&str]) -> bool {
+        self.rules.iter().filter(|rule| rule.command == command).any(|rule| {
+            self.rules.iter().any(|other| others.contains(&other.command.as_str()) && other.shortcut == rule.shortcut)
+        })
+    }
+
     /// The keys of the command where `context` holds.
     pub fn label_in(&self, command: &str, context: &[&str]) -> Option<String> {
         self.effective(command, context).first().map(|rule| join_caps(&rule.caps, self.platform))
@@ -648,6 +655,18 @@ mod tests {
         assert!(holds(&when, &["composerFocus"]));
         assert!(!holds(&when, &["composerFocus", "turnRunning"]));
         assert!(holds(&name("true"), &[]));
+    }
+
+    #[test]
+    fn commands_share_a_key_wherever_each_applies() {
+        let keys = shortcuts(vec![
+            rule("next", "enter", PRIMARY, Some(name("threadOpen")), &[]),
+            rule("alternate", "enter", PRIMARY, Some(name("turnRunning")), &[]),
+            rule("steer", "enter", &format!("{PRIMARY}-shift"), None, &[]),
+        ]);
+        assert!(keys.share_keys("next", &["steer", "alternate"]));
+        assert!(!keys.share_keys("next", &["steer"]));
+        assert!(!keys.share_keys("missing", &["alternate"]));
     }
 
     #[test]
