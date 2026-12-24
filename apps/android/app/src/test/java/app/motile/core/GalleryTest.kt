@@ -82,6 +82,24 @@ class GalleryTest {
     }
 
     @Test
+    fun theViewerGoesThroughTheMediaTabsInItsOrderAndTheTranscriptsInItsOwn() {
+        val thread = ThreadMedia().taking(change(10, 8, shown("a", "r1"), shown("b", "r2")))
+        val tab = Viewing.ofThread("t", thread, 10, 9, null, newestFirst = true)
+        assertEquals("the newest comes first", 0, tab.position)
+        assertEquals("next is older", 8, tab.stepped(1).index)
+        assertEquals(1, tab.stepped(1).position)
+        assertEquals("around the end", 0, tab.stepped(-1).index)
+
+        val grown = tab.taking(thread.taking(change(11, 10, shown("c", "r3"), reset = true)))
+        assertEquals("what is shown stays as a new one comes before it", tab.item, grown.item)
+        assertEquals(1, grown.position)
+
+        val transcript = Viewing.ofThread("t", thread, 10, 8, null)
+        assertEquals(8, transcript.position)
+        assertEquals("next is newer", 9, transcript.stepped(1).index)
+    }
+
+    @Test
     fun theViewerKeepsWhatItShowsThroughAResetAndStaysWithinTheThreadWhenItShrinks() {
         val thread = ThreadMedia().taking(change(10, 4, shown("a", "r1"), shown("b", "r2")))
         val viewing = Viewing.ofThread("t", thread, 10, 5, null)

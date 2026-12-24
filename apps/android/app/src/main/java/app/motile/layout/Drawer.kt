@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -261,7 +260,8 @@ fun DrawerView(
                                 .fillMaxSize()
                                 .alpha(0.55f * aside)
                                 .background(Theme.colors.background)
-                                .clickable(remember { MutableInteractionSource() }, indication = null) { card.setOpen(null) },
+                                // The thread takes taps again as soon as it slides back, not only once it is still.
+                                .then(if (card.open != null) Modifier.clickable(interactionSource = null, indication = null) { card.setOpen(null) } else Modifier),
                         )
                     }
                     // The card's left and right edges, lined while it is aside.

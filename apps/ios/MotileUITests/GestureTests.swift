@@ -506,6 +506,33 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(back.waitForNonExistence(timeout: 3))
     }
 
+    func testSwipesInTheViewerGoThroughTheMediaTabsPicturesInItsOrder() {
+        addTeardownBlock { [self] in deleteThread("Effort Level Icons") }
+        app.buttons["Threads"].tap()
+        XCTAssertTrue(shown(newThread))
+        newThread.tap()
+        send("show the icons")
+        swipeLeftAcrossTheTitle()
+        let back = app.navigationBars.buttons["Back"]
+        XCTAssertTrue(shown(back))
+        let media = app.buttons["Media"].firstMatch
+        XCTAssertTrue(media.waitForExistence(timeout: 5))
+        media.tap()
+        let newest = app.buttons["mark-white.svg"].firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 10))
+        newest.tap()
+        XCTAssertTrue(app.staticTexts["1 of 5"].waitForExistence(timeout: 5))
+        app.swipeLeft()
+        XCTAssertTrue(app.staticTexts["2 of 5"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["mark-black.svg"].exists)
+        app.swipeRight()
+        XCTAssertTrue(app.staticTexts["1 of 5"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["mark-white.svg"].exists)
+        app.buttons["Close"].tap()
+        XCTAssertTrue(shown(back))
+        back.tap()
+    }
+
     /// The agent's screenshot in the Media tab of its thread.
     private func openScreenshotInTheMediaTab() -> XCUIElement {
         openSidebar()
@@ -516,6 +543,9 @@ final class GestureTests: XCTestCase {
         thread.tap()
         app.buttons["Files and changes"].tap()
         XCTAssertTrue(shown(app.navigationBars.buttons["Back"]))
+        // A terminal an earlier test left running opens as the thread's tab, in place of the blank one.
+        let newTab = app.buttons["New tab"].firstMatch
+        if newTab.waitForExistence(timeout: 1) { newTab.tap() }
         let media = app.buttons["Media"].firstMatch
         XCTAssertTrue(media.waitForExistence(timeout: 5))
         media.tap()
@@ -932,6 +962,8 @@ final class GestureTests: XCTestCase {
     private func type(_ text: String, into field: XCUIElement) {
         for _ in 0..<3 {
             if let left = field.value as? String, !left.isEmpty, left != field.placeholderValue {
+                // The deletes only reach what is before the cursor, which goes to the end from a tap past it.
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left.count))
             }
             field.typeText(text)

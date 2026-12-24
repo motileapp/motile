@@ -1613,7 +1613,40 @@ pub enum Among {
     Listed(Vec<ViewedMedia>),
     /// All of a thread's, by their place, the oldest first, as the core fetches them. The one
     /// pressed keeps what it opened with, at the place it opened at.
-    Thread { thread_id: String, opened: Option<(usize, ViewedMedia)> },
+    Thread { thread_id: String, opened: Option<(usize, ViewedMedia)>, order: Order },
+}
+
+/// Which way the viewer goes through a thread's images and videos.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Order {
+    /// As the transcript shows them.
+    OldestFirst,
+    /// As the Media tab shows them.
+    NewestFirst,
+}
+
+impl Viewing {
+    /// Where the one shown comes among `count` as the viewer goes through them.
+    pub fn position(&self, count: usize) -> usize {
+        self.mirrored(self.index, count)
+    }
+
+    /// Goes `step` further through the `count` of them, around the ends.
+    pub fn move_by(&mut self, step: isize, count: usize) {
+        if count < 2 {
+            return;
+        }
+        let position = (self.position(count) as isize + step).rem_euclid(count as isize) as usize;
+        self.index = self.mirrored(position, count);
+    }
+
+    /// The position of a place, and the place at a position.
+    fn mirrored(&self, at: usize, count: usize) -> usize {
+        match &self.among {
+            Among::Thread { order: Order::NewestFirst, .. } => count.saturating_sub(1).saturating_sub(at),
+            _ => at,
+        }
+    }
 }
 
 /// A command to run on a server's machine, with its colours as the core's `[start, length, palette

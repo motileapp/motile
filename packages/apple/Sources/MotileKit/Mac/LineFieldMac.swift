@@ -130,7 +130,7 @@ private struct LineFieldRepresentable: NSViewRepresentable {
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
         if field.font != font { field.font = font }
-        if field.stringValue != text {
+        if !context.coordinator.writing, field.stringValue != text {
             // While it is typed in, its editor holds the text.
             if let editor = field.currentEditor() {
                 editor.string = text
@@ -159,6 +159,8 @@ private struct LineFieldRepresentable: NSViewRepresentable {
         var onReturn: (() -> Bool)?
         var onKey: ((KeyEquivalent) -> KeyPress.Result)?
         var onNavigate: ((NavKey, NavMode) -> Bool)?
+        /// While what was typed is written, SwiftUI can first run an update still due, which has the text from before it.
+        private(set) var writing = false
 
         /// The keys `onLineKey` can name, by what the editor would do with them.
         static let keys: [Selector: KeyEquivalent] = [
@@ -196,9 +198,15 @@ private struct LineFieldRepresentable: NSViewRepresentable {
             editor.isAutomaticTextReplacementEnabled = autocorrects && NSSpellChecker.isAutomaticTextReplacementEnabled
         }
 
+        private func write(_ text: String) {
+            writing = true
+            defer { writing = false }
+            parent.text = text
+        }
+
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
-            parent.text = field.stringValue
+            write(field.stringValue)
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {

@@ -2135,26 +2135,44 @@ struct Viewing: Equatable {
     /// Those known, by their place.
     private(set) var known: [Int: ViewedMedia]
     private(set) var count: Int
+    /// The place of the one shown.
     var index: Int
     /// The thread whose every image and video it goes through.
     let threadID: String?
+    /// Whether it goes from the newest to the oldest, as the Media tab shows them.
+    let newestFirst: Bool
 
     init(items: [ViewedMedia], index: Int) {
         known = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.offset, $0.element) })
         count = items.count
         self.index = index
         threadID = nil
+        newestFirst = false
     }
 
-    init(threadID: String, count: Int, index: Int, known: [Int: ViewedMedia]) {
+    init(threadID: String, count: Int, index: Int, known: [Int: ViewedMedia], newestFirst: Bool = false) {
         self.known = known
         self.count = count
         self.index = index
         self.threadID = threadID
+        self.newestFirst = newestFirst
     }
 
     /// What is shown, unless it isn't known yet.
     var item: ViewedMedia? { known[index] }
+
+    /// Where the one shown comes as the viewer goes through them.
+    var position: Int { position(of: index) }
+
+    func position(of place: Int) -> Int { newestFirst ? count - 1 - place : place }
+
+    func place(at position: Int) -> Int { newestFirst ? count - 1 - position : position }
+
+    /// Goes `step` further through them, around the ends.
+    mutating func move(by step: Int) {
+        guard count > 1 else { return }
+        index = place(at: ((position + step) % count + count) % count)
+    }
 
     /// Takes those the core sent of the thread. A reset forgets all but what is shown, which
     /// follows its image or video to its new place when they say where it is. The one already

@@ -118,7 +118,7 @@ struct ComposerTextView: NSViewRepresentable {
             view.needsDisplay = true
         }
         let pendingText = context.coordinator.pending
-        if pendingText.committed(view.text) != text {
+        if !context.coordinator.writing, pendingText.committed(view.text) != text {
             pendingText.clear()
             view.string = text
             view.textStorage?.addAttributes(typing, range: NSRange(location: 0, length: (text as NSString).length))
@@ -168,15 +168,23 @@ struct ComposerTextView: NSViewRepresentable {
         /// The last skill picked from the menu that the text has put in.
         var picked: Int?
         let pending = DictationPending()
+        /// While what was typed is written, SwiftUI can first run an update still due, which has the text from before it.
+        private(set) var writing = false
 
         init(_ parent: ComposerTextView) {
             self.parent = parent
             focusKey = parent.focusKey
         }
 
+        private func write(_ text: String) {
+            writing = true
+            defer { writing = false }
+            parent.text = text
+        }
+
         func textDidChange(_ notification: Notification) {
             guard let view = textView else { return }
-            parent.text = view.text
+            write(view.text)
             parent.skills?.shown(view.text, view.textStorage?.skillSpans ?? [])
             measure(deferred: false)
             let cursor = view.selectedRange().location

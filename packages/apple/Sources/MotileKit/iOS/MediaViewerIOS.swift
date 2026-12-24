@@ -15,7 +15,7 @@ struct MediaViewer: View {
     @Environment(AppStore.self) private var store
     @Environment(ViewerPresentation.self) private var presentation
     let viewing: Viewing
-    /// The page swiped to, once the swipe has settled.
+    /// The place swiped to, once the swipe has settled.
     @State private var page: Int
     @State private var zoomed = false
     @State private var shared: URL?
@@ -41,10 +41,11 @@ struct MediaViewer: View {
     var body: some View {
         let item = viewing.item
         ZStack {
-            MediaPager(count: viewing.count, index: $page, swipes: markup == nil) { position in
-                let current = position == page
+            MediaPager(count: viewing.count, index: position, swipes: markup == nil) { position in
+                let place = viewing.place(at: position)
+                let current = place == page
                 return Group {
-                    if let item = viewing.known[position] {
+                    if let item = viewing.known[place] {
                         MediaPage(
                             item: item, shown: current, zoomed: $zoomed,
                             file: current ? $shared : .constant(nil), picture: current ? $picture : .constant(nil),
@@ -100,7 +101,7 @@ struct MediaViewer: View {
         }
         .onChange(of: page) {
             guard page != viewing.index else { return }
-            store.viewNext(page - viewing.index)
+            store.viewNext(viewing.position(of: page) - viewing.position)
         }
         .onChange(of: viewing.index) {
             page = viewing.index
@@ -121,6 +122,10 @@ struct MediaViewer: View {
             guard copied, (try? await Task.sleep(for: .seconds(1.2))) != nil else { return }
             copied = false
         }
+    }
+
+    private var position: Binding<Int> {
+        Binding { viewing.position(of: page) } set: { page = viewing.place(at: $0) }
     }
 
     /// What the buttons take inside the safe area, which a zoomed-in picture is brought clear of.
@@ -309,7 +314,7 @@ struct MediaViewer: View {
                     .truncationMode(.middle)
             }
             if viewing.count > 1 {
-                Text("\(viewing.index + 1) of \(viewing.count)")
+                Text("\(viewing.position + 1) of \(viewing.count)")
                     .font(.ui(.xxs))
                     .foregroundStyle(Color.themeMutedForeground)
             }

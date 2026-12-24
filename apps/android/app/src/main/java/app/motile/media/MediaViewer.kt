@@ -277,7 +277,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val pager = rememberPagerState(initialPage = viewing.index) { viewing.count }
+    val pager = rememberPagerState(initialPage = viewing.position) { viewing.count }
     val pulled = remember { Animatable(0f) }
     /** The viewer on the screen, in pixels. */
     var area by remember { mutableStateOf(Rect.Zero) }
@@ -313,14 +313,17 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
     val item = viewing.item
     val safeDrawing = WindowInsets.safeDrawing
     val layoutDirection = LocalLayoutDirection.current
-    val page = pager.currentPage
+    val latest by rememberUpdatedState(viewing)
+    /** The place of the page shown, which what is kept of each page goes by. */
+    fun shownPlace(): Int = latest.placeAt(pager.currentPage)
+    val place = shownPlace()
     // Shown with the other buttons; marking up starts once the page has its picture.
-    val markable = item?.video == false && files[page] != null
+    val markable = item?.video == false && files[place] != null
     /** The system's player draws its own controls, so a video keeps the buttons. */
     val buttonsShown = chrome || item?.video == true || markup != null
     /** Hidden with a tap, the buttons slide away; pulled or closing, they only fade. They come in with the black as the picture flies in. */
     val buttonsOpacity by animateFloatAsState(if (pulled.value == 0f && !closingNow) 1f else 0f, tween(250))
-    val lightChrome = item?.video == false && checkers[page] == Checker.Light
+    val lightChrome = item?.video == false && checkers[place] == Checker.Light
 
     fun endMarkup() {
         markup?.close()
@@ -330,8 +333,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
 
     fun startMarkup() {
         if (item == null) return
-        val file = files[page] ?: return
-        val picture = pictures[page] ?: return
+        val file = files[place] ?: return
+        val picture = pictures[place] ?: return
         markupFailed = false
         val saved = item.attachment?.let { id -> store.attachments.firstOrNull { it.id == id }?.markup }
         if (saved == null) {
@@ -374,7 +377,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
             MarkupSession.read(null)
         }
     }
-    val shownFile = files[page]
+    val shownFile = files[place]
     LaunchedEffect(shownFile, item?.video) { MarkupSession.read(shownFile.takeUnless { item?.video == true }) }
     SideEffect {
         DemoHooks.markup = { step -> drive(step, markup, ::startMarkup, ::cancelMarkup, ::finishMarkup) }
@@ -387,20 +390,19 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
         if (session.selected != null) session.deselect() else cancelMarkup()
     }
     // The file is fetched with the viewer, not with its page, so that copy and share are there as it opens.
-    LaunchedEffect(pager.currentPage, viewing.known[pager.currentPage]) {
-        val shown = pager.currentPage
-        if (files[shown] != null) return@LaunchedEffect
-        val file = when (val source = viewing.known[shown]?.source ?: return@LaunchedEffect) {
+    LaunchedEffect(place, viewing.known[place]) {
+        if (files[place] != null) return@LaunchedEffect
+        val file = when (val source = viewing.known[place]?.source ?: return@LaunchedEffect) {
             is ViewedMedia.Source.LocalFile -> source.file
             is ViewedMedia.Source.Media -> store.mediaFile(source.id)
         }
-        if (file != null && files[shown] == null) files[shown] = file
+        if (file != null && files[place] == null) files[place] = file
     }
     LaunchedEffect(pager.settledPage) {
-        if (pager.settledPage != viewing.index) store.viewNext(pager.settledPage - viewing.index)
+        if (pager.settledPage != viewing.position) store.viewNext(pager.settledPage - viewing.position)
     }
     LaunchedEffect(viewing.index) {
-        if (pager.currentPage != viewing.index) pager.scrollToPage(viewing.index)
+        if (pager.currentPage != viewing.position) pager.scrollToPage(viewing.position)
     }
     LaunchedEffect(copied) {
         if (!copied) return@LaunchedEffect
@@ -451,11 +453,11 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
         // A player only draws once it shows: the picture, landed on it, covers it until then.
         if (item.video) pages.snapTo(1f)
         withTimeoutOrNull(1000) {
-            snapshotFlow { if (item.video) pager.currentPage in videosDrawn else frames[pager.currentPage] != null }.first { it }
+            snapshotFlow { if (item.video) shownPlace() in videosDrawn else frames[shownPlace()] != null }.first { it }
             // The player lays the video out to its size a frame after it draws it.
             if (item.video) repeat(2) { withFrameNanos {} }
         }
-        val shown = frames[pager.currentPage]?.translate(screen.topLeft)
+        val shown = frames[shownPlace()]?.translate(screen.topLeft)
         if (shown != null && (abs(shown.left - flying.to.left) > 1f || abs(shown.width - flying.to.width) > 1f || abs(shown.top - flying.to.top) > 1f)) {
             val settling = Flight(source.picture, flying.to, shown, 0f, 0f)
             flight = settling
@@ -472,7 +474,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
         boards.snapTo(0f)
         val screen = area
         val shown = item
-        val picture = pictures[pager.currentPage]
+        val picture = pictures[shownPlace()]
         val source = shown?.let { MediaSources.source(it, screen) }
         flight = null
         pages.snapTo(1f)
@@ -489,7 +491,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
         // From where the page draws the picture, as far as a pull has moved and shrunk it.
         val scale = pulledScale(pulled.value, screen.height)
         val center = screen.center
-        val from = (frames[pager.currentPage]?.translate(screen.topLeft) ?: shownFrame(shown, picture, screen, density.density, null)).let {
+        val from = (frames[shownPlace()]?.translate(screen.topLeft) ?: shownFrame(shown, picture, screen, density.density, null)).let {
             Rect(
                 center.x + (it.left - center.x) * scale, center.y + (it.top - center.y) * scale + pulled.value,
                 center.x + (it.right - center.x) * scale, center.y + (it.bottom - center.y) * scale + pulled.value,
@@ -541,7 +543,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
             ),
     ) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = black.value * (1 - faded) }.background(palette.overlay)) {
-            val board = checkers[pager.currentPage]?.takeIf { boardOnBlack > 0f }
+            val board = checkers[shownPlace()]?.takeIf { boardOnBlack > 0f }
             if (board != null) {
                 val squares = board.brush(palette, with(density) { Checker.square.roundToPx() }.coerceAtLeast(1))
                 Canvas(Modifier.fillMaxSize()) { drawRect(squares, alpha = boardOnBlack) }
@@ -557,9 +559,10 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                 translationY = pulled.value
             },
             userScrollEnabled = !zoomed && markup == null,
-            key = { place -> "$place ${viewing.known[place]?.sourceKey}" },
-        ) { shown ->
-            val current = shown == pager.currentPage
+            key = { position -> viewing.placeAt(position).let { "$it ${viewing.known[it]?.sourceKey}" } },
+        ) { position ->
+            val current = position == pager.currentPage
+            val shown = viewing.placeAt(position)
             val media = viewing.known[shown]
             if (media == null) return@HorizontalPager WaitingPage { chrome = !chrome }
             MediaPage(
@@ -600,7 +603,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                         ) {
                             item?.let { Text(it.name, size = TextSize.Sm, weight = FontWeight.SemiBold, color = chromePalette.foreground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
                             if (viewing.count > 1) {
-                                Text("${viewing.index + 1} of ${viewing.count}", size = TextSize.Xs, color = chromePalette.mutedForeground)
+                                Text("${viewing.position + 1} of ${viewing.count}", size = TextSize.Xs, color = chromePalette.mutedForeground)
                             }
                         }
                         GlassButton(Symbol.X, "Close", onClick = { store.closeViewer() }, symbolSize = IconSize.Xl)
@@ -619,7 +622,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                     }
                 }
             }
-            val file = files[page]
+            val file = files[place]
             AnimatedVisibility(
                 buttonsShown && file != null && markup == null, Modifier.align(Alignment.BottomEnd).graphicsLayer { alpha = min(buttonsOpacity, black.value) },
                 enter = fadeIn(Viewer.bottomFade) + slideInVertically(Viewer.slide) { it },
