@@ -138,6 +138,11 @@ pub fn link_file(target: &Path, link: &Path) -> io::Result<bool> {
     std::os::unix::fs::symlink(target, link).map(|()| true)
 }
 
+/// Makes `link` lead to `target`, relative to the link or not, whether or not it is there.
+pub fn place_link(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
 /// Removes a link made by `link_folder`, never what it leads to.
 pub fn remove_link(link: &Path) -> io::Result<()> {
     std::fs::remove_file(link)

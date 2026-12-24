@@ -1416,7 +1416,7 @@ pub async fn branch_of(folder: &str, environment: &Environment) -> Option<String
 
 /// What the folder has that its remote doesn't, written into `into`: `commits.bundle`, the commits
 /// of `HEAD` no remote branch has, when it has any; `changes.patch`, what isn't committed, binary
-/// files too; and `files/`, the files git neither knows nor ignores.
+/// files too; and the files git neither knows nor ignores, as `moved_work.rs` gathers them.
 pub async fn pack_work(folder: &str, environment: &Environment, into: &Path) -> anyhow::Result<()> {
     if has_commit(folder, environment).await {
         let ahead = git(folder, environment, &["rev-list", "--count", "HEAD", "--not", "--remotes"]).await?;
@@ -1431,14 +1431,12 @@ pub async fn pack_work(folder: &str, environment: &Environment, into: &Path) -> 
         run(command("git", folder, environment, &arguments), None, SNAPSHOT_TIMEOUT).await?;
     }
     let listed = git(folder, environment, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
-    for path in listed.split('\0').filter(|path| !path.is_empty()) {
-        let copy = into.join("files").join(path);
-        if let Some(parent) = copy.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(Path::new(folder).join(path), copy)?;
-    }
-    Ok(())
+    let (folder, into) = (PathBuf::from(folder), into.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        let paths: Vec<&str> = listed.split('\0').filter(|path| !path.is_empty()).collect();
+        crate::hub::moved_work::gather(&folder, &paths, &into)
+    })
+    .await?
 }
 
 /// Takes in the commits of a bundle, which changes no branch.

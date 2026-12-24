@@ -146,7 +146,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   come back to it, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
   side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
-  one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server, which
+  one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server, its
+  files and links as `hub/moved_work.rs` gathers and places them, which
   fetches the images, videos and files the thread shows behind the move (`hub/moved_media.rs`). `hub/restore.rs` takes over an
   unlinked server's bots from this server's copy and their homes from the bucket. `hub/renewals.rs`
   moves the threads, the bots, what new ones start with and what writes off a model its account no
