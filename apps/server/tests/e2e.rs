@@ -5710,6 +5710,32 @@ async fn a_project_shows_the_icon_in_its_folder_until_another_is_chosen() {
 }
 
 #[tokio::test]
+async fn no_project_never_takes_an_icon_from_its_threads_folders() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let no_project = no_project_of(&connection).await;
+    let checkout = format!("{}/a-thread/checkout/public", no_project.path);
+    std::fs::create_dir_all(&checkout).unwrap();
+    std::fs::write(format!("{checkout}/favicon.svg"), "<svg/>").unwrap();
+
+    let reset = Request::SetProjectIcon { project_id: no_project.id.clone(), path: None };
+    assert_eq!(connection.request(&reset).await.unwrap(), Message::Ok);
+    assert_eq!(no_project_of(&connection).await.icon, None);
+
+    // Its icon is looked for again when the one it had is gone.
+    let chosen = format!("{checkout}/chosen.png");
+    std::fs::write(&chosen, "png").unwrap();
+    let choose = Request::SetProjectIcon { project_id: no_project.id.clone(), path: Some(chosen.clone()) };
+    assert_eq!(connection.request(&choose).await.unwrap(), Message::Ok);
+    assert!(no_project_of(&connection).await.icon.is_some());
+    std::fs::remove_file(&chosen).unwrap();
+    let status = Request::GitStatus { project_id: no_project.id.clone(), thread_id: None, fetch: false };
+    connection.request(&status).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(no_project_of(&connection).await.icon, None);
+}
+
+#[tokio::test]
 async fn a_project_without_an_icon_has_none_until_one_appears_in_its_folder() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
