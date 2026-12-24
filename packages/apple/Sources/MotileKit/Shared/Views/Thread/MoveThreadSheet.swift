@@ -88,24 +88,20 @@ struct MoveThreadSheet: View {
 
     @ViewBuilder private func notes(_ thread: ThreadInfo, to: String?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            note(.arrowRightLeft, store.project(thread.projectID)?.noProject == true ? movedFolderNote : movedThreadNote)
-            note(.lock, "The thread stays here too, read-only.")
+            note(store.project(thread.projectID)?.noProject == true ? movedFolderNote : movedThreadNote)
+            note("The thread stays here too, read-only.")
             if let to, !store.serverLinks.links(thread.serverID, to: to) {
                 let names = (store.server(thread.serverID)?.shortName ?? "This server", store.server(to)?.shortName ?? "the other")
-                note(.link2, "\(names.0) and \(names.1) will be connected both ways first.")
+                note("\(names.0) and \(names.1) will be connected both ways first.")
             }
         }
     }
 
-    private func note(_ symbol: Symbol, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(symbol, size: .sm)
-                .levelWithFirstLine(.sm)
-            Text(text)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(.ui(.sm))
-        .foregroundStyle(Color.themeMutedForeground)
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.ui(.sm))
+            .foregroundStyle(Color.themeMutedForeground)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private func buttons(_ thread: ThreadInfo, to: String?) -> some View {
