@@ -3901,7 +3901,7 @@ impl Hub {
     pub async fn set_project_icon(&self, project_id: &str, path: Option<String>) -> anyhow::Result<()> {
         let found = match path {
             Some(_) => None,
-            None => icons::find(&self.project_path(project_id).await?, &self.environment).await,
+            None => self.find_icon(&self.project_path(project_id).await?).await,
         };
         let mut projects = self.projects.lock().await;
         let project = projects
@@ -5701,6 +5701,14 @@ impl Hub {
         Ok(project.context("That project is no longer on your server.")?.path.clone())
     }
 
+    /// "No project" has none: the images in its folder belong to its threads' work.
+    async fn find_icon(&self, project_path: &str) -> Option<String> {
+        if Path::new(project_path) == self.no_project_folder {
+            return None;
+        }
+        icons::find(project_path, &self.environment).await
+    }
+
     /// Looks for the project's icon in its folder again, without holding up the caller.
     pub fn refresh_icon_soon(self: &Arc<Self>, project_id: &str) {
         let (hub, project_id) = (self.clone(), project_id.to_string());
@@ -5721,7 +5729,7 @@ impl Hub {
         if chosen && icon.as_deref().and_then(icons::version).is_some() {
             return false;
         }
-        let found = icons::find(&path, &self.environment).await;
+        let found = self.find_icon(&path).await;
         if !chosen && found == icon {
             return false;
         }
