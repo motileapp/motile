@@ -17,6 +17,14 @@ use crate::ui::GatewayMark;
 /// What a side chat that the panel no longer shows does: nothing.
 static AT_REST: LazyLock<Activity> = LazyLock::new(Activity::default);
 
+/// Where the app goes once the core has a message.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AfterSending {
+    Stay,
+    NextThread,
+    NewThread,
+}
+
 /// Which composer a view is part of: the open thread's or draft's, or a side chat's, by its thread.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum ComposerScope {
@@ -166,9 +174,43 @@ impl Store {
     /// than the settings say: queued instead of steering, or the other way round.
     pub fn send_message(&mut self, scope: &ComposerScope, alternate: bool, cx: &mut Context<Self>) {
         match scope {
-            ComposerScope::Main => self.send_in_thread(alternate, cx),
+            ComposerScope::Main => self.send_in_thread(alternate, AfterSending::Stay, cx),
             ComposerScope::SideChat(_) => self.send_in_side_chat(alternate, cx),
         }
+    }
+
+    /// Whether what is written follows up on the open thread's turn, or on what it left running, so
+    /// that keys which steer or queue while a turn runs don't leave the thread as it ends.
+    fn follows_up(&self) -> bool {
+        let others = ["composer.sendAlternate", "thread.steerQueuedMessage"];
+        self.shortcuts.share_keys("composer.sendAndNextThread", &others)
+            && (self.follow_ups.contains(&self.draft_key())
+                || !self.activity.queued.is_empty()
+                || self.activity.agents > 0)
+    }
+
+    /// Sends what is written and opens the next thread in the sidebar, or a new one after the last.
+    pub(super) fn send_and_show_next_thread(&mut self, cx: &mut Context<Self>) {
+        let next = if self.follows_up() { AfterSending::Stay } else { AfterSending::NextThread };
+        self.send_in_thread(false, next, cx);
+    }
+
+    fn holds_message(&self, key: &str) -> bool {
+        self.drafts.get(key).is_some_and(|text| !text.trim().is_empty())
+            || self.attachments_by_key.get(key).is_some_and(|attached| !attached.is_empty())
+    }
+
+    /// Keeps that the message written under `key`, if any, was begun while a turn ran.
+    pub(super) fn keep_follow_up(&mut self, key: &str) {
+        if self.holds_message(key) {
+            self.follow_ups.insert(key.to_string());
+        }
+    }
+
+    pub(super) fn drop_empty_follow_ups(&mut self) {
+        let mut follow_ups = std::mem::take(&mut self.follow_ups);
+        follow_ups.retain(|key| self.holds_message(key));
+        self.follow_ups = follow_ups;
     }
 
     /// Whether the composer's agent runs a turn that can be stopped.

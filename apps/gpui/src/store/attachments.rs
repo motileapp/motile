@@ -137,6 +137,7 @@ impl Store {
             attached.retain(|attachment| attachment.id != id);
         }
         self.attachments_by_key.retain(|_, attached| !attached.is_empty());
+        self.drop_empty_follow_ups();
     }
 
     pub fn retry_attachment(&mut self, id: &str) {

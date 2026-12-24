@@ -1,6 +1,13 @@
 import Foundation
 import SwiftUI
 
+/// Where the client goes once the core has a message.
+enum AfterSending {
+    case stay
+    case nextThread
+    case newThread
+}
+
 /// Which composer a view is part of: the one of the open thread or draft, or the one of the side
 /// chat the right panel shows. Both are the same composer, each writing in its own thread.
 enum ComposerScope: Equatable {
@@ -93,6 +100,18 @@ extension AppStore {
     func send(alternate: Bool = false, in scope: ComposerScope) {
         guard scope.sideChat != nil else { return send(alternate: alternate) }
         sendInSideChat(alternate: alternate)
+    }
+
+    /// Whether what is written follows up on the open thread's turn, or on what it left running, so
+    /// that keys which steer or queue while a turn runs don't leave the thread as it ends.
+    private var followsUp: Bool {
+        guard shortcuts.shareKeys("composer.sendAndNextThread", with: ["composer.sendAlternate", "thread.steerQueuedMessage"]) else { return false }
+        return followUps.contains(draftKey) || !activity.queued.isEmpty || activity.agents > 0
+    }
+
+    /// Sends what is written and opens the next thread in the sidebar, or a new one after the last.
+    func sendAndShowNextThread() {
+        send(then: followsUp ? .stay : .nextThread)
     }
 
     func stop(_ scope: ComposerScope) {

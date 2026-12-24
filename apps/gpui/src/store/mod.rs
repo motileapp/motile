@@ -490,6 +490,8 @@ pub struct Store {
     pub activity: Activity,
     /// The agent shown at work since a message was sent to it, until its server says how it is.
     started_by_sending: Option<Activity>,
+    /// The threads whose message was begun while a turn ran, which sending it doesn't leave.
+    follow_ups: HashSet<String>,
     /// How much of its context window the open thread's session takes, once it is known.
     pub context: Option<ContextFill>,
     /// How far the questions of each tool call that asks some are answered, by its id.
@@ -756,6 +758,7 @@ impl Store {
             selection: Selection::Draft(String::new()),
             activity: Activity::default(),
             started_by_sending: None,
+            follow_ups: HashSet::new(),
             context: None,
             question_answers: HashMap::new(),
             transcript_is_empty: true,
@@ -1220,6 +1223,9 @@ impl Store {
                 }
                 self.context = context;
                 let activity = Activity::new(activity, waiting, out_of_reach);
+                if self.activity.running && !activity.running {
+                    self.keep_follow_up(&thread_id);
+                }
                 if self.activity != activity {
                     self.activity = activity.clone();
                 }
@@ -1730,6 +1736,7 @@ impl Store {
         if text.is_empty() {
             self.drafts.remove(key);
             kept.remove(key);
+            self.drop_empty_follow_ups();
         } else {
             self.drafts.insert(key.to_string(), text.clone());
             kept.insert(key.to_string(), text);

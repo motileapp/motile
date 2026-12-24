@@ -149,19 +149,27 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
     let open = store.clone();
     let updates = store.clone();
     let clones = store.clone();
+    let started = store.clone();
     let url = toast.url.clone();
     let next_label = toast.next_label();
     let opens_project = toast.project_id.is_some();
+    let opens_thread = toast.thread_id.is_some();
     let incompatible =
         store.read(cx).server(toast.server_id.as_deref()).filter(|server| server.is_incompatible()).cloned();
     let clone_label = toast.clone_as.as_ref().map(|clone_as| format!("Clone as {}", clone_as.folder));
-    let count = [url.is_some(), next_label.is_some(), opens_project, incompatible.is_some(), clone_label.is_some()]
-        .into_iter()
-        .filter(|shown| *shown)
-        .count();
+    let shown = [
+        url.is_some(),
+        next_label.is_some(),
+        opens_project,
+        opens_thread,
+        incompatible.is_some(),
+        clone_label.is_some(),
+    ];
+    let count = shown.into_iter().filter(|shown| *shown).count();
     let next_index = usize::from(url.is_some());
     let project_index = next_index + usize::from(next_label.is_some());
-    let update_index = project_index + usize::from(opens_project);
+    let thread_index = project_index + usize::from(opens_project);
+    let update_index = thread_index + usize::from(opens_thread);
     let clone_index = update_index + usize::from(incompatible.is_some());
     let title_color = if incompatible.is_some() { c.warning } else { c.foreground };
     let (symbol, symbol_color) = if incompatible.is_some() {
@@ -275,6 +283,20 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
                                         .on_click(move |_, _, cx| {
                                             open.update(cx, |store, cx| {
                                                 store.open_toast_project(cx);
+                                                cx.notify();
+                                            })
+                                        }),
+                                )
+                            })
+                            .when(opens_thread, |row| {
+                                row.child(
+                                    ActionButton::new("toast-started", "Open")
+                                        .primary()
+                                        .surface(Surface::Popover)
+                                        .margin(sharing(BUTTON_GAP, thread_index, count))
+                                        .on_click(move |_, _, cx| {
+                                            started.update(cx, |store, cx| {
+                                                store.open_toast_thread(cx);
                                                 cx.notify();
                                             })
                                         }),

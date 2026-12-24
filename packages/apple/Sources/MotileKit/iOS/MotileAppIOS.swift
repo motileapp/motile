@@ -230,6 +230,19 @@ struct MotileCommands: Commands {
 }
 
 extension AppStore {
+    /// The keys that send what is written some other way than Return.
+    var sendKeys: [ShortcutRule] {
+        let context = shortcutContext(composerFocus: true, editableFocus: true)
+        let commands = Set(shortcuts.rules.map(\.command).filter { $0.hasPrefix("composer.send") })
+        return commands.flatMap { shortcuts.effective($0, in: context) }
+    }
+
+    /// Runs a command that sends, or sends as Return does where it has nothing to do.
+    func send(with command: String, in scope: ComposerScope) {
+        typingIn = scope
+        if !perform(command) { send(in: scope) }
+    }
+
     /// An iPad's menus run the commands of its keys themselves.
     func performOnThisSystem(_ command: String) -> Bool {
         switch command {

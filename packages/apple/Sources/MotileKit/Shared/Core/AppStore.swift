@@ -609,7 +609,12 @@ final class AppStore {
     /// views that show them change with them alone, not with every thread.
     private(set) var selectedThread: ThreadInfo?
     private(set) var parentThread: ThreadInfo?
-    private(set) var activity = Activity()
+    private(set) var activity = Activity() {
+        didSet {
+            guard oldValue.running, !activity.running, oldValue != startedBySending, let open = openThreadID else { return }
+            keepFollowUp(open)
+        }
+    }
     /// How far the questions of each tool call that asks some are answered, by its id.
     var questionAnswers: [String: QuestionAnswers] = [:]
     private(set) var transcriptIsEmpty = true
@@ -681,7 +686,11 @@ final class AppStore {
     /// The core's log, `client.log` in the data folder.
     private(set) var logFile: URL?
     var drafts: [String: String] = [:]
-    var attachmentsByKey: [String: [Attachment]] = [:]
+    var attachmentsByKey: [String: [Attachment]] = [:] {
+        didSet { dropEmptyFollowUps() }
+    }
+    /// The threads whose message was begun while a turn ran, which sending it doesn't leave.
+    @ObservationIgnored private(set) var followUps: Set<String> = []
     /// The images and videos the viewer has open over the window.
     private(set) var viewing: Viewing?
     /// The viewer goes on among all of the thread's images and videos once the core says where the
@@ -2080,10 +2089,24 @@ final class AppStore {
     func setText(_ text: String, for key: String) {
         if drafts[key] ?? "" != text { typedSinceUndo = true }
         drafts[key] = text.isEmpty ? nil : text
+        if text.isEmpty { dropEmptyFollowUps() }
         // Another window's store keeps the texts of its own drafts in the same place.
         var kept = defaults.dictionary(forKey: "drafts") as? [String: String] ?? [:]
         kept[key] = drafts[key]
         defaults.set(kept, forKey: "drafts")
+    }
+
+    private func holdsMessage(_ key: String) -> Bool {
+        !(drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachmentsByKey[key] != nil
+    }
+
+    private func keepFollowUp(_ key: String) {
+        if holdsMessage(key) { followUps.insert(key) }
+    }
+
+    private func dropEmptyFollowUps() {
+        guard !followUps.isEmpty else { return }
+        followUps = followUps.filter(holdsMessage)
     }
 
     // MARK: Preferences
@@ -3459,6 +3482,7 @@ final class AppStore {
 
     private func leaveOpenThread() {
         guard let open = openThreadID else { return }
+        if activity.running { keepFollowUp(open) }
         transcript.leave { keepPlace($0, threadID: open) }
         core.send("close_thread", ["thread_id": open])
         threadMedia[open] = nil
@@ -3535,6 +3559,14 @@ final class AppStore {
         openEmptyDraft()
         if let project, startsThreads(in: project) { setNewThreadProject(project.id) }
         threadsShown += 1
+    }
+
+    /// Opens a thread or the draft it is still sent from, which a toast says started.
+    func openToastThread() {
+        guard let id = toast?.threadID else { return }
+        toast = nil
+        if anyThread(id) != nil { return show(.thread(id)) }
+        if threadDrafts.contains(where: { $0.id == id }) { show(.draft(id)) }
     }
 
     /// Whether a thread can start in the project: it is one of the account's servers'.
@@ -3674,8 +3706,8 @@ final class AppStore {
     static let steersKey = "send.steers"
 
     /// Sends what is written. While the agent works, an `alternate` message steers when the
-    /// setting queues, and queues when it steers.
-    func send(alternate: Bool = false) {
+    /// setting queues, and queues when it steers. Once the core has it, the client goes on to `next`.
+    func send(alternate: Bool = false, then next: AfterSending = .stay) {
         if let asking { return goOn(asking) }
         guard canSend else { return }
         let written = draft
@@ -3727,6 +3759,8 @@ final class AppStore {
             activity = sending.activity
             transcript.setActivity(activity)
         }
+        // Sending can move the thread in the sidebar.
+        let goOn = goingOn(to: next)
         draft = ""
         attachmentsByKey[key] = nil
         // The server queues what is sent while the agent works, unless the message steers it.
@@ -3751,7 +3785,11 @@ final class AppStore {
         transcriptIsEmpty = false
         let serverID = command["server_id"] as? String ?? ""
         core.send("send", command) { [weak self] result in
-            guard let self, case .failure(let error) = result else { return }
+            guard let self else { return }
+            guard case .failure(let error) = result else {
+                if self.draftKey == key { goOn?() }
+                return
+            }
             // The core didn't take it, so it never left: it goes back to where it was written.
             let message = OutgoingMessage(
                 text: text, paths: paths, attachments: shown, serverID: serverID, threadID: key, startsThread: existing == nil
@@ -3759,6 +3797,36 @@ final class AppStore {
             self.putBack(message, attachments: attached)
             self.errorMessage = error.message
         }
+    }
+
+    /// What opens the place to go on to from the open thread or draft, worked out before it is left.
+    private func goingOn(to next: AfterSending) -> (() -> Void)? {
+        guard next != .stay else { return nil }
+        let open = selectedThread
+        let sent = selectedDraft
+        let project = open.map { isChat($0.id) } == true ? nil : composerProject.flatMap { preferredCopy(of: $0.key) }
+        let following = next == .nextThread ? ThreadInfo.following(open?.id, in: jumpThreads) : []
+        return { [weak self] in
+            guard let self else { return }
+            if let thread = following.lazy.compactMap({ self.anyThread($0) }).first(where: \.isAwake) { return self.show(.thread(thread.id)) }
+            self.startNewThread(in: project)
+            guard let sent else { return }
+            self.startLike(sent)
+            guard self.openToast.map({ !$0.failed && !$0.pending }) ?? true else { return }
+            self.show(Toast(title: "Started in the background", threadID: sent.id), lasting: 5)
+        }
+    }
+
+    /// Has the open draft start in a worktree as `sent` did, from the same branch.
+    private func startLike(_ sent: ThreadDraft) {
+        guard let draft = selectedDraft else { return }
+        let base = draft.projectID == sent.projectID ? sent.base : draft.base
+        guard draft.worktree != sent.worktree || draft.base != base else { return }
+        updateDraft {
+            $0.worktree = sent.worktree
+            $0.base = base
+        }
+        readGit(fetch: true)
     }
 
     /// Starts a side chat of the open thread with what is written, and the files attached.

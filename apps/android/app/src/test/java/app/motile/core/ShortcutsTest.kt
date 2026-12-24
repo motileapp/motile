@@ -1,7 +1,9 @@
 package app.motile.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShortcutsTest {
@@ -34,5 +36,12 @@ class ShortcutsTest {
         assertEquals(emptyList<ShortcutRule>(), shortcuts.effective("commandPalette.toggle", setOf("turnRunning")))
         assertEquals("Ctrl+K", shortcuts.label("commandPalette.toggle"))
         assertEquals("New Thread (Ctrl+N)", shortcuts.help("New Thread", "chat.new"))
+    }
+
+    @Test
+    fun commandsShareAKeyWhereverEachApplies() {
+        assertTrue(shortcuts.shareKeys("commandPalette.toggle", setOf("chat.new", "thread.stop")))
+        assertFalse(shortcuts.shareKeys("commandPalette.toggle", setOf("chat.new")))
+        assertFalse(shortcuts.shareKeys("missing", setOf("thread.stop")))
     }
 }

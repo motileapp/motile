@@ -954,6 +954,8 @@ data class Toast(
     val next: String? = null,
     /** The project to open a thread in. */
     val projectID: String? = null,
+    /** The thread that started, to open. */
+    val threadID: String? = null,
     /** The repository to clone again into a free folder. */
     val cloneAgain: CloneAgain? = null,
     /** The alert whose thread it opens. */
@@ -1243,6 +1245,9 @@ data class ThreadInfo(
 ) {
     val isArchived: Boolean get() = archivedAt != null
 
+    /** Neither archived nor snoozed. */
+    val isAwake: Boolean get() = section == ThreadSection.Active || section == ThreadSection.Working
+
     val runs: RunSettings get() = RunSettings(agent, agentAccount, model, effort)
 
     /** What its last turn ran with, or its first will. */
@@ -1288,6 +1293,12 @@ data class ThreadInfo(
         }
 
     companion object {
+        /** The ids of the threads listed after the one with `id`. */
+        fun following(id: String?, listed: List<ThreadInfo>): List<String> {
+            val index = listed.indexOfFirst { it.id == id }
+            return if (index < 0) emptyList() else listed.drop(index + 1).map { it.id }
+        }
+
         operator fun invoke(json: JSON): ThreadInfo {
             val agent = Agent.of(json.string("agent")) ?: Agent.Claude
             val createdAt = json.double("created_at")

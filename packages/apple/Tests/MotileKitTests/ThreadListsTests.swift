@@ -16,6 +16,25 @@ final class ThreadListsTests: XCTestCase {
         ThreadInfo.relist(from: before, to: thread) { section, change in change(&lists[section, default: []]) }
     }
 
+    func testTheThreadsAfterOneNeverGoBackToTheTop() {
+        let listed = [thread("first", position: 3), thread("second", position: 2), thread("third", position: 1)]
+        XCTAssertEqual(ThreadInfo.following("first", in: listed), ["second", "third"])
+        XCTAssertEqual(ThreadInfo.following("third", in: listed), [])
+        XCTAssertEqual(ThreadInfo.following("archived", in: listed), [])
+        XCTAssertEqual(ThreadInfo.following(nil, in: listed), [])
+    }
+
+    func testCommandsShareAKeyWhereverEachApplies() {
+        func rule(_ command: String, when: String) -> JSON {
+            let keys: JSON = ["key": "enter", "command": true, "control": false, "option": false, "shift": false]
+            return ["command": command, "shortcut": keys, "when": ["type": "name", "name": when] as JSON, "caps": ["⌘", "↩"]]
+        }
+        let shortcuts = Shortcuts(json: ["rules": [rule("next", when: "threadOpen"), rule("alternate", when: "turnRunning")]])
+        XCTAssertTrue(shortcuts.shareKeys("next", with: ["steer", "alternate"]))
+        XCTAssertFalse(shortcuts.shareKeys("next", with: ["steer"]))
+        XCTAssertFalse(shortcuts.shareKeys("missing", with: ["alternate"]))
+    }
+
     func testAThreadSaysWhatItsLastTurnRanWithAndANewOneWhatItsFirstWill() {
         var json: JSON = ["id": "t", "agent": "codex", "agent_account": "codex", "model": "gpt-6.2-sol"]
         let first = RunSettings(agent: .codex, account: "codex", model: "gpt-6.2-sol", effort: nil)

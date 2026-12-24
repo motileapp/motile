@@ -121,6 +121,12 @@ data class Shortcuts(
         return found
     }
 
+    /** Whether a key of the command also runs one of `others`, wherever each applies. */
+    fun shareKeys(command: String, others: Set<String>): Boolean {
+        val keys = rules.filter { it.command == command }.map { it.keys }
+        return rules.any { it.command in others && it.keys in keys }
+    }
+
     /** The keys of the command, as said in a tooltip: "Ctrl+B". */
     fun label(command: String, context: Set<String> = emptySet()): String? =
         if (!shown) null else effective(command, context).firstOrNull()?.caps?.joinToString("+")

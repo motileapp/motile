@@ -35,6 +35,9 @@ struct ComposerTextView: UIViewRepresentable {
     var focusKey: String?
     /// What Return does from a keyboard with keys. Without it, Return is a line break.
     var onSubmit: (() -> Void)?
+    /// The shortcuts that send some other way, and what runs one's command.
+    var sendKeys: (() -> [ShortcutRule])?
+    var onSendKeys: ((String) -> Void)?
     var onFiles: ([URL]) -> Void = { _ in }
     var onFileDrag: (Bool) -> Void = { _ in }
     /// What the text does with skills. Without it, a `$name` is only text.
@@ -73,6 +76,8 @@ struct ComposerTextView: UIViewRepresentable {
         view.textContainer.lineFragmentPadding = Self.horizontalInset
         view.showsVerticalScrollIndicator = false
         view.onSubmit = onSubmit
+        view.sendKeys = sendKeys
+        view.onSendKeys = onSendKeys
         view.onFiles = onFiles
         view.skills = skills
         view.placeholder = placeholder
@@ -89,6 +94,8 @@ struct ComposerTextView: UIViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.enabled = context.environment.isEnabled
         view.onSubmit = onSubmit
+        view.sendKeys = sendKeys
+        view.onSendKeys = onSendKeys
         view.onFiles = onFiles
         view.skills = skills
         view.placeholder = placeholder
@@ -272,6 +279,8 @@ struct ComposerTextView: UIViewRepresentable {
 
 final class ComposerUITextView: UITextView {
     var onSubmit: (() -> Void)?
+    var sendKeys: (() -> [ShortcutRule])?
+    var onSendKeys: ((String) -> Void)?
     var onFiles: (([URL]) -> Void)?
     var skills: SkillTyping?
 
@@ -330,9 +339,24 @@ final class ComposerUITextView: UITextView {
             UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(skillPick)),
             UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(skillDismiss)),
         ]
-        let commands = [send] + (skills?.takesKeys() == true ? menu : [])
+        let commands = [send] + (sendKeys?() ?? []).compactMap(keyCommand) + (skills?.takesKeys() == true ? menu : [])
         for command in commands { command.wantsPriorityOverSystemBehavior = true }
         return commands
+    }
+
+    private func keyCommand(_ rule: ShortcutRule) -> UIKeyCommand? {
+        guard let input = rule.keys.keyboardShortcut?.key.character else { return nil }
+        var flags: UIKeyModifierFlags = []
+        if rule.keys.command { flags.insert(.command) }
+        if rule.keys.control { flags.insert(.control) }
+        if rule.keys.option { flags.insert(.alternate) }
+        if rule.keys.shift { flags.insert(.shift) }
+        return UIKeyCommand(title: "", action: #selector(sendWithKeys), input: String(input), modifierFlags: flags, propertyList: rule.command)
+    }
+
+    @objc private func sendWithKeys(_ sender: UIKeyCommand) {
+        guard markedTextRange == nil, let command = sender.propertyList as? String else { return }
+        onSendKeys?(command)
     }
 
     @objc private func submit() {

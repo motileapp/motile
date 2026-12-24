@@ -1,5 +1,6 @@
 package app.motile.core
 
+import app.motile.layout.KeyboardFocus
 import app.motile.panel.PanelTab
 import app.motile.platform.Platform
 
@@ -151,6 +152,11 @@ fun AppStore.perform(command: String): Boolean {
             if (selectedThread == null || !activity.running || !canSend) return false
             send(alternate = true)
         }
+        "composer.sendAndNextThread", "composer.sendAndNewThread", "composer.sendBackground" -> {
+            val starts = command == "composer.sendBackground"
+            if (KeyboardFocus.composerScope != ComposerScope.Main || (selectedThread == null) != starts || asking != null || !canSend) return false
+            if (command == "composer.sendAndNextThread") sendAndShowNextThread() else send(next = AfterSending.NewThread)
+        }
         "composer.sendSideChat" -> {
             val thread = selectedThread ?: return false
             if (!canHaveSideChats(thread) || !canSend) return false
@@ -235,6 +241,22 @@ fun AppStore.perform(command: String): Boolean {
     }
     return true
 }
+
+/** Where the client goes once the core has a message. */
+enum class AfterSending { Stay, NextThread, NewThread }
+
+/** Sends what is written and opens the next thread in the sidebar, or a new one after the last. */
+private fun AppStore.sendAndShowNextThread() = send(next = if (followsUp) AfterSending.Stay else AfterSending.NextThread)
+
+/**
+ * Whether what is written follows up on the open thread's turn, or on what it left running, so that keys which steer or queue while
+ * a turn runs don't leave the thread as it ends.
+ */
+private val AppStore.followsUp: Boolean
+    get() {
+        if (!shortcuts.shareKeys("composer.sendAndNextThread", setOf("composer.sendAlternate", "thread.steerQueuedMessage"))) return false
+        return draftKey in followUps || activity.queued.isNotEmpty() || activity.agents > 0
+    }
 
 /** What toggles the sidebar on this screen: the drawer's, where the sidebar lies over the thread. The layout sets it. */
 var sidebarToggle: (() -> Unit)? = null

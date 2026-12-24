@@ -148,6 +148,9 @@ struct ToastView: View {
         if toast.projectID != nil {
             actions.append(("Open Project", true, { store.openToastProject() }))
         }
+        if toast.threadID != nil {
+            actions.append(("Open", true, { store.openToastThread() }))
+        }
         if let retry = toast.cloneAs {
             actions.append(("Clone as \(retry.folder)", true, { store.cloneAgain() }))
         }

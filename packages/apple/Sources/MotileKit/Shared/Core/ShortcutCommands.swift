@@ -136,6 +136,12 @@ extension AppStore {
         case "composer.sendAlternate":
             guard composerThread(typingIn) != nil, composerActivity(typingIn).running, canSend(typingIn) else { return false }
             send(alternate: true, in: typingIn)
+        case "composer.sendAndNextThread", "composer.sendAndNewThread":
+            guard typingIn == .main, selectedThread != nil, asking == nil, canSend else { return false }
+            command == "composer.sendAndNextThread" ? sendAndShowNextThread() : send(then: .newThread)
+        case "composer.sendBackground":
+            guard typingIn == .main, selectedThread == nil, canSend else { return false }
+            send(then: .newThread)
         case "composer.sendSideChat":
             guard typingIn == .main, startsSideChats, canSend else { return false }
             sendAsSideChat()
