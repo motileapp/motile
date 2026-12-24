@@ -36,6 +36,8 @@ pub const PROSE_GAP: f32 = 9.;
 /// What a prose row keeps above its text besides the room from the row before.
 const PROSE_ABOVE: f32 = 3.;
 pub const TOOL_ROW_HEIGHT: f32 = 28.;
+/// Between a tool row's icon and its title.
+const TOOL_ICON_GAP: f32 = 8.;
 /// What a tool row keeps from a paragraph above it, so that the two are a paragraph apart.
 pub const AFTER_PROSE: f32 = 8.;
 /// The room between a fold's words or its work and the rule under them, and between the rule and the row after.
@@ -2047,11 +2049,11 @@ fn answers(tool: &Tool, c: &Colors) -> Div {
     ))
 }
 
-/// The box under an open tool row, with its detail.
+/// The box under an open tool row, with its detail. It starts where the row's title does.
 fn detail_box(inset: f32, detail: impl IntoElement, cx: &App) -> Div {
     let c = colors(cx);
     div()
-        .ml(px(inset + 30.))
+        .ml(px(inset + IconSize::Md.side() + TOOL_ICON_GAP))
         .mt(px(3.))
         .mb(px(6.))
         .px(px(12.))
@@ -2279,7 +2281,14 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
                     .child(icons::symbol(symbol, IconSize::Md).text_color(c.muted_stronger_foreground)),
             )
         })
-        .child(div().when(line.symbol.is_some(), |title| title.ml(px(8.))).flex().items_center().min_w_0().child(title))
+        .child(
+            div()
+                .when(line.symbol.is_some(), |title| title.ml(px(TOOL_ICON_GAP)))
+                .flex()
+                .items_center()
+                .min_w_0()
+                .child(title),
+        )
         .when(line.opens, |header| {
             header.child(
                 div().ml(px(2.)).w(px(IconSize::Xs.side())).flex_none().flex().justify_center().child(
