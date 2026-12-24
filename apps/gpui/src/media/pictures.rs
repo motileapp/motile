@@ -510,7 +510,7 @@ fn ink(image: &RenderImage) -> Option<f32> {
         }
     }
     let samples = (GRID.min(width) * GRID.min(height)) as f32;
-    (opacity / samples < OPAQUE_ENOUGH && weight > 0.).then(|| sum / weight)
+    (opacity / samples < OPAQUE_ENOUGH && weight > 0.).then_some(sum / weight)
 }
 
 fn relative_luminance(red: f32, green: f32, blue: f32) -> f32 {
