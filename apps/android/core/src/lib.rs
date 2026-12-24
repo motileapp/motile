@@ -2,6 +2,7 @@
 //! the C functions of `motile_core::ffi`. Events wait in a queue that the app's event thread
 //! takes them from, one `next` at a time, so that no thread of the core calls into Java.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel};
@@ -25,12 +26,31 @@ fn events() -> &'static Queue {
     })
 }
 
-extern "C" fn received(json: *const c_char, _context: *mut c_void) {
+extern "C" fn received(json: *const c_char, thread_id: *const c_char, answers: u64, _context: *mut c_void) {
     if json.is_null() {
         return;
     }
-    let text = unsafe { CStr::from_ptr(json) }.to_string_lossy().into_owned();
-    let _ = events().sender.send(text);
+    let json = unsafe { CStr::from_ptr(json) }.to_string_lossy();
+    let thread_id = match thread_id.is_null() {
+        true => Cow::Borrowed(""),
+        false => unsafe { CStr::from_ptr(thread_id) }.to_string_lossy(),
+    };
+    let _ = events().sender.send(format!("{thread_id}\n{answers}\n{json}"));
+}
+
+/// Writes a line to the client's log.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_motile_core_Native_log<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    line: JString<'caller>,
+) {
+    env.with_env(|_env| -> Result<(), jni::errors::Error> {
+        let Ok(line) = CString::new(line.to_string()) else { return Ok(()) };
+        motile_core::ffi::motile_log(line.as_ptr());
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// Starts the core with an `api::Config` as JSON. `context` is the application's, which the
@@ -73,7 +93,8 @@ pub extern "system" fn Java_app_motile_core_Native_send<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// Waits for the next event and answers with it as JSON.
+/// Waits for the next event and answers with the thread it belongs to and the command it answers,
+/// each on a line of its own, and then the event as JSON.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_motile_core_Native_next<'caller>(
     mut env: EnvUnowned<'caller>,

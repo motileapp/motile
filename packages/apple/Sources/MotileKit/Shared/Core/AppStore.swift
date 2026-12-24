@@ -613,6 +613,8 @@ final class AppStore {
     /// How far the questions of each tool call that asks some are answered, by its id.
     var questionAnswers: [String: QuestionAnswers] = [:]
     private(set) var transcriptIsEmpty = true
+    /// The open thread's rows take long to come, and nothing is shown in their place.
+    private(set) var transcriptIsLoading = false
     /// The agents the open thread's agent has started, in the order it started them.
     private(set) var agents: [AgentInfo] = []
     /// The images and videos of the threads open, as far as the core has sent them.
@@ -1136,6 +1138,7 @@ final class AppStore {
             let rows = event.objects("rows").compactMap { RowModel(json: $0, chat: timeAfter != nil) }
             let earlier = event.bool("earlier")
             let at = TranscriptPlace(json: event["at"] as? [String: Any])
+            let loading = event.bool("loading")
             return { [weak self] in
                 guard let self else { return }
                 if let sideChat = self.sideChat, sideChat.threadID == threadID {
@@ -1143,13 +1146,11 @@ final class AppStore {
                 }
                 guard self.transcript.threadID == threadID else { return }
                 self.transcript.apply(
-                    reset: reset, start: start, remove: remove, rows: rows, earlier: earlier, at: at, timeAfter: timeAfter
+                    reset: reset, start: start, remove: remove, rows: rows, earlier: earlier, at: at, timeAfter: timeAfter,
+                    loading: loading
                 )
                 if reset { self.restorePending() }
-                // Assigned only when it changes: every assignment makes the views that read it
-                // update, and rows arrive many times a second.
-                let isEmpty = self.transcript.isEmpty
-                if self.transcriptIsEmpty != isEmpty { self.transcriptIsEmpty = isEmpty }
+                self.showWhatLoaded()
                 let turns = self.transcript.turns
                 if self.rightPanel.turns != turns { self.rightPanel.turns = turns }
             }
@@ -1228,6 +1229,7 @@ final class AppStore {
                 if let sideChat = self.sideChat, sideChat.threadID == threadID { sideChat.transcript.setLive(live) }
                 guard self.transcript.threadID == threadID else { return }
                 self.transcript.setLive(live)
+                self.showWhatLoaded()
                 if self.agentTranscript.threadID == threadID { self.agentTranscript.setLive(live) }
             }
         case "activity":
@@ -3440,6 +3442,7 @@ final class AppStore {
         openedDraftPreview = selectedDraft.flatMap { preview(of: $0) }
         activity = Activity()
         transcriptIsEmpty = true
+        transcriptIsLoading = false
         rightPanel.turns = []
         rightPanel.showAgents()
         agents = []
@@ -3480,9 +3483,11 @@ final class AppStore {
     }
 
     /// How long switching to a thread waits for its rows from the cache, so that the window never
-    /// shows its header over the rows of the thread before. A thread the cache doesn't have yet
-    /// shows the rows before until its own come.
+    /// shows its header over the rows of the thread before.
     private static let openingWait: TimeInterval = 0.15
+    /// How long after that the rows before stay, so that nothing flashes when the thread's come a
+    /// moment later. One that takes longer, as its server has to send them, shows that it loads.
+    private static let keepsRowsFor: TimeInterval = 0.1
 
     private func open(_ thread: ThreadInfo) {
         openThreadID = thread.id
@@ -3493,11 +3498,27 @@ final class AppStore {
         transcriptIsEmpty = transcript.isEmpty
         core.openThread(serverID: thread.serverID, threadID: thread.id, wait: Self.openingWait) { [weak self] result in
             guard case .failure = result, let self, self.transcript.threadID == thread.id else { return }
-            self.transcript.dropKeptRows()
-            self.transcriptIsEmpty = self.transcript.isEmpty
+            self.transcript.dropKeptRows(failed: true)
+            self.showWhatLoaded()
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.keepsRowsFor) { [weak self] in self?.showLoading(thread.id) }
         core.send("mark_seen", ["thread_id": thread.id])
         readGit(fetch: true)
+    }
+
+    private func showLoading(_ threadID: String) {
+        guard transcript.threadID == threadID, transcript.isLoading else { return }
+        transcript.dropKeptRows()
+        transcriptIsLoading = true
+        restorePending()
+    }
+
+    /// Assigns only what changes: every assignment makes the views that read it update, and rows
+    /// arrive many times a second.
+    private func showWhatLoaded() {
+        let isEmpty = transcript.isEmpty
+        if transcriptIsEmpty != isEmpty { transcriptIsEmpty = isEmpty }
+        if transcriptIsLoading, !transcript.isLoading { transcriptIsLoading = false }
     }
 
     /// What the toolbar button and ⌘N do: with one project there is nothing to pick and the draft

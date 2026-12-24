@@ -141,6 +141,7 @@ impl Store {
         self.activity = Activity::default();
         self.context = None;
         self.transcript_is_empty = true;
+        self.transcript_is_loading = false;
         self.right_panel.turns.clear();
         self.show_agents(cx);
         self.agents.clear();
@@ -184,10 +185,10 @@ impl Store {
     }
 
     /// Has the core open the thread's transcript, or its agent's, where the transcript leaves it,
-    /// unless it still shows the rows of the thread before.
+    /// unless its rows haven't come.
     pub(crate) fn keep_place(&mut self, thread_id: String, agent_id: Option<String>, cx: &Context<Self>) {
         let transcript = if agent_id.is_some() { &self.agent_transcript } else { &self.transcript }.read(cx);
-        if transcript.keeps_rows || transcript.thread_id.as_deref() != Some(&thread_id) {
+        if transcript.awaits_rows || transcript.thread_id.as_deref() != Some(&thread_id) {
             return;
         }
         let at = transcript.place();
@@ -215,17 +216,43 @@ impl Store {
             if result.is_ok() || store.transcript.read(cx).thread_id.as_deref() != Some(&id) {
                 return;
             }
-            store.transcript_is_empty = store.transcript.update(cx, |transcript, cx| {
-                transcript.drop_kept_rows();
+            store.transcript.update(cx, |transcript, cx| {
+                transcript.drop_kept_rows(true);
                 cx.notify();
-                transcript.is_empty()
             });
+            store.show_what_loaded(cx);
         };
         self.open_thread_showing(thread.server_id.clone(), thread.id.clone(), then, cx);
+        self.show_loading_later(thread.id.clone(), cx);
         self.send(Command::MarkSeen { thread_id: thread.id.clone() });
         self.forget_alerts_of(&thread.id, cx);
         self.read_git(true, None::<fn(&mut Store, Vec<motile_protocol::wire::ChangedFile>, &mut Context<Store>)>, cx);
         self.show_outbox_message(cx);
+    }
+
+    fn show_loading_later(&self, thread_id: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |store, cx| {
+            cx.background_executor().timer(super::KEEPS_ROWS_FOR).await;
+            let _ = store.update(cx, |store, cx| {
+                let transcript = store.transcript.read(cx);
+                if transcript.thread_id.as_deref() != Some(&thread_id) || !transcript.is_loading() {
+                    return;
+                }
+                store.transcript.update(cx, |transcript, cx| {
+                    transcript.drop_kept_rows(false);
+                    cx.notify();
+                });
+                store.transcript_is_loading = true;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn show_what_loaded(&mut self, cx: &Context<Self>) {
+        let transcript = self.transcript.read(cx);
+        self.transcript_is_empty = transcript.is_empty();
+        self.transcript_is_loading &= transcript.is_loading();
     }
 
     /// What the toolbar button and ⌘N do: with one project there is nothing to pick and the draft

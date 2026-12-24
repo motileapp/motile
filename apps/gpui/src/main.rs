@@ -4,6 +4,7 @@
 
 mod app_menu;
 mod app_window;
+mod arrivals;
 mod assets;
 mod bot;
 mod bridge;

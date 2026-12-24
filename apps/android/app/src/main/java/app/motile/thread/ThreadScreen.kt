@@ -11,6 +11,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateFloat
+import app.motile.ui.Spinner
 import app.motile.ui.SwipeEdge
 import app.motile.ui.rememberSwipeAway
 import app.motile.ui.swipeAway
@@ -104,6 +105,7 @@ import app.motile.platform.Symbol
 import app.motile.sidebar.attentionColor
 import app.motile.theme.iconSize
 import app.motile.theme.IconSize
+import app.motile.theme.LocalPalette
 import app.motile.theme.ControlSize
 import app.motile.theme.Palette
 import app.motile.theme.Radius
@@ -195,6 +197,9 @@ fun ThreadScreen(overSidebar: Boolean = true) {
                         if (isStart) Start(composerHeight)
                         if (store.selectedChat && store.transcriptIsEmpty && agent == null) {
                             ChatWelcome(Modifier.padding(bottom = composerHeight))
+                        }
+                        if (store.transcriptIsLoading && agent == null) {
+                            Spinner(color = LocalPalette.current.mutedForeground, modifier = Modifier.align(Alignment.Center).padding(bottom = composerHeight))
                         }
                     }
                 }

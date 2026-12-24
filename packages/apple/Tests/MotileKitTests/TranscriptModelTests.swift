@@ -1,0 +1,79 @@
+@testable import MotileKit
+import XCTest
+
+/// What a transcript's view shows while another thread opens in it.
+final class TranscriptModelTests: XCTestCase {
+    private final class View {
+        var shown: [String] = []
+        var keeps = false
+    }
+
+    private let view = View()
+
+    private func transcript(showing rows: [String]) -> TranscriptModel {
+        let transcript = TranscriptModel()
+        let view = view
+        transcript.attach(
+            TranscriptModel.Hooks(
+                reset: { rows, _ in (view.shown, view.keeps) = (rows.map(\.id), false) }, place: { nil }, keep: { view.keeps = true },
+                splice: { start, remove, rows in view.shown.replaceSubrange(start..<(start + remove), with: rows.map(\.id)) },
+                pending: { _ in }, activity: { _ in }, recolor: { _, _ in }, earlier: { _ in }, live: { _ in }, findFrom: { _ in nil },
+                found: { _ in }, reveal: { _, _, _ in }
+            ), owner: view)
+        transcript.begin(threadID: "before")
+        apply(rows, reset: true, to: transcript)
+        return transcript
+    }
+
+    private func apply(_ ids: [String], reset: Bool, loading: Bool = false, to transcript: TranscriptModel) {
+        let rows = ids.map { RowModel(id: $0, itemID: $0, kind: .time("Today 21:53")) }
+        transcript.apply(reset: reset, start: 0, remove: 0, rows: rows, earlier: false, loading: loading)
+    }
+
+    func testAThreadsRowsTakeThePlaceOfTheOnesBefore() {
+        let transcript = transcript(showing: ["a"])
+        transcript.begin(threadID: "next", keepingRows: true)
+        XCTAssertEqual(view.shown, ["a"])
+        XCTAssertTrue(view.keeps)
+        apply(["b"], reset: true, to: transcript)
+        XCTAssertEqual(view.shown, ["b"])
+        XCTAssertFalse(transcript.awaitsRows)
+    }
+
+    func testAThreadWhoseRowsTakeLongDoesNotShowTheOnesBefore() {
+        let transcript = transcript(showing: ["a"])
+        transcript.begin(threadID: "next", keepingRows: true)
+        transcript.dropKeptRows()
+        XCTAssertEqual(view.shown, [])
+        XCTAssertFalse(transcript.isEmpty, "it isn't known to be empty until its rows are in")
+        var kept = false
+        transcript.leave { _ in kept = true }
+        XCTAssertFalse(kept, "its place stays where it was left")
+        apply(["old"], reset: false, to: transcript)
+        XCTAssertEqual(view.shown, [], "what it was sent while it was last open doesn't show")
+        apply(["b"], reset: true, to: transcript)
+        XCTAssertEqual(view.shown, ["b"])
+    }
+
+    func testAThreadWhoseServerHasYetToSendItsRowsLoadsUntilTheyComeOrThereAreNone() {
+        let transcript = transcript(showing: ["a"])
+        for ends in [{ self.apply(["b"], reset: false, to: transcript) }, { transcript.setLive(true) }] {
+            transcript.begin(threadID: "next", keepingRows: true)
+            apply([], reset: true, loading: true, to: transcript)
+            XCTAssertEqual(view.shown, [])
+            XCTAssertTrue(transcript.isLoading)
+            XCTAssertFalse(transcript.isEmpty)
+            ends()
+            XCTAssertFalse(transcript.isLoading)
+        }
+        XCTAssertTrue(transcript.isEmpty)
+    }
+
+    func testAThreadThatCannotBeOpenedIsEmpty() {
+        let transcript = transcript(showing: ["a"])
+        transcript.begin(threadID: "next", keepingRows: true)
+        transcript.dropKeptRows(failed: true)
+        XCTAssertEqual(view.shown, [])
+        XCTAssertTrue(transcript.isEmpty)
+    }
+}

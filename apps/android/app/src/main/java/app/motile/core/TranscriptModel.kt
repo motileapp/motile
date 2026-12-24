@@ -100,6 +100,11 @@ class TranscriptModel {
     /** The view still shows the rows of the thread that was open before, and what is around them, until this one's replace them all at once. */
     var keepsRows by mutableStateOf(false)
         private set
+    /** The rows the thread opens with haven't come. */
+    var awaitsRows = false
+        private set
+    /** The thread has rows, which its server has yet to send. */
+    private var loads = false
     /** What the thread opened has, shown once its rows replace the ones kept. */
     private var keptActivity = Activity()
     private var keptLive = false
@@ -121,8 +126,10 @@ class TranscriptModel {
             return activity.agents > 0 || endOfRunningTurn == null || last?.id != endOfRunningTurn
         }
 
-    /** The open thread's rows are in and there are none. Not while the view keeps the rows of the thread before, so that a chat's welcome doesn't flash over them. */
-    val isEmpty: Boolean get() = !keepsRows && rows.isEmpty() && pending.isEmpty()
+    /** The open thread's rows are in and there are none. Not before, so that a chat's welcome doesn't flash. */
+    val isEmpty: Boolean get() = !isLoading && rows.isEmpty() && pending.isEmpty()
+    /** The thread's rows are still to come. */
+    val isLoading: Boolean get() = awaitsRows || loads
 
     /** The turns that changed files, the first one first. */
     val turns: List<TurnChange>
@@ -146,6 +153,8 @@ class TranscriptModel {
         litMedia = null
         keptActivity = Activity()
         keptLive = live
+        awaitsRows = keepingRows
+        loads = false
         keepsRows = keepingRows
         if (!keepingRows) showOpened()
     }
@@ -168,14 +177,15 @@ class TranscriptModel {
     /** Whether the thread's rows show the message `itemID`, sent or queued. */
     fun has(itemID: String): Boolean = rows.any { it.itemID == itemID }
 
-    /** The thread's rows aren't coming: the view lets go of the ones it kept. */
-    fun dropKeptRows() {
+    /** The thread's rows take long, or with `failed` aren't coming: the view lets go of the ones it kept. */
+    fun dropKeptRows(failed: Boolean = false) {
+        if (failed) awaitsRows = false
         if (keepsRows) showOpened()
     }
 
-    /** Tells `keep` where the view leaves the thread's rows, null at the end. It isn't told while the view still shows the rows of the thread before. */
+    /** Tells `keep` where the view leaves the thread's rows, null at the end. It isn't told before they came. */
     fun leave(keep: (TranscriptPlace?) -> Unit) {
-        if (threadID == null || keepsRows) return
+        if (threadID == null || awaitsRows) return
         val view = placeOfView
         keep(if (view != null) view() else place)
     }
@@ -184,7 +194,7 @@ class TranscriptModel {
     fun settled(keep: (threadID: String, TranscriptPlace?) -> Unit) {
         val threadID = threadID ?: return
         val view = placeOfView ?: return
-        if (keepsRows || rows.isEmpty()) return
+        if (awaitsRows || rows.isEmpty()) return
         val place = view()
         if (placeKept && keptPlace == place) return
         keptPlace = place
@@ -199,8 +209,11 @@ class TranscriptModel {
 
     fun apply(
         reset: Boolean, start: Int, remove: Int, new: List<RowModel>, earlier: Boolean, at: TranscriptPlace? = null, timeAfter: Double? = null,
+        loading: Boolean = false,
     ) {
-        if (keepsRows && !reset) return
+        if (awaitsRows && !reset) return
+        awaitsRows = false
+        loads = if (reset) loading else loads && new.isEmpty()
         this.earlier = earlier
         this.timeAfter = timeAfter
         // The server has the message now, so the copy shown while it travelled goes. Rows put in
@@ -287,6 +300,7 @@ class TranscriptModel {
 
     fun changeLive(live: Boolean) {
         if (keepsRows) keptLive = live else this.live = live
+        if (live) loads = false
     }
 
     /** Where finding starts in what the view shows, under a find bar that covers `cover`. */

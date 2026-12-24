@@ -84,9 +84,11 @@ use thread_lists::ThreadLists;
 /// How long the core's events are applied in one update before the window gets to draw.
 const APPLIED_FOR: std::time::Duration = std::time::Duration::from_millis(8);
 /// How long switching to a thread waits for its rows from the cache, so that the window never
-/// shows its header over the rows of the thread before. A thread the cache doesn't have yet shows
-/// the rows before until its own come.
+/// shows its header over the rows of the thread before.
 const OPENING_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
+/// How long after that the rows before stay, so that nothing flashes when the thread's come a moment
+/// later. One that takes longer, as its server has to send them, shows that it loads.
+const KEEPS_ROWS_FOR: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// What the core sent the store, and what it took of that and hasn't applied yet.
 struct Inbox {
@@ -493,6 +495,8 @@ pub struct Store {
     /// How far the questions of each tool call that asks some are answered, by its id.
     question_answers: HashMap<String, questions::QuestionAnswers>,
     pub transcript_is_empty: bool,
+    /// The open thread's rows take long to come, and nothing is shown in their place.
+    pub transcript_is_loading: bool,
     /// The agents the open thread's agent has started, in the order it started them.
     pub agents: Vec<AgentView>,
     /// The images and videos of the threads open, as far as their Media tabs have them loaded.
@@ -755,6 +759,7 @@ impl Store {
             context: None,
             question_answers: HashMap::new(),
             transcript_is_empty: true,
+            transcript_is_loading: false,
             agents: Vec::new(),
             thread_media: HashMap::new(),
             finding: None,
@@ -1083,7 +1088,7 @@ impl Store {
 
     fn apply_rows(&mut self, prepared: Prepared, cx: &mut Context<Self>) {
         match prepared {
-            Prepared::Rows { thread_id, reset, start, remove, rows, earlier, at, time_after } => {
+            Prepared::Rows { thread_id, reset, start, remove, rows, earlier, at, time_after, loading } => {
                 if self.side_transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
                     self.side_transcript.update(cx, |transcript, cx| {
                         transcript.apply(reset, start, remove, rows, earlier, at, time_after);
@@ -1094,12 +1099,13 @@ impl Store {
                 if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id) {
                     return;
                 }
-                let (is_empty, turns) = self.transcript.update(cx, |transcript, cx| {
+                let turns = self.transcript.update(cx, |transcript, cx| {
                     transcript.apply(reset, start, remove, rows, earlier, at, time_after);
+                    transcript.loads |= loading;
                     cx.notify();
-                    (transcript.is_empty(), transcript.turns())
+                    transcript.turns()
                 });
-                self.transcript_is_empty = is_empty;
+                self.show_what_loaded(cx);
                 if self.right_panel.turns != turns {
                     self.right_panel.turns = turns;
                 }
@@ -1245,6 +1251,9 @@ impl Store {
                     if transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
                         transcript.update(cx, |transcript, _| transcript.set_live(live));
                     }
+                }
+                if self.transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
+                    self.show_what_loaded(cx);
                 }
             }
             Event::UiPatch { thread_id, row_id, ops } => {

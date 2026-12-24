@@ -2,16 +2,16 @@
 //! each window's store has a port, whose events arrive on a channel the store drains on the main
 //! thread. A thread's events go to the port that opened it, the rest to every port. A command's
 //! answer comes back as a `reply` event, which is handed to the closure the command was sent with.
-//! A large answer is read into what the app keeps on the core's thread, before it reaches the main
-//! thread.
+//! A thread's rows are made ready to draw, and a large answer is read into what the app keeps, on
+//! threads of their own, which neither the core nor the main thread waits for.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use motile_core::api::{Command, Config, Event};
@@ -19,6 +19,7 @@ use motile_core::core::Handle;
 use serde_json::Value;
 use tokio::runtime::Runtime;
 
+use crate::arrivals::Arrivals;
 use crate::transcript::model::{self, Prepared};
 
 pub type Read = Box<dyn Any + Send>;
@@ -42,6 +43,29 @@ struct Port {
     replaying: bool,
 }
 
+/// What is made ready one after another, beside the other lanes.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum Lane {
+    /// One thread's events.
+    Thread(String),
+    /// The answers that are read, and their highlighting.
+    Answers,
+}
+
+/// What an event has done for the windows once it is ready.
+type Delivery = Box<dyn FnOnce(&mut Routes) + Send>;
+type Making = Box<dyn FnOnce() -> Delivery + Send>;
+
+/// What a lane still has to make ready, by the arrivals it is for. One thread at a time does it.
+#[derive(Default)]
+struct Queue {
+    makings: VecDeque<(u64, Making)>,
+    worked: bool,
+}
+
+/// An event that takes this long to make ready is logged.
+const SLOW: Duration = Duration::from_millis(500);
+
 #[derive(Default)]
 struct Routes {
     ports: Vec<Port>,
@@ -50,7 +74,11 @@ struct Routes {
     readers: HashMap<u64, (u64, Reader)>,
     /// The port each `replay` command came from.
     replays: HashMap<u64, u64>,
+    /// The threads whose rows the answers to these commands follow.
+    of_transcripts: HashMap<u64, String>,
     opening: Option<Opening>,
+    arrivals: Arrivals<Delivery>,
+    lanes: HashMap<Lane, Queue>,
 }
 
 /// The thread the main thread waits to show the opening rows of, and the command that opens it.
@@ -121,43 +149,124 @@ fn incoming(event: Event) -> Incoming {
     }
 }
 
-fn route(routes: &Mutex<Routes>, event: Event) {
-    match event {
-        Event::Reply { id, ok, value } => {
-            let reader = lock(routes).readers.remove(&id);
-            let Some((port, read)) = reader else {
-                let routes = lock(routes);
-                routes.broadcast(Event::Reply { id, ok, value }, true);
-                return routes.opened(|opening| opening.command == id);
-            };
-            let result = if ok { Ok(read(value)) } else { Err(CoreError::of(&value)) };
-            lock(routes).send(Some(port), Incoming::Read { id, result });
-        }
-        Event::Replayed { id, events } => {
-            let routes_of = routes;
-            let mut routes = lock(routes);
-            let Some(port) = routes.replays.remove(&id) else { return };
-            if let Some(waiting) = routes.ports.iter_mut().find(|waiting| waiting.id == port) {
-                waiting.replaying = false;
-            }
+/// Takes the core's events to the ports, in the order they came.
+#[derive(Clone)]
+struct Router {
+    routes: Arc<Mutex<Routes>>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Router {
+    fn route(&self, event: Event) {
+        let (lane, making) = lock(&self.routes).making(event);
+        let mut routes = lock(&self.routes);
+        let arrival = routes.arrivals.arrived(Instant::now());
+        let Some(lane) = lane else {
             drop(routes);
-            for event in events {
-                let incoming = incoming(event);
-                lock(routes_of).send(Some(port), incoming);
-            }
+            return self.ready(arrival, making());
+        };
+        let queue = routes.lanes.entry(lane.clone()).or_default();
+        queue.makings.push_back((arrival, making));
+        if std::mem::replace(&mut queue.worked, true) {
+            return;
         }
-        event => {
-            let Some(thread_id) = event.thread_id() else { return lock(routes).broadcast(event, false) };
-            let owner = lock(routes).owners.get(thread_id).copied();
-            let opens = match &event {
-                Event::Rows { thread_id, reset: true, .. } => Some(thread_id.clone()),
-                _ => None,
-            };
-            let incoming = incoming(event);
-            let routes = lock(routes);
-            routes.send(owner, incoming);
-            if let Some(thread_id) = opens {
-                routes.opened(|opening| opening.thread_id == thread_id);
+        drop(routes);
+        let router = self.clone();
+        self.runtime.spawn_blocking(move || router.work(&lane));
+    }
+
+    /// Makes ready what the lane has, until it has nothing more.
+    fn work(&self, lane: &Lane) {
+        loop {
+            let next = lock(&self.routes).lanes.get_mut(lane).and_then(|queue| {
+                let next = queue.makings.pop_front();
+                queue.worked = next.is_some();
+                next
+            });
+            let Some((arrival, making)) = next else { return };
+            let started = Instant::now();
+            let delivery = making();
+            if started.elapsed() >= SLOW {
+                tracing::warn!(?lane, "making an event ready took {} ms", started.elapsed().as_millis());
+            }
+            self.ready(arrival, delivery);
+        }
+    }
+
+    fn ready(&self, arrival: u64, delivery: Delivery) {
+        lock(&self.routes).arrivals.ready(arrival, delivery);
+        self.deliver();
+    }
+
+    /// Delivers what is ready, and once it waited enough what waits for what came before it.
+    fn deliver(&self) {
+        let mut routes = lock(&self.routes);
+        // The main thread waits for an opening thread's rows, which wait for nothing.
+        let at_once = routes.opening.is_some();
+        while let Some(delivery) = routes.arrivals.next(Instant::now(), at_once) {
+            delivery(&mut routes);
+        }
+        let Some(wait) = routes.arrivals.wait(Instant::now()) else { return };
+        drop(routes);
+        let router = self.clone();
+        self.runtime.spawn(async move {
+            tokio::time::sleep(wait).await;
+            router.deliver();
+        });
+    }
+}
+
+impl Routes {
+    /// How the event is made ready, and in which lane, or None for one that is ready as it is.
+    fn making(&mut self, event: Event) -> (Option<Lane>, Making) {
+        match event {
+            Event::Reply { id, ok, value } => {
+                let Some((port, read)) = self.readers.remove(&id) else {
+                    let lane = self.of_transcripts.remove(&id).map(Lane::Thread);
+                    let delivery: Delivery = Box::new(move |routes| {
+                        routes.broadcast(Event::Reply { id, ok, value }, true);
+                        routes.opened(|opening| opening.command == id);
+                    });
+                    return (lane, Box::new(move || delivery));
+                };
+                let making = move || -> Delivery {
+                    let result = if ok { Ok(read(value)) } else { Err(CoreError::of(&value)) };
+                    Box::new(move |routes| routes.send(Some(port), Incoming::Read { id, result }))
+                };
+                (Some(Lane::Answers), Box::new(making))
+            }
+            Event::Replayed { id, events } => {
+                let making = move || -> Delivery {
+                    let events: Vec<Incoming> = events.into_iter().map(incoming).collect();
+                    Box::new(move |routes| {
+                        let Some(port) = routes.replays.remove(&id) else { return };
+                        if let Some(waiting) = routes.ports.iter_mut().find(|waiting| waiting.id == port) {
+                            waiting.replaying = false;
+                        }
+                        events.into_iter().for_each(|event| routes.send(Some(port), event));
+                    })
+                };
+                (None, Box::new(making))
+            }
+            event => {
+                let Some(thread_id) = event.thread_id().map(String::from) else {
+                    let lane = matches!(event, Event::CodeSpans { .. }).then_some(Lane::Answers);
+                    let delivery: Delivery = Box::new(move |routes| routes.broadcast(event, false));
+                    return (lane, Box::new(move || delivery));
+                };
+                let opens = matches!(event, Event::Rows { reset: true, .. });
+                let lane = Lane::Thread(thread_id.clone());
+                let making = move || -> Delivery {
+                    let incoming = incoming(event);
+                    Box::new(move |routes| {
+                        let owner = routes.owners.get(&thread_id).copied();
+                        routes.send(owner, incoming);
+                        if opens {
+                            routes.opened(|opening| opening.thread_id == thread_id);
+                        }
+                    })
+                };
+                (Some(lane), Box::new(making))
             }
         }
     }
@@ -174,8 +283,8 @@ impl Bridge {
     pub fn start(config: Config) -> anyhow::Result<(Self, UnboundedReceiver<Incoming>)> {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
         let routes: Arc<Mutex<Routes>> = Arc::default();
-        let routing = routes.clone();
-        let sink = Arc::new(move |event: Event| route(&routing, event));
+        let router = Router { routes: routes.clone(), runtime: runtime.handle().clone() };
+        let sink = Arc::new(move |event: Event| router.route(event));
         let handle = {
             let _guard = runtime.enter();
             motile_core::core::start(config, sink)?
@@ -218,11 +327,15 @@ impl Bridge {
         self.hub.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
-    fn follow(&self, command: &Command) {
+    fn follow(&self, id: u64, command: &Command) {
         let mut routes = self.hub.routes();
         match command {
             Command::OpenThread { thread_id, .. } => {
                 routes.owners.insert(thread_id.clone(), self.port);
+                routes.of_transcripts.insert(id, thread_id.clone());
+            }
+            Command::LoadEarlier { thread_id, .. } => {
+                routes.of_transcripts.insert(id, thread_id.clone());
             }
             Command::CloseThread { thread_id } if routes.owners.get(thread_id) == Some(&self.port) => {
                 routes.owners.remove(thread_id);
@@ -234,7 +347,7 @@ impl Bridge {
     /// Sends the command and answers with its id, which its reply carries.
     pub fn send(&mut self, command: Command) -> u64 {
         let id = self.next_id();
-        self.follow(&command);
+        self.follow(id, &command);
         self.hub.handle.send(id, command);
         id
     }
@@ -245,7 +358,7 @@ impl Bridge {
         let (ready, opened) = sync_channel(2);
         self.hub.routes().opening = Some(Opening { thread_id: thread_id.clone(), command: id, ready });
         let command = Command::OpenThread { server_id, thread_id };
-        self.follow(&command);
+        self.follow(id, &command);
         self.hub.handle.send(id, command);
         (id, opened)
     }
@@ -268,7 +381,7 @@ impl Bridge {
         let id = self.next_id();
         let reader: Reader = Box::new(move |value| Box::new(read(value)));
         self.hub.routes().readers.insert(id, (self.port, reader));
-        self.follow(&command);
+        self.follow(id, &command);
         self.hub.handle.send(id, command);
         id
     }
@@ -341,7 +454,7 @@ impl From<CoreError> for String {
 mod tests {
     use super::*;
 
-    fn ports(count: u64) -> (Mutex<Routes>, Vec<UnboundedReceiver<Incoming>>) {
+    fn ports(count: u64) -> (Router, Vec<UnboundedReceiver<Incoming>>) {
         let mut routes = Routes::default();
         let mut receivers = Vec::new();
         for id in 1..=count {
@@ -349,7 +462,7 @@ mod tests {
             routes.ports.push(Port { id, sender, replaying: false });
             receivers.push(events);
         }
-        (Mutex::new(routes), receivers)
+        (Router { routes: Arc::new(Mutex::new(routes)), runtime: tokio::runtime::Handle::current() }, receivers)
     }
 
     /// What each port was told, by the events' types.
@@ -366,32 +479,68 @@ mod tests {
         kinds.iter().map(|kind| kind.to_string()).collect()
     }
 
+    /// The same in alphabetical order, for events of different lanes, which may pass each other.
+    fn told_in_any_order(receivers: &mut [UnboundedReceiver<Incoming>]) -> Vec<Vec<String>> {
+        let mut told = told(receivers);
+        told.iter_mut().for_each(|kinds| kinds.sort());
+        told
+    }
+
+    /// Waits until all but `held` of the events have been delivered.
+    async fn delivered(router: &Router, held: usize) {
+        while lock(&router.routes).arrivals.len() > held {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
     fn error(thread_id: &str) -> Event {
         Event::ThreadError { thread_id: thread_id.into(), message: String::new() }
     }
 
-    #[test]
-    fn a_threads_events_go_to_the_window_that_has_it_open_and_the_rest_to_every_window() {
-        let (routes, mut receivers) = ports(2);
-        lock(&routes).owners.insert("b".into(), 2);
-        route(&routes, error("b"));
-        route(&routes, error("unopened"));
-        route(&routes, Event::Badge { count: 1 });
-        assert_eq!(told(&mut receivers), [kinds(&["thread_error", "badge"]), kinds(&["thread_error", "badge"])]);
+    #[tokio::test]
+    async fn a_threads_events_go_to_the_window_that_has_it_open_and_the_rest_to_every_window() {
+        let (router, mut receivers) = ports(2);
+        lock(&router.routes).owners.insert("b".into(), 2);
+        router.route(error("b"));
+        router.route(error("unopened"));
+        router.route(Event::Badge { count: 1 });
+        delivered(&router, 0).await;
+        let each = kinds(&["badge", "thread_error"]);
+        assert_eq!(told_in_any_order(&mut receivers), [each.clone(), each]);
     }
 
-    #[test]
-    fn a_window_that_opens_later_hears_its_replay_before_what_every_window_is_told() {
-        let (routes, mut receivers) = ports(2);
+    #[tokio::test]
+    async fn an_answer_that_takes_long_to_read_holds_up_neither_a_thread_nor_the_lists() {
+        let (router, mut receivers) = ports(1);
+        let (release, held) = sync_channel::<()>(1);
+        let read: Reader = Box::new(move |_| {
+            let _ = held.recv();
+            Box::new(())
+        });
+        lock(&router.routes).readers.insert(1, (1, read));
+        router.route(Event::Reply { id: 1, ok: true, value: Value::Null });
+        router.route(Event::CodeSpans { id: 1, file: 0, lines: Vec::new() });
+        router.route(error("a"));
+        router.route(Event::Badge { count: 1 });
+        delivered(&router, 2).await;
+        assert_eq!(told_in_any_order(&mut receivers), [kinds(&["badge", "thread_error"])]);
+        release.send(()).unwrap();
+        delivered(&router, 0).await;
+        assert_eq!(told(&mut receivers), [kinds(&["read", "code_spans"])]);
+    }
+
+    #[tokio::test]
+    async fn a_window_that_opens_later_hears_its_replay_before_what_every_window_is_told() {
+        let (router, mut receivers) = ports(2);
         {
-            let mut routes = lock(&routes);
+            let mut routes = lock(&router.routes);
             routes.ports[1].replaying = true;
             routes.replays.insert(9, 2);
         }
-        route(&routes, Event::Badge { count: 1 });
-        route(&routes, Event::Reply { id: 3, ok: true, value: Value::Null });
-        route(&routes, Event::Replayed { id: 9, events: vec![Event::Badge { count: 1 }, Event::Restored] });
-        route(&routes, Event::Badge { count: 2 });
+        router.route(Event::Badge { count: 1 });
+        router.route(Event::Reply { id: 3, ok: true, value: Value::Null });
+        router.route(Event::Replayed { id: 9, events: vec![Event::Badge { count: 1 }, Event::Restored] });
+        router.route(Event::Badge { count: 2 });
         assert_eq!(
             told(&mut receivers),
             [kinds(&["badge", "reply", "badge"]), kinds(&["reply", "badge", "restored", "badge"])]

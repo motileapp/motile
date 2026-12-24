@@ -14,7 +14,10 @@ object Native {
     /** Sends one command, an `api::Envelope`. The answer arrives as a `reply` event. */
     @JvmStatic external fun send(command: String)
 
-    /** Waits for the next event. */
+    /** Writes a line to the client's log. */
+    @JvmStatic external fun log(line: String)
+
+    /** Waits for the next event: the thread it belongs to and the command it answers, each on a line of its own, and then the event. */
     @JvmStatic external fun next(): String
 
     /** Lays out a canvas component, a `canvas::Canvas`, into its `canvas::Scene`. Any thread. */
