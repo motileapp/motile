@@ -1401,6 +1401,8 @@ final class ToolRowView: RowView {
     private static let bleed = (line - iconSide) / 2
     private static let iconSize = IconSize.md
     private static let iconSide = PlatformImage.symbolSide(iconSize)
+    /// Where the title starts, after the icon.
+    private static let titleX = iconSide + 8
     private static let chevronSide = PlatformImage.symbolSide(.xs)
     private let header = FlippedView()
     private let highlight = SurfaceView()
@@ -1598,7 +1600,7 @@ final class ToolRowView: RowView {
         let timeWidth: CGFloat = startedAt == nil ? 0 : scaled(58)
         let titleWidth = min(title.naturalWidth + 4, width - 60 - timeWidth)
         // A fold heads its turn, so its words start where the icons of the turn's work do.
-        title.frame = CGRect(x: folds ? bleed : bleed + Self.iconSide + 8, y: middle(scaled(18)), width: titleWidth, height: scaled(18))
+        title.frame = CGRect(x: folds ? bleed : bleed + Self.titleX, y: middle(scaled(18)), width: titleWidth, height: scaled(18))
         shine.frame = title.frame
         let baseline = title.frame.minY + title.baselineFromTop
         // In a chat a fold's words stand as far below its answer's bubble as the working line's do,
@@ -1631,7 +1633,9 @@ final class ToolRowView: RowView {
             showImages()
             loadedDetail = true
         }
-        let inner = width - 30 - 24
+        // The box starts where the title's words do.
+        let detailX = Self.titleX + wordsIn.rounded()
+        let inner = width - detailX - 24
         let textHeight = detail.content.length > 0 ? detail.height(forWidth: inner) : 0
         let padding = Self.detailPadding
         detail.place(CGRect(x: 12, y: padding, width: inner, height: textHeight))
@@ -1643,7 +1647,7 @@ final class ToolRowView: RowView {
             bottom = top + size.height
         }
         let detailHeight = bottom - padding
-        detailSurface.frame = CGRect(x: inset + 30, y: Self.rowHeight + above + 3, width: width - 30, height: detailHeight + 2 * padding)
+        detailSurface.frame = CGRect(x: inset + detailX, y: Self.rowHeight + above + 3, width: width - detailX, height: detailHeight + 2 * padding)
         return Self.rowHeight + above + 3 + detailHeight + 2 * padding + (gapBelow ? gap : 6)
     }
 

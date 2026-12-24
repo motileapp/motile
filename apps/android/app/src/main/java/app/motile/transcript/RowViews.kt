@@ -909,6 +909,9 @@ private fun ToolRow(row: RowModel) {
     }
     val line = ToolRow.height - 2.dp
     val bleed = (line - 16.dp) / 2
+    val symbolSize = iconSize(text = TextSize.Sm)
+    /** What the row opens starts where its title does. */
+    val detailStart = inset + symbolSide(symbolSize) + ToolRow.iconGap
     // A chat's fold stands its words as far below its answer's bubble as the working line's are, and right under a line
     // where a bubble would. The end of a turn's work keeps the gap under its words, as far as the next speaker's bubble
     // stands from one above it.
@@ -940,8 +943,8 @@ private fun ToolRow(row: RowModel) {
             ) {
                 Row(Modifier.padding(horizontal = bleed).height(line), verticalAlignment = Alignment.CenterVertically) {
                     if (symbol != null) {
-                        Icon(symbol, iconSize(text = TextSize.Sm), color = palette.mutedStrongerForeground)
-                        Spacer(Modifier.width(8.dp))
+                        Icon(symbol, symbolSize, color = palette.mutedStrongerForeground)
+                        Spacer(Modifier.width(ToolRow.iconGap))
                     }
                     ShimmerText(
                         title, Theme.ui(TextSize.Sm), palette.mutedStrongerForeground, palette.foreground, running,
@@ -961,14 +964,14 @@ private fun ToolRow(row: RowModel) {
             FoldRule()
         }
         if (expanded && tool != null && tool.asked.isNotEmpty()) {
-            Answers(tool, Modifier.padding(start = inset + 30.dp, top = 3.dp, bottom = detailBottom))
+            Answers(tool, Modifier.padding(start = detailStart, top = 3.dp, bottom = detailBottom))
         } else if (expanded) {
             val detail = remember(row, palette) { tool?.detail?.get(palette) ?: AnnotatedString(thought.orEmpty(), SpanStyle(color = palette.mutedForeground)) }
             val shape = RoundedCornerShape(Radius.md)
             val images = tool?.images.orEmpty()
             Column(
                 Modifier
-                    .padding(start = inset + 30.dp, top = 3.dp, bottom = detailBottom)
+                    .padding(start = detailStart, top = 3.dp, bottom = detailBottom)
                     .fillMaxWidth()
                     .clip(shape)
                     .background(palette.backgroundSecondary, shape)
@@ -991,6 +994,7 @@ private fun FoldRule(modifier: Modifier = Modifier) {
 
 object ToolRow {
     val height = 36.dp
+    val iconGap = 8.dp
     /** The room between a fold's words or its work and the rule under them, and between the rule and the row after. */
     val ruleGap = 4.dp
 
