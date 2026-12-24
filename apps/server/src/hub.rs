@@ -127,6 +127,8 @@ const TEXT_MODEL: &str = "text_model";
 const TEXT_EFFORT: &str = "text_effort";
 const DICTATION_MODEL: &str = "dictation_model";
 const DICTATION_EFFORT: &str = "dictation_effort";
+const TEXT_AGENT: &str = "text_agent";
+const DICTATION_AGENT: &str = "dictation_agent";
 const AGENT_ACCOUNTS: &str = "agent_accounts";
 /// The models the agents' accounts last listed, served until they are asked again.
 const MODELS: &str = "models";
@@ -253,7 +255,7 @@ pub struct Hub {
     skill_watch: std::sync::Mutex<skill_watch::SkillWatch>,
     memory_watch: std::sync::Mutex<memory_watch::MemoryWatch>,
     /// The models and efforts the user picked to write with.
-    writers: std::sync::Mutex<Writers>,
+    writers: std::sync::Mutex<[(WriterPurpose, KeptPick); 2]>,
     /// How the user wants branches named.
     branch_instructions: std::sync::Mutex<Option<String>>,
     pull_request_settings: std::sync::Mutex<PullRequestSettings>,
@@ -817,13 +819,10 @@ impl Hub {
             skill_updates: broadcast::channel(UPDATES_BUFFER).0,
             skill_watch: std::sync::Mutex::default(),
             memory_watch: std::sync::Mutex::default(),
-            writers: std::sync::Mutex::new(Writers {
-                text: WriterPick { model: store.setting(TEXT_MODEL), effort: store.setting(TEXT_EFFORT) },
-                dictation: WriterPick {
-                    model: store.setting(DICTATION_MODEL),
-                    effort: store.setting(DICTATION_EFFORT),
-                },
-            }),
+            writers: std::sync::Mutex::new([WriterPurpose::Text, WriterPurpose::Dictation].map(|purpose| {
+                let kept = KeptPick::read(&store, purpose);
+                (purpose, kept)
+            })),
             branch_instructions: std::sync::Mutex::new(store.setting(BRANCH_INSTRUCTIONS)),
             pull_request_settings: std::sync::Mutex::new(PullRequestSettings {
                 done_on_merge: store.setting(DONE_ON_MERGE).is_some_and(|value| value == "true"),
@@ -1449,6 +1448,23 @@ impl Hub {
         *asked = Some(Instant::now());
     }
 
+    /// Deletes the empty conversations that listing the models left in Antigravity's accounts.
+    pub fn clear_antigravity_leftovers(self: &Arc<Self>) {
+        let hub = self.clone();
+        tokio::spawn(async move {
+            if hub.environment.executable(Agent::Antigravity).is_none() {
+                return;
+            }
+            for account in hub.agent_accounts().into_iter().filter(|account| account.agent == Agent::Antigravity) {
+                match agents::antigravity::leftovers::clear(&hub.account_environment(&account)).await {
+                    Ok(0) => {}
+                    Ok(cleared) => tracing::info!("deleted {cleared} empty conversations of Antigravity's"),
+                    Err(error) => tracing::warn!("couldn't delete Antigravity's empty conversations: {error:#}"),
+                }
+            }
+        });
+    }
+
     /// Asks OpenCode's accounts for their models again whenever OpenCode says that they changed.
     pub fn keep_opencode_models_current(self: &Arc<Self>) {
         let hub = self.clone();
@@ -1912,7 +1928,8 @@ impl Hub {
     }
 
     /// Looks for the agents' newest releases when the server starts, every `CHECK_EVERY` and when an
-    /// agent's CLI changed, and updates the ones behind while the server updates itself.
+    /// agent's CLI changed, and updates the ones behind while the server updates itself. The agents
+    /// are asked for their models as often, for a server its clients stay connected to.
     pub fn keep_agents_current(self: &Arc<Self>) {
         let hub = Arc::downgrade(self);
         tokio::spawn(async move {
@@ -1922,6 +1939,7 @@ impl Hub {
                 if current.auto_updates() {
                     current.update_agents_behind();
                 }
+                current.refresh_models_soon();
                 let due = async {
                     tokio::select! {
                         _ = tokio::time::sleep(crate::agents::updates::CHECK_EVERY) => {}
@@ -3023,12 +3041,12 @@ impl Hub {
     }
 
     /// Who writes titles, commit messages and pull requests: the model and effort the user
-    /// picked, or the lightest model of the account's agent.
+    /// picked, or automatic ones of the account's agent.
     fn writer(&self, account: &AgentAccount) -> Writer {
         self.writer_for(account, WriterPurpose::Text)
     }
 
-    /// Who cleans up dictations: the model and effort the user picked, or a mid-sized model of
+    /// Who cleans up dictations: the model and effort the user picked, or automatic ones of
     /// the agent that writes when no other is picked.
     fn dictation_writer(&self) -> anyhow::Result<Writer> {
         self.ensure_writer()?;
@@ -3039,14 +3057,9 @@ impl Hub {
     /// otherwise.
     fn writer_for(&self, account: &AgentAccount, purpose: WriterPurpose) -> Writer {
         let models = self.models();
-        let pick = self.writer_pick(purpose);
-        let picked = pick.model.as_ref().and_then(|id| models.iter().find(|model| &model.id == id));
+        let kept = self.kept_writer_pick(purpose);
+        let picked = kept.among(&models);
         let agent = picked.map_or(account.agent, |model| model.agent);
-        // Antigravity only runs the user's own turns.
-        let (agent, picked) = match agent {
-            Agent::Antigravity => (self.installed_writer(), None),
-            agent => (agent, picked),
-        };
         let lists = |account: &AgentAccount| {
             picked.is_none_or(|picked| models.iter().any(|model| model.id == picked.id && model.account == account.id))
         };
@@ -3055,12 +3068,10 @@ impl Hub {
         let fallback = own.clone().unwrap_or_else(|| self.default_account(agent));
         let account = own.into_iter().chain([self.default_account(agent)]).chain(self.agent_accounts());
         let account = account.filter(|account| account.agent == agent).find(lists).unwrap_or(fallback);
-        let (model, effort) = match (picked, purpose) {
-            (Some(model), _) => (Some(model.id.clone()), pick.effort),
-            (None, WriterPurpose::Text) => (generate::small_model(&models, &account), None),
-            (None, WriterPurpose::Dictation) => generate::dictation_model(&models, &account),
-        };
-        Writer::new(&account, model, effort, self.account_environment(&account))
+        let environment = self.account_environment(&account);
+        let Some(picked) = picked else { return Writer::automatic(&account, &models, environment) };
+        let effort = kept.effort.filter(|effort| writes_at(picked, effort));
+        Writer::picked(&account, Some(picked.id.clone()), effort, environment)
     }
 
     /// The agent that writes when no other is picked: the first of `generate::WRITERS` that is
@@ -3072,34 +3083,24 @@ impl Hub {
 
     fn ensure_writer(&self) -> anyhow::Result<()> {
         let installed = generate::WRITERS.into_iter().any(|agent| self.environment.executable(agent).is_some());
-        anyhow::ensure!(installed, "Install Claude Code, Codex or OpenCode on your server to write this.");
+        anyhow::ensure!(installed, "Install Claude Code, Codex, OpenCode or Antigravity on your server to write this.");
         Ok(())
-    }
-
-    /// The models that write: Antigravity only runs the user's own turns.
-    fn writer_models(&self) -> Vec<ModelInfo> {
-        self.models().into_iter().filter(|model| model.agent != Agent::Antigravity).collect()
     }
 
     /// What the user picked to write with, while the server still has the model and the model
     /// still takes the effort. Either is automatic otherwise.
     fn writer_pick(&self, purpose: WriterPurpose) -> WriterPick {
-        let pick = self.kept_writer_pick(purpose);
-        let models = self.writer_models();
-        let Some(model) = pick.model.and_then(|id| models.into_iter().find(|model| model.id == id)) else {
-            return WriterPick::default();
-        };
-        let effort = pick.effort.filter(|effort| writes_at(&model, effort));
-        WriterPick { model: Some(model.id), effort }
+        let kept = self.kept_writer_pick(purpose);
+        let models = self.models();
+        let Some(model) = kept.among(&models) else { return WriterPick::default() };
+        let effort = kept.effort.filter(|effort| writes_at(model, effort));
+        WriterPick { model: Some(model.id.clone()), effort }
     }
 
     /// What the user picked to write with, whether or not the server still has the model.
-    fn kept_writer_pick(&self, purpose: WriterPurpose) -> WriterPick {
+    fn kept_writer_pick(&self, purpose: WriterPurpose) -> KeptPick {
         let writers = self.writers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match purpose {
-            WriterPurpose::Text => writers.text.clone(),
-            WriterPurpose::Dictation => writers.dictation.clone(),
-        }
+        writers.iter().find(|(of, _)| *of == purpose).map(|(_, kept)| kept.clone()).unwrap_or_default()
     }
 
     /// Picks what writes for a purpose. An old client picks only the text model, at its own
@@ -3110,7 +3111,7 @@ impl Hub {
         model: Option<String>,
         effort: Option<String>,
     ) -> anyhow::Result<()> {
-        let models = self.writer_models();
+        let models = self.models();
         let found = match &model {
             Some(id) => Some(
                 models
@@ -3124,18 +3125,22 @@ impl Hub {
             let Some(found) = found else { bail!("Pick a model before its effort.") };
             anyhow::ensure!(writes_at(found, effort), "{} doesn't write at the {effort} effort.", found.name);
         }
-        let (model_setting, effort_setting) = match purpose {
-            WriterPurpose::Text => (TEXT_MODEL, TEXT_EFFORT),
-            WriterPurpose::Dictation => (DICTATION_MODEL, DICTATION_EFFORT),
-        };
-        self.store.set_setting(model_setting, model.as_deref())?;
-        self.store.set_setting(effort_setting, effort.as_deref())?;
+        self.keep_writer(purpose, found, effort)
+    }
+
+    fn keep_writer(
+        &self,
+        purpose: WriterPurpose,
+        model: Option<&ModelInfo>,
+        effort: Option<String>,
+    ) -> anyhow::Result<()> {
+        let kept =
+            KeptPick { model: model.map(|model| model.id.clone()), effort, agent: model.map(|model| model.agent) };
+        kept.write(&self.store, purpose)?;
         let mut writers = self.writers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let pick = match purpose {
-            WriterPurpose::Text => &mut writers.text,
-            WriterPurpose::Dictation => &mut writers.dictation,
-        };
-        *pick = WriterPick { model, effort };
+        for (_, pick) in writers.iter_mut().filter(|(of, _)| *of == purpose) {
+            *pick = kept.clone();
+        }
         Ok(())
     }
 
@@ -8565,6 +8570,49 @@ fn thread_worktree(stored: &StoredThread) -> Option<(String, ThreadWorktree)> {
     Some((thread.id.clone(), own))
 }
 
+/// What the user picked to write with, with the agent the model is of, as Claude Code and
+/// Antigravity can list one under the same id.
+#[derive(Clone, Default)]
+struct KeptPick {
+    model: Option<String>,
+    effort: Option<String>,
+    agent: Option<Agent>,
+}
+
+impl KeptPick {
+    fn settings(purpose: WriterPurpose) -> [&'static str; 3] {
+        match purpose {
+            WriterPurpose::Text => [TEXT_MODEL, TEXT_EFFORT, TEXT_AGENT],
+            WriterPurpose::Dictation => [DICTATION_MODEL, DICTATION_EFFORT, DICTATION_AGENT],
+        }
+    }
+
+    fn read(store: &Store, purpose: WriterPurpose) -> Self {
+        let [model, effort, agent] = Self::settings(purpose).map(|name| store.setting(name));
+        Self { model, effort, agent: agent.and_then(|agent| serde_json::from_str(&agent).ok()) }
+    }
+
+    fn write(&self, store: &Store, purpose: WriterPurpose) -> anyhow::Result<()> {
+        let [model, effort, agent] = Self::settings(purpose);
+        store.set_setting(model, self.model.as_deref())?;
+        store.set_setting(effort, self.effort.as_deref())?;
+        let named = self.agent.map(|agent| serde_json::to_string(&agent)).transpose()?;
+        store.set_setting(agent, named.as_deref())?;
+        Ok(())
+    }
+
+    /// Whether the picked model can be one of `agent`'s. A pick from before its agent was kept is
+    /// none of Antigravity's, which didn't write then.
+    fn can_be_of(&self, agent: Agent) -> bool {
+        self.agent.map_or(agent != Agent::Antigravity, |picked| picked == agent)
+    }
+
+    fn among<'a>(&self, models: &'a [ModelInfo]) -> Option<&'a ModelInfo> {
+        let id = self.model.as_ref()?;
+        models.iter().find(|model| &model.id == id && self.can_be_of(model.agent))
+    }
+}
+
 /// A writer runs at any effort the model offers but ultracode, which plans with agents.
 fn writes_at(model: &ModelInfo, effort: &str) -> bool {
     effort != claude::ULTRACODE && model.efforts.iter().any(|offered| offered == effort)
@@ -9037,6 +9085,28 @@ async fn refuse_terminal<W: tokio::io::AsyncWrite + Unpin>(send: &mut W, message
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picked_writer_stays_with_its_agent() {
+        let opus = |agent: Agent| -> ModelInfo {
+            let model =
+                serde_json::json!({"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "agent": agent, "efforts": []});
+            serde_json::from_value(model).unwrap()
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
+        store.set_setting(TEXT_MODEL, Some("claude-opus-5-5")).unwrap();
+        let both = [opus(Agent::Claude), opus(Agent::Antigravity)];
+        let writes =
+            |models: &[ModelInfo]| KeptPick::read(&store, WriterPurpose::Text).among(models).map(|model| model.agent);
+        assert_eq!(writes(&both), Some(Agent::Claude));
+        assert_eq!(writes(&both[1..]), None, "a pick from before Antigravity wrote isn't its model");
+
+        let pick = KeptPick { model: Some("claude-opus-5-5".into()), effort: None, agent: Some(Agent::Antigravity) };
+        pick.write(&store, WriterPurpose::Text).unwrap();
+        assert_eq!(writes(&both), Some(Agent::Antigravity));
+        assert_eq!(writes(&both[..1]), None);
+    }
 
     #[test]
     fn account_switching_starts_from_the_preferences_until_the_server_keeps_its_own() {

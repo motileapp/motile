@@ -1,30 +1,31 @@
 //! Asks an agent's CLI for a short piece of text as JSON: a thread's title, a commit message.
-//! The model the user picked answers, or a light one, without tools and outside any checkout.
+//! The model the user picked answers, or a mid-sized one, without tools and outside any checkout.
 
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use motile_protocol::models::newest_of_family;
 use motile_protocol::wire::{Agent, AgentAccount, ModelInfo, Tokens};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+use tokio::time::error::Elapsed;
 
 use crate::agents::environment::Environment;
-use crate::agents::{ModelUsage, claude, opencode};
+use crate::agents::{ModelUsage, antigravity, claude, opencode};
 
 /// The agents that write, the one that does when none is picked first.
-pub const WRITERS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::OpenCode];
+pub const WRITERS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Antigravity];
 const TIMEOUT: Duration = Duration::from_secs(180);
-const CLAUDE_MODEL: &str = "claude-haiku-4-5";
 /// What Claude Code runs as its newest Sonnet, whichever that is.
 const CLAUDE_SONNET: &str = "sonnet";
 /// The effort Codex writes at unless one is picked.
 const CODEX_EFFORT: &str = "low";
 
 /// Who writes: an agent's CLI under one of its accounts, with the model and effort the user
-/// picked or the ones picked for them.
+/// picked or automatic ones.
 #[derive(Clone)]
 pub struct Writer {
     pub agent: Agent,
@@ -32,6 +33,8 @@ pub struct Writer {
     pub model: Option<String>,
     /// `None` runs Claude Code's model at its own effort, Codex's at `CODEX_EFFORT`.
     pub effort: Option<String>,
+    /// Whether the user picked no model, so that another may answer when this one can't.
+    automatic: bool,
     /// The account's environment.
     environment: Environment,
     /// What its answers took, until whoever asked takes it to keep.
@@ -39,14 +42,33 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn new(
+    pub fn picked(
         account: &AgentAccount,
         model: Option<String>,
         effort: Option<String>,
         environment: Environment,
     ) -> Self {
         let agent_account = account.id.clone();
-        Self { agent: account.agent, agent_account, model, effort, environment, spent: Arc::default() }
+        Self {
+            agent: account.agent,
+            agent_account,
+            model,
+            effort,
+            automatic: false,
+            environment,
+            spent: Arc::default(),
+        }
+    }
+
+    /// Writes with what `automatic_model` finds among `models`.
+    pub fn automatic(account: &AgentAccount, models: &[ModelInfo], environment: Environment) -> Self {
+        let (model, effort) = automatic_model(models, account);
+        Self { automatic: true, ..Self::picked(account, model, effort, environment) }
+    }
+
+    /// The same writer on the model its agent runs when it is given none.
+    fn on_agents_default(&self) -> Self {
+        Self { model: None, effort: None, automatic: false, ..self.clone() }
     }
 
     pub fn take_spent(&self) -> Vec<ModelUsage> {
@@ -58,23 +80,47 @@ impl Writer {
     }
 }
 
-/// The writer's answer to the prompt, in the shape of the JSON schema.
+/// The writer's answer to the prompt, in the shape of the JSON schema. When an automatic model
+/// can't answer, as one its account may no longer run, the agent's default does.
 pub async fn ask(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
+    let error = match ask_model(writer, prompt, schema).await {
+        Err(error) if writer.automatic && writer.model.is_some() && !error.is::<Elapsed>() => error,
+        answer => return answer,
+    };
+    tracing::warn!("{:?} couldn't write with {:?}, so its default model does: {error:#}", writer.agent, writer.model);
+    ask_model(&writer.on_agents_default(), prompt, schema).await
+}
+
+async fn ask_model(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
     match writer.agent {
         Agent::Claude => ask_claude(writer, prompt, schema).await,
         Agent::Codex => ask_codex(writer, prompt, schema).await,
-        Agent::Antigravity => anyhow::bail!("Antigravity doesn't write for Motile."),
+        Agent::Antigravity => ask_antigravity(writer, prompt, schema).await,
         Agent::OpenCode => ask_opencode(writer, prompt, schema).await,
     }
 }
 
-/// OpenCode takes no schema, so it is told it.
-async fn ask_opencode(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
-    let folder = TempFolder::new("motile-ask-")?;
-    let prompt = format!(
+/// The prompt for an agent that takes no schema, which is told it.
+fn with_schema(prompt: &str, schema: &Value) -> String {
+    format!(
         "{prompt}\n\nAnswer with only a JSON object that matches this JSON schema, with no other text and without \
          using any tool:\n{schema}"
-    );
+    )
+}
+
+async fn ask_antigravity(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
+    let folder = TempFolder::new("motile-ask-")?;
+    let prompt = with_schema(prompt, schema);
+    let (model, effort) = (writer.model.as_deref(), writer.effort.as_deref());
+    let written = antigravity::write(&writer.environment, folder.path(), model, effort, &prompt);
+    let (answer, spent) = tokio::time::timeout(TIMEOUT, written).await??;
+    writer.spend(spent);
+    json_in(&answer).ok_or_else(|| anyhow::anyhow!("agy answered without JSON"))
+}
+
+async fn ask_opencode(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
+    let folder = TempFolder::new("motile-ask-")?;
+    let prompt = with_schema(prompt, schema);
     let (model, effort) = (writer.model.as_deref(), writer.effort.as_deref());
     let written = opencode::write::text(&writer.environment, folder.path(), model, effort, &prompt);
     let (answer, spent) = written.await?;
@@ -94,8 +140,6 @@ async fn ask_claude(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Re
         "json",
         "--json-schema",
         &schema.to_string(),
-        "--model",
-        writer.model.as_deref().unwrap_or(CLAUDE_MODEL),
         "--settings",
         r#"{"disableAllHooks":true}"#,
         "--tools",
@@ -105,6 +149,9 @@ async fn ask_claude(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Re
         "--permission-mode",
         "dontAsk",
     ]);
+    if let Some(model) = &writer.model {
+        command.args(["--model", model]);
+    }
     if let Some(effort) = &writer.effort {
         command.args(["--effort", effort]);
     }
@@ -156,44 +203,26 @@ fn codex_usage(events: &str, model: String) -> Option<ModelUsage> {
     Some(ModelUsage { model, tokens, cost_usd: None })
 }
 
-/// The lightest model Codex lists for the account, or OpenCode of the provider it runs by default,
-/// which is plenty for a title. Claude Code's needs no looking up.
-pub fn small_model(models: &[ModelInfo], account: &AgentAccount) -> Option<String> {
-    let hints: &[&str] = match account.agent {
-        Agent::Claude | Agent::Antigravity => return None,
-        Agent::Codex => &["luna", "mini", "nano"],
-        Agent::OpenCode => &["haiku", "luna", "mini", "nano", "flash", "lite", "small"],
-    };
-    let of_account = |model: &&ModelInfo| model.agent == account.agent && model.account == account.id;
-    let provider = models.iter().find(of_account)?.provider.as_deref();
-    let mut listed = models.iter().filter(of_account).filter(|model| model.provider.as_deref() == provider);
-    // Whole words, as "gemini" holds "mini".
-    let light = |model: &&ModelInfo| {
-        let mut words = model.id.split(|character: char| !character.is_ascii_alphanumeric());
-        words.any(|word| hints.contains(&word))
-    };
-    listed.find(light).map(|model| model.id.clone())
-}
-
-/// What cleans up a dictation unless the user picks: the account's newest Sonnet at medium effort
-/// under Claude Code, its newest Sol at low under Codex. Without one listed, Claude Code's own
-/// newest Sonnet at its own effort, or Codex's lightest model.
-pub fn dictation_model(models: &[ModelInfo], account: &AgentAccount) -> (Option<String>, Option<String>) {
-    let (family, effort) = match account.agent {
-        Agent::OpenCode => return (small_model(models, account), None),
-        Agent::Codex => ("sol", "low"),
-        _ => ("sonnet", "medium"),
-    };
-    let mut listed = models.iter().filter(|model| model.agent == account.agent && model.account == account.id);
-    let found = listed.find(|model| model.id.to_lowercase().contains(family));
-    match found {
-        Some(model) => {
-            let takes = model.efforts.iter().any(|offered| offered == effort);
-            (Some(model.id.clone()), takes.then(|| effort.to_string()))
+/// What writes unless the user picks, and its effort: the newest Sonnet the account lists, or what
+/// matches it with another agent. Without one, the families after it, then the agent's default.
+fn automatic_model(models: &[ModelInfo], account: &AgentAccount) -> (Option<String>, Option<String>) {
+    let (families, effort): (&[&str], _) = match account.agent {
+        Agent::Claude => (&["sonnet"], Some("medium")),
+        Agent::Codex => (&["sol", "terra", "luna"], Some(CODEX_EFFORT)),
+        Agent::OpenCode => {
+            (&["sonnet", "sol", "terra", "helium", "flash", "haiku", "luna", "mini", "nano", "lite", "small"], None)
         }
-        None if account.agent == Agent::Codex => (small_model(models, account), None),
-        None => (Some(CLAUDE_SONNET.to_string()), None),
-    }
+        Agent::Antigravity => (&["helium", "neon", "flash"], Some("medium")),
+    };
+    let of_account = || models.iter().filter(|model| model.agent == account.agent && model.account == account.id);
+    // OpenCode lists the provider it runs by default first, and the others may cost extra.
+    let provider = of_account().next().and_then(|model| model.provider.as_deref());
+    let listed: Vec<&ModelInfo> = of_account().filter(|model| model.provider.as_deref() == provider).collect();
+    let Some(model) = families.iter().find_map(|family| newest_of_family(family, &listed)) else {
+        return ((account.agent == Agent::Claude).then(|| CLAUDE_SONNET.to_string()), None);
+    };
+    let effort = effort.filter(|effort| model.efforts.iter().any(|offered| offered == effort));
+    (Some(model.id.clone()), effort.map(String::from))
 }
 
 async fn run(mut command: Command, environment: &Environment, cwd: &Path, prompt: &str) -> anyhow::Result<String> {
@@ -258,9 +287,8 @@ impl Drop for TempFolder {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_dictation_is_cleaned_up_by_a_mid_sized_model_unless_one_is_picked() {
-        let model = |id: &str, agent, efforts: &[&str]| ModelInfo {
+    fn model(id: &str, agent: Agent, efforts: &[&str], provider: Option<&str>) -> ModelInfo {
+        ModelInfo {
             id: id.into(),
             name: id.into(),
             agent,
@@ -268,56 +296,77 @@ mod tests {
             efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
             default_effort: None,
             contexts: Vec::new(),
-            provider: None,
-        };
-        let account = |agent: Agent| -> AgentAccount {
-            serde_json::from_value(
-                serde_json::json!({"id": format!("{agent:?}"), "agent": agent, "name": "", "folder": ""}),
-            )
-            .unwrap()
-        };
-        let (claude, codex) = (account(Agent::Claude), account(Agent::Codex));
-        let pick =
-            |picked: (Option<String>, Option<String>)| (picked.0.unwrap_or_default(), picked.1.unwrap_or_default());
-        let listed = [
-            model("claude-opus-5-5", Agent::Claude, &["low", "medium", "high"]),
-            model("claude-sonnet-5-5", Agent::Claude, &["low", "medium", "high"]),
-            model("gpt-6-luna", Agent::Codex, &["medium"]),
-            model("gpt-6.2-sol", Agent::Codex, &["low", "high"]),
-        ];
-        assert_eq!(pick(dictation_model(&listed, &claude)), ("claude-sonnet-5-5".into(), "medium".into()));
-        assert_eq!(pick(dictation_model(&listed, &codex)), ("gpt-6.2-sol".into(), "low".into()));
+            provider: provider.map(String::from),
+        }
+    }
 
-        let older = [model("claude-sonnet-4-5", Agent::Claude, &[]), model("gpt-6-luna", Agent::Codex, &["medium"])];
-        assert_eq!(
-            pick(dictation_model(&older, &claude)),
-            ("claude-sonnet-4-5".into(), String::new()),
-            "no effort to take"
-        );
-        assert_eq!(pick(dictation_model(&older, &codex)), ("gpt-6-luna".into(), String::new()), "no Sol listed");
-        assert_eq!(pick(dictation_model(&[], &claude)), ("sonnet".into(), String::new()), "nothing listed");
+    fn automatic(models: &[ModelInfo], agent: Agent) -> (String, String) {
+        let account = serde_json::json!({"id": format!("{agent:?}"), "agent": agent, "name": "", "folder": ""});
+        let (model, effort) = automatic_model(models, &serde_json::from_value(account).unwrap());
+        (model.unwrap_or_default(), effort.unwrap_or_default())
+    }
+
+    fn pair(model: &str, effort: &str) -> (String, String) {
+        (model.into(), effort.into())
     }
 
     #[test]
-    fn opencode_writes_with_a_light_model_of_the_provider_it_runs_on() {
-        let model = |id: &str, provider: &str| ModelInfo {
-            id: id.into(),
-            name: id.into(),
-            agent: Agent::OpenCode,
-            account: "opencode".into(),
-            efforts: vec![],
-            default_effort: None,
-            contexts: Vec::new(),
-            provider: Some(provider.into()),
-        };
-        let account: AgentAccount = serde_json::from_value(
-            serde_json::json!({"id": "opencode", "agent": Agent::OpenCode, "name": "", "folder": ""}),
-        )
-        .unwrap();
-        let other = model("openai/gpt-6-luna", "OpenAI");
-        let listed = [model("google/gemini-4-pro", "Google"), other.clone(), model("google/gemini-4-flash", "Google")];
-        assert_eq!(small_model(&listed, &account).as_deref(), Some("google/gemini-4-flash"));
-        assert_eq!(small_model(&[model("google/gemini-4-pro", "Google"), other], &account), None);
+    fn the_newest_sonnet_writes_or_what_matches_it_with_codex() {
+        let efforts = ["low", "medium", "high"];
+        let claude = |id| model(id, Agent::Claude, &efforts, None);
+        let codex = |id| model(id, Agent::Codex, &efforts, None);
+        let listed = [
+            claude("claude-opus-5-6"),
+            claude("claude-sonnet-5-5"),
+            claude("claude-sonnet-5-10"),
+            claude("claude-haiku-5-5"),
+            codex("gpt-6.3-astra"),
+            codex("gpt-6.1-sol"),
+            codex("gpt-6.2-sol"),
+            codex("gpt-6.4-terra"),
+            codex("gpt-6-luna"),
+        ];
+        assert_eq!(automatic(&listed, Agent::Claude), pair("claude-sonnet-5-10", "medium"));
+        assert_eq!(automatic(&listed, Agent::Codex), pair("gpt-6.2-sol", "low"));
+    }
+
+    #[test]
+    fn something_writes_when_an_account_lists_no_such_model() {
+        let without_sol = [
+            model("gpt-7-nova", Agent::Codex, &["low"], None),
+            model("gpt-6-luna", Agent::Codex, &["medium"], None),
+            model("gpt-6.1-terra", Agent::Codex, &["medium"], None),
+        ];
+        assert_eq!(automatic(&without_sol, Agent::Codex), pair("gpt-6.1-terra", ""), "no effort it doesn't take");
+        assert_eq!(automatic(&without_sol[..1], Agent::Codex), pair("", ""), "Codex's default");
+        assert_eq!(automatic(&[], Agent::Claude), pair("sonnet", ""), "the newest Claude Code knows");
+    }
+
+    #[test]
+    fn antigravity_writes_with_a_gemini_though_it_runs_claude_too() {
+        let antigravity = |id| model(id, Agent::Antigravity, &["low", "medium"], None);
+        let listed = ["claude-sonnet-5-5", "gemini-pro-orchestrator-neon", "gemini-4-neon", "gemini-helium"];
+        let listed = listed.map(antigravity);
+        assert_eq!(automatic(&listed, Agent::Antigravity), pair("gemini-helium", "medium"));
+        assert_eq!(automatic(&listed[..3], Agent::Antigravity), pair("gemini-4-neon", "medium"));
+        assert_eq!(automatic(&listed[..1], Agent::Antigravity), pair("", ""), "Antigravity's default");
+    }
+
+    #[test]
+    fn opencode_writes_with_a_model_of_the_provider_it_runs_on() {
+        let model = |id, provider| model(id, Agent::OpenCode, &["medium"], Some(provider));
+        let google = [model("google/gemini-4-pro", "Google"), model("google/gemini-4-flash", "Google")];
+        let sol = model("openai/gpt-6.2-sol", "OpenAI");
+        let listed = [google[0].clone(), sol.clone(), google[1].clone()];
+        assert_eq!(automatic(&listed, Agent::OpenCode), pair("google/gemini-4-flash", ""));
+        assert_eq!(automatic(&[google[0].clone(), sol], Agent::OpenCode), pair("", ""), "\"gemini\" isn't a mini");
+        let router = [
+            model("openrouter/~anthropic/claude-sonnet-latest", "OpenRouter"),
+            model("openrouter/openai/gpt-6.2-sol", "OpenRouter"),
+            model("openrouter/anthropic/claude-sonnet-5.5", "OpenRouter"),
+            model("openrouter/anthropic/claude-sonnet-5.6", "OpenRouter"),
+        ];
+        assert_eq!(automatic(&router, Agent::OpenCode), pair("openrouter/anthropic/claude-sonnet-5.6", ""));
     }
 
     #[test]

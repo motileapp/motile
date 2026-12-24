@@ -188,6 +188,7 @@ class ModelsTest {
                 model("openrouter/openai/gpt-5", "opencode", "home", "OpenRouter"),
                 model("openrouter/openai/gpt-5:free", "opencode", "home", "OpenRouter"),
                 model("openai/gpt-5", "opencode", "work", "OpenAI"),
+                model("gemini-4-neon", "antigravity", "antigravity"),
             ),
         )
         val server = Server(json("id" to "s", "name" to "studio", "state" to "connected", "info" to info))
@@ -198,7 +199,7 @@ class ModelsTest {
         )
         assertEquals(listOf(1, 1, 2, 1), choices.map { it.models.size })
         assertEquals(choices.size, choices.map { it.id }.toSet().size)
-        assertEquals(listOf("GPT-5", "GPT-5 · OpenAI", "GPT-5 · OpenRouter", "GPT-5 · OpenRouter"), server.writerModels.map { it.nameWithProvider })
+        assertEquals(listOf("GPT-5", "GPT-5 · OpenAI", "GPT-5 · OpenRouter", "GPT-5 · OpenRouter", "GPT-5 · Antigravity"), server.writerModels.map { it.nameWithProvider })
     }
 
     @Test

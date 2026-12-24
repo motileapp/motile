@@ -124,13 +124,14 @@ impl Hub {
     }
 
     fn renew_writers(&self) {
-        let models = self.writer_models();
+        let models = self.models();
         let mut renewed = false;
         for purpose in [WriterPurpose::Text, WriterPurpose::Dictation] {
             let pick = self.kept_writer_pick(purpose);
-            let Some(renewal) = pick.model.and_then(|id| Renewal::of(&id, models.iter())) else { continue };
+            let listed = models.iter().filter(|model| pick.can_be_of(model.agent));
+            let Some(renewal) = pick.model.as_ref().and_then(|id| Renewal::of(id, listed)) else { continue };
             let effort = pick.effort.filter(|effort| writes_at(&renewal.model, effort));
-            match self.set_writer(purpose, Some(renewal.model.id), effort) {
+            match self.keep_writer(purpose, Some(&renewal.model), effort) {
                 Ok(()) => renewed = true,
                 Err(error) => tracing::warn!("couldn't renew the model that writes: {error:#}"),
             }

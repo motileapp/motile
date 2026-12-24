@@ -256,6 +256,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     hub.keep_memory_watched();
     hub.refresh_models_soon();
     hub.keep_opencode_models_current();
+    hub.clear_antigravity_leftovers();
     hub.keep_files_swept();
     hub.keep_earlier_attachments();
     crate::activity::backfill_soon(&hub);

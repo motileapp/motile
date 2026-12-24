@@ -161,9 +161,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   approval, takes one after it. Away from them for two minutes, it is pushed at once.
 - `agents/`: running Claude Code, Codex, Antigravity (`agy acp`) and OpenCode, and parsing what they
   say. Google allows Antigravity only unmodified and signed in with its own `agy acp --login`, so it
-  runs on the server's own accounts and never through the gateway, its usage limits aren't read,
-  and it doesn't write titles or commit messages. `agents/opencode/`: an account's threads share one
-  `opencode serve` (`server.rs`); a thread's `link.rs` stands in for the process other agents have.
+  runs on the server's own accounts and never through the gateway, and its usage limits aren't read.
+  `agents/opencode/`: an account's threads share one `opencode serve` (`server.rs`); a thread's
+  `link.rs` stands in for the process other agents have.
   It runs on the server's own accounts too, each signed in to its providers from the clients. A
   thread's agent asks for the computer use driver's tools with `use_screen` and keeps them, as
   OpenCode sends every tool with every request; on a model with very long answers it has them from
@@ -546,6 +546,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "hit the limit" | Is stopped by the usage limit, which resets `FAKE_AGENT_RESET` seconds later |
 | "lose the sign-in" | Fails as its sign-in expired, and so does every turn after until the agent signs in again; `login --device-auth` signs Codex in as `codex login --device-auth` does |
 | "agents hit the limit" | Is stopped by the usage limit while two agents it started work, which it stops after the turn (Claude Code) |
+| "lose the model that writes" | Refuses to write the thread's title with any model it is told to, so its default writes it |
 | "crash before taking this" | Exits before it takes the prompt (Claude Code); in a group chat, "Scout, crash before taking this" only Scout's does |
 | "show the ui <name>" | Shows the program `fixtures/openui/<name>.oui`, streamed |
 | "show the dashboard" | Shows a program that reads `git_log` and `usage` with `Query` |
