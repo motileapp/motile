@@ -4,19 +4,25 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 /// Two gigabytes, counted the way the Mac counts a file's size.
 pub const LIMIT: u64 = 2_000_000_000;
 const UNFINISHED: &str = "part";
 
+/// The share of the limit that may come before the files are gone through again to trim them.
+const UNTRIMMED: u64 = 50;
+
 pub struct MediaCache {
     folder: PathBuf,
+    /// How many bytes came since the files were last trimmed. A new one is due.
+    untrimmed: AtomicU64,
 }
 
 impl MediaCache {
     pub fn new(folder: PathBuf) -> Self {
-        Self { folder }
+        Self { folder, untrimmed: AtomicU64::new(u64::MAX / 2) }
     }
 
     /// The file if this device has it, marked as looked at now.
@@ -73,6 +79,16 @@ impl MediaCache {
                 let _ = std::fs::remove_file(file);
             }
         }
+    }
+
+    /// The file has come: trims them all once enough have, as going through thousands takes a while.
+    pub fn came(&self, file: &Path, limit: u64) {
+        let size = file.metadata().map_or(0, |details| details.len());
+        if self.untrimmed.fetch_add(size, Ordering::Relaxed) + size < limit / UNTRIMMED {
+            return;
+        }
+        self.untrimmed.store(0, Ordering::Relaxed);
+        self.trim(limit);
     }
 
     /// Removes the files looked at longest ago until the rest fit in `limit`.
@@ -139,6 +155,25 @@ mod tests {
         assert_eq!(cache.size(), 800);
         assert!(cache.get("old.png").is_none());
         assert!(cache.get("older.mp4").is_some() && cache.get("new.png").is_some());
+    }
+
+    #[test]
+    fn the_files_are_trimmed_again_only_once_enough_have_come() {
+        let folder = tempfile::tempdir().unwrap();
+        let cache = MediaCache::new(folder.path().to_path_buf());
+        let come = |id: &str, bytes: usize, seen_ago: u64| {
+            put(&cache, id, bytes, seen_ago);
+            cache.came(&folder.path().join(id), 1000);
+        };
+        come("first.png", 1000, 30);
+        come("small.png", 10, 20);
+        assert!(cache.get("first.png").is_some());
+        put(&cache, "first.png", 1000, 30);
+
+        come("next.png", 15, 10);
+
+        assert!(cache.get("first.png").is_none());
+        assert!(cache.get("small.png").is_some());
     }
 
     #[test]

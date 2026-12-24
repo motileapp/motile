@@ -1971,53 +1971,75 @@ data class ViewedMedia(
 data class ShownIn(val item: String, val row: String)
 
 /**
- * What the viewer has open: the images and videos of the thread, one message or the composer, and
- * the place shown. Of a thread's, only those `known` yet; a place without one waits for it.
+ * What the viewer has open: the images and videos of the composer, of one message or of a whole thread
+ * as far as they are loaded, the oldest first, and which of all of them is shown.
  */
 data class Viewing(
+    val items: List<ViewedMedia>,
     val index: Int,
-    val count: Int,
-    val known: Map<Int, ViewedMedia>,
+    /** The thread it was opened from. */
     val threadID: String? = null,
-    /** Whether it goes from the newest to the oldest, as the Media tab shows them. */
-    val newestFirst: Boolean = false,
+    /** How many there are on either side of `items`, which aren't loaded yet. */
+    val older: Int = 0,
+    val newer: Int = 0,
+    /** The list of the thread's images and videos it goes through, once it does. */
+    val list: ThreadMedia.Listed? = null,
 ) {
-    constructor(items: List<ViewedMedia>, index: Int) : this(index, items.size, items.withIndex().associate { it.index to it.value })
-
-    val item: ViewedMedia? get() = known[index]
-
+    val count: Int get() = older + items.size + newer
+    val item: ViewedMedia? get() = itemAt(index)
+    /** The places of those that are loaded. */
+    val loaded: IntRange get() = older until older + items.size
+    /** Whether it goes from the newest to the oldest, as the Media tab shows them. */
+    private val newestFirst: Boolean get() = list == ThreadMedia.Listed.Tab
     /** Where the one shown comes as the viewer goes through them. */
     val position: Int get() = positionOf(index)
+    /** Whether more are to be loaded before the viewer comes to the last of those that are. */
+    val runsOut: Boolean get() = index - loaded.first < FEW && older > 0 || loaded.last - index < FEW && newer > 0
+
+    fun itemAt(place: Int): ViewedMedia? = items.getOrNull(place - older)
 
     fun positionOf(place: Int): Int = if (newestFirst) count - 1 - place else place
 
     fun placeAt(position: Int): Int = if (newestFirst) count - 1 - position else position
 
-    /** `step` further through them, around the ends. */
-    fun stepped(step: Int): Viewing = copy(index = placeAt(Math.floorMod(position + step, count)))
+    /** `step` further through them, around the ends, or as it is while that one isn't loaded. */
+    fun stepped(step: Int): Viewing {
+        if (count == 0) return this
+        val to = placeAt(Math.floorMod(position + step, count))
+        return if (to in loaded) copy(index = to) else this
+    }
 
     /**
-     * With what the thread has now. Each one known before stays as it was while it is still at its
-     * place, and the one shown stays until its place is known again.
+     * With what the core has loaded of the thread now, staying on what is shown wherever it now is. Once
+     * that is gone, it shows what took its place. One that isn't among them stays alone.
      */
-    fun taking(media: ThreadMedia): Viewing {
-        if (media.total == 0) return this
-        val place = index.coerceAtMost(media.total - 1)
-        val fresh = media.known.mapValues { (at, shown) ->
-            val viewed = shown.viewed
-            known[at]?.takeIf { it.shownIn == viewed.shownIn && it.source == viewed.source } ?: viewed
-        }
-        val shown = item?.takeIf { place == index && place !in fresh }
-        return copy(index = place, count = media.total, known = if (shown == null) fresh else fresh + (place to shown))
+    fun taking(media: ThreadMedia, list: ThreadMedia.Listed): Viewing {
+        val all = media.items.map { it.viewed }
+        val shown = item
+        val place = shown?.let { placeOf(it, all, (index - media.older).takeIf { this.list != null }) }
+        if (place == null && this.list == null) return this
+        val taken = copy(items = all, older = media.older, newer = media.newer, list = list)
+        if (place == null) return taken.copy(index = index.coerceIn(media.older, maxOf(media.older, taken.loaded.last)))
+        return taken.copy(items = all.toMutableList().also { it[place] = shown }, index = media.older + place)
     }
 
     companion object {
-        /** The thread's images and videos, `total` of them, open at the place, where `opened`, when given, keeps what it came with. */
-        fun ofThread(
-            threadID: String, media: ThreadMedia?, total: Int, place: Int, opened: ViewedMedia?, newestFirst: Boolean = false,
-        ): Viewing {
-            val known = media?.known.orEmpty().mapValues { it.value.viewed }
-            return Viewing(place, total, if (opened == null) known else known + (place to opened), threadID, newestFirst)
+        private const val FEW = 10
+        const val PAGE = 30
+
+        /** The thread's image or video among all of them. */
+        fun ofThread(threadID: String, media: ThreadMedia, id: String): Viewing? {
+            val place = media.items.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return null
+            val items = media.items.map { it.viewed }
+            return Viewing(items, media.older + place, threadID, media.older, media.newer, ThreadMedia.Listed.Tab)
+        }
+
+        /** A message can show the same file twice, so where it was comes first. */
+        private fun placeOf(media: ViewedMedia, all: List<ViewedMedia>, near: Int?): Int? {
+            fun same(other: ViewedMedia) = other.source == media.source && other.shownIn == media.shownIn
+            if (near != null && all.getOrNull(near)?.let(::same) == true) return near
+            return all.indexOfFirst(::same).takeIf { it >= 0 }
+                ?: all.indexOfFirst { it.source == media.source && it.shownIn?.item == media.shownIn?.item }.takeIf { it >= 0 }
         }
     }
 }

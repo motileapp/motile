@@ -29,9 +29,9 @@ use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
     Access, AccountSkills, AccountSwitching, Activity, Actor, Agent, AgentLimits, AllServers, Bot, BotFile, Bucket,
     ComputerUse, ComputerUseState, ContinueSettings, CopiedBot, FileKind, GroupChat, Item, ItemKind, MachineStats,
-    Media, MediaAt, Message, NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings, Request,
-    RunSettings, ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree,
-    WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, bot_project_id, group_of_project,
+    Media, Message, NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings, Request, RunSettings,
+    ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick,
+    WriterPurpose, bot_of_project, bot_project_id, group_of_project,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -55,7 +55,6 @@ use crate::connection::{MAX_FILE_BYTES, NOT_CONNECTED, ServerAddr, bind, leave_r
 use crate::engaged::{self, Engagement};
 use crate::find::{self, Find};
 use crate::follow::{self, Followed};
-use crate::gallery::{self, Shown};
 use crate::gateway::{self, GatewayEvent, GatewayLink};
 use crate::git;
 use crate::keybindings::Keybindings;
@@ -64,7 +63,7 @@ use crate::linear;
 use crate::link::{Link, LinkEvent, State, Status};
 use crate::mcp_servers;
 use crate::media::{self, MediaCache};
-use crate::media_list::{self, Answer, MediaList};
+use crate::media_list::{AROUND, Answer, Ask, Listed, MediaList, Showing};
 use crate::model_mentions::KnownModel;
 use crate::outbox::{Outbox, Outgoing};
 use crate::picks::Picks;
@@ -146,6 +145,10 @@ const SEARCH_DELAY: Duration = Duration::from_millis(120);
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the Limits tab waits for the gateway's accounts.
 const GATEWAY_LIMITS_WAIT: Duration = Duration::from_secs(8);
+/// How many images, videos and files are fetched at once.
+const MEDIA_AT_ONCE: usize = 16;
+/// How long a page of images and videos that didn't come waits to be asked for again.
+const MEDIA_RETRY: Duration = Duration::from_secs(3);
 /// What a server said of its agents' accounts is read again once it is this old.
 const LIMITS_STALE: Duration = Duration::from_secs(5 * 60);
 /// How long the core may take over one input before the log says so.
@@ -343,11 +346,16 @@ enum Input {
         at: PageAt,
         result: Result<(Vec<Item>, u64, u64), String>,
     },
-    /// How many images and videos a thread shows and those around `at`, or why not.
+    /// A page of a thread's images and videos for the list of that id, or why not.
     ThreadMediaFetched {
         thread_id: String,
-        at: MediaAt,
+        listed: Listed,
+        list: u64,
         result: Result<Answer, String>,
+    },
+    /// It is time to ask again for the pages that didn't come.
+    ThreadMediaRetry {
+        thread_id: String,
     },
     /// A tool call's item in full.
     ToolCallFetched {
@@ -580,11 +588,43 @@ struct OpenThread {
     left: Option<Instant>,
     /// What the client finds in it, while it does.
     find: Option<Find>,
-    /// Its images and videos, as far as the viewer and the Media tab have asked for them.
-    media: Option<MediaList>,
+    /// Its images and videos, once the Media tab or the viewer asked for them.
+    media: ThreadMedia,
     /// When its agents were last sent, and whether a change waits to be.
     agents_sent: Option<Instant>,
     agents_due: bool,
+}
+
+/// An image, a video or a file that is fetched, or waits for others to be.
+struct MediaFetch {
+    link: Arc<Link>,
+    /// The commands that wait for it.
+    waiting: Vec<u64>,
+    /// When it was last asked for, among the others.
+    asked: u64,
+    running: Option<AbortHandle>,
+}
+
+/// The images and videos of a thread that the Media tab has loaded, and those the viewer has.
+#[derive(Default)]
+struct ThreadMedia {
+    tab: Option<MediaList>,
+    viewer: Option<MediaList>,
+    /// Whether the pages that didn't come are asked for again soon.
+    retrying: bool,
+}
+
+impl ThreadMedia {
+    fn list(&mut self, listed: Listed) -> &mut Option<MediaList> {
+        match listed {
+            Listed::Tab => &mut self.tab,
+            Listed::Viewer => &mut self.viewer,
+        }
+    }
+
+    fn lists(&mut self) -> impl Iterator<Item = &mut MediaList> {
+        self.tab.iter_mut().chain(self.viewer.iter_mut())
+    }
 }
 
 /// The commands that wait for a fetch, and whether one of them wants every turn back to the first.
@@ -837,6 +877,10 @@ struct Core {
     pages: HashMap<String, OpenPage>,
     /// Where the client left each transcript, by its thread and its agent.
     places: HashMap<(String, Option<String>), Place>,
+    /// How many lists of images and videos were made, which tells them apart.
+    media_lists: u64,
+    /// How many images, videos and files were asked for, which orders them.
+    media_asks: u64,
     /// Active threads that aren't open, kept current in the cache.
     followed: HashMap<String, Followed>,
     /// The secret and the state of the sign-in the browser is busy with.
@@ -858,7 +902,7 @@ struct Core {
     /// How many bytes the fetched images and videos may take.
     media_limit: u64,
     /// The commands waiting for each image, video or file that is being fetched, and what stops it.
-    media_waiting: HashMap<String, (Vec<u64>, AbortHandle)>,
+    media_fetches: HashMap<String, MediaFetch>,
     /// The photos each server found for programs' queries, so that a thread opened again shows them
     /// at once.
     photos: HashMap<String, HashMap<String, Vec<Media>>>,
@@ -1053,7 +1097,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         media,
         read_ahead: Arc::default(),
         media_limit: config.media_limit.unwrap_or(media::LIMIT),
-        media_waiting: HashMap::new(),
+        media_fetches: HashMap::new(),
         photos: HashMap::new(),
         uploads: HashMap::new(),
         browsed: Browsed::default(),
@@ -1094,6 +1138,8 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         open: HashMap::new(),
         pages: HashMap::new(),
         places,
+        media_lists: 0,
+        media_asks: 0,
         followed: HashMap::new(),
         pending_sign_in: None,
         watch_servers: false,
@@ -1596,10 +1642,11 @@ impl Core {
             }
             Input::MediaFetched { id, result } => {
                 let answer = result.map(|path| json!({ "path": path }));
-                let waiting = self.media_waiting.remove(&id).map(|(waiting, _)| waiting).unwrap_or_default();
+                let waiting = self.media_fetches.remove(&id).map(|fetch| fetch.waiting).unwrap_or_default();
                 for waiting in waiting {
                     self.reply(waiting, answer.clone());
                 }
+                self.fetch_next_media();
             }
             Input::Uploaded { key, result } => {
                 let Some((id, _)) = self.uploads.remove(&key) else { return };
@@ -1649,7 +1696,15 @@ impl Core {
                 }
             }
             Input::PageFetched { thread_id, at, result } => self.page_fetched(&thread_id, at, result),
-            Input::ThreadMediaFetched { thread_id, at, result } => self.media_fetched(&thread_id, at, result),
+            Input::ThreadMediaFetched { thread_id, listed, list, result } => {
+                self.media_fetched(&thread_id, listed, list, result);
+            }
+            Input::ThreadMediaRetry { thread_id } => {
+                if let Some(open) = self.open.get_mut(&thread_id) {
+                    open.media.retrying = false;
+                }
+                self.load_media(&thread_id);
+            }
             Input::ToolCallFetched { thread_id, item_id, result } => {
                 self.tool_call_fetched(&thread_id, &item_id, result)
             }
@@ -3371,12 +3426,15 @@ impl Core {
         if let Some(file) = self.media.get(&media_id) {
             return self.reply(id, Ok(json!({ "path": file.to_string_lossy() })));
         }
-        if let Some((waiting, _)) = self.media_waiting.get_mut(&media_id) {
-            return waiting.push(id);
+        self.media_asks += 1;
+        let asked = self.media_asks;
+        if let Some(fetch) = self.media_fetches.get_mut(&media_id) {
+            fetch.asked = asked;
+            return fetch.waiting.push(id);
         }
-        let Some(unfinished) = self.media.unfinished(&media_id) else {
+        if self.media.unfinished(&media_id).is_none() {
             return self.reply(id, Err("That isn't the name of a file your server keeps.".to_string()));
-        };
+        }
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         let link = match server.filter(|server| server.removed) {
             Some(server) => match self.bucket_holder(server_id) {
@@ -3391,8 +3449,29 @@ impl Core {
                 Err(error) => return self.reply(id, Err(error)),
             },
         };
-        let (cache, inputs, sink, waiting_key) =
-            (self.media.clone(), self.inputs.clone(), self.sink.clone(), media_id.clone());
+        self.media_fetches.insert(media_id, MediaFetch { link, waiting: vec![id], asked, running: None });
+        self.fetch_next_media();
+    }
+
+    /// Fetches what was asked for last first, which is what the client shows now.
+    fn fetch_next_media(&mut self) {
+        while self.media_fetches.values().filter(|fetch| fetch.running.is_some()).count() < MEDIA_AT_ONCE {
+            let waiting = self.media_fetches.iter().filter(|(_, fetch)| fetch.running.is_none());
+            let Some((media_id, link)) =
+                waiting.max_by_key(|(_, fetch)| fetch.asked).map(|(id, fetch)| (id.clone(), fetch.link.clone()))
+            else {
+                return;
+            };
+            let running = self.fetch_media_file(&media_id, link);
+            if let Some(fetch) = self.media_fetches.get_mut(&media_id) {
+                fetch.running = Some(running);
+            }
+        }
+    }
+
+    fn fetch_media_file(&self, media_id: &str, link: Arc<Link>) -> AbortHandle {
+        let (cache, inputs, sink, media_id) =
+            (self.media.clone(), self.inputs.clone(), self.sink.clone(), media_id.to_string());
         let limit = self.media_limit;
         let fetch = tokio::spawn(async move {
             let mut told = Instant::now();
@@ -3404,18 +3483,20 @@ impl Core {
                 sink(Event::MediaProgress { id: media_id.clone(), received, size });
             };
             let fetched = async {
-                link.media(&media_id, &unfinished, progress).await?;
-                let file = media::finish(&unfinished)?;
-                cache.trim(limit);
+                let unfinished = cache.unfinished(&media_id).context("There's no room for it on this device.")?;
+                let fetched = link.media(&media_id, &unfinished, progress).await;
+                let finished = fetched.and_then(|()| Ok(media::finish(&unfinished)?));
+                if finished.is_err() {
+                    let _ = std::fs::remove_file(&unfinished);
+                }
+                let file = finished?;
+                cache.came(&file, limit);
                 anyhow::Ok(file.to_string_lossy().into_owned())
             };
             let result = fetched.await.map_err(error_text);
-            if result.is_err() {
-                let _ = std::fs::remove_file(&unfinished);
-            }
             let _ = inputs.send(Input::MediaFetched { id: media_id, result });
         });
-        self.media_waiting.insert(waiting_key, (vec![id], fetch.abort_handle()));
+        fetch.abort_handle()
     }
 
     /// Tells the client of the projects' dictionaries that it doesn't have as they are.
@@ -3557,14 +3638,17 @@ impl Core {
     }
 
     fn cancel_media(&mut self, media_id: &str) {
-        let Some((waiting, fetch)) = self.media_waiting.remove(media_id) else { return };
-        fetch.abort();
+        let Some(MediaFetch { waiting, running, .. }) = self.media_fetches.remove(media_id) else { return };
+        if let Some(running) = running {
+            running.abort();
+        }
         if let Some(unfinished) = self.media.unfinished(media_id) {
             let _ = std::fs::remove_file(unfinished);
         }
         for waiting in waiting {
             self.reply(waiting, Err("The download was stopped.".to_string()));
         }
+        self.fetch_next_media();
     }
 
     /// Sends a file to the server and answers with its path there. An image or a video is kept
@@ -4798,7 +4882,9 @@ impl Core {
                     self.emit_rows(thread_id, true, Splice { start: 0, remove: 0, rows: Vec::new() });
                     self.emit_agent_rows(thread_id, true, Splice { start: 0, remove: 0, rows: Vec::new() });
                     self.emit(Event::Agents { thread_id: thread_id.to_string(), agents: Vec::new() });
-                    self.media_changed(thread_id, &[], true);
+                    if let Some(open) = self.open.get_mut(thread_id) {
+                        open.media.lists().for_each(MediaList::start_over);
+                    }
                 }
                 if let Some(queued) = queued {
                     self.emit_rows(thread_id, false, queued);
@@ -4810,6 +4896,11 @@ impl Core {
                 let live = open.live;
                 if live {
                     open.rev = items.iter().map(|item| item.rev).fold(open.rev, u64::max);
+                }
+                let cwd = open.transcript.cwd();
+                let mut media_changed = false;
+                for list in open.media.lists() {
+                    media_changed |= list.take_items(&items, cwd);
                 }
                 let items: Vec<Item> = items
                     .into_iter()
@@ -4880,13 +4971,18 @@ impl Core {
                 if agents_changed {
                     self.agents_changed(thread_id);
                 }
-                self.media_changed(thread_id, &items, false);
+                if media_changed {
+                    self.load_media(thread_id);
+                }
             }
             Message::Synced { rev } => {
                 open.live = true;
                 open.rev = rev;
                 self.cache.save_items(thread_id, &[], Some(rev));
                 let copy_from = open.copy_from.take();
+                if copy_from.is_some() {
+                    open.media.lists().for_each(MediaList::outdate);
+                }
                 if let Some(from) = copy_from {
                     self.cache.start_copy(thread_id, from);
                     open.held = self.cache.held(thread_id);
@@ -4899,6 +4995,7 @@ impl Core {
                     self.emit_rows(thread_id, false, Splice { start: 0, remove: 0, rows: Vec::new() });
                 }
                 self.emit(Event::Live { thread_id: thread_id.to_string(), live: true });
+                self.load_media(thread_id);
                 let reveal =
                     self.open.get_mut(thread_id).and_then(|open| open.reveal_page.take().and(open.reveal.take()));
                 if let Some((item_id, pointed)) = reveal {
@@ -5040,135 +5137,120 @@ impl Core {
         }
     }
 
-    /// Answers with the place of the image or video at `at` and how many the thread shows, once
-    /// they are known.
-    ///
-    /// What is known already is sent again first: a thread stays open here for a while after the
-    /// client leaves it, and a client that forgot its images and videos when it left would
-    /// otherwise count them and never be sent them, since they aren't fetched again.
-    fn media_around(&mut self, id: u64, thread_id: &str, at: MediaAt) {
-        let Some(open) = self.open.get_mut(thread_id) else {
-            return self.reply(id, Err("That thread isn't open.".into()));
-        };
-        let list = open.media.get_or_insert_with(MediaList::default);
-        let Some(place) = list.place(&at) else {
-            list.waiting.push((id, at.clone()));
-            return self.fetch_media(thread_id, at);
-        };
-        let (total, videos) = (list.total, list.videos);
-        let mut runs = list.known_runs();
-        if runs.is_empty() {
-            runs.push((0, Vec::new()));
-        }
-        for (index, (start, media)) in runs.into_iter().enumerate() {
-            let thread_id = thread_id.to_string();
-            self.emit(Event::ThreadMedia { thread_id, total, videos, reset: index == 0, start, media });
-        }
-        self.reply(id, Ok(json!({ "total": total, "videos": videos, "index": place })));
-        self.want_media(thread_id, place);
-    }
-
-    /// Fetches the images and videos around the place the client shows, unless they are known.
-    fn want_media(&mut self, thread_id: &str, place: usize) {
-        let Some(open) = self.open.get_mut(thread_id) else { return };
-        let list = open.media.get_or_insert_with(MediaList::default);
-        list.at = Some(place);
-        if list.wants_around(place) {
-            self.fetch_media(thread_id, MediaAt::Index { index: place as u32 });
-        }
-    }
-
-    /// Asks the server for how many images and videos the thread shows and those around `at`, one
-    /// fetch at a time.
-    fn fetch_media(&mut self, thread_id: &str, at: MediaAt) {
-        let Some(open) = self.open.get_mut(thread_id) else { return };
-        let list = open.media.get_or_insert_with(MediaList::default);
-        if list.fetching {
-            list.next = Some(at);
-            return;
-        }
-        list.fetching = true;
-        let server_id = open.server_id.clone();
-        let link = match self.link(&server_id) {
-            Ok(link) => link,
-            Err(error) => return self.media_fetched(thread_id, at, Err(error)),
-        };
-        let (inputs, thread_id) = (self.inputs.clone(), thread_id.to_string());
-        tokio::spawn(async move {
-            let request = Request::ThreadMedia {
-                thread_id: thread_id.clone(),
-                at: at.clone(),
-                before: media_list::AROUND,
-                after: media_list::AROUND,
-            };
-            let result = match link.request(&request).await {
-                Ok(Message::ThreadMedia { total, videos, rev, first, items, found }) => Ok(Answer {
-                    total: total as usize,
-                    videos: videos as usize,
-                    rev,
-                    first: first as usize,
-                    items,
-                    found: found.map(|found| found as usize),
-                }),
-                Ok(other) => Err(format!("Your server gave an unexpected answer: {other:?}")),
-                Err(error) => Err(error_text(error)),
-            };
-            let _ = inputs.send(Input::ThreadMediaFetched { thread_id, at, result });
-        });
-    }
-
-    /// Keeps the images and videos the server sent and answers those waiting for them. A server
-    /// that can't count them, or none at all, leaves them to what this device has of the thread.
-    fn media_fetched(&mut self, thread_id: &str, at: MediaAt, result: Result<Answer, String>) {
-        let Some(open) = self.open.get(thread_id) else { return };
-        let (cwd, rev, counted) =
-            (open.transcript.cwd().to_string(), open.rev, open.media.as_ref().and_then(|list| list.rev));
-        if let Err(error) = &result {
-            tracing::debug!(thread_id, "couldn't fetch the thread's media: {error}");
-        }
-        let local = (result.is_err() && counted.is_none()).then(|| self.local_media(thread_id));
-        let Some(open) = self.open.get_mut(thread_id) else { return };
-        let list = open.media.get_or_insert_with(MediaList::default);
-        list.fetching = false;
-        let ((reset, start, media), found) = match (result, local) {
-            (Ok(answer), _) => {
-                let found = answer.found;
-                (list.take(answer, &cwd), found)
+    /// Has the newest `count` images and videos of the thread loaded for its Media tab.
+    fn list_media(&mut self, thread_id: &str, count: usize, again: bool) -> Result<Value, String> {
+        let next = self.next_media_list();
+        let open = self.open.get_mut(thread_id).ok_or("That thread isn't open.")?;
+        let list = open.media.tab.get_or_insert_with(|| {
+            let list = MediaList::newest(next, count);
+            match self.cache.newest_media(thread_id, count) {
+                Some(kept) => list.restore(kept),
+                None => list,
             }
-            (Err(_), Some(local)) => (list.take_all(local, rev), None),
-            (Err(_), None) => ((false, 0, Vec::new()), None),
-        };
-        let found = found.or_else(|| list.place(&at));
-        let (total, videos) = (list.total, list.videos);
-        if list.at.is_none() {
-            list.at = found;
-        }
-        let mut answered = Vec::new();
-        for (id, asked) in std::mem::take(&mut list.waiting) {
-            let place = if asked == at { found } else { list.place(&asked) };
-            if place.is_none() && asked != at {
-                list.next.get_or_insert(asked.clone());
-                list.waiting.push((id, asked));
-                continue;
-            }
-            answered.push((id, json!({ "total": total, "videos": videos, "index": place })));
-        }
-        let next = list.next.take().or_else(|| {
-            let place = list.at?;
-            (list.wants_around(place) && at != MediaAt::Index { index: place as u32 })
-                .then_some(MediaAt::Index { index: place as u32 })
         });
-        self.emit(Event::ThreadMedia { thread_id: thread_id.to_string(), total, videos, reset, start, media });
-        for (id, reply) in answered {
-            self.reply(id, Ok(reply));
+        list.want_newest(count);
+        if again {
+            list.forget_sent();
         }
-        if let Some(next) = next {
-            self.fetch_media(thread_id, next);
+        self.load_media(thread_id);
+        Ok(json!({}))
+    }
+
+    /// Has the images and videos around the one the viewer shows loaded.
+    fn view_media(&mut self, thread_id: &str, item: String, media: String, again: bool) -> Result<Value, String> {
+        let next = self.next_media_list();
+        let open = self.open.get_mut(thread_id).ok_or("That thread isn't open.")?;
+        if !open.media.viewer.as_mut().is_some_and(|list| list.want_around(&item, &media)) {
+            let kept = self.cache.media_around(thread_id, &item, AROUND);
+            let list = MediaList::around(next, item, media);
+            open.media.viewer = Some(match kept {
+                Some(kept) => list.restore(kept),
+                None => list,
+            });
+        }
+        if let Some(list) = open.media.viewer.as_mut().filter(|_| again) {
+            list.forget_sent();
+        }
+        self.load_media(thread_id);
+        Ok(json!({}))
+    }
+
+    fn next_media_list(&mut self) -> u64 {
+        self.media_lists += 1;
+        self.media_lists
+    }
+
+    /// Goes on loading what the thread's lists of images and videos want, and tells the client what
+    /// changed of them.
+    fn load_media(&mut self, thread_id: &str) {
+        for listed in [Listed::Tab, Listed::Viewer] {
+            self.take_kept_media(thread_id, listed);
+            let Some(open) = self.open.get_mut(thread_id) else { return };
+            let Some(list) = open.media.list(listed) else { continue };
+            if let Some(unkept) = list.unkept().filter(|_| listed == Listed::Tab) {
+                self.cache.keep_media(thread_id, &unkept);
+            }
+            let (id, ask, change) = (list.id, list.next_ask(), list.change());
+            let (server_id, cwd) = (open.server_id.clone(), open.transcript.cwd().to_string());
+            if let Some(change) = change {
+                self.emit(Event::ThreadMedia { thread_id: thread_id.to_string(), list: listed, change });
+            }
+            let Some(ask) = ask else { continue };
+            let link = self.link(&server_id);
+            let (inputs, thread_id) = (self.inputs.clone(), thread_id.to_string());
+            tokio::spawn(async move {
+                let result = match link {
+                    Ok(link) => fetch_media(&link, &thread_id, ask, cwd).await,
+                    Err(error) => Err(error),
+                };
+                let _ = inputs.send(Input::ThreadMediaFetched { thread_id, listed, list: id, result });
+            });
         }
     }
 
-    /// The thread's images and videos as far as this device has its items, the oldest first.
-    fn local_media(&self, thread_id: &str) -> Vec<Shown> {
+    /// Has the tab's list go on with what this device kept, before the server is asked.
+    fn take_kept_media(&mut self, thread_id: &str, listed: Listed) {
+        let Some(list) = self.open.get_mut(thread_id).and_then(|open| open.media.list(listed).as_mut()) else { return };
+        if let Some((count, before)) = list.lacks_older() {
+            list.take_kept(self.cache.media_before(thread_id, before, count));
+        }
+    }
+
+    /// Takes a page the server sent. One that didn't come is asked for again after a while, and when
+    /// the thread is back in sync. Until any came, the list is of the items this device has.
+    fn media_fetched(&mut self, thread_id: &str, listed: Listed, id: u64, result: Result<Answer, String>) {
+        let local = if result.is_err() { self.local_media(thread_id) } else { Vec::new() };
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let cwd = open.transcript.cwd().to_string();
+        let Some(list) = open.media.list(listed).as_mut().filter(|list| list.id == id) else { return };
+        match result {
+            Ok(answer) => {
+                list.take(answer);
+                self.load_media(thread_id);
+            }
+            Err(error) => {
+                tracing::debug!(thread_id, "couldn't fetch the thread's media: {error}");
+                list.failed();
+                list.take_local(local.iter().map(|item| Showing::of(item, &cwd)).collect());
+                let change = list.change();
+                let retrying = std::mem::replace(&mut open.media.retrying, true);
+                if let Some(change) = change {
+                    self.emit(Event::ThreadMedia { thread_id: thread_id.to_string(), list: listed, change });
+                }
+                if retrying {
+                    return;
+                }
+                let (inputs, thread_id) = (self.inputs.clone(), thread_id.to_string());
+                tokio::spawn(async move {
+                    tokio::time::sleep(MEDIA_RETRY).await;
+                    let _ = inputs.send(Input::ThreadMediaRetry { thread_id });
+                });
+            }
+        }
+    }
+
+    /// The thread's items with files that this device has.
+    fn local_media(&self, thread_id: &str) -> Vec<Item> {
         let Some(open) = self.open.get(thread_id) else { return Vec::new() };
         let mut items = self.cache.items_with_media(thread_id);
         for item in open.transcript.items().iter().filter(|item| !item.media.is_empty()) {
@@ -5177,19 +5259,7 @@ impl Core {
                 None => items.push(item.clone()),
             }
         }
-        items.sort_by_key(|item| item.seq);
-        gallery::gallery(&items, open.transcript.cwd())
-    }
-
-    /// Counts the thread's images and videos again and fetches those around the one shown, when
-    /// the items changed them.
-    fn media_changed(&mut self, thread_id: &str, items: &[Item], reset: bool) {
-        let Some(list) = self.open.get(thread_id).and_then(|open| open.media.as_ref()) else { return };
-        if !reset && !items.iter().any(|item| list.outdated_by(item)) {
-            return;
-        }
-        let index = list.at.unwrap_or(usize::MAX).min(u32::MAX as usize) as u32;
-        self.fetch_media(thread_id, MediaAt::Index { index });
+        items
     }
 
     fn hide_changes(&mut self, hidden: bool) {
@@ -7928,10 +7998,13 @@ impl Core {
                 self.keep_place(thread_id, agent_id, at);
                 self.reply(id, Ok(json!({})));
             }
-            Command::MediaAround { thread_id, at } => self.media_around(id, &thread_id, at),
-            Command::WantMedia { thread_id, index } => {
-                self.want_media(&thread_id, index);
-                self.reply(id, Ok(json!({})));
+            Command::ListMedia { thread_id, count, again } => {
+                let result = self.list_media(&thread_id, count, again);
+                self.reply(id, result);
+            }
+            Command::ViewMedia { thread_id, item, media, again } => {
+                let result = self.view_media(&thread_id, item, media, again);
+                self.reply(id, result);
             }
             Command::RevealRow { thread_id, item_id, row_id, media } => {
                 self.reveal_item(&thread_id, &item_id, Some(row_id), media);
@@ -8549,7 +8622,7 @@ impl Core {
             ui_timers: UiTimers::default(),
             left: None,
             find: None,
-            media: None,
+            media: ThreadMedia::default(),
             agents_sent: None,
             agents_due: false,
         };
@@ -8611,6 +8684,7 @@ impl Core {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         save_streamed(&self.cache, thread_id, open);
         open.left = Some(Instant::now());
+        open.media = ThreadMedia { retrying: open.media.retrying, ..Default::default() };
         let left: Vec<(Instant, &String)> =
             self.open.iter().filter_map(|(id, open)| open.left.map(|at| (at, id))).collect();
         if left.len() <= LEFT_OPEN {
@@ -9042,6 +9116,20 @@ impl Core {
                 let _ = inputs.send(Input::Highlighted { thread_id, row_id, para, code, spans });
             });
         }
+    }
+}
+
+async fn fetch_media(link: &Link, thread_id: &str, ask: Ask, cwd: String) -> Result<Answer, String> {
+    let Ask { at, before, after } = ask;
+    let request = Request::ThreadMedia { thread_id: thread_id.to_string(), at, before, after };
+    match link.request(&request).await.map_err(error_text)? {
+        Message::ThreadMedia { total, videos, rev, first, items, found } => {
+            let shown = move || items.iter().map(|item| Showing::of(item, &cwd)).collect();
+            let items = tokio::task::spawn_blocking(shown).await.map_err(|error| error.to_string())?;
+            let (total, videos, first) = (total as usize, videos as usize, first as usize);
+            Ok(Answer { total, videos, rev, first, found: found.is_some(), items })
+        }
+        other => Err(format!("Your server gave an unexpected answer: {other:?}")),
     }
 }
 

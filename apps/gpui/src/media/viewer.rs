@@ -725,7 +725,7 @@ impl Render for MediaViewer {
         let store = self.store.read(cx);
         let Some(viewing) = store.viewing.as_ref() else { return div().into_any_element() };
         let (item, count) = (store.viewed(), store.viewing_count());
-        let position = viewing.position(count);
+        let position = viewing.position();
         let progress = match item.as_ref().map(|item| &item.source) {
             Some(MediaSource::Media(id)) => store.media_progress.get(id).copied(),
             _ => None,

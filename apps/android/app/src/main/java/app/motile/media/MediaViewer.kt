@@ -390,16 +390,24 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
         if (session.selected != null) session.deselect() else cancelMarkup()
     }
     // The file is fetched with the viewer, not with its page, so that copy and share are there as it opens.
-    LaunchedEffect(place, viewing.known[place]) {
+    LaunchedEffect(place, viewing.itemAt(place)) {
         if (files[place] != null) return@LaunchedEffect
-        val file = when (val source = viewing.known[place]?.source ?: return@LaunchedEffect) {
+        val file = when (val source = viewing.itemAt(place)?.source ?: return@LaunchedEffect) {
             is ViewedMedia.Source.LocalFile -> source.file
             is ViewedMedia.Source.Media -> store.mediaFile(source.id)
         }
         if (file != null && files[place] == null) files[place] = file
     }
+    /** The place swiped to before it was loaded, which is gone to once it is. */
+    var awaited by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(pager.settledPage) {
-        if (pager.settledPage != viewing.position) store.viewNext(pager.settledPage - viewing.position)
+        awaited = latest.placeAt(pager.settledPage).takeIf { it !in latest.loaded }
+        if (pager.settledPage != latest.position) store.viewNext(pager.settledPage - latest.position)
+    }
+    LaunchedEffect(viewing.loaded) {
+        val to = awaited?.takeIf { it in viewing.loaded } ?: return@LaunchedEffect
+        awaited = null
+        store.viewNext(viewing.positionOf(to) - viewing.position)
     }
     LaunchedEffect(viewing.index) {
         if (pager.currentPage != viewing.position) pager.scrollToPage(viewing.position)
@@ -559,11 +567,11 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                 translationY = pulled.value
             },
             userScrollEnabled = !zoomed && markup == null,
-            key = { position -> viewing.placeAt(position).let { "$it ${viewing.known[it]?.sourceKey}" } },
+            key = { position -> viewing.placeAt(position).let { "$it ${viewing.itemAt(it)?.sourceKey}" } },
         ) { position ->
             val current = position == pager.currentPage
             val shown = viewing.placeAt(position)
-            val media = viewing.known[shown]
+            val media = viewing.itemAt(shown)
             if (media == null) return@HorizontalPager WaitingPage { chrome = !chrome }
             MediaPage(
                 media,

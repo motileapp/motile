@@ -2,10 +2,7 @@ import Foundation
 
 /// An image or a video of the open thread, as its Media tab shows it.
 struct GalleryMedia: Equatable, Identifiable {
-    /// Its place as well: a message can show the same file twice.
     let id: String
-    /// Its place among the thread's images and videos, the oldest first.
-    let place: Int
     let media: String
     let shownIn: ShownIn
     let name: String
@@ -15,11 +12,10 @@ struct GalleryMedia: Equatable, Identifiable {
     let pixels: CGSize?
     let at: Date
 
-    init(json: JSON, place: Int) {
-        self.place = place
+    init(json: JSON) {
+        id = json.string("id")
         media = json.string("media")
         shownIn = ShownIn(item: json.string("item"), row: json.string("row"))
-        id = "\(shownIn.row)/\(media)/\(place)"
         name = json.string("name")
         video = json.bool("video")
         poster = json.optionalString("poster")
@@ -36,6 +32,95 @@ struct GalleryMedia: Equatable, Identifiable {
     }
 }
 
+/// A thread's images and videos as far as the core has loaded them, the oldest first, and how many
+/// the thread has on either side of those.
+struct ThreadMedia: Equatable {
+    /// The core's lists: the Media tab's, from the newest back, and the viewer's, around the one it shows.
+    enum List: String { case tab, viewer }
+
+    private(set) var items: [GalleryMedia] = []
+    private(set) var older = 0
+    private(set) var newer = 0
+    /// How many of all of them are videos.
+    private(set) var videos = 0
+
+    var count: Int { older + items.count + newer }
+
+    /// What the core sent of a list: all of it, or what goes on it at one side.
+    struct Change {
+        enum Placed: String { case all, older, newer }
+
+        let placed: Placed
+        let media: [GalleryMedia]
+        let older: Int
+        let newer: Int
+        let videos: Int
+    }
+
+    mutating func take(_ change: Change) {
+        switch change.placed {
+        case .all: items = change.media
+        case .older: items.insert(contentsOf: change.media, at: 0)
+        case .newer: items += change.media
+        }
+        (older, newer, videos) = (change.older, change.newer, change.videos)
+    }
+
+    /// The list with the change made to it. One that only goes on a list that isn't here is dropped.
+    static func taking(_ change: Change, to media: ThreadMedia?) -> ThreadMedia? {
+        guard media != nil || change.placed == .all else { return nil }
+        var media = media ?? ThreadMedia()
+        media.take(change)
+        return media
+    }
+}
+
+extension ThreadMedia.Change {
+    init(json: JSON) {
+        placed = Placed(rawValue: json.string("placed")) ?? .all
+        media = json.objects("media").map(GalleryMedia.init(json:))
+        (older, newer, videos) = (json.int("older"), json.int("newer"), json.int("videos"))
+    }
+}
+
+/// Where the squares of the Media tab are, the newest first, and which of them there are to draw
+/// and to load for the place it is scrolled to.
+struct MediaGridLayout: Equatable {
+    /// How narrow a square gets before a column goes.
+    private static let smallestSide: CGFloat = 128
+    private static let fewestColumns = 3
+
+    let columns: Int
+    let side: CGFloat
+    /// How many rows are in sight at once.
+    let screen: Int
+
+    init(size: CGSize) {
+        columns = max(Self.fewestColumns, Int(size.width / Self.smallestSide))
+        side = max(size.width / CGFloat(columns), 1)
+        screen = max(Int((size.height / side).rounded(.up)), 1)
+    }
+
+    func rows(_ count: Int) -> Int { (count + columns - 1) / columns }
+
+    /// The squares drawn: those in sight, a screen before them and two after, so that they are ready.
+    func drawn(from row: Int, of count: Int) -> Range<Int> {
+        let first = min(max(row - screen, 0) * columns, count)
+        return first..<max(first, min((row + 3 * screen + 1) * columns, count))
+    }
+
+    /// How many to have loaded: at first three screens, then two more whenever fewer than two are left.
+    func wanted(from row: Int) -> Int {
+        let page = 2 * screen
+        let pages = (max(row, 0) + page - 1) / page
+        return (3 * screen + pages * page) * columns
+    }
+
+    func place(of index: Int) -> CGPoint {
+        CGPoint(x: CGFloat(index % columns) * side, y: CGFloat(index / columns) * side)
+    }
+}
+
 /// The row Show in Chat is looking for.
 struct Finding: Equatable {
     static let showAfter: TimeInterval = 0.15
@@ -48,56 +133,25 @@ struct Finding: Equatable {
     var shown: Bool { shownAt != nil }
 }
 
-/// A thread's images and videos as the core counts them: how many there are and how many of them
-/// are videos, and those it has sent so far, by their place, the oldest first.
-struct ThreadMedia: Equatable {
-    /// The place the core is asked for to count them: past the last, so the newest.
-    static let newest = Int(UInt32.max)
-
-    var total = 0
-    var videos = 0
-    var known: [Int: GalleryMedia] = [:]
-
-    mutating func take(total: Int, videos: Int, reset: Bool, media: [GalleryMedia]) {
-        if reset { known = [:] }
-        (self.total, self.videos) = (total, videos)
-        for one in media where one.place < total {
-            known[one.place] = one
-        }
-    }
-
-    /// The place a cell of the Media tab shows: the newest in the first.
-    func place(ofCell cell: Int) -> Int { total - 1 - cell }
-}
-
 extension AppStore {
+    /// What changed of a thread's images and videos, for the Media tab or the viewer.
     func takeThreadMedia(_ event: JSON) -> (() -> Void)? {
         let threadID = event.string("thread_id")
-        guard ShownThreads.contains(threadID) else { return nil }
-        let (total, videos, reset, start) = (event.int("total"), event.int("videos"), event.bool("reset"), event.int("start"))
-        let media = event.objects("media").enumerated().map { GalleryMedia(json: $1, place: start + $0) }
-        let viewed = Dictionary(media.map { ($0.place, $0.viewed) }, uniquingKeysWith: { one, _ in one })
+        guard ShownThreads.contains(threadID), let list = ThreadMedia.List(rawValue: event.string("list")) else { return nil }
+        let change = ThreadMedia.Change(json: event)
         return { [weak self] in
             guard let self, ShownThreads.contains(threadID) else { return }
-            self.threadMedia[threadID, default: ThreadMedia()].take(total: total, videos: videos, reset: reset, media: media)
-            self.viewerTake(viewed, count: total, reset: reset, of: threadID)
+            switch list {
+            case .tab: self.threadMedia[threadID] = ThreadMedia.taking(change, to: self.threadMedia[threadID])
+            case .viewer: self.viewerMedia = ThreadMedia.taking(change, to: self.viewerMedia)
+            }
+            self.viewerTake(list == .tab ? self.threadMedia[threadID] : self.viewerMedia, from: list, of: threadID)
         }
     }
 
-    /// Has the core count the thread's images and videos and send the newest, for its Media tab.
-    func countMedia(_ threadID: String) {
-        core.send("media_around", ["thread_id": threadID, "at": ["at": "index", "index": ThreadMedia.newest]]) { [weak self] result in
-            guard let self, ShownThreads.contains(threadID) else { return }
-            var media = self.threadMedia[threadID] ?? ThreadMedia()
-            if case .success(let reply) = result { (media.total, media.videos) = (reply.int("total"), reply.int("videos")) }
-            guard media != self.threadMedia[threadID] else { return }
-            self.threadMedia[threadID] = media
-        }
-    }
-
-    /// Has the core fetch the thread's images and videos around the place shown, unless it has them.
-    func wantMedia(_ threadID: String, at place: Int) {
-        core.send("want_media", ["thread_id": threadID, "index": place])
+    /// Has the core load at least the newest `count` of the thread's images and videos.
+    func listMedia(_ threadID: String, count: Int) {
+        core.send("list_media", ["thread_id": threadID, "count": count, "again": threadMedia[threadID] == nil])
     }
 
     /// Scrolls the open thread to where it shows the image or the video, and lights its edge.

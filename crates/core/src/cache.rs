@@ -12,6 +12,8 @@ use rusqlite::{Connection, OptionalExtension, Params, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::media_list::{Kept, Showing, Unkept};
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS servers (id TEXT PRIMARY KEY, info TEXT NOT NULL);
@@ -59,6 +61,24 @@ CREATE TABLE IF NOT EXISTS skills (
     project_id TEXT NOT NULL,
     payload TEXT NOT NULL,
     PRIMARY KEY (server_id, project_id)
+);
+-- The images and videos of a thread by the item that shows them: a stretch from the newest back,
+-- as far as the Media tab loaded it. `rev` is 0 once the item's revision says nothing any more.
+CREATE TABLE IF NOT EXISTS media_items (
+    thread_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    rev INTEGER NOT NULL,
+    count INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (thread_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS media_items_by_seq ON media_items(thread_id, seq);
+-- How many images and videos the thread has in all, and how many of them are videos.
+CREATE TABLE IF NOT EXISTS media_totals (
+    thread_id TEXT PRIMARY KEY,
+    total INTEGER NOT NULL,
+    videos INTEGER NOT NULL
 );
 ";
 
@@ -233,7 +253,7 @@ impl Cache {
     pub fn clear(&self) {
         let _ = self.connection().execute_batch(
             "DELETE FROM kv; DELETE FROM servers; DELETE FROM projects; DELETE FROM threads; DELETE FROM items;
-             DELETE FROM held; DELETE FROM places; DELETE FROM skills;",
+             DELETE FROM held; DELETE FROM places; DELETE FROM skills; DELETE FROM media_items; DELETE FROM media_totals;",
         );
     }
 
@@ -645,8 +665,109 @@ impl Cache {
         let connection = self.connection();
         let _ = connection.execute("DELETE FROM items WHERE thread_id = ?1", [thread_id]);
         let _ = connection.execute("DELETE FROM held WHERE thread_id = ?1", [thread_id]);
+        let _ = connection.execute("UPDATE media_items SET rev = 0 WHERE thread_id = ?1", [thread_id]);
         let _ = connection.execute("UPDATE threads SET synced_rev = 0 WHERE id = ?1", [thread_id]);
     }
+
+    /// The thread's newest `count` images and videos, as last kept.
+    pub fn newest_media(&self, thread_id: &str, count: usize) -> Option<Kept> {
+        let (total, videos) = self.media_totals(thread_id)?;
+        let items = self.media_before(thread_id, u64::MAX, count);
+        let older = total.saturating_sub(media_in(&items));
+        Some(Kept { items, older, newer: 0, videos }).filter(|kept| total == 0 || !kept.items.is_empty())
+    }
+
+    /// The `count` kept images and videos on either side of the item, when it is kept.
+    pub fn media_around(&self, thread_id: &str, item_id: &str, count: usize) -> Option<Kept> {
+        let (total, videos) = self.media_totals(thread_id)?;
+        let select = "SELECT seq FROM media_items WHERE thread_id = ?1 AND item_id = ?2";
+        let seq: Option<i64> =
+            self.connection().query_row(select, [thread_id, item_id], |row| row.get(0)).optional().ok()?;
+        let seq = from_sql(seq?);
+        let mut items = self.media_before(thread_id, seq, count);
+        items.extend(self.media_rows(thread_id, "seq >= ?2 ORDER BY seq", seq, count + 1));
+        let newest = items.last()?.seq;
+        let select = "SELECT COALESCE(SUM(count), 0) FROM media_items WHERE thread_id = ?1 AND seq > ?2";
+        let newer: i64 =
+            self.connection().query_row(select, params![thread_id, to_sql(newest)], |row| row.get(0)).ok()?;
+        let newer = newer as usize;
+        let older = total.saturating_sub(media_in(&items) + newer);
+        Some(Kept { items, older, newer, videos })
+    }
+
+    /// The kept images and videos of the items before `seq`, the oldest first, up to the item that
+    /// makes them `count`.
+    pub fn media_before(&self, thread_id: &str, seq: u64, count: usize) -> Vec<Showing> {
+        let mut items = self.media_rows(thread_id, "seq < ?2 ORDER BY seq DESC", seq, count);
+        items.reverse();
+        items
+    }
+
+    fn media_rows(&self, thread_id: &str, condition: &str, seq: u64, count: usize) -> Vec<Showing> {
+        let connection = self.connection();
+        let query = format!("SELECT item_id, seq, rev, payload FROM media_items WHERE thread_id = ?1 AND {condition}");
+        let Ok(mut statement) = connection.prepare_cached(&query) else { return Vec::new() };
+        let Ok(mut rows) = statement.query(params![thread_id, to_sql(seq)]) else { return Vec::new() };
+        let mut items = Vec::new();
+        let mut taken = 0;
+        while let (true, Ok(Some(row))) = (taken < count, rows.next()) {
+            let Ok(showing) = media_row(row) else { return Vec::new() };
+            taken += showing.media.len();
+            items.push(showing);
+        }
+        items
+    }
+
+    fn media_totals(&self, thread_id: &str) -> Option<(usize, usize)> {
+        let select = "SELECT total, videos FROM media_totals WHERE thread_id = ?1";
+        let row = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)? as usize, row.get::<_, i64>(1)? as usize));
+        self.connection().query_row(select, [thread_id], row).optional().ok()?
+    }
+
+    pub fn keep_media(&self, thread_id: &str, unkept: &Unkept) {
+        let mut connection = self.connection();
+        let Ok(transaction) = connection.transaction() else { return };
+        for range in &unkept.outdated {
+            let _ = transaction.execute(
+                "DELETE FROM media_items WHERE thread_id = ?1 AND seq BETWEEN ?2 AND ?3",
+                params![thread_id, to_sql(*range.start()), to_sql(*range.end())],
+            );
+        }
+        for showing in &unkept.items {
+            let payload = serde_json::to_string(&showing.media).unwrap_or_default();
+            let _ = transaction.execute(
+                "INSERT OR REPLACE INTO media_items (thread_id, item_id, seq, rev, count, payload)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    thread_id,
+                    showing.item,
+                    to_sql(showing.seq),
+                    showing.rev as i64,
+                    showing.media.len() as i64,
+                    payload
+                ],
+            );
+        }
+        let _ = transaction.execute(
+            "INSERT OR REPLACE INTO media_totals (thread_id, total, videos) VALUES (?1, ?2, ?3)",
+            params![thread_id, unkept.total as i64, unkept.videos as i64],
+        );
+        let _ = transaction.commit();
+    }
+}
+
+fn media_in(items: &[Showing]) -> usize {
+    items.iter().map(|showing| showing.media.len()).sum()
+}
+
+fn media_row(row: &rusqlite::Row) -> anyhow::Result<Showing> {
+    let payload: String = row.get(3)?;
+    Ok(Showing {
+        item: row.get(0)?,
+        seq: from_sql(row.get(1)?),
+        rev: row.get::<_, i64>(2)? as u64,
+        media: serde_json::from_str(&payload)?,
+    })
 }
 
 /// A `seq` as SQLite keeps it: the end of what goes on is its largest integer.
@@ -710,6 +831,8 @@ fn drop_items<P: Params + Clone>(connection: &Connection, threads: &str, paramet
     let dropped = shown_media(connection, &format!("thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM held WHERE thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM places WHERE thread_id IN ({threads})"), parameters.clone());
+    let _ = connection.execute(&format!("DELETE FROM media_items WHERE thread_id IN ({threads})"), parameters.clone());
+    let _ = connection.execute(&format!("DELETE FROM media_totals WHERE thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM items WHERE thread_id IN ({threads})"), parameters);
     if dropped.is_empty() {
         return Vec::new();
@@ -1145,5 +1268,44 @@ mod tests {
         cache.hold("t", 0..8);
         assert_eq!(seqs(cache.page("t", None)), (vec![0, 1, 2, 3, 8, 9], false));
         assert_eq!(cache.held("t"), Held::default());
+    }
+
+    #[test]
+    fn keeps_a_stretch_of_a_threads_media_and_gives_it_back_in_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::open(&dir.path().join("cache.sqlite")).unwrap();
+        let showing = |seq: u64| {
+            let media = serde_json::json!([{
+                "id": format!("m{seq}/f"), "media": "f", "row": "r", "item": format!("m{seq}"),
+                "name": "f.png", "size": 1, "at": 1.0,
+            }]);
+            let media = serde_json::from_value(media).unwrap();
+            Showing { item: format!("m{seq}"), seq, rev: 7, media }
+        };
+        let seqs = |items: &[Showing]| items.iter().map(|showing| showing.seq).collect::<Vec<_>>();
+        assert!(cache.newest_media("t", 2).is_none());
+
+        let items = (10..20).map(showing).collect();
+        cache.keep_media(
+            "t",
+            &Unkept { outdated: std::iter::once(0..=u64::MAX).collect(), items, total: 20, videos: 3 },
+        );
+
+        let newest = cache.newest_media("t", 2).unwrap();
+        assert_eq!((seqs(&newest.items), newest.older, newest.newer, newest.videos), (vec![18, 19], 18, 0, 3));
+        assert_eq!(seqs(&cache.media_before("t", 12, 5)), [10, 11]);
+        let around = cache.media_around("t", "m15", 2).unwrap();
+        assert_eq!((seqs(&around.items), around.older, around.newer), (vec![13, 14, 15, 16, 17], 13, 2));
+        assert!(cache.media_around("t", "m3", 2).is_none());
+
+        cache.keep_media(
+            "t",
+            &Unkept { outdated: std::iter::once(0..=14).collect(), items: vec![showing(14)], total: 16, videos: 3 },
+        );
+        assert_eq!(seqs(&cache.media_before("t", 16, 9)), [14, 15]);
+        cache.clear_items("t");
+        assert_eq!(cache.media_before("t", 16, 1)[0].rev, 0);
+        cache.remove_thread("t");
+        assert!(cache.newest_media("t", 2).is_none());
     }
 }

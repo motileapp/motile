@@ -247,7 +247,8 @@ for tests. `api.rs` is the JSON the client and the core exchange.
   `project_search.rs` makes Go to File's and Search Project Contents' answers ready to show.
 - `voice.rs`: the voice settings and the dictations, on this device or a server; `voice/polish.rs`
   the dictionaries and the fillers every engine's text goes through.
-- `gallery.rs`: a thread's images and videos, for the panel's Media tab.
+- `gallery.rs`, `media_list.rs`: a thread's images and videos, for the panel's Media tab, loaded a
+  page at a time as it scrolls: at once from the cache, checked with the server behind.
 - `server_links.rs`: the links between the account's servers and where the canvas places them.
   `server_groups.rs`: the groups the canvas makes of them, which share their links, and which
   member a thread started from a group goes to: the one running the fewest threads.

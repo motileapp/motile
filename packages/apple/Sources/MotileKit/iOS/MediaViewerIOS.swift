@@ -41,11 +41,10 @@ struct MediaViewer: View {
     var body: some View {
         let item = viewing.item
         ZStack {
-            MediaPager(count: viewing.count, index: position, swipes: markup == nil) { position in
-                let place = viewing.place(at: position)
-                let current = place == page
+            MediaPager(places: viewing.loaded, newestFirst: viewing.newestFirst, index: $page, swipes: markup == nil) { position in
+                let current = position == page
                 return Group {
-                    if let item = viewing.known[place] {
+                    if let item = viewing.item(at: position) {
                         MediaPage(
                             item: item, shown: current, zoomed: $zoomed,
                             file: current ? $shared : .constant(nil), picture: current ? $picture : .constant(nil),
@@ -54,11 +53,6 @@ struct MediaViewer: View {
                             controls: current && markup != nil ? Self.markupControls : EdgeInsets(), tapped: toggleChrome
                         )
                         .id(item.identity)
-                    } else {
-                        Spinner(size: ControlSize.large.symbol)
-                            .foregroundStyle(Color.themeMutedForegroundOverPicture)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .tappable(toggleChrome)
                     }
                 }
                 .environment(store)
@@ -101,7 +95,7 @@ struct MediaViewer: View {
         }
         .onChange(of: page) {
             guard page != viewing.index else { return }
-            store.viewNext(viewing.position(of: page) - viewing.position)
+            if !store.viewNext(viewing.position(of: page) - viewing.position) { page = viewing.index }
         }
         .onChange(of: viewing.index) {
             page = viewing.index
@@ -122,10 +116,6 @@ struct MediaViewer: View {
             guard copied, (try? await Task.sleep(for: .seconds(1.2))) != nil else { return }
             copied = false
         }
-    }
-
-    private var position: Binding<Int> {
-        Binding { viewing.position(of: page) } set: { page = viewing.place(at: $0) }
     }
 
     /// What the buttons take inside the safe area, which a zoomed-in picture is brought clear of.
@@ -354,7 +344,9 @@ private extension View {
 private struct MediaPager<Page: View>: UIViewControllerRepresentable {
     private static var gap: CGFloat { 24 }
 
-    let count: Int
+    /// Those there are pages for, which go on at either end as more are loaded.
+    let places: Range<Int>
+    let newestFirst: Bool
     @Binding var index: Int
     let swipes: Bool
     let page: (Int) -> Page
@@ -371,15 +363,15 @@ private struct MediaPager<Page: View>: UIViewControllerRepresentable {
 
     func updateUIViewController(_ pager: UIPageViewController, context: Context) {
         let coordinator = context.coordinator
-        let recounted = coordinator.pager.count != count
+        let changed = coordinator.pager.places != places
         coordinator.pager = self
         let shown = pager.viewControllers?.first as? PageController
-        if recounted, let shown, shown.index != index { coordinator.move(shown, to: index) }
+        if changed, let shown, shown.index != index { coordinator.move(shown, to: index) }
         coordinator.refresh()
-        pager.dataSource = swipes && count > 1 ? coordinator : nil
-        // Set again when the count changes, too, for the pages beside to be asked for again.
-        guard let shown, shown.index != index || recounted else { return }
-        pager.setViewControllers([coordinator.controller(at: index)], direction: index >= shown.index ? .forward : .reverse, animated: false)
+        pager.dataSource = swipes && places.count > 1 ? coordinator : nil
+        // Set again when the places change, too, for the pages beside to be asked for again.
+        guard let shown, shown.index != index || changed else { return }
+        pager.setViewControllers([coordinator.controller(at: index)], direction: (index >= shown.index) != newestFirst ? .forward : .reverse, animated: false)
     }
 
     final class PageController: UIHostingController<Page> {
@@ -427,13 +419,17 @@ private struct MediaPager<Page: View>: UIViewControllerRepresentable {
         }
 
         func pageViewController(_ pageViewController: UIPageViewController, viewControllerBefore viewController: UIViewController) -> UIViewController? {
-            guard let page = viewController as? PageController, page.index > 0 else { return nil }
-            return controller(at: page.index - 1)
+            controller(-1, from: viewController)
         }
 
         func pageViewController(_ pageViewController: UIPageViewController, viewControllerAfter viewController: UIViewController) -> UIViewController? {
-            guard let page = viewController as? PageController, page.index < pager.count - 1 else { return nil }
-            return controller(at: page.index + 1)
+            controller(1, from: viewController)
+        }
+
+        private func controller(_ step: Int, from viewController: UIViewController) -> UIViewController? {
+            guard let page = viewController as? PageController else { return nil }
+            let place = page.index + (pager.newestFirst ? -step : step)
+            return pager.places.contains(place) ? controller(at: place) : nil
         }
 
         func pageViewController(

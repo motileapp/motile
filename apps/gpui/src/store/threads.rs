@@ -119,6 +119,7 @@ impl Store {
         self.leave_dictation(&ComposerScope::Main, cx);
         if let Some(open) = self.open_thread_id.take() {
             self.keep_place(open.clone(), None, cx);
+            self.thread_media.remove(&open);
             self.send(Command::CloseThread { thread_id: open });
         }
         let left = self.selected_draft().cloned();

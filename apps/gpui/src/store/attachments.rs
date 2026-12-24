@@ -255,22 +255,17 @@ impl Store {
         if index >= media.len() {
             return;
         }
-        self.show_viewer(Viewing { among: Among::Listed(media), index });
+        self.show_viewer(Viewing::of(media, index, None));
     }
 
     pub(super) fn show_viewer(&mut self, viewing: Viewing) {
-        self.viewer_opening = None;
         self.viewing = Some(viewing);
     }
 
     /// Shows the image or video before or after the one that is shown, around the ends.
     pub fn view_next(&mut self, step: isize) {
-        let count = self.viewing_count();
-        let Some(viewing) = self.viewing.as_mut().filter(|_| count > 1) else { return };
-        viewing.move_by(step, count);
-        if let Among::Thread { thread_id, .. } = &viewing.among {
-            let command = Command::WantMedia { thread_id: thread_id.clone(), index: viewing.index };
-            self.send(command);
+        if self.viewing.as_mut().is_some_and(|viewing| viewing.go(step)) {
+            self.load_around_viewed(false);
         }
     }
 

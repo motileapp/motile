@@ -9,7 +9,7 @@ use motile_protocol::gateway_wire::{AccountChange, Capture, McpChange};
 use motile_protocol::voice::{Device, Provider, VoiceModels, VoiceProvider, VoiceWord};
 use motile_protocol::wire::{
     AccountSwitching, Activity, Agent, Bucket, ClientForm, ClientInfo, ClientKind, ContinueSettings, DiffScope,
-    GitAction, GitStage, LinearStateKind, MediaAt, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit,
+    GitAction, GitStage, LinearStateKind, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit,
     PullRequestSettings, PullRequestState, Request, RestartWhen, RicracStateKind, RunFilter, RunSettings, ServerInfo,
     ServerMap, Thread, WorkflowRunAction, WriterPurpose,
 };
@@ -19,12 +19,12 @@ use serde_json::Value;
 use crate::alerts;
 use crate::connection::PathKind;
 use crate::find::FoundRow;
-use crate::gallery::Shown;
 use crate::gateway;
 use crate::git::Control;
 use crate::keybindings::{Rule, View as KeybindingsView};
 use crate::limits;
 use crate::link::State;
+use crate::media_list::{Change, Listed};
 use crate::outbox::Outgoing;
 use crate::render::agents::AgentView;
 use crate::render::highlight::Spans;
@@ -1003,19 +1003,23 @@ pub enum Command {
     FindEnd {
         thread_id: String,
     },
-    /// Replies with how many images and videos the thread shows, as `{total, videos, index}`, and
-    /// the place of the one at `at` among them, the oldest first, or none when it isn't one. Those
-    /// around it come with `thread_media`, and again whenever the thread's change. Those known
-    /// already are sent again before the reply, so a client that forgot them has them back.
-    MediaAround {
+    /// Has at least the newest `count` of the thread's images and videos loaded for the Media tab,
+    /// and sends them with `thread_media`: those kept on this device at once, and what the server
+    /// has behind them. What changes of them comes the same way as long as the thread is open.
+    /// `again` sends all that are loaded, for a view that has none of them yet.
+    ListMedia {
         thread_id: String,
-        at: MediaAt,
+        count: usize,
+        #[serde(default)]
+        again: bool,
     },
-    /// The viewer or the Media tab shows the image or video at that place: those around it come
-    /// with `thread_media` unless they have.
-    WantMedia {
+    /// The same for the viewer, which shows that file of that item: loads those around it.
+    ViewMedia {
         thread_id: String,
-        index: usize,
+        item: String,
+        media: String,
+        #[serde(default)]
+        again: bool,
     },
     /// Brings the row of the item into sight, its turn loaded and its fold open, with `reveal`,
     /// lighting the image or the video `media` in it.
@@ -1544,15 +1548,12 @@ pub enum Event {
         thread_id: String,
         live: bool,
     },
-    /// How many images and videos the thread shows and how many of them are videos, and some of
-    /// them from the place `start` on, the oldest first. With `reset`, those sent before are gone.
+    /// Some of the thread's images and videos, the oldest first, and where they go in the list.
     ThreadMedia {
         thread_id: String,
-        total: usize,
-        videos: usize,
-        reset: bool,
-        start: usize,
-        media: Vec<Shown>,
+        list: Listed,
+        #[serde(flatten)]
+        change: Change,
     },
     /// The agents the thread's agent has started, in the order it started them.
     Agents {
