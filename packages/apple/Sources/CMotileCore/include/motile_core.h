@@ -4,15 +4,20 @@
 #define MOTILE_CORE_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
-// Called on a background thread with one event. The text is only valid during the call.
-typedef void (*motile_event_callback)(const char *event_json, void *context);
+// Called on a background thread with one event, the thread it belongs to, NULL for none, and the
+// command it answers, 0 for none. The texts are only valid during the call.
+typedef void (*motile_event_callback)(const char *event_json, const char *thread_id, uint64_t answers, void *context);
 
 // Starts the core with an `api::Config`. Returns false if it couldn't start.
 bool motile_start(const char *config_json, motile_event_callback callback, void *context);
 
 // Sends one command, an `api::Envelope`. The answer arrives as a `reply` event.
 void motile_send(const char *command_json);
+
+// Writes a line to the client's log.
+void motile_log(const char *line_utf8);
 
 // Called on a background thread with each frame of a watched server's screen: the server's id, an
 // H.264 access unit in Annex B form, its time in microseconds and whether it is a keyframe. The

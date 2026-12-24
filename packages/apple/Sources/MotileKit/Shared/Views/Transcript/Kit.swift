@@ -1,4 +1,5 @@
 import Foundation
+import os
 import QuartzCore
 
 #if os(macOS)
@@ -620,7 +621,7 @@ enum GatewayMark {
 }
 
 enum TintedSymbol {
-    private static var cache: [String: PlatformImage] = [:]
+    private static let cache = OSAllocatedUnfairLock<[String: PlatformImage]>(uncheckedState: [:])
 
     static func image(_ name: Symbol, size: IconSize, color: PlatformColor) -> PlatformImage {
         image(name, side: PlatformImage.symbolSide(size), color: color)
@@ -628,7 +629,7 @@ enum TintedSymbol {
 
     static func image(_ name: Symbol, side: CGFloat, color: PlatformColor) -> PlatformImage {
         let key = "\(name.rawValue)/\(side)/\(ObjectIdentifier(color).hashValue)"
-        if let cached = cache[key] { return cached }
+        if let cached = cache.withLockUnchecked({ $0[key] }) { return cached }
         let symbol = PlatformImage.symbol(name, side: side)
         guard !name.colored else { return symbol }
         #if os(macOS)
@@ -641,7 +642,7 @@ enum TintedSymbol {
         #else
         let tinted = symbol.withTintColor(color, renderingMode: .alwaysOriginal)
         #endif
-        cache[key] = tinted
+        cache.withLockUnchecked { $0[key] = tinted }
         return tinted
     }
 

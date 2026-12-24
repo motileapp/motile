@@ -572,6 +572,9 @@ class AppStore(private val context: Context) {
     var questionAnswers by mutableStateOf<Map<String, QuestionAnswers>>(emptyMap())
     var transcriptIsEmpty by mutableStateOf(true)
         private set
+    /** The open thread's rows take long to come, and nothing is shown in their place. */
+    var transcriptIsLoading by mutableStateOf(false)
+        private set
     /** The agents the open thread's agent has started, in the order it started them. */
     var agents by mutableStateOf(emptyList<AgentInfo>())
         private set
@@ -1081,14 +1084,13 @@ class AppStore(private val context: Context) {
                 val earlier = event.bool("earlier")
                 val at = TranscriptPlace.of(event.obj("at"))
                 val timeAfter = event.optionalDouble("time_after")
+                val loading = event.bool("loading")
                 return {
                     if (sideChats.transcript.threadID == threadID) sideChats.transcript.apply(reset, start, remove, rows, earlier, at)
                     if (transcript.threadID == threadID) {
-                        transcript.apply(reset, start, remove, rows, earlier, at, timeAfter)
+                        transcript.apply(reset, start, remove, rows, earlier, at, timeAfter, loading)
                         if (outbox.isNotEmpty()) showOutboxPending()
-                        // Assigned only when it changes: rows arrive many times a second.
-                        val isEmpty = transcript.isEmpty
-                        if (transcriptIsEmpty != isEmpty) transcriptIsEmpty = isEmpty
+                        showWhatLoaded()
                         val turns = transcript.turns
                         if (rightPanel.turns != turns) rightPanel.turns = turns
                     }
@@ -1162,6 +1164,7 @@ class AppStore(private val context: Context) {
                     if (sideChats.transcript.threadID == threadID) sideChats.transcript.changeLive(live)
                     if (transcript.threadID == threadID) {
                         transcript.changeLive(live)
+                        showWhatLoaded()
                         if (agentTranscript.threadID == threadID) agentTranscript.changeLive(live)
                     }
                 }
@@ -3360,6 +3363,7 @@ class AppStore(private val context: Context) {
         openedDraftPreview = selectedDraft?.let(::preview)
         activity = Activity()
         transcriptIsEmpty = true
+        transcriptIsLoading = false
         rightPanel.turns = emptyList()
         rightPanel.showAgents()
         agents = emptyList()
@@ -3398,12 +3402,26 @@ class AppStore(private val context: Context) {
         showOutboxPending()
         core.openThread(thread.serverID, thread.id, OPENING_WAIT_MILLIS) { result ->
             if (result.isFailure && transcript.threadID == thread.id) {
-                transcript.dropKeptRows()
-                transcriptIsEmpty = transcript.isEmpty
+                transcript.dropKeptRows(failed = true)
+                showWhatLoaded()
             }
         }
+        main.postDelayed({ showLoading(thread.id) }, KEEPS_ROWS_FOR_MILLIS)
         core.send("mark_seen", json("thread_id" to thread.id))
         readGit(fetch = true)
+    }
+
+    private fun showLoading(threadID: String) {
+        if (transcript.threadID != threadID || !transcript.isLoading) return
+        transcript.dropKeptRows()
+        transcriptIsLoading = true
+    }
+
+    /** Assigns only what changes: rows arrive many times a second. */
+    private fun showWhatLoaded() {
+        val isEmpty = transcript.isEmpty
+        if (transcriptIsEmpty != isEmpty) transcriptIsEmpty = isEmpty
+        if (transcriptIsLoading && !transcript.isLoading) transcriptIsLoading = false
     }
 
     /** What the new thread button does: with one project there is nothing to pick and the draft opens at once, without one it starts without a project, and with more the panel asks which. */
@@ -4637,8 +4655,10 @@ class AppStore(private val context: Context) {
         const val THREADS_EXPANDED_KEY = "sidebar.threadsExpanded"
         /** How long the offer to undo lasts, in milliseconds. */
         private const val UNDO_FOR = 10_000L
-        /** How long switching to a thread waits for its rows from the cache, so that the screen never shows its header over the rows of the thread before. A thread the cache doesn't have yet shows the rows before until its own come. */
+        /** How long switching to a thread waits for its rows from the cache, so that the screen never shows its header over the rows of the thread before. */
         private const val OPENING_WAIT_MILLIS = 150L
+        /** How long after that the rows before stay, so that nothing flashes when the thread's come a moment later. One that takes longer, as its server has to send them, shows that it loads. */
+        private const val KEEPS_ROWS_FOR_MILLIS = 100L
         const val NO_FOLDER_YET = "A thread without a project gets its folder once you send its first message."
 
         /**

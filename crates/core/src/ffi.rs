@@ -10,9 +10,11 @@ use crate::api::{Config, Envelope, Event};
 use crate::core::{self, Handle};
 use crate::render::openui::{canvas, map, web};
 
-/// Called on a background thread with one event as NUL-terminated JSON. The text is only valid
-/// during the call.
-pub type EventCallback = extern "C" fn(event_json: *const c_char, context: *mut c_void);
+/// Called on a background thread with one event as NUL-terminated JSON, the thread it belongs to,
+/// null for none, and the command it answers, 0 for none, so that a client can choose where to decode
+/// it without reading it. The texts are only valid during the call.
+pub type EventCallback =
+    extern "C" fn(event_json: *const c_char, thread_id: *const c_char, answers: u64, context: *mut c_void);
 
 struct Running {
     _runtime: Runtime,
@@ -53,7 +55,9 @@ pub extern "C" fn motile_start(config_json: *const c_char, callback: EventCallba
         let context = &context;
         let Ok(json) = serde_json::to_string(&event) else { return };
         let Ok(json) = CString::new(json) else { return };
-        callback(json.as_ptr(), context.0);
+        let thread_id = event.thread_id().and_then(|thread_id| CString::new(thread_id).ok());
+        let thread_id = thread_id.as_ref().map_or(std::ptr::null(), |thread_id| thread_id.as_ptr());
+        callback(json.as_ptr(), thread_id, event.answers().unwrap_or(0), context.0);
     });
     let started = {
         let _guard = runtime.enter();
@@ -101,6 +105,13 @@ pub extern "C" fn motile_send(command_json: *const c_char) {
         Ok(envelope) => running.handle.send(envelope.id, envelope.command),
         Err(error) => tracing::warn!("ignored a malformed command: {error}"),
     }
+}
+
+/// Writes a line to the client's log, for what the client itself notices.
+#[unsafe(no_mangle)]
+pub extern "C" fn motile_log(line_utf8: *const c_char) {
+    let Some(line) = text(line_utf8) else { return };
+    tracing::warn!("{line}");
 }
 
 /// Lays out a canvas component (Chart, Svg, Math, Celebration, Flashcard) at a width: a

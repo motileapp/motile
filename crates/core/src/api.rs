@@ -1516,6 +1516,10 @@ pub enum Event {
         /// the time above the message on its way too, so that nothing moves when it arrives.
         #[serde(skip_serializing_if = "Option::is_none")]
         time_after: Option<f64>,
+        /// With `reset`, the thread has rows its server hasn't sent yet, and none are here. They come
+        /// next, or `live` without them.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        loading: bool,
     },
     /// What finding in the thread found: how many matches, which is the current one, and where
     /// they are in the rows the client has. Sent again whenever those rows change. `ready` once
@@ -1678,6 +1682,14 @@ impl Event {
             | Event::OpenUrl { thread_id, .. }
             | Event::Copy { thread_id, .. } => Some(thread_id),
             Event::Page { chat_id, .. } => Some(chat_id),
+            _ => None,
+        }
+    }
+
+    /// The command the event answers, or highlights the answer of.
+    pub fn answers(&self) -> Option<u64> {
+        match self {
+            Event::Reply { id, .. } | Event::CodeSpans { id, .. } => Some(*id),
             _ => None,
         }
     }

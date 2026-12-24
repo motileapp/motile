@@ -72,6 +72,10 @@ final class TranscriptModel {
     private(set) var activity = Activity()
     private var hasEarlier = false
     private(set) var live = false
+    /// The rows the thread opens with haven't come.
+    private(set) var awaitsRows = false
+    /// The thread has rows, which its server has yet to send.
+    private var loads = false
     /// The view still shows the rows of the thread that was open before.
     private var keepsRows = false
     private var pending: [RowModel] = []
@@ -87,9 +91,11 @@ final class TranscriptModel {
 
     deinit { ShownThreads.set(nil, by: self) }
 
-    /// The open thread's rows are in and there are none. Not while the view keeps the rows of the
-    /// thread before, so that a chat's welcome doesn't flash over them.
-    var isEmpty: Bool { !keepsRows && rows.isEmpty && pending.isEmpty }
+    /// The open thread's rows are in and there are none. Not before, so that a chat's welcome
+    /// doesn't flash.
+    var isEmpty: Bool { !isLoading && rows.isEmpty && pending.isEmpty }
+    /// The thread's rows are still to come.
+    var isLoading: Bool { awaitsRows || loads }
     var hasPending: Bool { !pending.isEmpty }
 
     /// The turns that changed files, the first one first.
@@ -137,6 +143,8 @@ final class TranscriptModel {
         activity = Activity()
         hasEarlier = false
         setLive(live)
+        awaitsRows = keepingRows
+        loads = false
         keepsRows = keepingRows
         guard !keepingRows else {
             hooks?.keep()
@@ -145,23 +153,24 @@ final class TranscriptModel {
         showState()
     }
 
-    /// The thread's rows aren't coming: the view lets go of the ones it kept.
-    func dropKeptRows() {
+    /// The thread's rows take long, or with `failed` aren't coming: the view lets go of the ones it kept.
+    func dropKeptRows(failed: Bool = false) {
+        if failed { awaitsRows = false }
         guard keepsRows else { return }
         keepsRows = false
         showState()
     }
 
-    /// Tells `keep` where the view leaves the thread's rows, nil at the end. It isn't told while the
-    /// view still shows the rows of the thread before.
+    /// Tells `keep` where the view leaves the thread's rows, nil at the end. It isn't told before
+    /// they came.
     func leave(_ keep: (TranscriptPlace?) -> Void) {
-        guard threadID != nil, !keepsRows else { return }
+        guard threadID != nil, !awaitsRows else { return }
         keep(hooks.map { $0.place() } ?? place)
     }
 
     /// Tells `keep` where the view settled in the thread's rows, nil at the end, when that changed.
     func settled(_ keep: (_ threadID: String, TranscriptPlace?) -> Void) {
-        guard let threadID, !keepsRows, !rows.isEmpty, let hooks else { return }
+        guard let threadID, !awaitsRows, !rows.isEmpty, let hooks else { return }
         let place = hooks.place()
         guard keptPlace != .some(place) else { return }
         keptPlace = .some(place)
@@ -179,10 +188,13 @@ final class TranscriptModel {
     }
 
     func apply(
-        reset: Bool, start: Int, remove: Int, rows new: [RowModel], earlier: Bool, at: TranscriptPlace? = nil, timeAfter: Double? = nil
+        reset: Bool, start: Int, remove: Int, rows new: [RowModel], earlier: Bool, at: TranscriptPlace? = nil, timeAfter: Double? = nil,
+        loading: Bool = false
     ) {
         // A thread opens with a reset: what comes before it was sent while it was last open.
-        guard reset || !keepsRows else { return }
+        guard reset || !awaitsRows else { return }
+        awaitsRows = false
+        loads = reset ? loading : loads && new.isEmpty
         hasEarlier = earlier
         self.timeAfter = timeAfter
         defer { hooks?.earlier(earlier) }
@@ -247,6 +259,7 @@ final class TranscriptModel {
 
     func setLive(_ live: Bool) {
         self.live = live
+        if live { loads = false }
         hooks?.live(live)
     }
 

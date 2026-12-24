@@ -278,6 +278,8 @@ each, named alike (`KitMac.swift`, `KitIOS.swift`).
   on the Mac; `Platform.scale` enlarges them on iOS. `Symbol.swift` is the icons, from Lucide's
   font; a new one is a case with its character from lucide-static's `font/codepoints.json`.
 - `Shared/Core`: `CoreBridge.swift` calls the core, `AppStore.swift` is the state the views show.
+  `Arrivals.swift` is the order the core's events are applied in: each thread's, the lists' and the
+  large answers' are decoded apart, so that a slow one never keeps another thread from showing.
 - `Shared/Theme/Theme.swift`: the tokens. Every colour, text size, opacity, shadow and radius is
   one of them. A view lies on a `Surface`, and what it draws takes that surface's accent.
 - `Shared/Views/UI`: the components every view is made of. Every line to type in on the Mac is a
@@ -318,7 +320,8 @@ GPUI and wgpu carry patches of ours in `patches/`. `scripts/patch-crates.sh` unp
 the repo's `build/patched`; run it before `cargo`. To change a patch, edit its crate there, then run
 `scripts/patch-crates.sh --save`.
 
-- `bridge.rs`: runs the core. `store/` is the state the views show, as `AppStore.swift` is.
+- `bridge.rs`: runs the core, `arrivals.rs` orders its events as `Arrivals.swift` does. `store/` is
+  the state the views show, as `AppStore.swift` is.
 - `root.rs`, `main_view.rs`, `app_menu.rs`, `keyboard.rs`: the window, its layout, the menus and
   the keys.
 - `theme.rs`: `Theme.swift` in Rust. `ui/`: the component library.

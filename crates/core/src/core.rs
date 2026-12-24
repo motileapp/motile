@@ -171,6 +171,9 @@ const RELAY_TICKS: u64 = 150;
 /// A round of copying that ends sooner than this never shows under its servers: a turn's few
 /// changes would only make the line flicker.
 const RELAY_QUIET: Duration = Duration::from_secs(3);
+/// How often a longer round says how far it is. It carries many batches a second, and every time
+/// the clients are told of all their servers.
+const RELAY_SHOWN_EVERY: Duration = Duration::from_millis(250);
 
 pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
 
@@ -1017,12 +1020,26 @@ struct Relay {
     copying: Vec<(relay::Transfer, u64)>,
     /// When the running round planned what it carries, until the lines under its servers show it.
     quiet_since: Option<Instant>,
+    /// When the clients were last told how far the running round is.
+    progress_shown: Option<Instant>,
     /// Why the last round couldn't copy to a server, by server id.
     failed: HashMap<String, relay::Failure>,
     /// The servers the last round left behind until a network that isn't metered.
     waiting: HashSet<String>,
     /// When a round last left each server's copies whole.
     synced_at: HashMap<String, f64>,
+}
+
+impl Relay {
+    /// Whether the clients are told how far the round is at `now`.
+    fn shows_progress(&mut self, now: Instant) -> bool {
+        let lately = self.progress_shown.is_some_and(|shown| now.duration_since(shown) < RELAY_SHOWN_EVERY);
+        if self.quiet_since.is_some() || lately {
+            return false;
+        }
+        self.progress_shown = Some(now);
+        true
+    }
 }
 
 mod panel;
@@ -4200,7 +4217,9 @@ impl Core {
                 *reached = mark.change;
             }
         }
-        self.emit_servers();
+        if self.relay.shows_progress(Instant::now()) {
+            self.emit_servers();
+        }
     }
 
     fn relayed(&mut self, round: relay::Round) {
@@ -5083,6 +5102,7 @@ impl Core {
         });
         let place = self.opening_place(thread_id).filter(|_| reset);
         let time_after = self.open.get(thread_id).and_then(|open| open.transcript.time_after());
+        let loading = reset && splice.rows.is_empty() && self.awaits_items(thread_id);
         self.emit(Event::Rows {
             thread_id: thread_id.to_string(),
             reset,
@@ -5092,10 +5112,21 @@ impl Core {
             rows: splice.rows,
             earlier,
             time_after,
+            loading,
         });
         if finds {
             self.emit_found(thread_id);
         }
+    }
+
+    /// The thread's server can be reached and has yet to send items this device doesn't have.
+    fn awaits_items(&self, thread_id: &str) -> bool {
+        let Some(open) = self.open.get(thread_id).filter(|open| !open.live) else { return false };
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == open.server_id) else {
+            return false;
+        };
+        let behind = server.threads.get(thread_id).is_some_and(|thread| open.rev < thread.rev);
+        behind && server.link.is_some() && !server.out_of_reach
     }
 
     /// Reads the text files the replies on screen name, so that their chips open them at once.
@@ -9676,6 +9707,19 @@ fn runs_no_programs(info: Option<&ServerInfo>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_round_of_copying_shows_how_far_it_is_only_once_it_takes_long_and_a_few_times_a_second() {
+        let start = Instant::now();
+        let mut relay = Relay { quiet_since: Some(start), ..Relay::default() };
+        let shown = |relay: &mut Relay, millis: u64| relay.shows_progress(start + Duration::from_millis(millis));
+        assert!(!shown(&mut relay, 0));
+        assert!(!shown(&mut relay, 2900));
+        relay.quiet_since = None;
+        assert!(shown(&mut relay, 3000));
+        let told = (3001..4000).filter(|millis| shown(&mut relay, *millis)).count();
+        assert_eq!(told, 3);
+    }
 
     #[test]
     fn finding_reads_the_loaded_items_over_the_cached_in_order() {

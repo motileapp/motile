@@ -213,6 +213,12 @@ extension View {
                         }
                         // Each is a view of its own, joined to its own model.
                         if ofAgent { transcript(true) } else { transcript(false) }
+                        if !ofAgent, sideChat == nil, store.transcriptIsLoading {
+                            Spinner()
+                                .foregroundStyle(Color.themeMutedForeground)
+                                .frame(width: proxy.size.width, height: place.room.map { proxy[$0].minY })
+                                .frame(maxHeight: .infinity, alignment: .top)
+                        }
                     }
                     .ignoresSafeArea(.all, edges: edges)
                 }

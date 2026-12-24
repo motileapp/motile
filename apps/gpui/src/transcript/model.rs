@@ -195,6 +195,7 @@ pub enum Prepared {
         earlier: bool,
         at: Option<ScrollAt>,
         time_after: Option<f64>,
+        loading: bool,
     },
     AgentRows {
         thread_id: String,
@@ -220,7 +221,7 @@ fn is_users_own(row: &Row) -> bool {
 #[allow(clippy::result_large_err)]
 pub fn prepare(event: Event) -> Result<Prepared, Event> {
     match event {
-        Event::Rows { thread_id, reset, start, remove, rows, earlier, at, time_after } => Ok(Prepared::Rows {
+        Event::Rows { thread_id, reset, start, remove, rows, earlier, at, time_after, loading } => Ok(Prepared::Rows {
             thread_id,
             reset,
             start,
@@ -229,6 +230,7 @@ pub fn prepare(event: Event) -> Result<Prepared, Event> {
             earlier,
             at,
             time_after,
+            loading,
         }),
         Event::AgentRows { thread_id, agent_id, reset, start, remove, rows, at } => Ok(Prepared::AgentRows {
             thread_id,
@@ -317,6 +319,10 @@ pub struct Transcript {
     /// The rows shown are another thread's, kept until this one's arrive so the view isn't
     /// empty in between. What is around them stays too, so that they all change in one pass.
     pub keeps_rows: bool,
+    /// The rows the thread opens with haven't come.
+    pub awaits_rows: bool,
+    /// The thread has rows, which its server has yet to send.
+    pub loads: bool,
     /// Where the core last kept the thread's place, so that a viewport settling there isn't kept again.
     kept_place: Option<Option<ScrollAt>>,
     /// What the agent of the thread opened does, shown once its rows replace the ones kept.
@@ -366,6 +372,8 @@ impl Transcript {
             started_by: None,
             live: false,
             keeps_rows: false,
+            awaits_rows: false,
+            loads: false,
             kept_place: None,
             opened_activity: Activity::default(),
             list,
@@ -413,8 +421,14 @@ impl Transcript {
             })
     }
 
+    /// The open thread's rows are in and there are none.
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.pending.is_empty()
+        !self.is_loading() && self.rows.is_empty() && self.pending.is_empty()
+    }
+
+    /// The thread's rows are still to come.
+    pub fn is_loading(&self) -> bool {
+        self.awaits_rows || self.loads
     }
 
     pub fn has_pending(&self) -> bool {
@@ -556,6 +570,8 @@ impl Transcript {
         self.live = live;
         self.opened_activity = Activity::default();
         self.kept_place = None;
+        self.awaits_rows = keeping_rows;
+        self.loads = false;
         self.keeps_rows = keeping_rows && !self.rows.is_empty();
         if self.keeps_rows {
             return;
@@ -563,8 +579,10 @@ impl Transcript {
         self.clear();
     }
 
-    /// The thread's rows aren't coming: the view lets go of the ones it kept.
-    pub fn drop_kept_rows(&mut self) {
+    /// The thread's rows take long, or when they `failed` aren't coming: the view lets go of the
+    /// ones it kept.
+    pub fn drop_kept_rows(&mut self, failed: bool) {
+        self.awaits_rows &= !failed;
         if std::mem::take(&mut self.keeps_rows) {
             self.clear();
             self.activity = std::mem::take(&mut self.opened_activity);
@@ -591,6 +609,7 @@ impl Transcript {
 
     pub fn set_live(&mut self, live: bool) {
         self.live = live;
+        self.loads &= !live;
     }
 
     /// Where the viewport shows the rows: the first row at or under its top, and how far the top
@@ -615,7 +634,7 @@ impl Transcript {
     /// since the core last kept it. Not before the thread's own rows are in.
     pub fn settled(&mut self, at_end: bool) -> Option<(String, Option<ScrollAt>)> {
         let thread_id = self.thread_id.clone()?;
-        if self.keeps_rows || self.rows.is_empty() {
+        if self.awaits_rows || self.rows.is_empty() {
             return None;
         }
         let place = if at_end { None } else { self.place() };
@@ -729,9 +748,11 @@ impl Transcript {
         time_after: Option<f64>,
     ) {
         // A thread opens with a reset: what comes before it was sent while it was last open.
-        if self.keeps_rows && !reset {
+        if self.awaits_rows && !reset {
             return;
         }
+        self.awaits_rows = false;
+        self.loads &= !reset && rows.is_empty();
         self.earlier = earlier;
         self.time_after = time_after;
         // The server has the message now, so the copy shown while it travelled goes. Rows put in
@@ -1012,11 +1033,31 @@ mod tests {
         transcript.begin(Some("u".into()), false, true);
         assert_eq!(transcript.settled(true), None, "the rows shown are still t's");
 
-        transcript.drop_kept_rows();
-        transcript.begin(Some("u".into()), false, false);
+        transcript.drop_kept_rows(false);
+        assert!(transcript.rows.is_empty() && !transcript.is_empty(), "u loads, and may have rows");
+        assert_eq!(transcript.settled(true), None, "u's rows aren't in");
         let row = Arc::new(RowModel::pending("Yo".into(), Vec::new(), None, Vec::new()));
         transcript.apply(true, 0, 0, vec![row], false, Some(ScrollAt { row_id: "gone".into(), delta: 0. }), None);
         assert_eq!(transcript.settled(true), Some(("u".into(), None)), "back at the end, after opening above it");
         assert_eq!(transcript.settled(true), None);
+    }
+
+    #[test]
+    fn a_thread_whose_server_has_yet_to_send_its_rows_loads_until_they_come_or_there_are_none() {
+        let mut transcript = Transcript::new();
+        let open = |transcript: &mut Transcript| {
+            transcript.begin(Some("t".into()), false, true);
+            transcript.apply(true, 0, 0, Vec::new(), false, None, None);
+            transcript.loads = true;
+            assert!(transcript.is_loading() && !transcript.is_empty());
+        };
+        open(&mut transcript);
+        let row = Arc::new(RowModel::pending("Hi".into(), Vec::new(), None, Vec::new()));
+        transcript.apply(false, 0, 0, vec![row], false, None, None);
+        assert!(!transcript.is_loading());
+
+        open(&mut transcript);
+        transcript.set_live(true);
+        assert!(!transcript.is_loading() && transcript.is_empty());
     }
 }

@@ -26,7 +26,7 @@ use crate::ui::bot_face::{Mood, face_color, group_faces, moving_face};
 use crate::ui::menu::Anchor;
 use crate::ui::modal::{Answer, Confirmation, Modal, confirmation, present_sheet, presented};
 use crate::ui::swipe_away::{self, EXIT, SwipeAway, TRAVEL};
-use crate::ui::{ActionButton, Highlight, TOOLBAR_WIDTH, icons, logos};
+use crate::ui::{ActionButton, Highlight, Spinner, TOOLBAR_WIDTH, icons, logos};
 
 /// The room between the last row and the composer, which the transcript fades out in.
 pub const COMPOSER_GAP: f32 = 80.;
@@ -679,6 +679,7 @@ impl ThreadPane {
         cx: &mut Context<Self>,
     ) -> ComposerRoom {
         let transcript = if shown_agent.is_some() { self.agent_transcript.clone() } else { self.transcript.clone() };
+        let loading = self.store.read(cx).transcript_is_loading && shown_agent.is_none();
         let below: AnyElement = match shown_agent {
             Some(agent) => agent_bar(&self.store, agent, cx).into_any_element(),
             None => self.composer.clone().into_any_element(),
@@ -697,11 +698,15 @@ impl ThreadPane {
         let behind = move |room: Size<Pixels>, _: &mut Window, cx: &mut App| {
             let inset = f32::from(room.height);
             transcript.update(cx, |transcript, cx| transcript.set_bottom_inset(inset, cx));
+            let clear = || div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom(px(inset));
+            let spinner = loading.then(|| Spinner::regular().render(cx));
             div()
                 .size_full()
                 .child(div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom_0().child(transcript))
-                .children(welcome.map(|welcome| {
-                    div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom(px(inset)).child(welcome)
+                .children(welcome.map(|welcome| clear().child(welcome)))
+                .children(spinner.map(|spinner| {
+                    let muted = colors(cx).muted_foreground;
+                    clear().flex().items_center().justify_center().text_color(muted).child(spinner)
                 }))
                 .into_any_element()
         };

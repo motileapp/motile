@@ -89,13 +89,17 @@ final class CoreHub {
         var replaying: UInt64?
     }
 
-    /// The events of one thread, which only the store that has it open is told of.
-    private static let ofThreads: Set<String> = [
-        "rows", "found", "reveal", "live", "thread_media", "agents", "agent_rows", "spans", "ui_patch", "ui_confirm",
-        "activity", "thread_error", "open_url", "copy", "page",
-    ]
+    /// The commands whose answers follow what they have their thread's transcript show.
+    private static let ofTranscripts: Set<String> = ["open_thread", "load_earlier"]
+    /// An event that takes this long to decode is logged.
+    private static let slow: TimeInterval = 0.5
 
-    private let decoding = DispatchQueue(label: "app.motile.events", qos: .userInitiated)
+    /// Where each lane's events are decoded, in order. Kept once made, for what a thread was sent
+    /// while it was last open is still ahead of what it is sent now.
+    private var queues: [Arrivals.Lane: DispatchQueue] = [:]
+    /// The lanes the commands' answers belong to that aren't the account's.
+    private var answerLanes: [UInt64: Arrivals.Lane] = [:]
+    private let lanesLock = NSLock()
     private var nextID: UInt64 = 0
     private var nextPort = 0
     private var replies: [UInt64: Reply] = [:]
@@ -107,9 +111,9 @@ final class CoreHub {
     /// The store that has each open thread open.
     private var owners: [String: Int] = [:]
     private let portsLock = NSLock()
-    /// The decoded events' work the main thread hasn't done yet, in order. It takes it at most once
-    /// a frame, so that a burst of events is shown once rather than once for each.
-    private var decoded: [() -> Void] = []
+    /// The events' work the main thread hasn't done yet. It takes it at most once a frame, so that
+    /// a burst of events is shown once rather than once for each.
+    private var arrivals = Arrivals()
     private var takesDecoded = false
     private var tookDecoded: TimeInterval = 0
     private let decodedLock = NSLock()
@@ -182,6 +186,9 @@ final class CoreHub {
         if let ready, let threadID = fields["thread_id"] as? String {
             decodedLock.withLock { opening = (threadID, nextID, ready) }
         }
+        if Self.ofTranscripts.contains(type), let threadID = fields["thread_id"] as? String {
+            lanesLock.withLock { answerLanes[nextID] = .thread(threadID) }
+        }
         own(type, fields, by: port)
         post(type, fields, id: nextID)
         return nextID
@@ -205,6 +212,7 @@ final class CoreHub {
         dispatchPrecondition(condition: .onQueue(.main))
         nextID += 1
         readersLock.withLock { readers[nextID] = read }
+        lanesLock.withLock { answerLanes[nextID] = .answers }
         readReplies[nextID] = { result in reply(result.map { $0 as! Read }) }
         own(type, fields, by: port)
         post(type, fields, id: nextID)
@@ -231,30 +239,59 @@ final class CoreHub {
         json.withCString { motile_send($0) }
     }
 
-    fileprivate func received(_ data: Data) {
-        decoding.async { [weak self] in
-            guard let self, let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-            let type = event["type"] as? String
-            if type == "reply" {
-                let id = (event["id"] as? NSNumber)?.uint64Value ?? 0
-                let value = event["value"] as? [String: Any] ?? [:]
-                let reader = self.readersLock.withLock { self.readers.removeValue(forKey: id) }
-                let read = event["ok"] as? Bool == true ? reader?(value) : nil
-                self.hand { self.answer(id: id, ok: event["ok"] as? Bool == true, value: value, read: read) }
-                self.opened { $0.command == id }
-                return
-            }
-            if type == "replayed" {
-                return self.replayed(event)
-            }
-            for decode in self.decoders(of: event, type: type) {
-                guard let apply = decode(event) else { continue }
-                // The rows a thread opens with are shown at once, not a frame after what came before them.
-                let opens = type == "rows" && event["reset"] as? Bool == true
-                self.hand(apply, now: opens)
-                if opens { self.opened { $0.threadID == event["thread_id"] as? String } }
-            }
+    /// An event of the core's: decoded on its lane's queue, and applied in the order the events came.
+    fileprivate func received(_ data: Data, threadID: String?, answers command: UInt64) {
+        let lane = lane(threadID: threadID, answers: command)
+        let arrival = decodedLock.withLock { arrivals.arrived(at: Self.now) }
+        queue(of: lane).async { [weak self] in
+            guard let self else { return }
+            let started = Self.now
+            let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let type = event?["type"] as? String
+            // The rows a thread opens with are shown at once, not a frame after what came before them.
+            let opens = type == "rows" && event?["reset"] as? Bool == true
+            self.hand(arrival, event.map { self.work(of: $0, type: type, threadID: threadID) } ?? [], now: opens)
+            if type == "reply" { self.opened { $0.command == command } }
+            if opens { self.opened { $0.threadID == threadID } }
+            let took = Self.now - started
+            guard took >= Self.slow else { return }
+            motile_log("decoding \(type ?? "an event") took \(Int(took * 1000)) ms for \(data.count) bytes")
         }
+    }
+
+    /// A thread's events wait for no others, and neither does anything for a large answer. What
+    /// highlights an answer follows it.
+    private func lane(threadID: String?, answers command: UInt64) -> Arrivals.Lane {
+        if let threadID { return .thread(threadID) }
+        guard command != 0 else { return .account }
+        return lanesLock.withLock {
+            guard let lane = answerLanes[command] else { return .account }
+            if lane != .answers { answerLanes[command] = nil }
+            return lane
+        }
+    }
+
+    private func queue(of lane: Arrivals.Lane) -> DispatchQueue {
+        lanesLock.withLock {
+            if let queue = queues[lane] { return queue }
+            let queue = DispatchQueue(label: "app.motile.events", qos: .userInitiated)
+            queues[lane] = queue
+            return queue
+        }
+    }
+
+    /// Reads the event into what the main thread does with it.
+    private func work(of event: [String: Any], type: String?, threadID: String?) -> [Arrivals.Work] {
+        if type == "reply" {
+            let id = (event["id"] as? NSNumber)?.uint64Value ?? 0
+            let ok = event["ok"] as? Bool == true
+            let value = event["value"] as? [String: Any] ?? [:]
+            let reader = readersLock.withLock { readers.removeValue(forKey: id) }
+            let read = ok ? reader?(value) : nil
+            return [{ [weak self] in self?.answer(id: id, ok: ok, value: value, read: read) }]
+        }
+        if type == "replayed" { return replayed(event) }
+        return decoders(threadID: threadID).compactMap { $0(event) }
     }
 
     /// The main thread waiting for an opening thread's rows has them, or the core's answer that
@@ -266,11 +303,10 @@ final class CoreHub {
 
     /// Who decodes the event: the store that has its thread open, or else every store that isn't
     /// waiting for its replay.
-    private func decoders(of event: [String: Any], type: String?) -> [([String: Any]) -> (() -> Void)?] {
+    private func decoders(threadID: String?) -> [([String: Any]) -> (() -> Void)?] {
         portsLock.withLock {
-            if let type, Self.ofThreads.contains(type) {
-                let threadID = event[type == "page" ? "chat_id" : "thread_id"] as? String
-                let owner = threadID.flatMap { owners[$0] }
+            if let threadID {
+                let owner = owners[threadID]
                 let port = ports.first { $0.id == owner } ?? ports.first
                 return port?.decode.map { [$0] } ?? []
             }
@@ -278,56 +314,61 @@ final class CoreHub {
         }
     }
 
-    private func replayed(_ event: [String: Any]) {
+    private func replayed(_ event: [String: Any]) -> [Arrivals.Work] {
         let id = (event["id"] as? NSNumber)?.uint64Value ?? 0
         let decode: (([String: Any]) -> (() -> Void)?)? = portsLock.withLock {
             guard let index = ports.firstIndex(where: { $0.replaying == id }) else { return nil }
             ports[index].replaying = nil
             return ports[index].decode
         }
-        guard let decode else { return }
-        let applies = (event["events"] as? [[String: Any]] ?? []).compactMap(decode)
-        hand { applies.forEach { $0() } }
+        guard let decode else { return [] }
+        return (event["events"] as? [[String: Any]] ?? []).compactMap(decode)
     }
 
-    private func hand(_ work: @escaping () -> Void, now: Bool = false) {
+    /// Has the main thread do the event's work, `now` or with the next frame.
+    private func hand(_ arrival: UInt64, _ work: [Arrivals.Work], now: Bool) {
         let delay: TimeInterval? = decodedLock.withLock {
-            decoded.append(work)
+            arrivals.decoded(arrival, work)
+            guard let wait = arrivals.wait(at: Self.now) else { return nil }
+            // Work that waits for what came before it is taken with that, or once it waited enough.
+            guard wait == 0 else { return wait }
             guard !takesDecoded else { return now ? 0 : nil }
             takesDecoded = true
-            return now ? 0 : max(0, tookDecoded + Self.frame - ProcessInfo.processInfo.systemUptime)
+            return now ? 0 : max(0, tookDecoded + Self.frame - Self.now)
         }
         guard let delay else { return }
+        takeDecoded(after: delay)
+    }
+
+    private func takeDecoded(after delay: TimeInterval) {
         guard delay > 0 else { return DispatchQueue.main.async { [weak self] in self?.takeDecoded() } }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.takeDecoded() }
     }
 
     /// Applies what the core sent for at most `budget`, and the rest on the next turn of the run
     /// loop, after the window has drawn: a flood of events never holds the main thread. `all`
-    /// applies everything now.
+    /// applies everything that is decoded now.
     private func takeDecoded(all: Bool = false) {
-        let work = decodedLock.withLock {
-            defer { decoded = [] }
-            return decoded
-        }
-        let started = ProcessInfo.processInfo.systemUptime
-        var done = 0
+        let started = Self.now
+        var left = decodedLock.withLock { arrivals.count }
         takingDecoded = true
-        while done < work.count {
-            work[done]()
-            done += 1
-            if !all, ProcessInfo.processInfo.systemUptime - started > Self.budget { break }
+        while left > 0, let work = decodedLock.withLock({ arrivals.next(at: Self.now, atOnce: all) }) {
+            work.forEach { $0() }
+            left -= 1
+            if !all, Self.now - started > Self.budget { break }
         }
         takingDecoded = false
-        let more = decodedLock.withLock {
-            if done < work.count { decoded = Array(work[done...]) + decoded }
-            guard decoded.isEmpty else { return true }
-            takesDecoded = false
-            tookDecoded = ProcessInfo.processInfo.systemUptime
-            return false
+        let wait: TimeInterval? = decodedLock.withLock {
+            let wait = arrivals.wait(at: Self.now)
+            takesDecoded = wait == 0
+            if !takesDecoded { tookDecoded = Self.now }
+            return wait
         }
-        if more { DispatchQueue.main.async { [weak self] in self?.takeDecoded() } }
+        guard let wait else { return }
+        takeDecoded(after: wait)
     }
+
+    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private func answer(id: UInt64, ok: Bool, value: [String: Any], read: Any?) {
         let failure = CoreError(
@@ -349,10 +390,10 @@ final class CoreHub {
     }
 }
 
-private func coreEvent(_ json: UnsafePointer<CChar>?, _ context: UnsafeMutableRawPointer?) {
+private func coreEvent(_ json: UnsafePointer<CChar>?, _ threadID: UnsafePointer<CChar>?, _ answers: UInt64, _ context: UnsafeMutableRawPointer?) {
     guard let json, let context else { return }
     let data = Data(bytes: json, count: strlen(json))
-    Unmanaged<CoreHub>.fromOpaque(context).takeUnretainedValue().received(data)
+    Unmanaged<CoreHub>.fromOpaque(context).takeUnretainedValue().received(data, threadID: threadID.map { String(cString: $0) }, answers: answers)
 }
 
 extension CoreBridge {
