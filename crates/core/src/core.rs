@@ -610,6 +610,8 @@ struct MediaFetch {
 struct ThreadMedia {
     tab: Option<MediaList>,
     viewer: Option<MediaList>,
+    /// Whether the pages that didn't come are asked for again soon.
+    retrying: bool,
 }
 
 impl ThreadMedia {
@@ -1697,7 +1699,12 @@ impl Core {
             Input::ThreadMediaFetched { thread_id, listed, list, result } => {
                 self.media_fetched(&thread_id, listed, list, result);
             }
-            Input::ThreadMediaRetry { thread_id } => self.load_media(&thread_id),
+            Input::ThreadMediaRetry { thread_id } => {
+                if let Some(open) = self.open.get_mut(&thread_id) {
+                    open.media.retrying = false;
+                }
+                self.load_media(&thread_id);
+            }
             Input::ToolCallFetched { thread_id, item_id, result } => {
                 self.tool_call_fetched(&thread_id, &item_id, result)
             }
@@ -5225,8 +5232,13 @@ impl Core {
                 tracing::debug!(thread_id, "couldn't fetch the thread's media: {error}");
                 list.failed();
                 list.take_local(local.iter().map(|item| Showing::of(item, &cwd)).collect());
-                if let Some(change) = list.change() {
+                let change = list.change();
+                let retrying = std::mem::replace(&mut open.media.retrying, true);
+                if let Some(change) = change {
                     self.emit(Event::ThreadMedia { thread_id: thread_id.to_string(), list: listed, change });
+                }
+                if retrying {
+                    return;
                 }
                 let (inputs, thread_id) = (self.inputs.clone(), thread_id.to_string());
                 tokio::spawn(async move {
@@ -8672,7 +8684,7 @@ impl Core {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         save_streamed(&self.cache, thread_id, open);
         open.left = Some(Instant::now());
-        open.media = ThreadMedia::default();
+        open.media = ThreadMedia { retrying: open.media.retrying, ..Default::default() };
         let left: Vec<(Instant, &String)> =
             self.open.iter().filter_map(|(id, open)| open.left.map(|at| (at, id))).collect();
         if left.len() <= LEFT_OPEN {
