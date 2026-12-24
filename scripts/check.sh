@@ -58,6 +58,8 @@ database() {
             # Stopping it would keep its network, and Docker only has addresses for about 30 of them.
             trap 'docker compose down >/dev/null 2>&1; release_ports' EXIT
             MOTILE_POSTGRES_PORT="127.0.0.1:$port" step docker compose up -d --wait postgres
+        else
+            step docker compose up -d --wait --no-recreate postgres
         fi
         export DATABASE_URL="postgres://motile:motile@127.0.0.1:$(docker compose port postgres 5432 | sed 's/.*://')/motile"
         return

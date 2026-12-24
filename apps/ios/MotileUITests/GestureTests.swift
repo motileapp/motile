@@ -7,6 +7,7 @@ final class GestureTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        AnimationWait.reset()
         for key in ["MOTILE_AUTH_URL", "MOTILE_LOCAL", "MOTILE_SERVER_ADDR", "MOTILE_DEMO_SIGN_IN"] {
             app.launchEnvironment[key] = ProcessInfo.processInfo.environment[key]
         }
@@ -50,6 +51,23 @@ final class GestureTests: XCTestCase {
         }
         XCTFail("\(what) didn't settle within \(timeout) s", file: file, line: line)
         return nil
+    }
+
+    /// Holds a row of the sidebar and does `steps` in the menu that comes up. While that menu is open, iOS
+    /// keeps an animation paused in case the row is dragged out of it, and XCTest would wait a minute
+    /// for it to end before and after each step.
+    private func hold(_ row: XCUIElement, _ steps: () -> Void) {
+        AnimationWait.skipped {
+            row.press(forDuration: 1.2)
+            steps()
+        }
+    }
+
+    /// Taps what the open menu offers, once it is there and has stopped moving.
+    private func pick(_ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(shown(item), file: file, line: line)
+        settle("the menu", file: file, line: line) { item.frame }
+        item.tap()
     }
 
     /// The thread's row in the sidebar, not its title on the thread that is off the screen. The
@@ -272,10 +290,14 @@ final class GestureTests: XCTestCase {
         else { return XCTFail("no rows") }
         let (upper, lower) = one.frame.minY < other.frame.minY ? (one, other) : (other, one)
         let (upperTitle, lowerTitle) = upper == one ? (oneTitle, otherTitle) : (otherTitle, oneTitle)
-        lower.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-            forDuration: 1.5, thenDragTo: upper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)), withVelocity: .slow,
-            thenHoldForDuration: 0.4
-        )
+        AnimationWait.skipped {
+            // Long enough for the menu to be up on a busy Mac: a finger that sets out just as it comes up lifts nothing.
+            lower.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+                forDuration: 3, thenDragTo: upper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)), withVelocity: .slow,
+                thenHoldForDuration: 0.4
+            )
+            XCTAssertTrue(app.buttons["Rename"].waitForNonExistence(timeout: 5), "the row didn't lift out of its menu")
+        }
         XCTAssertTrue(ordered(lowerTitle, above: upperTitle))
         // The drag was the row's, so the sidebar is where it was.
         XCTAssertTrue(newThread.isHittable)
@@ -380,31 +402,31 @@ final class GestureTests: XCTestCase {
     func testAHoldOnAThreadBringsUpItsMenu() {
         openSidebar()
         guard let thread = row("Screenshot of the Landing Page") else { return XCTFail("no row") }
-        thread.press(forDuration: 1.2)
-        let rename = app.buttons["Rename"]
-        XCTAssertTrue(shown(rename))
-        rename.tap()
+        hold(thread) { pick(app.buttons["Rename"]) }
         XCTAssertTrue(app.alerts["Rename Thread"].waitForExistence(timeout: 3))
         app.alerts["Rename Thread"].buttons["Cancel"].tap()
         XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 3))
     }
 
-    /// Opens the thread's menu and the snooze menu in it.
-    private func openSnoozeMenu(of title: String) -> Bool {
-        guard let thread = row(title) else { return false }
-        thread.press(forDuration: 1.2)
-        // The row's swipe has a Snooze of its own, which lies hidden behind the menu.
-        let named = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Snooze'"))
-        guard eventually({ named.allElementsBoundByIndex.contains { $0.isHittable } }) else { return false }
-        named.allElementsBoundByIndex.first { $0.isHittable }?.tap()
-        return app.buttons["In 6 Hours"].waitForExistence(timeout: 15)
+    /// Picks `item` in the snooze menu in the thread's menu.
+    private func snooze(_ title: String, _ item: String) {
+        guard let thread = row(title) else { return XCTFail("no row") }
+        hold(thread) {
+            // The row's swipe has a Snooze of its own, which lies hidden behind the menu.
+            let named = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Snooze'"))
+            let snooze = { named.allElementsBoundByIndex.first { $0.isHittable } }
+            XCTAssertTrue(eventually { snooze() != nil })
+            settle("the menu") { snooze()?.frame }
+            snooze()?.tap()
+            XCTAssertTrue(app.buttons["In 6 Hours"].waitForExistence(timeout: 15))
+            pick(app.buttons[item])
+        }
     }
 
     func testCustomReadsAWrittenTimeAndSnoozesUntilAPickedDateAndEditOpensTheSettings() throws {
         let nextMonth = try XCTUnwrap(Calendar.current.date(byAdding: .month, value: 1, to: Date())).formatted(.dateTime.month(.wide))
         openSidebar()
-        XCTAssertTrue(openSnoozeMenu(of: "Screenshot of the Landing Page"))
-        app.buttons["Custom"].tap()
+        snooze("Screenshot of the Landing Page", "Custom")
         XCTAssertTrue(app.navigationBars["Snooze Until"].waitForExistence(timeout: 5))
         type("7 days 16:00", into: app.textFields["Try 4 pm, 2 days or Feb 9"])
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'In 7 Days'")).firstMatch.waitForExistence(timeout: 5))
@@ -421,8 +443,7 @@ final class GestureTests: XCTestCase {
         undo.tap()
         XCTAssertTrue(undo.waitForNonExistence(timeout: 3))
 
-        XCTAssertTrue(openSnoozeMenu(of: "Screenshot of the Landing Page"))
-        app.buttons["Edit"].tap()
+        snooze("Screenshot of the Landing Page", "Edit")
         XCTAssertTrue(app.navigationBars["General"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Next Week (Monday)"].waitForExistence(timeout: 5))
     }
@@ -456,10 +477,7 @@ final class GestureTests: XCTestCase {
     func testABotsDetailsOpenItsChatOverTheSidebar() {
         openSidebar()
         guard let bot = row("Nap") else { return XCTFail("no row") }
-        bot.press(forDuration: 1.2)
-        let details = app.buttons["Details"]
-        XCTAssertTrue(shown(details))
-        details.tap()
+        hold(bot) { pick(app.buttons["Details"]) }
         let open = app.buttons["Open Chat"]
         XCTAssertTrue(shown(open))
         open.tap()
@@ -969,7 +987,7 @@ final class GestureTests: XCTestCase {
         return image.cropping(to: line.applying(CGAffineTransform(scaleX: scale, y: scale))).flatMap { UIImage(cgImage: $0).pngData() }
     }
 
-    /// Deletes the open thread from its title's menu: a hold's menu keeps the tests waiting for a minute.
+    /// Deletes the open thread from its title's menu.
     private func deleteThread(_ title: String) {
         let menu = app.buttons["Thread menu"]
         XCTAssertTrue(shown(menu))
