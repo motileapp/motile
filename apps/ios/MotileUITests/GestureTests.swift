@@ -521,12 +521,51 @@ final class GestureTests: XCTestCase {
         let newest = app.buttons["mark-white.svg"].firstMatch
         XCTAssertTrue(newest.waitForExistence(timeout: 10))
         newest.tap()
-        XCTAssertTrue(app.staticTexts["1 of 5"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["5 of 5"].waitForExistence(timeout: 5))
         app.swipeLeft()
-        XCTAssertTrue(app.staticTexts["2 of 5"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["4 of 5"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["mark-black.svg"].exists)
         app.swipeRight()
-        XCTAssertTrue(app.staticTexts["1 of 5"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["5 of 5"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["mark-white.svg"].exists)
+        app.buttons["Close"].tap()
+        XCTAssertTrue(shown(back))
+        back.tap()
+    }
+
+    func testSwipesFromAPictureTheAgentSentGoThroughAllOfTheThreadsPictures() {
+        addTeardownBlock { [self] in deleteThread("Effort Level Icons") }
+        app.buttons["Threads"].tap()
+        XCTAssertTrue(shown(newThread))
+        newThread.tap()
+        send("show the icons")
+        send("send the screenshot along the way")
+        let sent = app.descendants(matching: .any).matching(identifier: "The landing page").firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 10))
+        XCTAssertTrue(eventually { sent.isHittable })
+        sent.tap()
+        XCTAssertTrue(app.staticTexts["6 of 6"].waitForExistence(timeout: 5))
+        app.swipeRight()
+        XCTAssertTrue(app.staticTexts["5 of 6"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["mark-white.svg"].exists)
+        app.swipeLeft()
+        XCTAssertTrue(app.staticTexts["6 of 6"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["screenshot.png"].exists)
+        app.buttons["Close"].tap()
+        XCTAssertTrue(app.staticTexts["6 of 6"].waitForNonExistence(timeout: 3))
+
+        swipeLeftAcrossTheTitle()
+        let back = app.navigationBars.buttons["Back"]
+        XCTAssertTrue(shown(back))
+        let media = app.buttons["Media"].firstMatch
+        XCTAssertTrue(media.waitForExistence(timeout: 5))
+        media.tap()
+        let newest = app.buttons["screenshot.png"].firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 10))
+        newest.tap()
+        XCTAssertTrue(app.staticTexts["6 of 6"].waitForExistence(timeout: 5))
+        app.swipeLeft()
+        XCTAssertTrue(app.staticTexts["5 of 6"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["mark-white.svg"].exists)
         app.buttons["Close"].tap()
         XCTAssertTrue(shown(back))

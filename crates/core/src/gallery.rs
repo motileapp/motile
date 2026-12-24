@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
-use motile_protocol::wire::{Item, ItemKind, Media};
+use motile_protocol::wire::{Item, Media};
 use serde::{Deserialize, Serialize};
 
 use crate::render::rows::{file_name, rendered};
 
-/// An image or a video of a thread, as its Media tab shows it: one the user attached or one a
-/// reply showed. What tool calls showed their agent is left out.
+/// An image or a video of a thread, as its Media tab shows it: one the user attached, one a reply
+/// showed or one the agent sent along the way. What tool calls showed their agent is left out.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Shown {
     /// Its own in the thread, whatever is shown before it: its item's id, its file's and, when the
@@ -34,8 +34,7 @@ pub fn gallery(items: &[Item], cwd: &str) -> Vec<Shown> {
     items.iter().flat_map(|item| of_item(item, cwd)).collect()
 }
 
-/// The item's images and videos that aren't plain files, in its own order, as many as the server
-/// counts it to have, each with the row that shows it. An agent's items have none.
+/// The item's `shown_media`, which the server counts too, each with the row that shows it.
 pub fn of_item(item: &Item, cwd: &str) -> Vec<Shown> {
     if !has_media(item) {
         return Vec::new();
@@ -46,8 +45,7 @@ pub fn of_item(item: &Item, cwd: &str) -> Vec<Shown> {
         row.map_or_else(|| item.id.clone(), |row| row.id.clone())
     };
     let mut times: HashMap<&str, usize> = HashMap::new();
-    let media = item.media.iter().filter(|media| !media.file);
-    media
+    item.shown_media()
         .map(|media| {
             let before = times.entry(&media.id).or_default();
             *before += 1;
@@ -62,9 +60,7 @@ pub fn of_item(item: &Item, cwd: &str) -> Vec<Shown> {
 
 /// Whether the item shows an image or a video the gallery has.
 pub fn has_media(item: &Item) -> bool {
-    item.parent.is_none()
-        && matches!(item.kind, ItemKind::User { .. } | ItemKind::Assistant { .. })
-        && item.media.iter().any(|media| !media.file)
+    item.shown_media().next().is_some()
 }
 
 fn shown(item: &Item, id: String, row: String, media: &Media) -> Shown {
@@ -85,6 +81,8 @@ fn shown(item: &Item, id: String, row: String, media: &Media) -> Shown {
 
 #[cfg(test)]
 mod tests {
+    use motile_protocol::wire::SEND_TO_USER_TOOL;
+
     use super::*;
     use serde_json::json;
 
@@ -161,6 +159,24 @@ mod tests {
         );
 
         assert!(gallery(&[screenshot], "/tmp").is_empty());
+    }
+
+    #[test]
+    fn has_what_the_agent_sent_the_user_along_the_way_unless_it_failed() {
+        let sent = |status: &str| {
+            let input = json!({ "message": "The page:\n\n![one](/out/one.png)\n\n![two](/out/two.png)" }).to_string();
+            item(
+                "t",
+                1,
+                json!({
+                    "type": "tool", "media": [media("1.png", "/out/one.png"), media("2.png", "/out/two.png")],
+                    "call": { "id": "t", "name": SEND_TO_USER_TOOL, "input": input, "output": null, "status": status },
+                }),
+            )
+        };
+
+        assert_eq!(ids(&gallery(&[sent("succeeded")], "/tmp")), [("1.png", "t/1"), ("2.png", "t/2")]);
+        assert!(gallery(&[sent("failed")], "/tmp").is_empty());
     }
 
     #[test]

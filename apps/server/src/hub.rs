@@ -2472,14 +2472,22 @@ impl Hub {
     }
 
     /// How many images and videos the thread's own items show and the items that show those
-    /// within `before` and `after` places of `at`, the oldest first.
-    pub async fn thread_media(&self, thread_id: &str, at: MediaAt, before: u32, after: u32) -> anyhow::Result<Message> {
+    /// within `before` and `after` places of `at`, the oldest first. Those the agent sent the user
+    /// count with `sent`.
+    pub async fn thread_media(
+        &self,
+        thread_id: &str,
+        at: MediaAt,
+        before: u32,
+        after: u32,
+        sent: bool,
+    ) -> anyhow::Result<Message> {
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
         let (store, id) = (self.store.clone(), thread_id.to_string());
         tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
             live.flush(&store)?;
             let rev = live.stored.thread.rev;
-            let counts = store.media_counts(&id)?;
+            let counts = store.media_counts(&id, sent)?;
             let starts: Vec<u32> =
                 counts.iter().scan(0, |next, (_, count, _)| Some(std::mem::replace(next, *next + count))).collect();
             let total = counts.iter().map(|(_, count, _)| count).sum::<u32>();

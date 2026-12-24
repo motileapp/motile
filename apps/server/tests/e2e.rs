@@ -1289,7 +1289,7 @@ async fn a_long_thread_opens_with_its_last_turns_and_pages_back_within_the_budge
 
 #[tokio::test]
 async fn a_threads_media_is_counted_whole_and_sent_around_the_one_asked_for() {
-    use motile_protocol::wire::{Media, MediaAt};
+    use motile_protocol::wire::{Media, MediaAt, SEND_TO_USER_TOOL};
 
     let mut harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
@@ -1328,11 +1328,19 @@ async fn a_threads_media_is_counted_whole_and_sent_around_the_one_asked_for() {
         };
         store.save_item(&thread_id, &item).unwrap();
     }
+    let input = json!({ "message": "![sent](/out/sent.png)" }).to_string();
+    let sent: Item = serde_json::from_value(json!({
+        "id": "sends", "seq": first_seq + 300, "rev": 10_300 + first_seq, "created_at": 0.0, "type": "tool",
+        "media": [media("sent.png".into(), false, false)],
+        "call": { "id": "sends", "name": SEND_TO_USER_TOOL, "input": input, "output": null, "status": "succeeded" },
+    }))
+    .unwrap();
+    store.save_item(&thread_id, &sent).unwrap();
     harness.restart().await;
     let connection = harness.connect().await;
 
     let at = MediaAt::Shown { item: "shows-150".into(), media: "clip-150.mp4".into() };
-    let request = Request::ThreadMedia { thread_id: thread_id.clone(), at, before: 20, after: 20 };
+    let request = Request::ThreadMedia { thread_id: thread_id.clone(), at, before: 20, after: 20, sent: false };
     let Message::ThreadMedia { total, videos, first, items, found, .. } = connection.request(&request).await.unwrap()
     else {
         panic!("no media came")
@@ -1349,6 +1357,7 @@ async fn a_threads_media_is_counted_whole_and_sent_around_the_one_asked_for() {
         at: MediaAt::Index { index: u32::MAX },
         before: 20,
         after: 20,
+        sent: false,
     };
     let Message::ThreadMedia { found, items, .. } = connection.request(&request).await.unwrap() else {
         panic!("no media")
@@ -1357,11 +1366,25 @@ async fn a_threads_media_is_counted_whole_and_sent_around_the_one_asked_for() {
     assert_eq!(items.last().map(|item| item.id.as_str()), Some("shows-299"));
 
     let at = MediaAt::Shown { item: "shows-150".into(), media: "notes-150.txt".into() };
-    let request = Request::ThreadMedia { thread_id, at, before: 20, after: 20 };
+    let request = Request::ThreadMedia { thread_id: thread_id.clone(), at, before: 20, after: 20, sent: false };
     let Message::ThreadMedia { found, items, .. } = connection.request(&request).await.unwrap() else {
         panic!("no media")
     };
     assert_eq!((found, items.len()), (None, 0), "a plain file isn't among them");
+
+    let at = MediaAt::Shown { item: "sends".into(), media: "sent.png".into() };
+    let request = Request::ThreadMedia { thread_id, at, before: 20, after: 20, sent: true };
+    let Message::ThreadMedia { total, videos, first, found, items, .. } = connection.request(&request).await.unwrap()
+    else {
+        panic!("no media")
+    };
+    assert_eq!(
+        (total, videos, found),
+        (601, 300, Some(600)),
+        "what the agent sent counts for a client that knows of it"
+    );
+    let shown = motile_core::gallery::gallery(&items, "/");
+    assert_eq!((first as usize + shown.len(), shown.last().unwrap().media.as_str()), (601, "sent.png"));
 }
 
 /// The states a new link goes through until it is connected, past the one it starts in. Its path

@@ -725,7 +725,7 @@ impl Render for MediaViewer {
         let store = self.store.read(cx);
         let Some(viewing) = store.viewing.as_ref() else { return div().into_any_element() };
         let (item, count) = (store.viewed(), store.viewing_count());
-        let position = viewing.position();
+        let number = viewing.index + 1;
         let progress = match item.as_ref().map(|item| &item.source) {
             Some(MediaSource::Media(id)) => store.media_progress.get(id).copied(),
             _ => None,
@@ -762,9 +762,7 @@ impl Render for MediaViewer {
             .text_color(c.foreground)
             .when_some(item.as_ref(), |title, item| title.child(crate::ui::middle_truncated(item.name.clone())))
             .when(many, |title| {
-                title.child(
-                    div().flex_none().text_color(c.muted_foreground).child(format!("{} of {count}", position + 1)),
-                )
+                title.child(div().flex_none().text_color(c.muted_foreground).child(format!("{number} of {count}")))
             });
 
         let trailing = CORNER_INSET + crate::window_frame::trailing_room(window, cx);

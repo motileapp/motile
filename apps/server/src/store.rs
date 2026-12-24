@@ -69,6 +69,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0052_thread_server_group.sql"),
     include_str!("../migrations/0053_thread_last_run.sql"),
     include_str!("../migrations/0054_session_uses_screen.sql"),
+    include_str!("../migrations/0055_items_sent_media.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -253,14 +254,9 @@ pub(crate) fn from_text<T: serde::de::DeserializeOwned>(text: &str) -> Option<T>
     serde_json::from_value(serde_json::Value::String(text.to_string())).ok()
 }
 
-/// How many images and videos the item shows, not counting plain files, and how many of those are
-/// videos. An agent's items show none of the thread's.
+/// How many images and videos the item shows and how many of those are videos.
 fn media_counts(item: &Item) -> (u32, u32) {
-    if item.parent.is_some() || !matches!(item.kind, ItemKind::User { .. } | ItemKind::Assistant { .. }) {
-        return (0, 0);
-    }
-    let shown = item.media.iter().filter(|media| !media.file);
-    (shown.clone().count() as u32, shown.filter(|media| media.video).count() as u32)
+    item.shown_media().fold((0, 0), |(count, videos), media| (count + 1, videos + u32::from(media.video)))
 }
 
 /// The ids and posters of the files the items in `table` show.
@@ -800,12 +796,13 @@ impl Store {
 
     /// The thread's own items that show images or videos, in transcript order: each one's id,
     /// how many it shows and how many of those are videos, plain files not counted.
-    pub fn media_counts(&self, thread_id: &str) -> rusqlite::Result<Vec<(String, u32, u32)>> {
+    pub fn media_counts(&self, thread_id: &str, sent: bool) -> rusqlite::Result<Vec<(String, u32, u32)>> {
         let connection = self.reader();
         let mut statement = connection.prepare(
-            "SELECT id, media_count, video_count FROM items WHERE thread_id = ?1 AND media_count > 0 ORDER BY seq",
+            "SELECT id, media_count, video_count FROM items
+             WHERE thread_id = ?1 AND media_count > 0 AND (?2 OR NOT media_sent) ORDER BY seq",
         )?;
-        let rows = statement.query_map(params![thread_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let rows = statement.query_map(params![thread_id, sent], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         rows.collect()
     }
 
@@ -1019,19 +1016,21 @@ impl Store {
     }
 
     pub(crate) fn write_item(connection: &Connection, thread_id: &str, item: &Item) -> rusqlite::Result<()> {
+        let (media, videos) = media_counts(item);
         connection.execute(
-            "INSERT INTO items (thread_id, id, seq, rev, payload, media_count, video_count)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO items (thread_id, id, seq, rev, payload, media_count, video_count, media_sent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(thread_id, id) DO UPDATE SET rev = excluded.rev, payload = excluded.payload,
-             media_count = excluded.media_count, video_count = excluded.video_count",
+             media_count = excluded.media_count, video_count = excluded.video_count, media_sent = excluded.media_sent",
             params![
                 thread_id,
                 item.id,
                 item.seq as i64,
                 item.rev as i64,
                 serde_json::to_string(item).unwrap_or_default(),
-                media_counts(item).0,
-                media_counts(item).1
+                media,
+                videos,
+                media > 0 && item.is_sent_to_user(),
             ],
         )?;
         Ok(())
@@ -1315,7 +1314,7 @@ fn renumber_agent_accounts(connection: &Connection) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use motile_protocol::wire::RunSettings;
+    use motile_protocol::wire::{RunSettings, SEND_TO_USER_TOOL};
 
     use super::*;
 
@@ -1331,7 +1330,7 @@ mod tests {
     }
 
     #[test]
-    fn a_threads_media_is_counted_by_message_leaving_out_files_tool_calls_and_its_agents() {
+    fn a_threads_media_is_counted_by_message_leaving_out_files_its_agents_and_calls_that_sent_nothing() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("motile.db");
         let media = |id: &str, video: bool, file: bool| serde_json::json!({ "id": id, "src": id, "video": video, "file": file, "size": 1 });
@@ -1348,6 +1347,15 @@ mod tests {
             }))
             .unwrap()
         };
+        let sent = |id: &str, seq: u64, status: &str| -> Item {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "seq": seq, "rev": seq, "created_at": 0.0, "type": "tool",
+                "media": [media("sent.png", false, false), media("sent.mp4", true, false)],
+                "call": {"id": id, "name": SEND_TO_USER_TOOL, "input": "{\"message\":\"Look\"}", "output": null, "status": status},
+            }))
+            .unwrap()
+        };
+        let counts = |store: &Store, sent: bool| store.media_counts("t", sent).unwrap();
         {
             let connection = Connection::open(&path).unwrap();
             // Up to 0046, which counts them.
@@ -1366,6 +1374,8 @@ mod tests {
                 item("b", 1, vec![], None),
                 item("c", 2, vec![media("c.png", false, false)], Some("agent")),
                 tool("screenshot", 3),
+                sent("sent", 4, "succeeded"),
+                sent("refused", 5, "failed"),
             ];
             for item in before {
                 connection
@@ -1377,15 +1387,21 @@ mod tests {
             }
         }
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.media_counts("t").unwrap(), [("a".to_string(), 1, 0)], "counted when the server updates");
+        let (a, sent_before) = (("a".to_string(), 1, 0), ("sent".to_string(), 2, 1));
+        assert_eq!(counts(&store, true), [a.clone(), sent_before.clone()], "counted when the server updates");
+        assert_eq!(counts(&store, false), [a], "for a client that doesn't know of those sent");
 
         store
-            .save_item("t", &item("d", 3, vec![media("d.mp4", true, false), media("e.png", false, false)], None))
+            .save_item("t", &item("d", 6, vec![media("d.mp4", true, false), media("e.png", false, false)], None))
             .unwrap();
         store.save_item("t", &item("a", 0, vec![], None)).unwrap();
-        store.save_item("t", &tool("click", 4)).unwrap();
+        store.save_item("t", &tool("click", 7)).unwrap();
+        store.save_item("t", &sent("after", 8, "succeeded")).unwrap();
+        store.save_item("t", &sent("refused after", 9, "failed")).unwrap();
 
-        assert_eq!(store.media_counts("t").unwrap(), [("d".to_string(), 2, 1)]);
+        let (d, after) = (("d".to_string(), 2, 1), ("after".to_string(), 2, 1));
+        assert_eq!(counts(&store, true), [sent_before, d.clone(), after]);
+        assert_eq!(counts(&store, false), [d]);
     }
 
     #[test]

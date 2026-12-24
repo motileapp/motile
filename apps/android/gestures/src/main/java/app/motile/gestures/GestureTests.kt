@@ -297,16 +297,41 @@ class GestureTests {
             val newest = By.desc("mark-white.svg")
             assertTrue(shown(newest, 10_000))
             press(newest)
-            assertTrue(shown(By.text("1 of 5"), 10_000))
+            assertTrue(shown(By.text("5 of 5"), 10_000))
             val (left, right, y) = Triple(device.displayWidth / 10, device.displayWidth * 9 / 10, device.displayHeight / 2)
             device.swipe(right, y, left, y, 20)
-            assertTrue(shown(By.text("2 of 5")))
+            assertTrue(shown(By.text("4 of 5")))
             assertTrue(shown(By.text("mark-black.svg")))
             device.swipe(left, y, right, y, 20)
-            assertTrue(shown(By.text("1 of 5")))
+            assertTrue(shown(By.text("5 of 5")))
             assertTrue(shown(By.text("mark-white.svg")))
             device.pressBack()
             press(back)
+        } finally {
+            deleteThread("Effort Level Icons")
+        }
+    }
+
+    @Test
+    fun swipesFromAPictureTheAgentSentGoThroughAllOfTheThreadsPictures() {
+        try {
+            openSidebar()
+            press(newThread)
+            assertTrue(gone(newThread))
+            send("show the icons")
+            send("send the screenshot along the way")
+            val sent = By.desc("The landing page")
+            assertTrue(shown(sent, 10_000))
+            press(sent)
+            assertTrue(shown(By.text("6 of 6"), 10_000))
+            val (left, right, y) = Triple(device.displayWidth / 10, device.displayWidth * 9 / 10, device.displayHeight / 2)
+            device.swipe(left, y, right, y, 20)
+            assertTrue(shown(By.text("5 of 6")))
+            assertTrue(shown(By.text("mark-white.svg")))
+            device.swipe(right, y, left, y, 20)
+            assertTrue(shown(By.text("6 of 6")))
+            assertTrue(shown(By.text("screenshot.png")))
+            device.pressBack()
         } finally {
             deleteThread("Effort Level Icons")
         }

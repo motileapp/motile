@@ -113,12 +113,14 @@ final class ThreadMediaTests: XCTestCase {
     func testTheViewerGoesThroughTheMediaTabsInItsOrderAndTheTranscriptsInItsOwn() {
         var tab = Viewing("i/c", in: loaded(["a", "b", "c"]), of: "t")!
         XCTAssertEqual(tab.position, 0, "the newest comes first")
+        XCTAssertEqual(tab.index, 2, "and is the last of them")
         XCTAssertTrue(tab.go(1))
         XCTAssertEqual(tab.item, viewed("b"), "next is older")
         XCTAssertEqual(tab.position, 1)
         tab.take(loaded(["a", "b", "c", "d"]), from: .tab)
         XCTAssertEqual(tab.item, viewed("b"), "what is shown stays as a new one comes before it")
         XCTAssertEqual(tab.position, 2)
+        XCTAssertEqual(tab.index, 1)
 
         var transcript = Viewing(items: [viewed("b")], index: 0, threadID: "t")
         transcript.take(loaded(["a", "b", "c"]), from: .viewer)

@@ -71,12 +71,7 @@ impl Viewing {
         self.older + self.items.len() + self.newer
     }
 
-    /// Where the one shown comes as the viewer goes through them: the Media tab's from the newest to
-    /// the oldest, as the tab shows them.
-    pub fn position(&self) -> usize {
-        if self.newest_first() { self.count().saturating_sub(self.index + 1) } else { self.index }
-    }
-
+    /// Whether it goes from the newest to the oldest, as the Media tab shows them.
     fn newest_first(&self) -> bool {
         self.list == Some(Listed::Tab)
     }
@@ -443,15 +438,15 @@ mod tests {
     fn the_viewer_goes_through_the_media_tabs_in_its_order_and_the_transcripts_in_its_own() {
         let name = |viewing: &Viewing| viewing.item().unwrap().name.clone();
         let mut tab = Viewing::among("c/c", &loaded(&["a", "b", "c"], 0, 0), "t").unwrap();
-        assert_eq!(tab.position(), 0, "the newest comes first");
+        assert_eq!(tab.index, 2, "the newest is the last of them");
         assert!(tab.go(1));
-        assert_eq!((name(&tab), tab.position()), ("b".into(), 1), "next is older");
+        assert_eq!((name(&tab), tab.index), ("b".into(), 1), "next is older");
         tab.take(&loaded(&["a", "b", "c", "d"], 0, 0), Listed::Tab);
-        assert_eq!((name(&tab), tab.position()), ("b".into(), 2), "a new one comes before it");
+        assert_eq!((name(&tab), tab.index), ("b".into(), 1), "a new one leaves it where it is");
 
         let mut transcript = Viewing::of(vec![viewed(&shown("b", false))], 0, Some("t".into()));
         transcript.take(&loaded(&["a", "b", "c"], 0, 0), Listed::Viewer);
-        assert_eq!(transcript.position(), 1);
+        assert_eq!(transcript.index, 1);
         assert!(transcript.go(1));
         assert_eq!(name(&transcript), "c", "next is newer");
     }

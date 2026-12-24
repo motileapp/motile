@@ -611,7 +611,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                         ) {
                             item?.let { Text(it.name, size = TextSize.Sm, weight = FontWeight.SemiBold, color = chromePalette.foreground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
                             if (viewing.count > 1) {
-                                Text("${viewing.position + 1} of ${viewing.count}", size = TextSize.Xs, color = chromePalette.mutedForeground)
+                                Text("${viewing.index + 1} of ${viewing.count}", size = TextSize.Xs, color = chromePalette.mutedForeground)
                             }
                         }
                         GlassButton(Symbol.X, "Close", onClick = { store.closeViewer() }, symbolSize = IconSize.Xl)
