@@ -7034,14 +7034,15 @@ async fn an_agent_reads_any_thread_of_its_server_with_its_threads_token() {
         messages["items"].as_array().unwrap().iter().map(|item| item["type"].as_str().unwrap()).collect();
     assert_eq!(types.first(), Some(&"user"));
     assert!(types.iter().all(|kind| ["user", "assistant", "plan"].contains(kind)), "{types:?}");
-    let (_, first) =
+    let (_, latest) =
         read_thread(url, Some(token), json!({"thread_id": claude_thread, "view": "activity", "limit": 2})).await;
-    assert_eq!((first["items"].as_array().unwrap().len(), &first["has_more"]), (2, &json!(true)));
-    let after = first["next_position"].clone();
-    let (_, second) =
-        read_thread(url, Some(token), json!({"thread_id": claude_thread, "view": "activity", "after": after})).await;
-    assert!(second["items"][0]["position"].as_u64() > after.as_u64());
-    assert_eq!(second["has_more"], false);
+    assert_eq!((latest["items"].as_array().unwrap().len(), &latest["items"][1]["type"]), (2, &json!("turn_end")));
+    let mut earlier = json!({"thread_id": claude_thread, "view": "activity"});
+    earlier["before_position"] = latest["next"]["before_position"].clone();
+    let (_, earlier) = read_thread(url, Some(token), earlier).await;
+    assert_eq!((&earlier["items"][0]["type"], &earlier["next"]), (&json!("user"), &serde_json::Value::Null));
+    let last = earlier["items"].as_array().unwrap().last().unwrap();
+    assert!(last["position"].as_u64() < latest["items"][0]["position"].as_u64());
 
     let item_id = messages["items"][0]["item_id"].as_str().unwrap();
     let mut offset = json!(0);
@@ -7385,7 +7386,7 @@ async fn an_agent_drives_other_threads_only_within_its_own_access() {
     let message: serde_json::Value = serde_json::from_str(&said).unwrap();
     let message = &message["threads"][0]["found"];
     assert_eq!(listed(said), std::slice::from_ref(&greeter));
-    let read = json!({"thread_id": greeter, "after": message["position"].as_i64().unwrap() - 1, "limit": 1});
+    let read = json!({"thread_id": greeter, "after_position": message["position"].as_i64().unwrap() - 1, "limit": 1});
     let (said, _) = call_tool(url, token, "read_thread", read).await;
     let read: serde_json::Value = serde_json::from_str(&said).unwrap();
     assert_eq!(read["items"][0]["item_id"], message["item_id"]);
