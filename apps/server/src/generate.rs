@@ -9,7 +9,6 @@ use std::time::Duration;
 use motile_protocol::models::newest_of_family;
 use motile_protocol::wire::{Agent, AgentAccount, ModelInfo, Tokens};
 use serde_json::Value;
-use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::time::error::Elapsed;
 
@@ -235,11 +234,8 @@ async fn run(mut command: Command, environment: &Environment, cwd: &Path, prompt
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     crate::service::lower_child_priority(&mut command);
-    let mut child = command.spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(prompt.as_bytes()).await?;
-    }
-    let output = tokio::time::timeout(TIMEOUT, child.wait_with_output()).await??;
+    let output = crate::platform::output_given(command.spawn()?, Some(prompt));
+    let output = tokio::time::timeout(TIMEOUT, output).await??;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         anyhow::bail!("exited with {}: {}", output.status, stderr.trim().chars().take(400).collect::<String>());
