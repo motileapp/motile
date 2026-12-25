@@ -78,6 +78,9 @@ pub struct SkillSpan {
 #[derive(Deserialize, Default)]
 struct Chips {
     chips: Vec<SkillSpan>,
+    /// Skills never heard yet were left out.
+    #[serde(default)]
+    waiting: bool,
     #[serde(default)]
     answering: Option<GroupAnswering>,
 }
@@ -380,30 +383,32 @@ impl Store {
 
     /// The skills of the composer's agent that `text` names by their `$name`s, the threads it links
     /// to, and in the open thread's composer the side chat command it starts with, as byte ranges
-    /// of it with their names and labels.
+    /// of it with their names and labels. Answers at once, and says whether skills never heard yet were
+    /// left out, which with `wait` it waits for.
     pub fn read_skill_spans(
         &mut self,
         scope: &ComposerScope,
         text: String,
+        wait: bool,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Store, Vec<Spanned>, &mut Context<Store>) + 'static,
+        then: impl FnOnce(&mut Store, Vec<Spanned>, bool, &mut Context<Store>) + 'static,
     ) {
         let Some((server_id, project_id, account)) = self.composer_menu_place(scope).filter(|_| may_have_chips(&text))
         else {
-            return then(self, Vec::new(), cx);
+            return then(self, Vec::new(), false, cx);
         };
         let thread_id =
             self.selected_thread().filter(|_| *scope == ComposerScope::Main).map(|thread| thread.id.clone());
-        let command = Command::SkillChips { server_id, project_id, account, text: text.clone(), thread_id };
+        let command = Command::SkillChips { server_id, project_id, account, text: text.clone(), thread_id, wait };
         self.ask(command, move |store, result, cx| {
-            let Ok(answer) = result else { return then(store, Vec::new(), cx) };
+            let Ok(answer) = result else { return then(store, Vec::new(), false, cx) };
             let chips: Chips = serde_json::from_value(answer).unwrap_or_default();
             let spans = chips
                 .chips
                 .into_iter()
                 .filter_map(|span| Some((utf16_range(&text, span.start, span.len)?, span)))
                 .collect();
-            then(store, spans, cx);
+            then(store, spans, chips.waiting, cx);
         });
     }
 }
@@ -425,6 +430,7 @@ impl Store {
             account: String::new(),
             text: text.clone(),
             thread_id: Some(group.chat_id.clone()),
+            wait: true,
         };
         self.ask(command, move |store, result, cx| {
             let Ok(answer) = result else { return };
@@ -446,6 +452,12 @@ impl Store {
 fn lit_row(shown: &SkillMenu, lit: usize, menu: &SkillMenu) -> usize {
     let Some(row) = shown.rows.get(lit).filter(|_| lit > 0 && shown.typed == menu.typed) else { return 0 };
     menu.rows.iter().position(|other| other.name == row.name).unwrap_or(0)
+}
+
+/// Whether the word that `text` has something to `end` in is finished: a space or a line follows,
+/// after whatever punctuation.
+pub fn word_ended(text: &str, end: usize) -> bool {
+    text.get(end..).is_some_and(|after| after.contains(char::is_whitespace))
 }
 
 /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's
@@ -504,7 +516,7 @@ pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
 mod tests {
     use motile_core::render::rows::SkillChip;
 
-    use super::{SkillMenu, chips_in, lit_row, may_have_chips, skill_word, utf16_range};
+    use super::{SkillMenu, chips_in, lit_row, may_have_chips, skill_word, utf16_range, word_ended};
 
     #[test]
     fn the_lit_row_stays_lit_when_a_skill_is_added_and_the_first_is_lit_once_more_is_typed() {
@@ -522,6 +534,16 @@ mod tests {
         assert_eq!(lit_row(&shown, 0, &menu("$", &["deploy", "docs", "review"])), 0);
         assert_eq!(lit_row(&shown, 1, &menu("$", &["docs"])), 0);
         assert_eq!(lit_row(&shown, 1, &menu("$r", &["rename", "review"])), 0);
+    }
+
+    #[test]
+    fn a_word_is_finished_once_a_space_follows_whatever_punctuation_is_after_it() {
+        let ended = |text: &str| word_ended(text, "ask $review".len());
+        assert!(ended("ask $review now"));
+        assert!(ended("ask $review, then"));
+        assert!(ended("ask $review.\n"));
+        assert!(!ended("ask $review"));
+        assert!(!ended("ask $review."), "it may go on, as a version does");
     }
 
     #[test]
