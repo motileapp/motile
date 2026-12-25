@@ -350,7 +350,7 @@ fn answer(gateway: &Gateway, key: &ThreadKey, account: &Account, text: &str, tur
     let status = match event["type"].as_str() {
         Some("response.completed" | "response.done") => 200,
         Some("response.failed" | "response.incomplete") => 500,
-        Some("error") => event["status"].as_u64().unwrap_or(500) as u16,
+        Some("error") => limits::error_status(&event).unwrap_or(500),
         _ => return Answer::Forward,
     };
     let finished = turn.take().expect("a turn is under way");

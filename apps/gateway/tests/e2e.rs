@@ -307,13 +307,21 @@ async fn codex_image(
 
 async fn codex_socket(State(fake): Shared, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
     fake.see("/backend-api/codex/responses (ws)", &headers, b"");
-    upgrade.on_upgrade(move |socket| answer_socket(fake, socket))
+    upgrade.on_upgrade(move |socket| answer_socket(fake, bearer(&headers), socket))
 }
 
-async fn answer_socket(fake: Arc<Fake>, mut socket: WebSocket) {
+async fn answer_socket(fake: Arc<Fake>, token: String, mut socket: WebSocket) {
     while let Some(Ok(WsFrame::Text(text))) = socket.recv().await {
         let headers = HeaderMap::new();
         fake.see("ws response.create", &headers, text.as_bytes());
+        if fake.limited.lock().unwrap().contains(&token) {
+            let error = json!({"type": "error", "status_code": 429,
+                "error": {"type": "usage_limit_reached", "resets_at": now() + 3600}});
+            if socket.send(WsFrame::Text(error.to_string().into())).await.is_err() {
+                return;
+            }
+            continue;
+        }
         let limits = json!({"type": "codex.rate_limits", "rate_limits": {
             "primary": {"used_percent": 7.0, "window_minutes": 300, "reset_at": now() + 3600}}});
         let input = serde_json::from_str::<Value>(&text).map(|create| create["input"].clone()).unwrap_or_default();
@@ -974,6 +982,58 @@ async fn a_codex_account_signs_in_with_a_device_code_and_its_websocket_is_bridge
     assert_eq!((entry.input_tokens, entry.cache_read_tokens, entry.output_tokens), (200, 100, 30));
     let windows = harness.account(&harness.state().await, "acct-1").windows;
     assert_eq!((windows[0].label.as_str(), windows[0].used_percent), ("Session", 7.0));
+}
+
+/// Opens a Codex WebSocket for the thread, sends it a turn, and answers with the account it opened on
+/// and what came back until the turn or the socket ended.
+async fn codex_socket_turn(server: &Connection, thread: &str) -> (String, WsMessage) {
+    let (mut send, mut recv) = server.open_bi().await.unwrap();
+    let open = GatewayRequest::WebSocket {
+        thread: thread.into(),
+        agent: Agent::Codex,
+        path: "/responses".into(),
+        headers: vec![],
+        pin: None,
+    };
+    write_frame(&mut send, &open).await.unwrap();
+    let reply: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
+    let GatewayReply::WebSocketOpen { account: Some(account), .. } = reply else { panic!("a socket, got {reply:?}") };
+    let create = json!({"type": "response.create", "model": "gpt-5", "input": []}).to_string();
+    write_frame(&mut send, &WsMessage::Text { text: create }).await.unwrap();
+    loop {
+        let message: WsMessage = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
+        if !matches!(&message, WsMessage::Text { text } if text.contains("codex.rate_limits")) {
+            return (account, message);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_codex_socket_whose_account_reaches_its_limit_reopens_on_the_other_account() {
+    let harness = Harness::start().await;
+    harness.sign_in_codex().await;
+    let server = harness.server().await;
+    let (first, _) = codex_socket_turn(&server, "c1").await;
+    harness.sign_in_codex().await;
+    let token = |id: &str| harness.gateway.account(id).unwrap().tokens.access;
+
+    harness.fake.limited.lock().unwrap().insert(token(&first));
+    let (account, message) = codex_socket_turn(&server, "c1").await;
+    assert_eq!(account, first, "a thread stays on its account until that reaches its limit");
+    assert!(matches!(message, WsMessage::Close { code: 1012, .. }), "Codex is told to open another: {message:?}");
+    let status = harness.account(&harness.state().await, &first).status;
+    assert!(matches!(status, AccountStatus::Resting { .. }), "{status:?}");
+
+    let (other, message) = codex_socket_turn(&server, "c1").await;
+    assert_ne!(other, first);
+    assert!(matches!(&message, WsMessage::Text { text } if text.contains("response.completed")), "{message:?}");
+
+    harness.fake.limited.lock().unwrap().insert(token(&other));
+    let (_, message) = codex_socket_turn(&server, "c1").await;
+    assert!(
+        matches!(&message, WsMessage::Text { text } if text.contains("usage_limit_reached")),
+        "with every account spent Codex hears the limit: {message:?}"
+    );
 }
 
 /// The next message on `recv`, and whether it came packed.

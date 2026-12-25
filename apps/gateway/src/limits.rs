@@ -202,9 +202,15 @@ pub fn limit_reached(agent: Agent, status: u16, headers: &[(String, String)], bo
     Some(said.or(retry_after).filter(|until| *until > now).unwrap_or(now + REST_UNSAID))
 }
 
-/// A limit error a WebSocket sent in place of a response: `{"type":"error","status":429,…}`.
+/// The HTTP status a WebSocket's error event carries, as `status_code` or as `status`.
+pub fn error_status(event: &Value) -> Option<u16> {
+    let status = event["status_code"].as_u64().or_else(|| event["status"].as_u64())?;
+    u16::try_from(status).ok()
+}
+
+/// A limit error a WebSocket sent in place of a response: `{"type":"error","status_code":429,…}`.
 pub fn limit_reached_event(event: &Value, now: f64) -> Option<f64> {
-    if event["type"] != "error" || event["status"] != 429 {
+    if event["type"] != "error" || error_status(event) != Some(429) {
         return None;
     }
     let said = event["error"]["resets_at"].as_f64();
@@ -333,9 +339,11 @@ mod tests {
         assert_eq!(limit_reached(Agent::Codex, 429, &[], codex.as_bytes(), now), Some(9000.0));
         assert_eq!(limit_reached(Agent::Codex, 429, &[], b"", now), Some(now + REST_UNSAID));
 
-        let event =
-            json!({"type": "error", "status": 429, "error": {"type": "usage_limit_reached", "resets_at": 7000}});
-        assert_eq!(limit_reached_event(&event, now), Some(7000.0));
+        for status in ["status_code", "status"] {
+            let event =
+                json!({"type": "error", status: 429, "error": {"type": "usage_limit_reached", "resets_at": 7000}});
+            assert_eq!(limit_reached_event(&event, now), Some(7000.0), "{status}");
+        }
         assert_eq!(limit_reached_event(&json!({"type": "error", "error": {}}), now), None);
     }
 }
