@@ -122,6 +122,8 @@ const MOVE_BACK_TRIES: u32 = 8;
 const MODELS_FRESH: Duration = Duration::from_secs(60);
 /// How long the skills a project's agents listed are offered before they are asked again.
 const SKILLS_FRESH: Duration = Duration::from_secs(30);
+/// How long listing skills may keep a client waiting before the log says so.
+const SLOW_SKILLS: Duration = Duration::from_secs(1);
 const DONE_ON_MERGE: &str = "done_on_merge";
 const REMOVE_MERGED_WORKTREES: &str = "remove_merged_worktrees";
 const PULL_DEFAULT_BRANCH: &str = "pull_default_branch";
@@ -248,10 +250,10 @@ pub struct Hub {
     models: std::sync::Mutex<Vec<ModelInfo>>,
     /// When the agents were last asked for their models, held while they are asked.
     models_asked: Mutex<Option<Instant>>,
-    /// The skills each account's agent listed in each project, by project.
-    skills: std::sync::Mutex<HashMap<String, ListedSkills>>,
-    /// The listing of each project's skills last started, by project.
-    skill_listings: std::sync::Mutex<HashMap<String, SkillListing>>,
+    /// The skills each account's agent listed in each project, by project and account.
+    skills: std::sync::Mutex<HashMap<String, HashMap<String, ListedSkills>>>,
+    /// The listing of each project's skills last started for each account.
+    skill_listings: std::sync::Mutex<HashMap<(String, String), SkillListing>>,
     /// The skills of a project, once they changed.
     skill_updates: broadcast::Sender<Message>,
     skill_watch: std::sync::Mutex<skill_watch::SkillWatch>,
@@ -433,36 +435,30 @@ struct Seen {
     said: HashSet<String>,
 }
 
-/// What the agents listed of a project's skills, when, and the stamp of the folders they find
-/// them in, as it was before they were asked. `None` until every one has answered.
+/// What an account's agent listed of a project's skills, when, and the stamp of the folders it finds
+/// them in, as it was before it was asked.
 #[derive(Clone)]
 struct ListedSkills {
     at: Instant,
-    folders: Option<u64>,
-    accounts: Vec<AccountSkills>,
+    folders: u64,
+    skills: Vec<Skill>,
 }
 
-impl ListedSkills {
-    fn has(&self, account: &str) -> bool {
-        self.accounts.iter().any(|listed| listed.account == account)
-    }
-}
-
-/// A listing of a project's skills, of folders with the stamp `folders`. `answered` holds the
-/// accounts that have answered, and closes once the listing ends.
+/// An account's listing of a project's skills, of folders with the stamp `folders`. `ended` closes
+/// once it ends.
 #[derive(Clone)]
 struct SkillListing {
     folders: u64,
-    answered: watch::Receiver<HashSet<String>>,
+    ended: watch::Receiver<()>,
 }
 
 impl SkillListing {
-    /// Waits for the skills of `account`, or without one for everyone's.
-    async fn wait(mut self, account: Option<&str>) {
-        match account {
-            Some(account) => _ = self.answered.wait_for(|answered| answered.contains(account)).await,
-            None => while self.answered.changed().await.is_ok() {},
-        }
+    fn runs(&self) -> bool {
+        self.ended.has_changed().is_ok()
+    }
+
+    async fn wait(mut self) {
+        while self.ended.changed().await.is_ok() {}
     }
 }
 
@@ -4016,48 +4012,47 @@ impl Hub {
         Ok(Message::WorktreeStart { start: start.name().to_string(), problem })
     }
 
-    /// The skills each account's agent can run in the project, waiting only for those of `account`.
-    pub async fn skills(self: &Arc<Self>, project_id: &str, account: Option<&str>) -> anyhow::Result<Message> {
-        Ok(Message::Skills { accounts: self.listed_skills(project_id, account).await? })
-    }
-
-    /// The skills as the agents last listed them, at once. Behind the answer they are listed again
-    /// when a skill was added, removed or edited since, or after `SKILLS_FRESH` for those that come
-    /// from elsewhere, and what changed goes to the clients that follow them. Only skills never
-    /// listed are waited for: those of `account`, or without one everyone's.
-    async fn listed_skills(
-        self: &Arc<Self>,
-        project_id: &str,
-        account: Option<&str>,
-    ) -> anyhow::Result<Vec<AccountSkills>> {
+    /// The skills each account's agent can run in the project, as last listed, at once. Behind the
+    /// answer they are listed again when a skill was added, removed or edited since, or after
+    /// `SKILLS_FRESH` for those that come from elsewhere, and what changed goes to the clients that
+    /// follow them. Only skills never listed are waited for: those of the account `wanted`, or
+    /// without one everyone's.
+    pub async fn skills(self: &Arc<Self>, project_id: &str, wanted: Option<&str>) -> anyhow::Result<Message> {
+        let asked = Instant::now();
         let path = self.skills_path(project_id).await?;
-        let mut wanted: Vec<String> = self.skill_accounts(project_id).into_iter().map(|account| account.id).collect();
-        wanted.retain(|id| account.is_none_or(|account| account == id));
-        let known = self.lock_skills().get(project_id).cloned();
-        let Some(listed) = known.filter(|listed| wanted.iter().all(|account| listed.has(account))) else {
-            self.list_skills_again(project_id, &path, account).await;
-            return Ok(self.lock_skills().get(project_id).map(|listed| listed.accounts.clone()).unwrap_or_default());
-        };
-        if listed.folders != Some(self.skill_folders_stamp(&path)) || listed.at.elapsed() >= SKILLS_FRESH {
-            let (hub, project_id) = (self.clone(), project_id.to_string());
-            tokio::spawn(async move { hub.list_skills_again(&project_id, &path, None).await });
+        let accounts = self.skill_accounts(project_id);
+        self.watch_new_skill_folders(project_id, &accounts);
+        let mut unlisted = Vec::new();
+        for account in accounts {
+            let folders = self.skill_folders_stamp(&account, &path);
+            let listed = self.listed_skills(project_id, &account.id);
+            let is_fresh = |listed: &ListedSkills| listed.folders == folders && listed.at.elapsed() < SKILLS_FRESH;
+            if listed.as_ref().is_some_and(is_fresh) {
+                continue;
+            }
+            let is_wanted = wanted.is_none_or(|wanted| wanted == account.id);
+            let listing = self.skill_listing(project_id, &path, &account, folders);
+            if listing.folders != folders {
+                let (hub, project_id, path) = (self.clone(), project_id.to_string(), path.clone());
+                tokio::spawn(async move { hub.list_changed_skills_of_account(&project_id, &path, &account).await });
+            }
+            if listed.is_none() && is_wanted {
+                unlisted.push(listing);
+            }
         }
-        Ok(listed.accounts)
-    }
-
-    /// Lists the project's skills as they are now, and waits for those of `account`, or without one
-    /// for everyone's.
-    async fn list_skills_again(self: &Arc<Self>, project_id: &str, path: &Path, account: Option<&str>) {
-        let folders = self.skill_folders_stamp(path);
-        let listing = self.skill_listing(project_id, path, folders);
-        if listing.folders == folders {
-            return listing.wait(account).await;
+        for listing in unlisted {
+            listing.wait().await;
         }
-        // It started before the last change, so it may lack it.
-        listing.wait(None).await;
-        if self.lock_skills().get(project_id).is_none_or(|listed| listed.folders != Some(folders)) {
-            self.skill_listing(project_id, path, folders).wait(account).await;
+        if asked.elapsed() > SLOW_SKILLS {
+            tracing::warn!(
+                project_id,
+                account = wanted,
+                took_ms = asked.elapsed().as_millis() as u64,
+                "listed skills slowly"
+            );
         }
+        let listed = self.lock_skills().get(project_id).cloned().unwrap_or_default();
+        Ok(Message::Skills { accounts: in_account_order(&self.skill_accounts(project_id), &listed) })
     }
 
     /// The folder the agents list a project's skills in: a bot's home for its chat's.
@@ -4085,92 +4080,68 @@ impl Hub {
             .map(|(bot_id, _)| {
                 let project_id = bot_project_id(bot_id);
                 let account = self.skill_accounts(&project_id).into_iter().next().map(|account| account.id);
-                let listed = self.lock_skills();
-                let accounts = listed.get(&project_id).map(|listed| listed.accounts.as_slice()).unwrap_or_default();
-                let skills = accounts.iter().find(|listed| Some(&listed.account) == account.as_ref());
-                (bot_id.clone(), skills.map(|listed| listed.skills.clone()).unwrap_or_default())
+                let listed = account.and_then(|account| self.listed_skills(&project_id, &account));
+                (bot_id.clone(), listed.map(|listed| listed.skills).unwrap_or_default())
             })
             .collect()
     }
 
-    fn skill_folders_stamp(&self, project: &Path) -> u64 {
-        let accounts = self.agent_accounts();
-        let agents: Vec<_> =
-            accounts.iter().map(|account| (account.agent, self.account_environment(account))).collect();
-        skills::folders_stamp(&agents, project)
+    fn skill_folders_stamp(&self, account: &AgentAccount, project: &Path) -> u64 {
+        skills::folders_stamp(account.agent, &self.account_environment(account), project)
     }
 
-    /// The listing of the project's skills under way, or a new one of folders with the stamp `folders`.
-    fn skill_listing(self: &Arc<Self>, project_id: &str, path: &Path, folders: u64) -> SkillListing {
-        let mut listings = self.skill_listings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(listing) = listings.get(project_id).filter(|listing| listing.answered.has_changed().is_ok()) {
-            return listing.clone();
-        }
-        let (answers, answered) = watch::channel(HashSet::new());
-        let listing = SkillListing { folders, answered };
-        listings.insert(project_id.to_string(), listing.clone());
-        let (hub, project_id, path) = (self.clone(), project_id.to_string(), path.to_path_buf());
-        tokio::spawn(async move { hub.ask_skills(&project_id, &path, folders, answers).await });
-        listing
-    }
-
-    /// Asks each account's agent for the skills it can run in the project, the accounts at once, and
-    /// keeps each one's as it answers. What an agent last listed stays while it doesn't answer.
-    async fn ask_skills(
+    /// The account's listing of the project's skills under way, or a new one of folders with the
+    /// stamp `folders`.
+    fn skill_listing(
         self: &Arc<Self>,
         project_id: &str,
         path: &Path,
+        account: &AgentAccount,
         folders: u64,
-        answers: watch::Sender<HashSet<String>>,
-    ) {
-        let unlisted = || ListedSkills { at: Instant::now(), folders: None, accounts: Vec::new() };
-        self.lock_skills().entry(project_id.to_string()).or_insert_with(unlisted);
-        let hub = self.clone();
-        let following = tokio::spawn(async move { hub.follow_skill_folders().await });
-        let accounts = self.skill_accounts(project_id);
-        let mut asks = tokio::task::JoinSet::new();
-        for account in accounts.clone() {
-            let environment = self.account_environment(&account);
-            let path = path.to_path_buf();
-            asks.spawn(async move {
-                let skills = match (account.agent, environment.executable(account.agent)) {
-                    (_, None) => Some(Vec::new()),
-                    (Agent::Claude, Some(_)) => skills::claude_skills(&environment, &path).await,
-                    (Agent::Codex, Some(_)) => skills::codex_skills(&environment, &path).await,
-                    (Agent::Antigravity, Some(_)) => Some(Vec::new()),
-                    (Agent::OpenCode, Some(_)) => opencode::account::skills(&environment, &path).await,
-                };
-                (account.id, skills)
-            });
+    ) -> SkillListing {
+        let of = (project_id.to_string(), account.id.clone());
+        let mut listings = self.skill_listings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(listing) = listings.get(&of).filter(|listing| listing.runs()) {
+            return listing.clone();
         }
-        while let Some(answer) = asks.join_next().await {
-            let Ok((account, skills)) = answer else { continue };
-            self.keep_skills(project_id, &accounts, &account, skills);
-            answers.send_modify(|answered| _ = answered.insert(account));
-        }
-        let _ = following.await;
-        if let Some(listed) = self.lock_skills().get_mut(project_id) {
-            (listed.at, listed.folders) = (Instant::now(), Some(folders));
-        }
+        let (ending, ended) = watch::channel(());
+        let listing = SkillListing { folders, ended };
+        listings.insert(of, listing.clone());
+        let (hub, project_id, path, account) =
+            (self.clone(), project_id.to_string(), path.to_path_buf(), account.clone());
+        tokio::spawn(async move {
+            hub.ask_skills(&project_id, &path, &account, folders).await;
+            drop(ending);
+        });
+        listing
     }
 
-    /// Keeps what `answered` of the project's `accounts` listed, and tells the clients that follow
-    /// the skills once every account's are known and they changed.
-    fn keep_skills(&self, project_id: &str, accounts: &[AgentAccount], answered: &str, skills: Option<Vec<Skill>>) {
+    /// Asks the account's agent for the skills it can run in the project, and keeps them.
+    async fn ask_skills(self: &Arc<Self>, project_id: &str, path: &Path, account: &AgentAccount, folders: u64) {
+        let environment = self.account_environment(account);
+        let skills = match (account.agent, environment.executable(account.agent)) {
+            (_, None) => Some(Vec::new()),
+            (Agent::Claude, Some(_)) => skills::claude_skills(&environment, path).await,
+            (Agent::Codex, Some(_)) => skills::codex_skills(&environment, path).await,
+            (Agent::Antigravity, Some(_)) => Some(Vec::new()),
+            (Agent::OpenCode, Some(_)) => opencode::account::skills(&environment, path).await,
+        };
+        self.keep_skills(project_id, &account.id, folders, skills);
+    }
+
+    /// Keeps what the account listed of the project's skills, or what it last did while it doesn't
+    /// answer, and tells the clients that follow the skills once every account's are known and they
+    /// changed.
+    fn keep_skills(&self, project_id: &str, account: &str, folders: u64, skills: Option<Vec<Skill>>) {
+        let accounts = self.skill_accounts(project_id);
         let mut lists = self.lock_skills();
-        let Some(listed) = lists.get_mut(project_id) else { return };
-        let last = |id: &str| listed.accounts.iter().find(|listed| listed.account == id).cloned();
-        let unanswered = || last(answered).map(|listed| listed.skills).unwrap_or_default();
-        let answer = AccountSkills { account: answered.to_string(), skills: skills.unwrap_or_else(unanswered) };
-        let now: Vec<AccountSkills> = accounts
-            .iter()
-            .filter_map(|account| if account.id == answered { Some(answer.clone()) } else { last(&account.id) })
-            .collect();
-        if now == listed.accounts {
-            return;
-        }
-        listed.accounts = now.clone();
-        if now.len() == accounts.len() {
+        let listed = lists.entry(project_id.to_string()).or_default();
+        let before = listed.get(account).map(|listed| listed.skills.clone());
+        let skills = skills.or_else(|| before.clone()).unwrap_or_default();
+        let changed = before.as_ref() != Some(&skills);
+        listed.insert(account.to_string(), ListedSkills { at: Instant::now(), folders, skills });
+        let now = in_account_order(&accounts, listed);
+        if changed && now.len() == accounts.len() {
             let _ =
                 self.skill_updates.send(Message::ProjectSkills { project_id: project_id.to_string(), accounts: now });
         }
@@ -4181,56 +4152,84 @@ impl Hub {
         self.skill_updates.subscribe()
     }
 
-    /// Has the skills of the thread's project listed as they are now, for a message that may start
-    /// one.
+    /// Has the skills a message to the thread may start listed as they are now: those of its account,
+    /// and in a group chat each member's.
     async fn list_skills_now(self: &Arc<Self>, thread_id: Option<&str>, new_thread: Option<&NewThread>) {
         if let Some(group_id) = thread_id.and_then(|thread_id| self.slot(thread_id)?.group) {
-            let listing: Vec<_> = self
-                .named_members(&group_id)
-                .into_iter()
-                .map(|(bot_id, _)| {
-                    let hub = self.clone();
-                    tokio::spawn(async move { hub.list_changed_skills_of(&bot_project_id(&bot_id)).await })
-                })
-                .collect();
-            for listed in listing {
-                let _ = listed.await;
+            let mut listing = tokio::task::JoinSet::new();
+            for (bot_id, _) in self.named_members(&group_id) {
+                let hub = self.clone();
+                listing.spawn(async move { hub.list_changed_skills_of(&bot_project_id(&bot_id), None).await });
             }
+            listing.join_all().await;
             return;
         }
-        let project_id = match (thread_id, new_thread) {
-            (Some(thread_id), _) => self.thread(thread_id).await.map(|thread| thread.project_id),
-            (None, new_thread) => new_thread.map(|new_thread| new_thread.project_id.clone()),
+        let (project_id, account) = match (thread_id, new_thread) {
+            (Some(thread_id), _) => {
+                let Some(thread) = self.thread(thread_id).await else { return };
+                let account = self.account_of(&thread);
+                (thread.project_id, account)
+            }
+            (None, Some(new_thread)) => {
+                let account = new_thread.agent_account.as_deref().unwrap_or_default();
+                let account = account_for(&self.agent_accounts(), new_thread.agent, account);
+                (new_thread.project_id.clone(), account)
+            }
+            (None, None) => return,
         };
-        let Some(project_id) = project_id else { return };
-        let _ = self.list_changed_skills_of(&project_id).await;
+        let _ = self.list_changed_skills_of(&project_id, Some(&account.id)).await;
     }
 
-    /// Lists the project's skills again, and waits for them, unless they are listed as they are now.
-    async fn list_changed_skills_of(self: &Arc<Self>, project_id: &str) -> anyhow::Result<()> {
+    /// Lists the project's skills again, of the account `wanted` or without one of every account,
+    /// and waits for those that aren't listed as they are now.
+    async fn list_changed_skills_of(self: &Arc<Self>, project_id: &str, wanted: Option<&str>) -> anyhow::Result<()> {
         let path = self.skills_path(project_id).await?;
-        let accounts = self.skill_accounts(project_id);
-        let folders = self.skill_folders_stamp(&path);
-        let current = |listed: &ListedSkills| {
-            listed.folders == Some(folders) && accounts.iter().all(|account| listed.has(&account.id))
-        };
-        if !self.lock_skills().get(project_id).is_some_and(current) {
-            self.list_skills_again(project_id, &path, None).await;
+        let mut accounts = self.skill_accounts(project_id);
+        self.watch_new_skill_folders(project_id, &accounts);
+        accounts.retain(|account| wanted.is_none_or(|wanted| wanted == account.id));
+        let mut listing = tokio::task::JoinSet::new();
+        for account in accounts {
+            let (hub, project_id, path) = (self.clone(), project_id.to_string(), path.clone());
+            listing.spawn(async move { hub.list_changed_skills_of_account(&project_id, &path, &account).await });
         }
+        listing.join_all().await;
         Ok(())
     }
 
-    fn lock_skills(&self) -> std::sync::MutexGuard<'_, HashMap<String, ListedSkills>> {
+    /// Watches the folders of the project's skills once an account is to list them for the first time.
+    fn watch_new_skill_folders(self: &Arc<Self>, project_id: &str, accounts: &[AgentAccount]) {
+        let mut lists = self.lock_skills();
+        let listed = lists.entry(project_id.to_string()).or_default();
+        if accounts.iter().all(|account| listed.contains_key(&account.id)) {
+            return;
+        }
+        let hub = self.clone();
+        tokio::spawn(async move { hub.follow_skill_folders().await });
+    }
+
+    async fn list_changed_skills_of_account(self: &Arc<Self>, project_id: &str, path: &Path, account: &AgentAccount) {
+        let folders = self.skill_folders_stamp(account, path);
+        // The first may have started before the last change, and lack it.
+        for _ in 0..2 {
+            if self.listed_skills(project_id, &account.id).is_some_and(|listed| listed.folders == folders) {
+                return;
+            }
+            self.skill_listing(project_id, path, account, folders).wait().await;
+        }
+    }
+
+    fn lock_skills(&self) -> std::sync::MutexGuard<'_, HashMap<String, HashMap<String, ListedSkills>>> {
         self.skills.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn listed_skills(&self, project_id: &str, account: &str) -> Option<ListedSkills> {
+        self.lock_skills().get(project_id)?.get(account).cloned()
     }
 
     /// The skills the thread's account listed in its project that `text` starts.
     fn mentioned_skills(&self, thread: &Thread, text: &str) -> Vec<SkillMention> {
-        let account = self.account_of(thread).id;
-        let listed = self.lock_skills();
-        let accounts = listed.get(&thread.project_id).map(|listed| listed.accounts.as_slice()).unwrap_or_default();
-        let skills = accounts.iter().find(|listed| listed.account == account).map(|listed| listed.skills.as_slice());
-        skills::mentioned(text, skills.unwrap_or_default())
+        let listed = self.listed_skills(&thread.project_id, &self.account_of(thread).id);
+        skills::mentioned(text, &listed.map(|listed| listed.skills).unwrap_or_default())
     }
 
     /// Brings the base a new worktree starts from up to the remote's, and says where it starts now.
@@ -8416,6 +8415,15 @@ fn account_in(accounts: &[AgentAccount], thread: &Thread) -> AgentAccount {
 fn account_for(accounts: &[AgentAccount], agent: Agent, account_id: &str) -> AgentAccount {
     let found = accounts.iter().find(|account| account.id == account_id && account.agent == agent);
     found.cloned().unwrap_or_else(|| agent_accounts::default_of(accounts, agent))
+}
+
+/// The skills listed by account, in the order of `accounts`, without those never listed.
+fn in_account_order(accounts: &[AgentAccount], listed: &HashMap<String, ListedSkills>) -> Vec<AccountSkills> {
+    let skills = |account: &AgentAccount| {
+        let skills = listed.get(&account.id)?.skills.clone();
+        Some(AccountSkills { account: account.id.clone(), skills })
+    };
+    accounts.iter().filter_map(skills).collect()
 }
 
 /// The agent of the thread's account and the folder it keeps its sessions in, of the bot whose

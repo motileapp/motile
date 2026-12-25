@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use motile_protocol::wire::{AccountSkills, Message, Request, bot_of_project};
+use motile_protocol::wire::{AccountSkills, Message, Request, SkillSource, bot_of_project};
 use serde_json::Value;
 
 use super::{Core, Input, error_text, unexpected};
@@ -44,10 +44,18 @@ pub(super) struct SkillLists {
     /// What the servers are being asked for, and whether they sent newer skills meanwhile.
     asking: HashMap<Asked, bool>,
     waiting: Vec<Waiting>,
+    /// The projects whose skills were offered as their account has them elsewhere.
+    guessed: HashSet<(String, String)>,
 }
 
 fn has(list: Option<&Vec<AccountSkills>>, account: Option<&str>) -> bool {
     list.is_some_and(|list| account.is_none_or(|account| list.iter().any(|listed| listed.account == account)))
+}
+
+/// What `listed` has in any project, without the skills of the project it was listed in.
+fn anywhere(listed: &AccountSkills) -> AccountSkills {
+    let skills = listed.skills.iter().filter(|skill| skill.source != SkillSource::Project).cloned().collect();
+    AccountSkills { account: listed.account.clone(), skills }
 }
 
 /// `list` with the accounts `answered` has as they are there.
@@ -63,9 +71,10 @@ fn merged(mut list: Vec<AccountSkills>, answered: Vec<AccountSkills>) -> Vec<Acc
 
 impl Core {
     /// Answers with what `answer` makes of the skills listed for each of `projects`, as they were
-    /// last heard, and asks the server again behind the answer. Only skills never heard are waited
-    /// for: those of `account`, or without one a project's at all. A server too old to list them
-    /// has none, as has a bot's chat on a server too old to list a bot's.
+    /// last heard, and asks the server again behind the answer. Until a project's are heard, `account`
+    /// has those it has in the server's other projects. Only skills never heard are waited for: those
+    /// of `account`, or without one a project's at all. A server too old to list them has none, as has
+    /// a bot's chat on a server too old to list a bot's.
     pub(super) fn answer_with_listings(
         &mut self,
         id: u64,
@@ -87,9 +96,14 @@ impl Core {
             if !known || asked_at.is_none_or(|at| at.elapsed() >= SKILLS_FRESH) {
                 self.ask_skills(&server_id, project_id, account.clone());
             }
-            if !known {
-                missing.insert(project_id.clone());
+            if known {
+                continue;
             }
+            if self.listed_elsewhere(&server_id, account.as_deref()).is_some() {
+                self.skills.guessed.insert((server_id.clone(), project_id.clone()));
+                continue;
+            }
+            missing.insert(project_id.clone());
         }
         let waiting = Waiting { id, server_id, projects, account, missing, answer: Box::new(answer) };
         match link {
@@ -170,7 +184,8 @@ impl Core {
         }
         self.cache.set_skills(server_id, project_id, &accounts);
         self.skills.lists.insert((server_id.to_string(), project_id.to_string()), Some(accounts.clone()));
-        if before.is_some() {
+        let guessed = self.skills.guessed.remove(&(server_id.to_string(), project_id.to_string()));
+        if before.is_some() || guessed {
             self.emit(Event::SkillsChanged { server_id: server_id.to_string(), project_id: project_id.to_string() });
         }
         let heard = |waiting: &Waiting| has(Some(&accounts), waiting.account.as_deref());
@@ -184,11 +199,30 @@ impl Core {
     pub(super) fn forget_skills(&mut self, server_id: &str) {
         self.skills.lists.retain(|(listed, _), _| listed != server_id);
         self.skills.asked_at.retain(|(asked, _), _| asked != server_id);
+        self.skills.guessed.retain(|(guessed, _)| guessed != server_id);
     }
 
     fn skill_list(&mut self, server_id: &str, project_id: &str) -> Option<&Vec<AccountSkills>> {
         let key = (server_id.to_string(), project_id.to_string());
         self.skills.lists.entry(key).or_insert_with(|| self.cache.skills(server_id, project_id)).as_ref()
+    }
+
+    /// The skills `account` has in any project, as last heard of one of the server's.
+    fn listed_elsewhere(&mut self, server_id: &str, account: Option<&str>) -> Option<AccountSkills> {
+        let account = account?;
+        self.cache.projects_with_skills(server_id).iter().find_map(|project_id| {
+            let listed = self.skill_list(server_id, project_id)?.iter().find(|listed| listed.account == account)?;
+            Some(anywhere(listed)).filter(|listed| !listed.skills.is_empty())
+        })
+    }
+
+    /// The project's skills as last heard, with `account`'s from elsewhere until they are.
+    fn offered_list(&mut self, server_id: &str, project_id: &str, account: Option<&str>) -> Vec<AccountSkills> {
+        let mut list = self.skill_list(server_id, project_id).cloned().unwrap_or_default();
+        if !has(Some(&list), account) {
+            list.extend(self.listed_elsewhere(server_id, account));
+        }
+        list
     }
 
     /// Takes the commands that wait for the project's skills and are `ready`.
@@ -207,11 +241,9 @@ impl Core {
     }
 
     fn answer_waiting(&mut self, waiting: Waiting) {
-        let Waiting { id, server_id, projects, answer, .. } = waiting;
-        let lists: Vec<Vec<AccountSkills>> = projects
-            .iter()
-            .map(|project_id| self.skill_list(&server_id, project_id).cloned().unwrap_or_default())
-            .collect();
+        let Waiting { id, server_id, projects, account, answer, .. } = waiting;
+        let lists: Vec<Vec<AccountSkills>> =
+            projects.iter().map(|project_id| self.offered_list(&server_id, project_id, account.as_deref())).collect();
         self.reply(id, Ok(answer(&lists)));
     }
 }
@@ -221,6 +253,15 @@ mod tests {
     use motile_protocol::wire::{Skill, SkillSource};
 
     use super::*;
+
+    #[test]
+    fn an_account_s_skills_are_the_same_elsewhere_but_for_the_project_s() {
+        let mut known = listed("claude", &["ship-it", "land"]);
+        known.skills[1].source = SkillSource::Personal;
+        let mut expected = listed("claude", &["land"]);
+        expected.skills[0].source = SkillSource::Personal;
+        assert_eq!(anywhere(&known), expected);
+    }
 
     fn listed(account: &str, names: &[&str]) -> AccountSkills {
         let skill = |name: &&str| Skill {

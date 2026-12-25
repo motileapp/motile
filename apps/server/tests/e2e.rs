@@ -930,6 +930,44 @@ async fn an_account_s_skills_never_listed_dont_wait_for_another_account_s() {
 }
 
 #[tokio::test]
+async fn a_skill_changed_while_the_skills_are_listed_has_no_account_wait_for_another() {
+    let holding = [("FAKE_AGENT_SKILLS_HELD_FILE", "held.txt")];
+    let harness = Harness::with_sessions("fixtures/edit-and-run.jsonl", &holding).await;
+    let held = harness.dir.path().join("held.txt");
+    std::fs::write(&held, "claude codex").unwrap();
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await.unwrap();
+    let request = Request::Skills { project_id: new_thread.project_id.clone(), account: Some("claude".into()) };
+    let ask = || {
+        let (connection, request) = (connection.clone(), request.clone());
+        tokio::spawn(async move { connection.request(&request).await.unwrap() })
+    };
+
+    let first = ask();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let skill = Path::new(&harness.folder("project")).join(".claude/skills/deploy");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: deploy\ndescription: Deploy the app\n---\n").unwrap();
+    let second = ask();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    std::fs::write(&held, "codex").unwrap();
+    for asked in [first, second] {
+        let answer = tokio::time::timeout(Duration::from_secs(10), asked).await;
+        let Message::Skills { accounts } = answer.expect("it doesn't wait for Codex").unwrap() else {
+            panic!("skills")
+        };
+        let claude = accounts.iter().find(|listed| listed.account == "claude").expect("Claude's skills");
+        assert!(claude.skills.iter().any(|skill| skill.name == "review"));
+    }
+
+    let sent =
+        tokio::time::timeout(Duration::from_secs(10), send(&connection, None, Some(new_thread), "$deploy the app"));
+    let thread_id = sent.await.expect("a message doesn't wait for Codex's skills");
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.texts().last().unwrap(), &"I followed the `deploy` skill for: the app.");
+}
+
+#[tokio::test]
 async fn a_skill_added_is_listed_and_sent_to_the_clients_that_follow_the_skills_without_asking() {
     let harness = Harness::with_sessions("fixtures/edit-and-run.jsonl", &[]).await;
     harness.hub.keep_skills_watched();

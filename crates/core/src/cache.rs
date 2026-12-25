@@ -292,6 +292,16 @@ impl Cache {
         serde_json::from_str(&text?).ok()
     }
 
+    /// The projects of the server whose skills are kept.
+    pub fn projects_with_skills(&self, server_id: &str) -> Vec<String> {
+        let connection = self.connection();
+        let Ok(mut statement) = connection.prepare("SELECT project_id FROM skills WHERE server_id = ?1") else {
+            return Vec::new();
+        };
+        let Ok(rows) = statement.query_map([server_id], |row| row.get(0)) else { return Vec::new() };
+        rows.flatten().collect()
+    }
+
     pub fn set_skills(&self, server_id: &str, project_id: &str, accounts: &[AccountSkills]) {
         let text = serde_json::to_string(accounts).unwrap_or_default();
         let _ = self.connection().execute(

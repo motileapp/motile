@@ -2,7 +2,7 @@
 //! and every bot's home, and lists a project's skills again as soon as one is added, removed or edited there, for the
 //! clients that follow them. Nothing runs while nothing in them changes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use motile_protocol::wire::bot_of_project;
 use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
-use super::Hub;
+use super::{Hub, ListedSkills};
 use crate::agents::skills;
 
 /// How long a skill being written gets to be whole before it is listed.
@@ -69,15 +69,16 @@ impl Hub {
         // A folder just made is watched before it is looked in, so that a skill put in it meanwhile
         // is still noticed.
         self.follow_skill_folders().await;
+        let last = |accounts: &HashMap<String, ListedSkills>| accounts.values().map(|listed| listed.at).max();
         let mut listed: Vec<(String, Instant)> = self
             .lock_skills()
             .iter()
-            .filter(|(_, listed)| listed.at.elapsed() < RECENT)
-            .map(|(project_id, listed)| (project_id.clone(), listed.at))
+            .filter_map(|(project_id, accounts)| Some((project_id.clone(), last(accounts)?)))
+            .filter(|(_, at)| at.elapsed() < RECENT)
             .collect();
         listed.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
         for (project_id, _) in listed {
-            let _ = self.list_changed_skills_of(&project_id).await;
+            let _ = self.list_changed_skills_of(&project_id, None).await;
         }
     }
 
