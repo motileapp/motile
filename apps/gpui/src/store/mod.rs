@@ -1150,6 +1150,13 @@ impl Store {
                 self.apply_threads(threads.into_iter().map(ThreadInfo::from).collect(), &server_id, cx);
                 self.open_awaited(cx);
             }
+            Event::ThreadsChanged { server_id, threads, gone } => {
+                for thread in &threads {
+                    self.note_terminals(&thread.thread.terminals);
+                }
+                self.apply_changed(threads.into_iter().map(ThreadInfo::from).collect(), gone, &server_id, cx);
+                self.open_awaited(cx);
+            }
             Event::ThreadUpsert { thread } => {
                 self.note_terminals(&thread.thread.terminals);
                 self.upsert((*thread).into());

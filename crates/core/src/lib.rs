@@ -55,5 +55,6 @@ pub mod snooze;
 pub mod svg;
 pub mod sync;
 pub mod terminal;
+pub mod told;
 pub mod usage;
 pub mod voice;

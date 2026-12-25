@@ -24,6 +24,9 @@ use crate::models::*;
 use crate::panel::state::PanelTab;
 use crate::transcript::model::RowModel;
 
+/// How many changed threads are moved in their lists; for more, sorting the lists again is faster.
+const PLACED_ONE_BY_ONE: usize = 64;
+
 /// Where to go once a message is sent: the first of the `following` threads that is still awake, or
 /// a new thread in the project, set up like the draft that was `sent`.
 struct GoingOn {
@@ -60,6 +63,40 @@ impl Store {
             self.deleted_threads.insert(id, thread);
         }
         self.set_threads(kept);
+        self.threads_arrived(cx);
+    }
+
+    /// Leaves the server's threads as `apply_threads` would with its whole list.
+    pub(super) fn apply_changed(
+        &mut self,
+        changed: Vec<ThreadInfo>,
+        gone: Vec<String>,
+        server_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let of_server = |thread: &ThreadInfo| thread.server_id == server_id;
+        let shown = |id: &String| self.threads.get(id).or_else(|| self.deleted_threads.get(id));
+        let left: Vec<String> = gone.into_iter().filter(|id| shown(id).is_none_or(of_server)).collect();
+        let sorts_again = changed.len() + left.len() > PLACED_ONE_BY_ONE;
+        let left = left.into_iter().map(|id| (id, None));
+        for (id, thread) in left.chain(changed.into_iter().map(|thread| (thread.id.clone(), Some(thread)))) {
+            if !sorts_again || self.deletions.contains_key(&id) {
+                self.set_thread(thread, &id);
+                continue;
+            }
+            match thread {
+                Some(thread) => self.threads.insert(id, thread),
+                None => self.threads.remove(&id),
+            };
+        }
+        if sorts_again {
+            let threads = std::mem::take(&mut self.threads);
+            self.set_threads(threads);
+        }
+        self.threads_arrived(cx);
+    }
+
+    fn threads_arrived(&mut self, cx: &mut Context<Self>) {
         self.open_arrived_threads(cx);
         if let Selection::Thread(id) = &self.selection
             && !self.threads.contains_key(id)
@@ -1387,4 +1424,206 @@ impl Store {
 fn shown_value(attached: &[Attachment]) -> serde_json::Value {
     let files: Vec<AttachedFile> = attached.iter().map(Attachment::attached).collect();
     serde_json::to_value(files).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use gpui_kit::gpui::{Entity, TestAppContext};
+    use motile_core::api::{Event, ThreadView};
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::prefs::Prefs;
+
+    type Listed = HashMap<String, ThreadView>;
+
+    /// Two clients as they launch: the first is told whole lists, the second what changed.
+    struct Clients {
+        cx: TestAppContext,
+        stores: [Entity<Store>; 2],
+        folder: std::path::PathBuf,
+    }
+
+    impl Drop for Clients {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    impl Clients {
+        fn launch(last_open: Option<&str>) -> Self {
+            let folder = std::env::temp_dir().join(format!("motile-threads-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut cx = TestAppContext::single();
+            let stores = ["whole", "changed"].map(|name| {
+                let mut prefs = Prefs::load(folder.join(name));
+                if let Some(id) = last_open {
+                    prefs.set("selection", id);
+                }
+                cx.new(|cx| Store::with_prefs(prefs, true, None, cx))
+            });
+            Self { cx, stores, folder }
+        }
+
+        fn each<T>(&mut self, mut act: impl FnMut(&mut Store, &mut Context<Store>) -> T) -> [T; 2] {
+            let stores = self.stores.clone();
+            stores.map(|store| store.update(&mut self.cx, &mut act))
+        }
+
+        /// The server comes back with `after` where it had `before`.
+        fn come_back(&mut self, server_id: &str, before: &Listed, after: &Listed) {
+            let whole = Event::Threads { server_id: server_id.into(), threads: after.values().cloned().collect() };
+            let changed = after.iter().filter(|(id, thread)| before.get(*id) != Some(thread));
+            let changed = Event::ThreadsChanged {
+                server_id: server_id.into(),
+                threads: changed.map(|(_, thread)| thread.clone()).collect(),
+                gone: before.keys().filter(|id| !after.contains_key(*id)).cloned().collect(),
+            };
+            let stores = self.stores.clone();
+            for (store, event) in stores.iter().zip([whole, changed]) {
+                store.update(&mut self.cx, |store, cx| store.apply_event(event, cx));
+            }
+        }
+
+        fn assert_alike(&mut self, message: &str) {
+            let [whole, changed] = self.each(|store, _| {
+                let lists = &store.lists;
+                let lists = [&lists.active, &lists.working, &lists.snoozed, &lists.archived].map(Clone::clone);
+                let revealed = store.sidebar.revealed_thread_id.clone();
+                (lists, store.threads.clone(), opened(store), revealed, store.workspace_version)
+            });
+            assert!(whole == changed, "{message}");
+        }
+    }
+
+    fn opened(store: &Store) -> Option<String> {
+        store.selected_thread().map(|thread| thread.id.clone())
+    }
+
+    fn view(id: &str, server_id: &str, more: Value, section: Section) -> ThreadView {
+        let mut thread = json!({
+            "id": id, "title": id, "project_id": "api", "cwd": "", "agent": "claude", "model": null, "effort": null,
+            "access": "full", "created_at": 1.0, "updated_at": 1.0, "done_at": null, "running": false,
+            "needs_approval": false, "turn_ended_at": null, "rev": 0,
+        });
+        thread.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        ThreadView {
+            thread: serde_json::from_value(thread).unwrap(),
+            server_id: server_id.into(),
+            unread: false,
+            woke: false,
+            section,
+            deleting: false,
+            children: None,
+            moved: None,
+            read_only: false,
+            out_of_reach: false,
+            long: false,
+            pick: None,
+        }
+    }
+
+    fn listed(ids: &[&str], server_id: &str) -> Listed {
+        ids.iter().map(|id| (id.to_string(), view(id, server_id, json!({}), Section::Active))).collect()
+    }
+
+    #[test]
+    fn what_changed_leaves_the_lists_as_the_whole_list_does() {
+        let mut clients = Clients::launch(None);
+        let mut held = [("studio", Listed::new()), ("spark", Listed::new())];
+        let mut seed = 7u64;
+        let mut roll = |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        let sections = [Section::Active, Section::Working, Section::Snoozed, Section::Archived];
+        for round in 0..120 {
+            let (server_id, threads) = &mut held[roll(2)];
+            let before = threads.clone();
+            for _ in 0..[0, 1, 5, 150][roll(4)] {
+                let id = format!("{server_id}-{}", roll(200));
+                if roll(4) == 0 {
+                    threads.remove(&id);
+                    continue;
+                }
+                let mut time = || 1.0 + roll(50) as f64;
+                let more = json!({
+                    "title": round.to_string(), "position": time(), "working_position": time(), "done_at": time(),
+                    "snoozed_until": time(), "turn_ended_at": time(), "running": roll(2) == 0,
+                    "parent": (roll(2) == 0).then(|| json!({ "thread_id": format!("{server_id}-1") })),
+                });
+                threads.insert(id.clone(), view(&id, server_id, more, sections[roll(4)]));
+            }
+            clients.come_back(server_id, &before, threads);
+            clients.assert_alike(&format!("round {round}"));
+            // One is opened or deleted here in between, as the user does.
+            let mut ids: Vec<&String> = threads.keys().collect();
+            ids.sort();
+            let Some(id) = (!ids.is_empty()).then(|| ids[roll(ids.len())].clone()) else { continue };
+            clients.each(|store, cx| {
+                if !store.threads.contains_key(&id) {
+                    return;
+                }
+                match round % 3 {
+                    0 => store.delete(&id, cx),
+                    _ => store.select(Selection::Thread(id.clone()), cx),
+                }
+                if round % 6 == 0 {
+                    store.perform_undo(cx);
+                }
+            });
+            clients.assert_alike(&format!("round {round}, changed here"));
+        }
+    }
+
+    #[test]
+    fn the_thread_open_at_the_last_launch_opens_once_its_server_has_it() {
+        let mut clients = Clients::launch(Some("late"));
+        let (other, late) = (listed(&["other"], "studio"), listed(&["other", "late"], "studio"));
+        clients.come_back("studio", &Listed::new(), &other);
+        assert_eq!(clients.each(|store, _| opened(store)), [None, None]);
+        clients.come_back("studio", &other, &late);
+        assert_eq!(clients.each(|store, _| opened(store)), [Some("late".into()), Some("late".into())]);
+    }
+
+    #[test]
+    fn an_open_thread_that_is_gone_leaves_a_new_one() {
+        let mut clients = Clients::launch(None);
+        let open = listed(&["open"], "studio");
+        clients.come_back("studio", &Listed::new(), &open);
+        clients.each(|store, cx| store.select(Selection::Thread("open".into()), cx));
+        clients.come_back("studio", &open, &Listed::new());
+        let drafts = clients.each(|store, _| matches!(store.selection, Selection::Draft(_)));
+        assert_eq!(drafts, [true, true]);
+    }
+
+    #[test]
+    fn a_deleted_thread_stays_hidden_until_its_server_has_deleted_it() {
+        let mut clients = Clients::launch(None);
+        let before = listed(&["a", "b"], "studio");
+        clients.come_back("studio", &Listed::new(), &before);
+        clients.each(|store, cx| store.delete("a", cx));
+        let mut renamed = before.clone();
+        renamed.insert("a".into(), view("a", "studio", json!({ "title": "Renamed" }), Section::Active));
+        clients.come_back("studio", &before, &renamed);
+        assert_eq!(clients.each(|store, _| store.threads.len()), [1, 1]);
+        clients.each(|store, cx| store.perform_undo(cx));
+        clients.each(|store, _| assert_eq!(store.threads["a"].title, "Renamed"));
+
+        clients.each(|store, cx| store.delete("a", cx));
+        clients.come_back("studio", &renamed, &listed(&["b"], "studio"));
+        assert_eq!(clients.each(|store, _| store.deletions.len()), [0, 0]);
+    }
+
+    #[test]
+    fn a_thread_another_server_has_by_now_stays() {
+        let mut clients = Clients::launch(None);
+        let here = listed(&["moves"], "studio");
+        clients.come_back("studio", &Listed::new(), &here);
+        clients.come_back("spark", &Listed::new(), &listed(&["moves"], "spark"));
+        clients.come_back("studio", &here, &Listed::new());
+        clients.each(|store, _| assert_eq!(store.threads["moves"].server_id, "spark"));
+    }
 }

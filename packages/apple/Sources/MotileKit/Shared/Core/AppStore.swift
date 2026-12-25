@@ -1047,6 +1047,10 @@ final class AppStore {
             let serverID = event.string("server_id")
             let threads = event.objects("threads").map { ThreadInfo(json: $0) }
             return { [weak self] in self?.apply(threads: threads, serverID: serverID) }
+        case "threads_changed":
+            let serverID = event.string("server_id"), gone = event.strings("gone")
+            let changed = event.objects("threads").map { ThreadInfo(json: $0) }
+            return { [weak self] in self?.apply(changed: changed, gone: gone, serverID: serverID) }
         case "thread_upsert":
             let thread = ThreadInfo(json: event.object("thread") ?? [:])
             return { [weak self] in self?.upsert(thread) }
@@ -1421,6 +1425,34 @@ final class AppStore {
             if deletedThreads[id] == nil { deletions[id] = nil }
         }
         setThreads(kept)
+        threadsArrived()
+    }
+
+    /// Leaves the server's threads as `apply(threads:)` would with its whole list.
+    private func apply(changed: [ThreadInfo], gone: [String], serverID: String) {
+        let left = gone.filter { (anyThread($0) ?? deletedThreads[$0])?.serverID ?? serverID == serverID }
+        guard changed.count + left.count > Self.placedOneByOne else {
+            for id in left { place(nil, id: id) }
+            for thread in changed { place(thread, id: thread.id) }
+            showSelectedThread()
+            openSideChatThread()
+            return threadsArrived()
+        }
+        var kept = everyThread
+        for id in left {
+            if deletions[id] == nil { kept[id] = nil } else { place(nil, id: id) }
+        }
+        for thread in changed {
+            if deletions[thread.id] == nil { kept[thread.id] = thread } else { place(thread, id: thread.id) }
+        }
+        setThreads(kept)
+        threadsArrived()
+    }
+
+    /// How many changed threads are moved in their lists; for more, sorting the lists again is faster.
+    private static let placedOneByOne = 500
+
+    private func threadsArrived() {
         openArrivedThreads()
         if case .thread(let id) = selection, anyThread(id) == nil {
             openEmptyDraft()
@@ -1517,6 +1549,16 @@ final class AppStore {
             guard let thread else { return }
             return setGroup(group.with(chat: thread))
         }
+        guard deletions[id] == nil else { return place(thread, id: id) }
+        defer {
+            showSelectedThread()
+            if sideChat?.threadID == id { openSideChatThread() }
+        }
+        place(thread, id: id)
+    }
+
+    /// Puts the thread among the threads and in its list, or among the deleted ones.
+    private func place(_ thread: ThreadInfo?, id: String) {
         guard deletions[id] == nil else {
             deletedThreads[id] = thread
             if thread == nil { deletions[id] = nil }
@@ -1524,10 +1566,6 @@ final class AppStore {
         }
         let thread = thread.map(shelved)
         let before = threads[id]
-        defer {
-            showSelectedThread()
-            if sideChat?.threadID == id { openSideChatThread() }
-        }
         if thread?.inSidebar ?? true {
             threads[id] = thread
             if startedThreads[id] != nil { startedThreads[id] = nil }
