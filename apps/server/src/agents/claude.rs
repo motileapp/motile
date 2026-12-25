@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use motile_protocol::wire::{
-    Access, Approval, Item, ItemKind, SkillMention, Subagent, Tokens, ToolStatus, TurnSummary, Workflow, WorkflowAgent,
+    Access, Agent, Approval, Item, ItemKind, SkillMention, Subagent, Tokens, ToolStatus, TurnSummary, Workflow,
+    WorkflowAgent,
 };
 use serde_json::{Value, json};
 
@@ -86,7 +87,7 @@ pub fn arguments(turn: &Turn) -> Vec<String> {
         .map(String::from),
     );
     if let Some(model) = turn.model {
-        arguments.extend(["--model".to_string(), model.to_string()]);
+        arguments.extend(["--model".to_string(), called(model).to_string()]);
     }
     if let Some(effort) = turn.effort {
         arguments.extend(["--effort".to_string(), effort.to_string()]);
@@ -99,6 +100,13 @@ pub fn arguments(turn: &Turn) -> Vec<String> {
     }
     arguments.extend(["--append-system-prompt".to_string(), super::instructions(turn)]);
     arguments
+}
+
+/// The variable that has a process run every model with the smaller context window.
+pub const SMALLER_CONTEXT: &str = "CLAUDE_CODE_DISABLE_1M_CONTEXT";
+
+fn called(model: &str) -> &str {
+    super::model_and_window(Agent::Claude, model).0
 }
 
 /// The arguments with the long ones moved into files in `folder`, which has to last as long as the
@@ -228,7 +236,7 @@ pub fn interrupt() -> String {
 
 /// Lines that give a running process the settings of its thread that changed.
 pub fn model_line(model: Option<&str>) -> String {
-    control(json!({"subtype": "set_model", "model": model}))
+    control(json!({"subtype": "set_model", "model": model.map(called)}))
 }
 
 /// Offered as an effort, though to Claude Code it is `xhigh` with a setting that has it plan a

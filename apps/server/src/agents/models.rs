@@ -1,15 +1,19 @@
 //! The models each agent's accounts can run, and the effort each runs at when it isn't given one.
 //! Claude Code is asked for what its model picker lists, which depends on who is signed in, and
-//! for the settings it would apply to each; `codex app-server` for its list and its config;
+//! for the settings and the context window it would run each with; `codex app-server` for its list
+//! and its config, and Codex's catalog for the context windows;
 //! `agy acp` for those a new session offers.
 
-use motile_protocol::models::{LARGE_CONTEXT, claude_name};
+use motile_protocol::models::{LARGE_CONTEXT, claude_name, contexts};
 use motile_protocol::wire::{Agent, ModelContext, ModelInfo};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::environment::Environment;
 use super::{ask, claude};
+
+/// What Claude Code runs every model with when it is told to leave out the larger context window.
+const SMALLER_CLAUDE_CONTEXT: u64 = 200_000;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,26 +35,46 @@ pub async fn claude_models(environment: &Environment) -> Option<Vec<ModelInfo>> 
     for (index, model) in models.iter().enumerate() {
         let environment = environment.clone();
         let model = model.clone();
-        asks.spawn(async move { (index, claude_default_effort(&environment, &model).await) });
+        asks.spawn(async move { (index, claude_defaults(&environment, &model).await) });
     }
     while let Some(asked) = asks.join_next().await {
-        if let Ok((index, effort)) = asked {
-            models[index].default_effort = effort;
+        let Ok((index, (effort, window))) = asked else { continue };
+        let model = &mut models[index];
+        model.default_effort = effort;
+        if let Some(window) = window {
+            offer_smaller_context(model, window);
         }
     }
     Some(models)
 }
 
-/// The effort Claude Code runs `model` at when it isn't given one: the model's own, or what the
-/// account's settings say. Only a process started with the model reports it.
-async fn claude_default_effort(environment: &Environment, model: &ModelInfo) -> Option<String> {
-    if model.efforts.is_empty() {
-        return None;
+/// The effort and the context window Claude Code runs `model` with when it isn't given one: the
+/// model's own, or what the account's settings say. Only a process started with the model reports
+/// them.
+async fn claude_defaults(environment: &Environment, model: &ModelInfo) -> (Option<String>, Option<u64>) {
+    let arguments = ["--bare", "--model", default_run(model)];
+    let asked = ["get_settings", "get_context_usage"];
+    let mut answers = ask::claude(environment, &arguments, &asked).await.unwrap_or_default();
+    let mut answer = |name: &str| answers.remove(name).and_then(Result::ok);
+    let effort = answer("get_settings").and_then(|settings| applied_effort(&settings["applied"], &model.efforts));
+    (effort, answer("get_context_usage").and_then(|usage| usage["rawMaxTokens"].as_u64()))
+}
+
+/// What the model is run as when no context window is picked for it.
+fn default_run(model: &ModelInfo) -> &str {
+    model.contexts.iter().find(|context| context.default).map_or(&model.id, |context| &context.model)
+}
+
+/// Offers the smaller context window beside `window`, the one the model runs with, which Claude
+/// Code doesn't list. An older one lists both, which stay.
+fn offer_smaller_context(model: &mut ModelInfo, window: u64) {
+    if model.contexts.len() > 1 || window < SMALLER_CLAUDE_CONTEXT {
+        return;
     }
-    let arguments = ["--bare", "--model", model.id.as_str()];
-    let mut answers = ask::claude(environment, &arguments, &["get_settings"]).await.ok()?;
-    let settings = answers.remove("get_settings")?.ok()?;
-    applied_effort(&settings["applied"], &model.efforts)
+    let choices = contexts(default_run(model), window, &[SMALLER_CLAUDE_CONTEXT]);
+    if !choices.is_empty() {
+        model.contexts = choices;
+    }
 }
 
 fn applied_effort(applied: &Value, efforts: &[String]) -> Option<String> {
@@ -125,15 +149,48 @@ struct CodexEffort {
     reasoning_effort: String,
 }
 
+/// The context windows Codex's catalog gives a model: the one it runs with and the largest it can.
+#[derive(Deserialize)]
+struct CodexWindows {
+    slug: String,
+    context_window: Option<u64>,
+    max_context_window: Option<u64>,
+}
+
+impl CodexWindows {
+    /// The ones to choose from, where the account's config may set another than the model's own.
+    fn contexts(&self, configured: Option<u64>) -> Vec<ModelContext> {
+        let Some(own) = self.context_window else { return Vec::new() };
+        let largest = self.max_context_window.unwrap_or(own).max(own);
+        let default = configured.map_or(own, |configured| configured.min(largest));
+        contexts(&self.slug, default, &[own, largest])
+    }
+}
+
 /// What Codex lists in its own picker under the account of `environment`. `None` when it doesn't
 /// answer.
 pub async fn codex_models(environment: &Environment) -> Option<Vec<ModelInfo>> {
     let requests = [("model/list", json!({})), ("config/read", json!({}))];
-    let mut answers = ask::codex(environment, &requests).await.ok()?;
+    let (answers, catalog) = tokio::join!(ask::codex(environment, &requests), ask::codex_catalog(environment));
+    let mut answers = answers.ok()?;
     let listed = answers.remove("model/list")?.ok()?;
     let config = answers.remove("config/read").and_then(Result::ok).unwrap_or_default();
     let models = serde_json::from_value(listed["data"].clone()).ok()?;
-    Some(codex_list(models, config["config"]["model_reasoning_effort"].as_str()))
+    let mut models = codex_list(models, config["config"]["model_reasoning_effort"].as_str());
+    match catalog {
+        Ok(catalog) => offer_codex_contexts(&mut models, &catalog, config["config"]["model_context_window"].as_u64()),
+        Err(error) => tracing::warn!("Codex didn't say its models' context windows: {error:#}"),
+    }
+    Some(models)
+}
+
+fn offer_codex_contexts(models: &mut [ModelInfo], catalog: &Value, configured: Option<u64>) {
+    let known = catalog["models"].as_array().into_iter().flatten();
+    let known: Vec<CodexWindows> = known.filter_map(|model| CodexWindows::deserialize(model).ok()).collect();
+    for model in models {
+        let windows = known.iter().find(|windows| windows.slug == model.id);
+        model.contexts = windows.map(|windows| windows.contexts(configured)).unwrap_or_default();
+    }
 }
 
 /// The models to offer, each defaulting to the effort the account's config sets where it takes
@@ -227,6 +284,47 @@ mod tests {
     fn a_model_listed_only_with_the_smaller_context_has_no_window_to_choose() {
         let listed = serde_json::from_value(json!([{"value": "opus", "resolvedModel": "claude-opus-5-5"}])).unwrap();
         assert!(claude_list(listed)[0].contexts.is_empty());
+    }
+
+    fn offered(model: ModelInfo) -> Vec<String> {
+        let contexts = model.contexts.into_iter();
+        contexts.map(|context| format!("{} {} {}", context.label, context.model, context.default)).collect()
+    }
+
+    #[test]
+    fn a_model_listed_once_offers_the_smaller_context_beside_the_one_it_runs_with() {
+        let with_window = |value: &str, window: u64| {
+            let listed = json!([{"value": value, "resolvedModel": "claude-opus-5-6"}]);
+            let mut model = claude_list(serde_json::from_value(listed).unwrap()).remove(0);
+            offer_smaller_context(&mut model, window);
+            offered(model)
+        };
+        let choices = ["200k claude-opus-5-6[200k] false", "1M claude-opus-5-6 true"];
+        assert_eq!(with_window("opus", 1_000_000), choices);
+        let choices = ["200k claude-opus-5-6[200k] false", "1M claude-opus-5-6[1m] true"];
+        assert_eq!(with_window("opus[1m]", 1_000_000), choices, "an older Claude Code's name for it stays");
+        assert!(with_window("opus", 200_000).is_empty());
+        assert!(with_window("opus", 150_000).is_empty(), "the account's settings keep it below");
+    }
+
+    #[test]
+    fn codex_offers_the_context_windows_its_catalog_says() {
+        let catalog = json!({"models": [
+            {"slug": "gpt-6.3-astra", "context_window": 272_000, "max_context_window": 872_000},
+            {"slug": "gpt-5.5", "context_window": 272_000, "max_context_window": 272_000},
+        ]});
+        let with_config = |id: &str, configured: Option<u64>| {
+            let listed = json!([{"model": id, "displayName": id}]);
+            let mut models = codex_list(serde_json::from_value(listed).unwrap(), None);
+            offer_codex_contexts(&mut models, &catalog, configured);
+            offered(models.remove(0))
+        };
+        let own = ["272k gpt-6.3-astra true", "872k gpt-6.3-astra[872k] false"];
+        assert_eq!(with_config("gpt-6.3-astra", None), own);
+        let raised = ["272k gpt-6.3-astra[272k] false", "872k gpt-6.3-astra true"];
+        assert_eq!(with_config("gpt-6.3-astra", Some(2_000_000)), raised, "the config asks for more than there is");
+        assert!(with_config("gpt-5.5", None).is_empty());
+        assert!(with_config("gpt-unknown", None).is_empty());
     }
 
     #[test]

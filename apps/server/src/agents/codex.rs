@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use motile_protocol::wire::{
-    Access, Actor, Approval, QUESTION_TOOL, Subagent, Tokens, ToolCall, ToolStatus, TurnSummary,
+    Access, Actor, Agent, Approval, QUESTION_TOOL, Subagent, Tokens, ToolCall, ToolStatus, TurnSummary,
 };
 use serde_json::{Value, json};
 
@@ -60,13 +60,17 @@ pub fn input(thread_id: &str, prompt: &str, id: &str, settings: Settings) -> Str
 }
 
 fn with_settings(params: &mut Value, settings: Settings) {
-    if let Some(model) = settings.model {
+    if let Some(model) = settings.model.map(called) {
         params["model"] = json!(model);
         params["collaborationMode"] = collaboration_mode(model, settings.effort);
     }
     if let Some(effort) = settings.effort {
         params["effort"] = json!(effort);
     }
+}
+
+fn called(model: &str) -> &str {
+    super::model_and_window(Agent::Codex, model).0
 }
 
 /// A prompt for the turn that runs, which takes it after its next tool call.
@@ -308,7 +312,7 @@ impl Parser {
             "approvalsReviewer": reviewer,
             "developerInstructions": super::instructions(turn),
         });
-        if let Some(model) = turn.model {
+        if let Some(model) = turn.model.map(called) {
             thread["model"] = json!(model);
         }
         if let Some(session_id) = turn.session_id {
@@ -337,6 +341,9 @@ impl Parser {
             let headers = json!({(crate::gateway::CODEX_ACTOR_HEADER): format!("Bearer {token}")});
             thread["config"]["model_providers"]["motile"]["http_headers"] = headers;
         }
+        if let Some(window) = super::window_of(Agent::Codex, turn.model) {
+            thread["config"]["model_context_window"] = json!(window);
+        }
         Self {
             thread,
             resumes: turn.session_id.is_some(),
@@ -345,7 +352,7 @@ impl Parser {
             prompt_id: prompt_id.to_string(),
             inject: turn.handoff.map(|handoff| handoff.codex_items()),
             inline_prompt: turn.handoff.map(|handoff| handoff.inline(prompt)),
-            model: turn.model.map(String::from),
+            model: turn.model.map(|model| called(model).to_string()),
             effort: turn.effort.map(String::from),
             thread_id: None,
             ended: false,

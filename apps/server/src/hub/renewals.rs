@@ -60,7 +60,7 @@ impl Hub {
         let Some(renewal) = self.renewal_of(&live.stored.thread, &self.models()) else { return Ok(()) };
         let thread = &mut live.stored.thread;
         tracing::info!("{} goes on with {} after {:?}", thread.id, renewal.runs, thread.model);
-        thread.model = Some(renewal.runs);
+        self.set_model(thread, Some(renewal.runs))?;
         let mut told = vec![claude::model_line(thread.model.as_deref())];
         if thread.effort.take_if(|effort| !renewal.model.efforts.contains(effort)).is_some() {
             told.push(claude::effort_line(None));

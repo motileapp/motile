@@ -18,6 +18,7 @@ pub mod updates;
 use std::collections::HashMap;
 
 use base64::Engine;
+use motile_protocol::models::{LARGE_CONTEXT, split_window};
 use motile_protocol::wire::{Access, Agent, Approval, SkillMention, Subagent, Tokens, ToolCall, TurnSummary};
 use serde_json::Value;
 
@@ -359,6 +360,21 @@ pub struct Turn<'a> {
     pub repeated: &'a [String],
     /// The session has asked for the computer use driver's tools, so it has them from the start.
     pub uses_screen: bool,
+}
+
+/// What the agent calls the model that `id` names, and the context window that its process has to be
+/// started with for it, as neither Claude Code nor Codex changes it while it runs.
+pub fn model_and_window(agent: Agent, id: &str) -> (&str, Option<u64>) {
+    match agent {
+        Agent::Claude if id.ends_with(LARGE_CONTEXT) => (id, None),
+        Agent::Claude | Agent::Codex => split_window(id),
+        Agent::Antigravity | Agent::OpenCode => (id, None),
+    }
+}
+
+/// The context window a process that runs the model is started with, when it isn't the model's own.
+pub fn window_of(agent: Agent, model: Option<&str>) -> Option<u64> {
+    model.and_then(|id| model_and_window(agent, id).1)
 }
 
 /// What a turn of a process that runs already is started with.

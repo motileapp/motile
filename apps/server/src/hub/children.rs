@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use motile_protocol::models::is_named;
 use motile_protocol::now;
 use motile_protocol::wire::{
     Access, Actor, Agent, AgentAccount, AgentNotice, Approval, Ask, Interruption, ItemKind, Message, NewThread,
@@ -313,8 +314,12 @@ impl Hub {
                     .iter()
                     .filter(|model| model.account == account.id)
                     .map(|model| {
-                        json!({"id": model.id, "name": model.name, "efforts": model.efforts,
-                               "default_effort": model.default_effort})
+                        let mut told = json!({"id": model.id, "name": model.name, "efforts": model.efforts,
+                                              "default_effort": model.default_effort});
+                        if !model.contexts.is_empty() {
+                            told["contexts"] = json!(model.contexts);
+                        }
+                        told
                     })
                     .collect();
                 let read = limits.iter().find(|read| read.agent == account.agent && read.account_name == account.name);
@@ -572,7 +577,8 @@ impl Hub {
         let listed: Vec<_> = self.models().into_iter().filter(|model| model.account == account.id).collect();
         let model = match model.map(|model| model.trim().to_string()).filter(|model| !model.is_empty()) {
             Some(wanted) => {
-                match listed.iter().find(|model| model.id == wanted || model.name.eq_ignore_ascii_case(&wanted)) {
+                match listed.iter().find(|model| is_named(model, &wanted) || model.name.eq_ignore_ascii_case(&wanted)) {
+                    Some(found) if is_named(found, &wanted) => Some(wanted),
                     Some(found) => Some(found.id.clone()),
                     None if listed.is_empty() => Some(wanted),
                     None => {
@@ -584,7 +590,7 @@ impl Hub {
             None if account.agent == own.agent => own.model.clone(),
             None => None,
         };
-        let known = model.as_ref().and_then(|id| listed.iter().find(|listed| &listed.id == id));
+        let known = model.as_ref().and_then(|id| listed.iter().find(|listed| is_named(listed, id)));
         let effort = match effort.map(|effort| effort.trim().to_string()).filter(|effort| !effort.is_empty()) {
             Some(wanted) => {
                 if let Some(known) = known.filter(|known| !known.efforts.is_empty() && !known.efforts.contains(&wanted))

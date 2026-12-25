@@ -76,6 +76,24 @@ pub async fn codex(environment: &Environment, requests: &[(&str, Value)]) -> any
     .await
 }
 
+/// The models Codex knows under the account, with what `model/list` leaves out, as their context
+/// windows.
+pub async fn codex_catalog(environment: &Environment) -> anyhow::Result<Value> {
+    let executable = environment.executable(Agent::Codex).ok_or_else(|| anyhow::anyhow!("It isn't installed."))?;
+    let mut command = crate::platform::command(executable);
+    command
+        .args(["debug", "models"])
+        .current_dir(std::env::temp_dir())
+        .env_clear()
+        .envs(&environment.variables)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    crate::service::lower_child_priority(&mut command);
+    let output = tokio::time::timeout(ANSWER_WITHIN, command.output()).await??;
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
 /// `agy acp`, asked one request at a time once it has signed in with the account's Google sign-in.
 pub struct Acp {
     _child: Child,
