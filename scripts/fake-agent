@@ -383,6 +383,9 @@ if sys.argv[1:3] == ["login", "--device-auth"]:
 arguments_file = os.environ.get("FAKE_AGENT_ARGUMENTS_FILE")
 prompts_file = os.environ.get("FAKE_AGENT_PROMPTS_FILE")
 sessions_file = os.environ.get("FAKE_AGENT_SESSIONS_FILE")
+# With it, Claude Code lists the MCP servers it was given and no connector, as on a Gateway account, and
+# writes there how often it was asked of them before its first prompt.
+mcp_file = os.environ.get("FAKE_AGENT_MCP_FILE")
 
 
 def limit_file(agent):
@@ -569,11 +572,24 @@ def refused_by_gateway(message):
           "api_error_status": 429, "terminal_reason": "api_error"})
 
 
+def given_mcp_servers():
+    arguments = called_with()
+    if "--mcp-config" not in arguments:
+        return []
+    servers = json.loads(arguments[arguments.index("--mcp-config") + 1])["mcpServers"]
+    return [{"name": name, "status": "connected", "config": config, "tools": [{"name": "look"}]}
+            for name, config in servers.items()]
+
+
 def read_stdin():
+    asked_of_mcp, prompted = 0, False
     for line in sys.stdin:
         if not line.strip():
             continue
         message = json.loads(line)
+        if mcp_file and message["type"] == "user" and not prompted:
+            prompted = True
+            append(mcp_file, f"{asked_of_mcp}\n")
         if message["type"] == "user":
             ask_through_gateway(text_of(message["message"]["content"]))
             prompts.put(message)
@@ -581,6 +597,7 @@ def read_stdin():
             answers.put(message)
         if message["type"] == "control_request":
             record(message["request"])
+            asked_of_mcp += message["request"].get("subtype") == "mcp_status"
             answer_control(message)
     if os.environ.get("FAKE_AGENT_ENDS_FILE"):
         append(os.environ["FAKE_AGENT_ENDS_FILE"], json.dumps(called_with()) + "\n")
@@ -673,7 +690,8 @@ def answer_control(message):
     elif subtype == "list_models":
         answer = {"models": claude_models()}
     elif subtype == "mcp_status":
-        answer = {"mcpServers": [{"name": "claude.ai Linear", "status": "connected"}]}
+        connector = {"name": "claude.ai Linear", "status": "connected"}
+        answer = {"mcpServers": given_mcp_servers() if mcp_file else [connector]}
     elif subtype == "interrupt":
         # Ends at once, as it did when it was sent SIGINT, which Windows can't send it.
         emit({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": {}}})

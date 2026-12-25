@@ -261,20 +261,46 @@ pub fn mcp_status_line() -> String {
     control(json!({"subtype": "mcp_status"}))
 }
 
-/// Whether the answer to `mcp_status_line` says the MCP servers are ready for a turn, `waited`
-/// after the process started: none still connects, and claude.ai's connectors, which it fetches
-/// as it starts, are listed, unless they had the time to be. `None` for any other line.
-pub fn mcp_ready(line: &str, waited: Duration) -> Option<bool> {
-    let object: Value = serde_json::from_str(line).ok()?;
+/// The MCP servers the answer to `mcp_status_line` lists. `None` for any other line.
+pub fn mcp_servers(line: &str) -> Option<Vec<Value>> {
+    let mut object: Value = serde_json::from_str(line).ok()?;
     if object["type"] != "control_response" {
         return None;
     }
-    let servers = object["response"]["response"]["mcpServers"].as_array()?;
+    match object["response"]["response"]["mcpServers"].take() {
+        Value::Array(servers) => Some(servers),
+        _ => None,
+    }
+}
+
+/// Whether the MCP servers are ready for a turn, `waited` after the process started: none still
+/// connects, and claude.ai's connectors, which it fetches as it starts, are listed, unless they had
+/// the time to be.
+pub fn mcp_ready(servers: &[Value], waited: Duration) -> bool {
     if servers.iter().any(|server| server["status"] == "pending") {
-        return Some(false);
+        return false;
     }
     let listed = servers.iter().any(|server| server["name"].as_str().is_some_and(|name| name.starts_with(CONNECTOR)));
-    Some(listed || waited >= CONNECTORS_LISTED_WITHIN)
+    listed || waited >= CONNECTORS_LISTED_WITHIN
+}
+
+/// The address of Motile's MCP server, if the process of `turn` is given that one alone and runs on a
+/// Gateway account, where Claude Code leaves claude.ai's connectors out. Any other server may list
+/// more tools after it connects, so a process with one waits as long as ever.
+pub fn only_motile(turn: &Turn) -> Option<String> {
+    if turn.agent != Agent::Claude || turn.gateway_token.is_none() {
+        return None;
+    }
+    let mcp = turn.mcp.filter(|mcp| mcp.mcp_servers.is_empty() && mcp.computer_use.is_none())?;
+    Some(mcp.url.clone())
+}
+
+/// Whether `servers` are Motile's at `url` alone, connected with its tools, which never change.
+pub fn only_motile_is_ready(servers: &[Value], url: &str) -> bool {
+    let [server] = servers else { return false };
+    let is_motile = server["name"] == crate::mcp::SERVER_NAME && server["config"]["url"] == url;
+    let has_tools = server["tools"].as_array().is_some_and(|tools| !tools.is_empty());
+    is_motile && has_tools && server["status"] == "connected"
 }
 
 #[derive(Default)]
@@ -1808,22 +1834,100 @@ mod tests {
 
     #[test]
     fn mcp_servers_are_ready_once_none_connects_and_the_connectors_are_listed() {
-        let status = |servers: Value| {
-            let response = json!({"subtype": "success", "request_id": "r1", "response": {"mcpServers": servers}});
-            json!({"type": "control_response", "response": response}).to_string()
-        };
+        let ready = |servers: Value, waited| mcp_ready(servers.as_array().unwrap(), waited);
         let early = Duration::from_millis(300);
         let motile = json!({"name": "motile", "status": "connected"});
-        let connecting = json!([motile, {"name": "claude.ai Compend", "status": "pending"}]);
-        let connected = json!([motile, {"name": "claude.ai Compend", "status": "connected"}]);
-        assert_eq!(mcp_ready(&status(connecting), early), Some(false));
-        assert_eq!(mcp_ready(&status(connected), early), Some(true));
-        assert_eq!(mcp_ready(&status(json!([motile])), early), Some(false));
-        assert_eq!(mcp_ready(&status(json!([motile])), Duration::from_secs(3)), Some(true));
+        assert!(!ready(json!([motile, {"name": "claude.ai Compend", "status": "pending"}]), early));
+        assert!(ready(json!([motile, {"name": "claude.ai Compend", "status": "connected"}]), early));
+        assert!(!ready(json!([motile]), early));
+        assert!(ready(json!([motile]), Duration::from_secs(3)));
+        assert!(!ready(json!([]), early));
+        assert!(ready(json!([]), Duration::from_secs(2)));
+        assert!(!ready(json!([{"name": "slow", "status": "pending"}]), Duration::from_secs(4)));
+        assert!(ready(json!([{"name": "broken", "status": "failed"}]), Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn only_motiles_own_server_alone_is_ready_early() {
+        let url = "http://127.0.0.1:9/mcp";
+        let motile = json!({"name": "motile", "status": "connected", "config": {"url": url}, "tools": [{"name": "read_thread"}]});
+        let ready = |servers: Value| only_motile_is_ready(servers.as_array().unwrap(), url);
+        assert!(ready(json!([motile])));
+        assert!(!ready(json!([])));
+        for status in ["connected", "pending", "failed", "needs-auth", "disabled", "something new"] {
+            let other = json!({"name": "notes", "status": status, "tools": [{"name": "note"}]});
+            assert!(!ready(json!([motile, other])), "{status}");
+        }
+        for (field, value) in [
+            ("status", json!("pending")),
+            ("status", json!("failed")),
+            ("status", Value::Null),
+            ("tools", json!([])),
+            ("tools", Value::Null),
+            ("name", json!("claude.ai Linear")),
+            ("config", json!({"url": "http://127.0.0.1:9/elsewhere"})),
+            ("config", Value::Null),
+        ] {
+            let mut odd = motile.clone();
+            odd[field] = value;
+            assert!(!ready(json!([odd])), "{odd}");
+        }
+    }
+
+    #[test]
+    fn only_a_gateway_accounts_process_with_no_other_server_can_start_early() {
+        let access = |slugs: &[&str]| McpAccess {
+            url: "http://127.0.0.1:9/mcp".into(),
+            token: "secret".into(),
+            mcp_servers: slugs.iter().map(|slug| (slug.to_string(), format!("http://127.0.0.1:9/{slug}"))).collect(),
+            computer_use: None,
+            bot: None,
+        };
+        let (alone, more) = (access(&[]), access(&["tracker"]));
+        let url = |agent, gateway_token, mcp, session_id: Option<&str>| {
+            only_motile(&Turn {
+                agent,
+                model: None,
+                effort: None,
+                access: Access::Full,
+                session_id,
+                fork: session_id.is_some(),
+                handoff: None,
+                mcp,
+                bot: None,
+                gateway_token,
+                config_folder: None,
+                skills: &[],
+                thread_id: "t1",
+                attachments_folder: "/files",
+                repeated: &[],
+                uses_screen: false,
+            })
+        };
+        assert_eq!(url(Agent::Claude, Some("token"), Some(&alone), None), Some(alone.url.clone()));
+        assert_eq!(url(Agent::Claude, Some("token"), Some(&alone), Some("s1")), Some(alone.url.clone()));
+        assert_eq!(url(Agent::Claude, Some("token"), Some(&more), None), None);
+        assert_eq!(url(Agent::Claude, Some("token"), None, None), None);
+        assert_eq!(url(Agent::Claude, None, Some(&alone), None), None);
+        assert_eq!(url(Agent::Codex, Some("token"), Some(&alone), None), None);
+    }
+
+    #[test]
+    fn only_an_answer_that_lists_mcp_servers_is_read_as_one() {
+        let answer = |response: Value| {
+            let response = json!({"subtype": "success", "request_id": "r1", "response": response});
+            mcp_servers(&json!({"type": "control_response", "response": response}).to_string())
+        };
+        let motile = json!({"name": "motile", "status": "connected"});
+        assert_eq!(answer(json!({"mcpServers": [motile]})), Some(vec![motile]));
+        assert_eq!(answer(json!({"mcpServers": []})), Some(vec![]));
+        assert_eq!(answer(json!({"mcpServers": {"motile": "connected"}})), None);
+        assert_eq!(answer(json!({"servers": []})), None);
         assert_eq!(
-            mcp_ready(r#"{"type":"control_response","response":{"subtype":"success","request_id":"r2"}}"#, early),
+            mcp_servers(r#"{"type":"control_response","response":{"subtype":"success","request_id":"r2"}}"#),
             None
         );
-        assert_eq!(mcp_ready(r#"{"type":"system","subtype":"init"}"#, early), None);
+        assert_eq!(mcp_servers(r#"{"type":"system","subtype":"init"}"#), None);
+        assert_eq!(mcp_servers("not JSON"), None);
     }
 }
