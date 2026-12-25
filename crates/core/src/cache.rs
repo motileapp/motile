@@ -350,24 +350,25 @@ impl Cache {
         threads.collect()
     }
 
-    /// Replaces the server's threads with the list it sent. Threads it no longer has are dropped,
-    /// and the files only they showed are told.
+    /// Replaces the server's threads with the list it sent, writing only what differs. Threads it
+    /// no longer has are dropped, and the files only they showed are told.
     pub fn set_threads(&self, server_id: &str, threads: &[Thread]) -> Vec<String> {
         let mut connection = self.connection();
         let Ok(transaction) = connection.transaction() else { return Vec::new() };
-        let ids =
-            serde_json::to_string(&threads.iter().map(|thread| &thread.id).collect::<Vec<_>>()).unwrap_or_default();
-        let unshown = drop_items(
-            &transaction,
-            "SELECT id FROM threads WHERE server_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
-            [server_id, &ids],
-        );
-        let _ = transaction.execute(
-            "DELETE FROM threads WHERE server_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
-            [server_id, &ids],
-        );
+        let mut kept = payloads(&transaction, server_id).unwrap_or_default();
         for thread in threads {
-            let _ = upsert_thread(&transaction, server_id, thread);
+            if kept.remove(&thread.id) != serde_json::to_string(thread).ok() {
+                let _ = upsert_thread(&transaction, server_id, thread);
+            }
+        }
+        let mut unshown = Vec::new();
+        if !kept.is_empty() {
+            let gone = serde_json::to_string(&kept.keys().collect::<Vec<_>>()).unwrap_or_default();
+            unshown = drop_items(&transaction, "SELECT value FROM json_each(?1)", [&gone]);
+            let _ = transaction.execute(
+                "DELETE FROM threads WHERE server_id = ?1 AND id IN (SELECT value FROM json_each(?2))",
+                [server_id, &gone],
+            );
         }
         match transaction.commit() {
             Ok(()) => unshown,
@@ -863,6 +864,11 @@ fn shown_media<P: Params>(connection: &Connection, filter: &str, parameters: P) 
         return HashSet::new();
     };
     rows.flatten().flatten().flatten().collect()
+}
+
+fn payloads(connection: &Connection, server_id: &str) -> rusqlite::Result<HashMap<String, String>> {
+    let mut statement = connection.prepare("SELECT id, payload FROM threads WHERE server_id = ?1")?;
+    statement.query_map([server_id], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
 }
 
 fn upsert_thread(connection: &Connection, server_id: &str, thread: &Thread) -> rusqlite::Result<usize> {

@@ -1373,6 +1373,13 @@ pub enum Event {
         server_id: String,
         threads: Vec<ThreadView>,
     },
+    /// What makes the client's list of a server's threads whole again once it is back: those that are
+    /// new or differ, and the ids of those that are gone, unless another server has them by now.
+    ThreadsChanged {
+        server_id: String,
+        threads: Vec<ThreadView>,
+        gone: Vec<String>,
+    },
     ThreadUpsert {
         thread: Box<ThreadView>,
     },

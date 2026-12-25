@@ -126,6 +126,10 @@ impl Client {
                 self.threads.retain(|_, thread| thread.server_id != server_id);
                 self.threads.extend(threads.into_iter().map(|thread| (thread.thread.id.clone(), thread)));
             }
+            Event::ThreadsChanged { server_id, threads, gone } => {
+                self.threads.retain(|id, thread| thread.server_id != server_id || !gone.contains(id));
+                self.threads.extend(threads.into_iter().map(|thread| (thread.thread.id.clone(), thread)));
+            }
             Event::ThreadUpsert { thread } => {
                 self.threads.insert(thread.thread.id.clone(), *thread);
             }

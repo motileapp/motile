@@ -88,6 +88,7 @@ use crate::server_stats;
 use crate::skills::{self, Named, Offered};
 use crate::sync::{self as relay, Origin, SYNC_PROTOCOL};
 use crate::terminal::{self, TerminalStatus, TerminalView};
+use crate::told::Told;
 use crate::voice;
 use crate::{activity, usage};
 use motile_protocol::alerts::{ENDED_WORK_STAYS_SECS, ServerWork, WorkState};
@@ -246,6 +247,11 @@ enum Input {
     DeleteFailed {
         server_id: String,
         thread_ids: Vec<String>,
+    },
+    /// The server refused what a client shows already, which the client takes back.
+    ThreadRefused {
+        server_id: String,
+        thread_id: String,
     },
     /// The auth server didn't delete the server completely.
     ServerDeleteFailed {
@@ -930,6 +936,7 @@ struct Core {
     badge: RefCell<alerts::Badge>,
     /// What the agents do changed since it was last told; it is told on the next tick.
     work_changed: std::cell::Cell<bool>,
+    told: RefCell<Told>,
     work: Vec<motile_protocol::alerts::ServerWork>,
     /// What the phone gave for its pushes, sent to the auth server again when the settings change
     /// and until the auth server takes it.
@@ -1124,6 +1131,7 @@ fn load(
         heard: alerts::Heard::default(),
         badge: RefCell::default(),
         work_changed: std::cell::Cell::new(true),
+        told: RefCell::default(),
         work: Vec::new(),
         push_device: None,
         push_retry: alerts::PushRetry::default(),
@@ -1295,6 +1303,7 @@ impl Core {
             event,
             Event::ThreadUpsert { .. }
                 | Event::Threads { .. }
+                | Event::ThreadsChanged { .. }
                 | Event::ThreadDeleted { .. }
                 | Event::BotUpsert { .. }
                 | Event::Bots { .. }
@@ -1305,6 +1314,7 @@ impl Core {
         );
         if lists {
             self.work_changed.set(true);
+            self.told.borrow_mut().hear(&event);
         }
         (self.sink)(event);
     }
@@ -1541,7 +1551,8 @@ impl Core {
                 continue;
             };
             let threads = self.thread_views(server_id, server.threads.values().filter(|thread| !is_chat(thread)));
-            self.emit(Event::Threads { server_id: server_id.clone(), threads });
+            self.told.borrow_mut().told_one_window(server_id, &threads);
+            (self.sink)(Event::Threads { server_id: server_id.clone(), threads });
             self.emit_bots(server_id);
             self.emit_groups(server_id);
         }
@@ -1689,6 +1700,7 @@ impl Core {
                 self.emit_projects(&server_id, projects);
             }
             Input::DeleteFailed { server_id, thread_ids } => self.set_deleting(&server_id, &thread_ids, false),
+            Input::ThreadRefused { server_id, thread_id } => self.doubt(&server_id, &thread_id),
             Input::ServerDeleteFailed { server_id } => {
                 self.deleting_servers.remove(&server_id);
                 self.emit_servers();
@@ -3982,6 +3994,15 @@ impl Core {
         server.map_or_else(|| OTHER_SERVER.to_string(), |server| short_name(&server.device.name))
     }
 
+    /// The next `Welcome` tells the clients the thread again, as they may show it otherwise than told.
+    fn doubt(&self, server_id: &str, thread_id: &str) {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        if server.and_then(|server| server.threads.get(thread_id)).is_some_and(is_chat) {
+            return;
+        }
+        self.told.borrow_mut().doubt(server_id, thread_id);
+    }
+
     /// Shows the thread and the threads its agent started as deleting, which its server deletes
     /// with it, and answers with their ids.
     fn start_deleting(&mut self, server_id: &str, thread_id: &str) -> Vec<String> {
@@ -4696,10 +4717,10 @@ impl Core {
                     }
                     None => threads,
                 };
-                let threads: Vec<Thread> = threads.into_iter().filter(|thread| !is_chat(thread)).collect();
-                let chats: Vec<Thread> = bots.iter().map(Bot::chat).chain(groups.iter().map(GroupChat::chat)).collect();
+                let chats = bots.iter().map(Bot::chat).chain(groups.iter().map(GroupChat::chat));
+                let threads: Vec<Thread> = threads.into_iter().filter(|thread| !is_chat(thread)).chain(chats).collect();
                 self.cache.set_server_info(server_id, &info);
-                self.media.remove(&self.cache.set_threads(server_id, &[threads.as_slice(), &chats].concat()));
+                self.media.remove(&self.cache.set_threads(server_id, &threads));
                 self.cache.set_projects(server_id, &projects);
                 self.cache.keep(&bots_key(server_id), &bots);
                 self.cache.keep(&groups_key(server_id), &groups);
@@ -4707,8 +4728,7 @@ impl Core {
                 server.info = Some(info);
                 self.reprogram(server_id, true);
                 let Some(server) = self.server_mut(server_id) else { return };
-                server.threads =
-                    threads.iter().chain(&chats).map(|thread| (thread.id.clone(), thread.clone())).collect();
+                server.threads = threads.into_iter().map(|thread| (thread.id.clone(), thread)).collect();
                 server.bots = bots.into_iter().map(|bot| (bot.id.clone(), bot)).collect();
                 server.groups = groups.into_iter().map(|group| (group.id.clone(), group)).collect();
                 let bot_ids: Vec<String> = server.bots.keys().cloned().collect();
@@ -4717,9 +4737,12 @@ impl Core {
                 for bot_id in &bot_ids {
                     self.read_instructions(server_id, bot_id);
                 }
-                threads.iter().for_each(|thread| self.picks.settle(&self.cache, thread));
-                let views = self.thread_views(server_id, &threads);
-                let Some(server) = self.server_mut(server_id) else { return };
+                let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
+                    return;
+                };
+                let listed = || server.threads.values().filter(|thread| !is_chat(thread));
+                listed().for_each(|thread| self.picks.settle(&self.cache, thread));
+                let (changed, gone) = self.told.borrow().changes(server_id, self.thread_views(server_id, listed()));
                 // Threads deleted while the client was away are no longer followed.
                 let known: HashSet<String> = server.threads.keys().cloned().collect();
                 self.open.retain(|thread_id, open| open.server_id != server_id || known.contains(thread_id));
@@ -4731,7 +4754,7 @@ impl Core {
                     self.relay.reconnected.insert(server_id.to_string());
                 }
                 self.emit_servers();
-                self.emit(Event::Threads { server_id: server_id.to_string(), threads: views });
+                self.emit(Event::ThreadsChanged { server_id: server_id.to_string(), threads: changed, gone });
                 self.emit_bots(server_id);
                 self.emit_groups(server_id);
                 self.emit_projects(server_id, projects);
@@ -6624,6 +6647,9 @@ impl Core {
             }
             Command::PickSettings { server_id, thread_id, settings } => {
                 let picked = self.pick_settings(&server_id, &thread_id, settings);
+                if picked.is_err() {
+                    self.doubt(&server_id, &thread_id);
+                }
                 self.reply(id, picked.map(|_| json!({})));
             }
             Command::BotFaces => self.reply(id, Ok(json!({ "faces": bots::face_choices() }))),
@@ -6636,6 +6662,13 @@ impl Core {
             Command::Request { server_id, mut request } => {
                 if let Request::Continue { thread_id, runs_with } = &mut request {
                     *runs_with = self.picks.of(thread_id).cloned();
+                }
+                let shown_already = match &request {
+                    Request::Update { thread_id, .. } | Request::Delete { thread_id } => Some(thread_id.clone()),
+                    _ => None,
+                };
+                if let Some(thread_id) = &shown_already {
+                    self.doubt(&server_id, thread_id);
                 }
                 let link = match self.link(&server_id) {
                     Ok(link) => link,
@@ -6669,9 +6702,13 @@ impl Core {
                         let _ = inputs.send(Input::Instructions { server_id: server_id.clone(), bot_id, text });
                     }
                     if answer.is_err() && !deleting.is_empty() {
-                        let _ = inputs.send(Input::DeleteFailed { server_id, thread_ids: deleting });
+                        let _ = inputs.send(Input::DeleteFailed { server_id: server_id.clone(), thread_ids: deleting });
                     }
+                    let refused = shown_already.filter(|_| answer.is_err());
                     reply(&sink, id, answer.map(|message| serde_json::to_value(message).unwrap_or_default()));
+                    if let Some(thread_id) = refused {
+                        let _ = inputs.send(Input::ThreadRefused { server_id, thread_id });
+                    }
                 });
             }
             Command::Browse { server_id, query } => {
@@ -9658,7 +9695,7 @@ fn chat_names(server: &Server) -> impl Iterator<Item = (String, String)> + '_ {
 }
 
 /// A bot's chat, which is never listed as a thread.
-fn is_chat(thread: &Thread) -> bool {
+pub(crate) fn is_chat(thread: &Thread) -> bool {
     bot_of_project(&thread.project_id).is_some() || group_of_project(&thread.project_id).is_some()
 }
 
@@ -10530,5 +10567,315 @@ mod tests {
         let lead = children_in(&threads, &family, "lead").unwrap();
         assert_eq!((lead.running, lead.waiting.len(), lead.side_chats_work), (3, 1, true));
         assert_eq!(children_in(&threads, &family, "loop").unwrap().running, 1);
+    }
+
+    /// A client's list of threads, as every client applies the events.
+    #[derive(Default)]
+    struct Shown(HashMap<String, ThreadView>);
+
+    impl Shown {
+        fn apply(&mut self, event: &Event) {
+            match event {
+                Event::Threads { server_id, threads } => {
+                    self.0.retain(|_, thread| thread.server_id != *server_id);
+                    self.0.extend(threads.iter().map(|thread| (thread.thread.id.clone(), thread.clone())));
+                }
+                Event::ThreadsChanged { server_id, threads, gone } => {
+                    self.0.retain(|id, thread| thread.server_id != *server_id || !gone.contains(id));
+                    self.0.extend(threads.iter().map(|thread| (thread.thread.id.clone(), thread.clone())));
+                }
+                Event::ThreadUpsert { thread } => drop(self.0.insert(thread.thread.id.clone(), (**thread).clone())),
+                Event::ThreadDeleted { thread_id } => drop(self.0.remove(thread_id)),
+                _ => {}
+            }
+        }
+    }
+
+    /// A core whose account has servers it can't reach, which the test speaks for.
+    struct Stage {
+        handle: Handle,
+        events: tokio::sync::mpsc::UnboundedReceiver<Event>,
+        folder: tempfile::TempDir,
+        shown: Shown,
+        key: String,
+    }
+
+    impl Stage {
+        fn open(servers: &[(&str, &str)]) -> Self {
+            Self::open_again(tempfile::tempdir().unwrap(), servers)
+        }
+
+        /// Starts on what the last launch kept in the folder.
+        fn open_again(folder: tempfile::TempDir, servers: &[(&str, &str)]) -> Self {
+            let config = Config {
+                data_dir: folder.path().into(),
+                auth_url: "http://127.0.0.1:9".into(),
+                device_name: "test".into(),
+                platform: "linux".into(),
+                local_only: true,
+                direct_addr: None,
+                direct_addrs: HashMap::new(),
+                media_limit: None,
+                client: None,
+            };
+            let key = DeviceKey::load_or_create(&key_file(&config)).unwrap().public();
+            Cache::open(&folder.path().join("cache.sqlite")).unwrap().set_account(&account(servers));
+            let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+            let sink: EventSink = Arc::new(move |event| {
+                let _ = sender.send(event);
+            });
+            Self { handle: start(config, sink).unwrap(), events, folder, shown: Shown::default(), key }
+        }
+
+        fn list(&self, server_id: &str, message: Message) {
+            let _ = self.handle.inputs.send(Input::Link(server_id.into(), LinkEvent::List(message)));
+        }
+
+        /// The server answers a client that comes back: with what changed, or with everything.
+        fn welcome(&self, server_id: &str, threads: Vec<Thread>, removed: Option<Vec<String>>, bots: Vec<Bot>) {
+            let server = serde_json::from_value(json!({
+                "version": "1", "protocol": 1, "hostname": "box", "home": "/", "agents": [], "models": [],
+            }));
+            let (server, cursor) = (server.unwrap(), None);
+            let welcome =
+                Message::Welcome { server, threads, projects: Vec::new(), cursor, removed, bots, groups: Vec::new() };
+            self.list(server_id, welcome);
+        }
+
+        /// Applies what the core has said until now, and gives it with the whole lists it would
+        /// tell a client that starts now.
+        async fn settle(&mut self) -> (Vec<Event>, Vec<Event>) {
+            self.handle.send(1, Command::Replay);
+            let mut told = Vec::new();
+            loop {
+                let event = tokio::time::timeout(Duration::from_secs(60), self.events.recv()).await.unwrap().unwrap();
+                if let Event::Replayed { events, .. } = event {
+                    return (told, events);
+                }
+                self.shown.apply(&event);
+                told.push(event);
+            }
+        }
+    }
+
+    fn account(servers: &[(&str, &str)]) -> Me {
+        let device = |(key, name): &(&str, &str)| json!({"public_key": key, "kind": "server", "name": name, "platform": "linux", "created_at": 0.0});
+        let devices: Vec<Value> = servers.iter().map(device).collect();
+        serde_json::from_value(json!({ "user": { "email": "demo@motile.app" }, "devices": devices })).unwrap()
+    }
+
+    fn started_by(parent: &str) -> Option<motile_protocol::wire::ThreadParent> {
+        Some(motile_protocol::wire::ThreadParent { thread_id: parent.into(), server: None, tool_id: None, side: false })
+    }
+
+    fn bot(id: &str, chat_id: &str) -> Bot {
+        let face = json!({ "shape": bots::face_choices()[0].shape, "color": "blue" });
+        serde_json::from_value(json!({
+            "id": id, "chat_id": chat_id, "name": id, "face": face, "time_zone": "UTC", "home": "/", "agent": "claude",
+            "model": null, "effort": null, "access": "full", "created_at": 1.0, "updated_at": 1.0, "position": 1.0,
+            "working_position": 1.0, "running": false, "needs_approval": false, "turn_ended_at": null, "rev": 1,
+        }))
+        .unwrap()
+    }
+
+    /// The ids `ThreadsChanged` last told, those that changed and those that are gone.
+    fn told_changes(told: &[Event]) -> Option<(Vec<&str>, Vec<&str>)> {
+        told.iter().rev().find_map(|event| {
+            let Event::ThreadsChanged { threads, gone, .. } = event else { return None };
+            let mut changed: Vec<&str> = threads.iter().map(|thread| thread.thread.id.as_str()).collect();
+            changed.sort();
+            Some((changed, gone.iter().map(String::as_str).collect()))
+        })
+    }
+
+    #[tokio::test]
+    async fn a_server_that_comes_back_leaves_the_clients_as_its_whole_list_would() {
+        let servers = [("a", "studio"), ("b", "spark")];
+        let mut stage = Stage::open(&servers);
+        let mut held: HashMap<&str, HashMap<String, Thread>> = servers.map(|(id, _)| (id, HashMap::new())).into();
+        // What the clients would show if each server that comes back told its whole list.
+        let mut whole = Shown::default();
+        let mut seed = 7u64;
+        let mut roll = |below: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % below
+        };
+        for round in 0..150 {
+            let server_id = servers[roll(2) as usize].0;
+            let changes = [0, 1, 4, 40][roll(4) as usize];
+            let one_at_a_time = roll(3) == 0;
+            let (mut changed, mut removed) = (HashMap::new(), Vec::new());
+            for _ in 0..changes {
+                let id = format!("t{}", roll(60));
+                let before = held.get_mut(server_id).unwrap().remove(&id);
+                // A thread that is elsewhere comes over with its id, as one that moves does.
+                if before.is_some() && roll(4) == 0 {
+                    changed.remove(&id);
+                    removed.push(id);
+                    continue;
+                }
+                let time =
+                    |roll: &mut dyn FnMut(u64) -> u64| (roll(2) == 0).then(|| now().floor() - 50.0 + roll(100) as f64);
+                let thread = Thread {
+                    id: id.clone(),
+                    title: format!("{round}"),
+                    parent: (roll(2) == 0).then(|| started_by(&format!("t{}", roll(60)))).flatten(),
+                    agents: roll(2) as u32,
+                    turn_ended_at: time(&mut roll),
+                    archived_at: time(&mut roll),
+                    snoozed_until: time(&mut roll),
+                    woke_at: time(&mut roll),
+                    moved_from: (roll(4) == 0)
+                        .then(|| serde_json::from_value(json!({ "server": "b", "thread_id": "x" })).unwrap()),
+                    rev: round,
+                    ..thread(roll(3) == 0, roll(5) == 0, roll(5) == 0)
+                };
+                removed.retain(|gone| *gone != id);
+                changed.insert(id, thread);
+            }
+            held.get_mut(server_id).unwrap().extend(changed.clone());
+            if one_at_a_time {
+                removed.into_iter().for_each(|thread_id| stage.list(server_id, Message::ThreadDeleted { thread_id }));
+                changed.into_values().for_each(|thread| stage.list(server_id, Message::ThreadUpsert { thread }));
+            } else if roll(3) == 0 {
+                stage.welcome(server_id, held[server_id].values().cloned().collect(), None, Vec::new());
+            } else {
+                stage.welcome(server_id, changed.into_values().collect(), Some(removed), Vec::new());
+            }
+            // What changes how a thread shows without its server saying so.
+            let thread_id = format!("t{}", roll(60));
+            match roll(6) {
+                0 => stage.handle.send(2, Command::MarkSeen { thread_id }),
+                1 => {
+                    let settings =
+                        RunSettings { model: Some("next".into()), ..thread(false, false, false).run_settings() };
+                    stage.handle.send(2, Command::PickSettings { server_id: server_id.into(), thread_id, settings });
+                }
+                2 => {
+                    let named = [("a", "studio"), ("b", if roll(2) == 0 { "spark" } else { "forge" })];
+                    let checked = Input::AccountChecked { key: stage.key.clone(), result: Ok(account(&named)) };
+                    let _ = stage.handle.inputs.send(checked);
+                }
+                // The other server leaves the account and joins it again, with nothing kept of it.
+                3 => {
+                    let left = account(&servers.into_iter().filter(|(id, _)| *id == server_id).collect::<Vec<_>>());
+                    for me in [left, account(&servers)] {
+                        let checked = Input::AccountChecked { key: stage.key.clone(), result: Ok(me) };
+                        let _ = stage.handle.inputs.send(checked);
+                    }
+                    held.iter_mut().filter(|(id, _)| **id != server_id).for_each(|(_, threads)| threads.clear());
+                }
+                _ => {}
+            }
+            stage.welcome(server_id, Vec::new(), Some(Vec::new()), Vec::new());
+            let (told, lists) = stage.settle().await;
+            told.iter()
+                .filter(|event| !matches!(event, Event::ThreadsChanged { .. }))
+                .for_each(|event| whole.apply(event));
+            let of_server = |event: &&Event| matches!(event, Event::Threads { server_id: of, .. } if of == server_id);
+            lists.iter().filter(of_server).for_each(|event| whole.apply(event));
+            for (id, thread) in &whole.0 {
+                assert_eq!(stage.shown.0.get(id), Some(thread), "round {round}");
+            }
+            assert_eq!(stage.shown.0.len(), whole.0.len(), "round {round}");
+        }
+        for (server_id, _) in servers {
+            stage.welcome(server_id, Vec::new(), Some(Vec::new()), Vec::new());
+        }
+        stage.settle().await;
+        let cache = Cache::open(&stage.folder.path().join("cache.sqlite")).unwrap();
+        for (server_id, threads) in held {
+            let kept = cache.threads(server_id).into_iter().map(|kept| (kept.thread.id.clone(), kept.thread));
+            assert_eq!(kept.collect::<HashMap<_, _>>(), threads);
+        }
+        stage.handle.stop();
+    }
+
+    #[tokio::test]
+    async fn a_server_that_comes_back_tells_only_what_changed_and_the_threads_above_it() {
+        let mut stage = Stage::open(&[("a", "studio")]);
+        let named = |id: &str, parent: Option<&str>| Thread {
+            id: id.into(),
+            parent: parent.and_then(started_by),
+            ..thread(false, false, false)
+        };
+        let threads = [
+            named("top", None),
+            named("lead", Some("top")),
+            named("worker", Some("lead")),
+            named("other", None),
+            named("asked", Some("chat")),
+        ];
+        let bots = vec![bot("scout", "chat")];
+        stage.welcome("a", threads.to_vec(), None, bots.clone());
+        let (told, _) = stage.settle().await;
+        assert_eq!(told_changes(&told).unwrap().0.len(), 5);
+
+        stage.welcome("a", threads.to_vec(), None, bots.clone());
+        let (told, _) = stage.settle().await;
+        assert_eq!(told_changes(&told).unwrap(), (vec![], vec![]));
+
+        let working = Thread { running: true, ..threads[2].clone() };
+        stage.welcome("a", vec![working], Some(Vec::new()), bots.clone());
+        let (told, _) = stage.settle().await;
+        assert_eq!(told_changes(&told).unwrap(), (vec!["lead", "top", "worker"], vec![]));
+
+        // A bot's chat goes with its bot, never as a thread.
+        let settings = RunSettings { model: Some("next".into()), ..threads[0].run_settings() };
+        let pick = Command::PickSettings { server_id: "a".into(), thread_id: "chat".into(), settings };
+        stage.handle.send(2, pick);
+        stage.welcome("a", Vec::new(), Some(vec!["worker".into(), "asked".into()]), bots);
+        let (told, _) = stage.settle().await;
+        let (changed, mut gone) = told_changes(&told).unwrap();
+        gone.sort();
+        assert_eq!((changed, gone), (vec!["lead", "top"], vec!["asked", "worker"]));
+        stage.handle.stop();
+    }
+
+    #[tokio::test]
+    async fn at_a_launch_the_servers_whole_list_tells_only_what_the_cache_had_otherwise() {
+        let mut stage = Stage::open(&[("a", "studio")]);
+        let mut threads: Vec<Thread> = (0..200)
+            .map(|n| Thread {
+                id: format!("t{n}"),
+                created_at: now().floor() + f64::from(n),
+                ..thread(false, false, false)
+            })
+            .collect();
+        stage.welcome("a", threads.clone(), None, vec![bot("scout", "chat")]);
+        stage.settle().await;
+        stage.handle.stop();
+
+        let mut stage = Stage::open_again(stage.folder, &[("a", "studio")]);
+        threads.remove(0);
+        threads[4].title = "Renamed".into();
+        stage.welcome("a", threads, None, vec![bot("scout", "chat")]);
+        let (told, _) = stage.settle().await;
+        let cached = told.iter().find_map(|event| match event {
+            Event::Threads { threads, .. } => Some(threads.len()),
+            _ => None,
+        });
+        assert_eq!((cached, told_changes(&told).unwrap()), (Some(200), (vec!["t5"], vec!["t0"])));
+        stage.handle.stop();
+    }
+
+    #[tokio::test]
+    async fn a_thread_a_client_changed_before_its_server_is_told_again_when_the_server_comes_back() {
+        let mut stage = Stage::open(&[("a", "studio")]);
+        let threads = ["renamed", "deleted", "other"].map(|id| Thread { id: id.into(), ..thread(false, false, false) });
+        stage.welcome("a", threads.to_vec(), None, Vec::new());
+        let change = ThreadChange { title: Some("Mine".into()), ..Default::default() };
+        let requests = [
+            Request::Update { thread_id: "renamed".into(), change: change.clone() },
+            Request::Update { thread_id: "never-there".into(), change },
+            Request::Delete { thread_id: "deleted".into() },
+        ];
+        for request in requests {
+            stage.handle.send(2, Command::Request { server_id: "a".into(), request });
+        }
+        stage.welcome("a", Vec::new(), Some(Vec::new()), Vec::new());
+        let (told, _) = stage.settle().await;
+        assert_eq!(told_changes(&told).unwrap(), (vec!["deleted", "renamed"], vec!["never-there"]));
+        stage.handle.stop();
     }
 }

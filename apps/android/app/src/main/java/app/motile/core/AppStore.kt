@@ -192,6 +192,9 @@ data class ThreadSignIn(val threadID: String, val accountID: String)
 /** An update a server can't install itself, which the command installs on its machine. */
 data class UpdateByHand(val serverID: String, val message: String, val install: InstallCommand)
 
+/** How many changed threads are moved in their lists; for more, sorting the lists again is faster. */
+private const val PLACED_ONE_BY_ONE = 4
+
 /**
  * Everything the views show. It mirrors the core: commands go to it, and its events change the
  * state here. All of it is used on the main thread.
@@ -937,6 +940,12 @@ class AppStore(private val context: Context) {
                 val threads = event.objects("threads").map { ThreadInfo(it) }
                 return { applyThreads(threads, serverID) }
             }
+            "threads_changed" -> {
+                val serverID = event.string("server_id")
+                val gone = event.strings("gone")
+                val changed = event.objects("threads").map { ThreadInfo(it) }
+                return { applyChanged(changed, gone, serverID) }
+            }
             "thread_upsert" -> {
                 val thread = ThreadInfo(event.obj("thread") ?: EmptyJSON)
                 return { upsert(thread) }
@@ -1358,6 +1367,28 @@ class AppStore(private val context: Context) {
         }
         terminals.listed(new)
         replaceThreads(kept)
+        threadsArrived()
+    }
+
+    /** Leaves the server's threads as `applyThreads` would with its whole list. */
+    private fun applyChanged(changed: List<ThreadInfo>, gone: List<String>, serverID: String) {
+        val left = gone.filter { ((anyThread(it) ?: deletedThreads[it])?.serverID ?: serverID) == serverID }
+        val placed = left.associateWith<String, ThreadInfo?> { null } + changed.associateBy { it.id }
+        terminals.listed(changed)
+        if (placed.size > PLACED_ONE_BY_ONE) {
+            val kept = everyThread.toMutableMap()
+            for ((id, thread) in placed) {
+                if (id in deletions) keepDeleted(id, thread) else if (thread == null) kept.remove(id) else kept[id] = thread
+            }
+            replaceThreads(kept)
+        } else {
+            for ((id, thread) in placed) placeThread(thread, id)
+            showSelectedThread()
+        }
+        threadsArrived()
+    }
+
+    private fun threadsArrived() {
         openArrivedThreads()
         (selection as? Selection.Thread)?.let { if (anyThread(it.id) == null) openEmptyDraft() }
         markOpenThreadSeen()
@@ -1483,6 +1514,12 @@ class AppStore(private val context: Context) {
     private fun setThread(given: ThreadInfo?, id: String) {
         botOfChat(id)?.let { bot -> return given?.let { setBot(bot.copy(chat = it)) } ?: Unit }
         groupOfChat(id)?.let { group -> return given?.let { setGroup(group.copy(chat = it)) } ?: Unit }
+        placeThread(given, id)
+        showSelectedThread()
+    }
+
+    /** Puts the thread among the threads and in its list, or among the deleted ones. */
+    private fun placeThread(given: ThreadInfo?, id: String) {
         if (id in deletions) return keepDeleted(id, given)
         val thread = given?.let(::shelved)
         val before = threads[id]
@@ -1493,7 +1530,6 @@ class AppStore(private val context: Context) {
             threads = if (thread == null) threads - id else threads + (id to thread)
             if (id in startedThreads) startedThreads = startedThreads - id
         }
-        showSelectedThread()
         relist(before, thread, ::changeList)
     }
 
