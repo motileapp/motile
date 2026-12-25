@@ -281,7 +281,7 @@ class RowView: FlippedView {
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .ui(let content):
             return ProgramRowView.height(content, width: width, chat: row.chat, underLine: row.underLine)
-        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .routine, .page, .member, .time, .serverNote, .showScreen, .noteEnd, .foldEnd, .moved, .queued, .gap,
+        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .routine, .page, .member, .time, .serverNote, .showScreen, .foldEnd, .moved, .queued, .gap,
             .unknown:
             return estimateInColumn(row, width: width)
         }
@@ -356,8 +356,6 @@ class RowView: FlippedView {
             return ServerNoteRowView.height(label: note.label, width: width, apart: row.apart)
         case .showScreen:
             return ShowScreenRowView.height
-        case .noteEnd:
-            return NoteEndRowView.height
         case .foldEnd:
             return row.above + FoldRule.height
         case .moved(let moved):
@@ -405,7 +403,6 @@ class RowView: FlippedView {
         case .compaction: return CompactionRowView()
         case .serverNote: return ServerNoteRowView()
         case .showScreen: return ShowScreenRowView()
-        case .noteEnd: return NoteEndRowView()
         case .foldEnd: return FoldEndRowView()
         case .moved: return MovedRowView()
         case .routine: return RoutineRowView()
@@ -436,7 +433,6 @@ class RowView: FlippedView {
         case .compaction: return "compaction"
         case .serverNote: return "serverNote"
         case .showScreen: return "showScreen"
-        case .noteEnd: return "noteEnd"
         case .foldEnd: return "foldEnd"
         case .moved: return "moved"
         case .routine: return "routine"
@@ -2895,13 +2891,6 @@ final class ShowScreenRowView: RowView {
     }
 }
 
-/// The room under an open note, between what the agent read and what follows.
-final class NoteEndRowView: RowView {
-    static let height = scaled(12)
-
-    override func layout(width: CGFloat) -> CGFloat { Self.height }
-}
-
 /// The line under a fold, and under what an open one shows.
 enum FoldRule {
     /// The room above the line, and under it.
@@ -2909,7 +2898,7 @@ enum FoldRule {
     static let height = gap * 2 + 1
 }
 
-/// The line under what an open fold shows, over the turn's last message.
+/// The line under what an open fold, server's note or quiet routine shows, over what follows.
 final class FoldEndRowView: RowView {
     private let rule = SurfaceView()
     private var above: CGFloat = 0

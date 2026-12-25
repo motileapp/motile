@@ -295,7 +295,7 @@ pub enum RowKind {
         /// When the turn started.
         at: f64,
     },
-    /// The line under what an open fold shows, over the turn's last message.
+    /// The line under what an open fold, server's note or quiet routine shows, over what follows.
     FoldEnd,
     Error {
         message: String,
@@ -389,8 +389,6 @@ pub enum RowKind {
     },
     /// The button at the top of an open note of the server's screen, which shows the screen.
     ShowScreen,
-    /// The room under an open note, which keeps what the agent read apart from what follows.
-    NoteEnd,
     /// An agent the thread's agent started, or what it was told of one, which opens from the row.
     Agent {
         #[serde(flatten)]
@@ -1996,7 +1994,7 @@ fn present_turn<'a>(
 
     while index < items.len() {
         if !part.chat && index > work_start && folded_at.is_some_and(|(_, open, from)| open && index == from) {
-            shown.push(Cow::Owned(fold_end(&items[work_start], &items[index - 1])));
+            shown.push(Cow::Owned(fold_end(&items[work_start].id, &items[index - 1].id)));
         }
         if kept_above_fold(index) {
             index += 1;
@@ -2064,11 +2062,11 @@ fn present_turn<'a>(
     }
 }
 
-/// The line under what the open fold of the work from `first` to `last` shows.
-fn fold_end(first: &Item, last: &Item) -> Row {
+/// The line under what is open of the items from `first` to `last`.
+fn fold_end(first: &str, last: &str) -> Row {
     Row {
-        id: format!("{}/fold_end", first.id),
-        item: last.id.clone(),
+        id: format!("{first}/fold_end"),
+        item: last.to_string(),
         nested: false,
         kind: RowKind::FoldEnd,
         after: None,
@@ -2096,9 +2094,13 @@ fn present_routine<'a>(
         *shows = open;
     }
     shown.push(Cow::Owned(row));
-    if open {
-        shown.extend(rest.iter().flatten().map(Cow::Borrowed));
+    if !open {
+        return true;
     }
+    shown.extend(rest.iter().flatten().map(Cow::Borrowed));
+    // A chat leaves out the turn's end, so the line stands under the last of what the bot did.
+    let last = rest.iter().flatten().rfind(|row| !matches!(row.kind, RowKind::TurnEnd { .. })).unwrap_or(routine);
+    shown.push(Cow::Owned(Row { after: After::row(&last.kind), ..fold_end(&routine.item, &last.item) }));
     true
 }
 
@@ -2686,19 +2688,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
         return;
     }
     shown.extend(rows[1..].iter().map(Cow::Borrowed));
-    shown.push(Cow::Owned(Row {
-        id: format!("{}/end", rows[0].item),
-        item: rows[0].item.clone(),
-        nested: true,
-        kind: RowKind::NoteEnd,
-        after: None,
-        bubble: None,
-        under_line: false,
-        in_fold: false,
-        gap_below: false,
-        apart: false,
-        under_bubble: false,
-    }));
+    shown.push(Cow::Owned(fold_end(&rows[0].item, &rows[0].item)));
 }
 
 /// Where a bot saved its memory as its context filled and went on in a new session.
@@ -3076,7 +3066,8 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             && items_of[index - 1] == items_of[index]
     };
     // A fold, and what an open one shows, ends its turn: a message after it is the next turn's.
-    let folded = |row: &Row| matches!(row.kind, RowKind::Fold { .. }) || in_folds.get(&row.id) == Some(&true);
+    let folded =
+        |row: &Row| matches!(row.kind, RowKind::Fold { .. } | RowKind::FoldEnd) || in_folds.get(&row.id) == Some(&true);
     let mut start = 0;
     while start < shown.len() {
         if speakers[start].is_none() {
@@ -3916,8 +3907,8 @@ mod tests {
             "the open note starts with the button that shows the screen"
         );
         assert!(
-            matches!(under.last().map(|row| &row.kind), Some(RowKind::NoteEnd)),
-            "the open note ends with room under it"
+            matches!(under.last().map(|row| &row.kind), Some(RowKind::FoldEnd)),
+            "the open note ends with a line, as an open fold does"
         );
         let read: Vec<String> = transcript
             .rows()
@@ -4709,8 +4700,9 @@ mod tests {
         let open = outline(&quiet);
         assert_eq!(
             open[3..],
-            ["routine Check the deploys · No change open", "Ran gh run list", "All went out.", "end"]
+            ["routine Check the deploys · No change open", "Ran gh run list", "All went out.", "end", "fold end"]
         );
+        assert_eq!(quiet.rows().last().and_then(|row| row.after), Some(After::Prose));
         assert!(
             quiet.rows()[4..].iter().all(|row| !row.nested),
             "what it did starts where the line does, as an open fold's work does"
@@ -4722,6 +4714,25 @@ mod tests {
         );
         let routine = quiet.rows().iter().find(|row| matches!(row.kind, RowKind::Routine { .. }));
         assert!(routine.is_some_and(|row| row.apart), "in a chat its line stands apart, chevron or not");
+    }
+
+    #[test]
+    fn in_a_chat_the_reply_after_an_open_note_stands_clear_of_its_line() {
+        let mut transcript = Transcript::new("");
+        transcript.load(vec![
+            item("u", 0, said("Hi")),
+            assistant("a0", 1, "Hello."),
+            item("e0", 2, ItemKind::TurnEnd { summary: summary() }),
+            sent("n", 3, CONTINUE_PROMPT, Actor::Server { reason: ServerReason::Restart }),
+            assistant("a1", 4, "Going on."),
+            item("e1", 5, ItemKind::TurnEnd { summary: summary() }),
+        ]);
+        transcript.set_chat(Some(Vec::new()));
+        transcript.toggle("n/0");
+        let line = transcript.rows().iter().position(|row| matches!(row.kind, RowKind::FoldEnd)).unwrap();
+        assert_eq!(transcript.rows()[line].after, Some(After::Prose));
+        let reply = &transcript.rows()[line + 1];
+        assert!(!reply.under_line && reply.bubble.as_ref().is_some_and(|bubble| !bubble.after_work));
     }
 
     #[test]

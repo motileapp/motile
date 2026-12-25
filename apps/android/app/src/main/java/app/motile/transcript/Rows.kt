@@ -111,7 +111,7 @@ class RowModel(
         class File(val content: SentFile) : Kind
         class Group(val content: GroupContent) : Kind
         class Fold(val content: FoldContent) : Kind
-        /** The line under what an open fold shows, over the turn's last message. */
+        /** The line under what an open fold, server's note or quiet routine shows, over what follows. */
         object FoldEnd : Kind
         /** `signIn` is the account whose sign-in stopped working, which the row signs in again. */
         class Error(val message: String, val signIn: String?) : Kind
@@ -132,8 +132,6 @@ class RowModel(
         class ServerNote(val note: app.motile.transcript.ServerNote) : Kind
         /** The button at the top of an open note of the server's screen, which shows the screen. */
         object ShowScreen : Kind
-        /** The room under an open note. */
-        object NoteEnd : Kind
         /** An agent the thread's agent started, or what it was told of one. */
         class Agent(val content: AgentContent) : Kind
         /** Agents started one after the other, as one row that opens into a card of them. */
@@ -218,7 +216,6 @@ class RowModel(
                 "time" -> Kind.TimeLine(json.string("label"))
                 "server_note" -> Kind.ServerNote(ServerNote(json))
                 "show_screen" -> Kind.ShowScreen
-                "note_end" -> Kind.NoteEnd
                 "agent" -> Kind.Agent(AgentContent(json))
                 "agents" -> Kind.Agents(AgentsContent(json))
                 "queued" -> Kind.Queued(
