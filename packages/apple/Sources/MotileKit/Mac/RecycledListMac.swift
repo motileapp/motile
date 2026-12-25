@@ -30,12 +30,16 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
     var pointed: (Item?, CGRect, NSView) -> Void = { _, _, _ in }
     /// Told where the list is scrolled, and given the way to its top and bottom.
     var jumps: ListJumps?
+    /// Whether the rows on screen keep their views when a few others come, go or move. The ones the
+    /// pointer was on get new views still, as whatever they show of it may be out of place then.
+    var keepsRows = false
     @ViewBuilder let row: (Item) -> Row
     @Environment(AppStore.self) private var store
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
+        RecycledTable.measuresEveryRow
         let table = RecycledTable()
         table.headerView = nil
         table.style = .plain
@@ -133,7 +137,7 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
 
         func tableView(_ table: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
             guard let content = content(row) else { return nil }
-            if let cell = table.makeView(withIdentifier: cellID, owner: nil) as? Cell {
+            if (table as? RecycledTable)?.changedSinceDrawn != true, let cell = table.makeView(withIdentifier: cellID, owner: nil) as? Cell {
                 cell.host.rootView = content
                 return cell
             }
@@ -160,17 +164,22 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
             list.pointed(item, table.rect(ofRow: row), table)
         }
 
-        /// Reloads the table when its rows are others, or else only redraws the rows it has,
-        /// resized at once where their heights changed.
+        /// Reloads the table when its rows are others, or puts in only the few that are when the rest
+        /// can keep their views. The same rows are only redrawn, resized at once where their heights
+        /// changed.
         func show(in table: NSTableView) {
             let ids = list?.items.map(\.id) ?? []
             let heights = list?.items.map { list?.height($0) ?? 0 } ?? []
             guard ids == self.ids else {
+                let change = smallChange(to: ids, heights: heights, in: table)
+                let resized = change.map { $0.resized(from: self.heights, to: heights) }
                 self.ids = ids
                 self.heights = heights
                 (table as? RecycledTable)?.cancelLift()
                 (table as? RecycledTable)?.forgetPointer()
-                table.reloadData()
+                (table as? RecycledTable)?.changedSinceDrawn = true
+                guard let change, let resized else { return table.reloadData() }
+                apply(change, resized: resized, in: table)
                 return
             }
             if heights != self.heights {
@@ -181,10 +190,62 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
                     table.noteHeightOfRows(withIndexesChanged: changed)
                 }
             }
+            redraw(table)
+        }
+
+        private func redraw(_ table: NSTableView) {
             table.enumerateAvailableRowViews { rowView, row in
                 guard let cell = rowView.view(atColumn: 0) as? Cell, let content = content(row) else { return }
                 cell.host.rootView = content
             }
+        }
+
+        /// What to change for the table to have the new rows, or `nil` where it is to be reloaded.
+        private func smallChange(to ids: [Item.ID], heights: [CGFloat], in table: NSTableView) -> RowChange? {
+            guard let list, list.keepsRows, let table = table as? RecycledTable, table.isAtRest,
+                  // It is about to scroll to a row.
+                  list.scrollTarget == nil || list.scrollTarget == scrollTarget || !ids.contains(where: { $0 == list.scrollTarget }),
+                  heights.first == self.heights.first, let scroll = table.enclosingScrollView,
+                  // It would be scrolled up as it gets shorter.
+                  scroll.contentView.bounds.maxY <= max(heights.reduce(0, +) + scroll.contentInsets.bottom, scroll.contentView.bounds.height),
+                  let change = RowChange(from: self.ids, to: ids)
+            else { return nil }
+            return table.rowsPointerWasOn.reduce(change) { $0.renewing($1) }
+        }
+
+        /// The rows look at once as after a reload: nothing slides or fades, and a cell of a row
+        /// that left is never another's.
+        private func apply(_ change: RowChange, resized: IndexSet, in table: NSTableView) {
+            for row in change.removed {
+                table.view(atColumn: 0, row: row, makeIfNecessary: false)?.identifier = nil
+            }
+            while table.makeView(withIdentifier: cellID, owner: nil) != nil {}
+            let place = table.enclosingScrollView?.contentView.bounds.origin
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                table.beginUpdates()
+                table.removeRows(at: change.removed, withAnimation: [])
+                table.insertRows(at: change.inserted, withAnimation: [])
+                table.endUpdates()
+                if !resized.isEmpty { table.noteHeightOfRows(withIndexesChanged: resized) }
+            }
+            guard rowsLieRight(in: table) else { return table.reloadData() }
+            // While its last rows are out the table is shorter, which scrolls a list near its end.
+            if let clip = table.enclosingScrollView?.contentView, let place, clip.bounds.origin != place { clip.setBoundsOrigin(place) }
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { redraw(table) }
+        }
+
+        /// Whether the rows on screen lie where the heights of the ones above put them.
+        private func rowsLieRight(in table: NSTableView) -> Bool {
+            var tops: [CGFloat] = [0]
+            for height in heights { tops.append(tops[tops.count - 1] + height) }
+            var right = true
+            table.enumerateAvailableRowViews { rowView, row in
+                guard let top = tops[safe: row], abs(rowView.frame.minY - top) < 0.5 else { return right = false }
+            }
+            return right
         }
 
         /// Brings the target's row into sight once it is in the list. A list only just made is
@@ -258,12 +319,61 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
     }
 }
 
+/// What takes a list's rows to others: the rows to remove, where they were, then the ones to
+/// insert, where they will be. The rest stay in their order.
+struct RowChange: Equatable {
+    /// More than this is no less work than a reload.
+    static let most = 12
+    static let longest = 200
+
+    private(set) var removed = IndexSet()
+    private(set) var inserted = IndexSet()
+
+    /// `nil` when much changed.
+    init?<ID: Hashable>(from old: [ID], to new: [ID]) {
+        let shorter = min(old.count, new.count)
+        let start = (0..<shorter).first { old[$0] != new[$0] } ?? shorter
+        let end = (0..<shorter - start).first { old[old.count - 1 - $0] != new[new.count - 1 - $0] } ?? shorter - start
+        guard max(old.count, new.count) - start - end < Self.longest else { return nil }
+        let difference = new[start..<new.count - end].difference(from: old[start..<old.count - end])
+        guard difference.count <= Self.most else { return nil }
+        for change in difference {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(start + offset)
+            case .insert(let offset, _, _): inserted.insert(start + offset)
+            }
+        }
+    }
+
+    /// Has the row that was at `row` removed and inserted again where it stays.
+    func renewing(_ row: Int) -> RowChange {
+        guard !removed.contains(row) else { return self }
+        var place = row - removed.count(in: 0..<row)
+        for index in inserted where index <= place { place += 1 }
+        var renewed = self
+        renewed.removed.insert(row)
+        renewed.inserted.insert(place)
+        return renewed
+    }
+
+    /// The rows that stay, where they will be, whose heights changed.
+    func resized(from old: [CGFloat], to new: [CGFloat]) -> IndexSet {
+        let stayed = old.indices.lazy.filter { !removed.contains($0) }
+        let staying = new.indices.lazy.filter { !inserted.contains($0) }
+        return IndexSet(zip(stayed, staying).filter { old[$0] != new[$1] }.map(\.1))
+    }
+}
+
 /// Clicking a row never takes the keyboard from the composer. A row that moves is picked up by
 /// the table itself, not by a dragging session: held or pulled, a picture of it shrinks a little
 /// and floats under the pointer, over everything in the window, the rows it passes slide out of
 /// its way, and let go it slides into its place and grows back. Let go where it was held, it is
 /// clicked.
 private final class RecycledTable: NSTableView {
+    /// Without it AppKit guesses the heights of rows out of sight, and the rows in sight lie off by
+    /// as much once others come or go above them.
+    static let measuresEveryRow: Void = UserDefaults.standard.register(defaults: ["NSTableViewCanEstimateRowHeights": false])
+
     /// The rows of one group are dragged among each other.
     var dragGroup: (Int) -> AnyHashable? = { _ in nil }
     var clicked: (Int) -> Void = { _ in }
@@ -279,6 +389,20 @@ private final class RecycledTable: NSTableView {
     private var pulled = false
     private var hold: Timer?
     private var lift: RowLift?
+
+    /// Whether other rows came since it was last laid out. Until it is, its rows get new cells
+    /// rather than ones left over, so that none shows what another row's was in the middle of.
+    var changedSinceDrawn = false
+
+    override func layout() {
+        super.layout()
+        changedSinceDrawn = false
+        for row in rowsUnderPointer { cell(row)?.hadPointer = true }
+    }
+
+    private func cell(_ row: Int) -> PointerCell? {
+        view(atColumn: 0, row: row, makeIfNecessary: false) as? PointerCell
+    }
 
     override var acceptsFirstResponder: Bool { false }
 
@@ -298,6 +422,29 @@ private final class RecycledTable: NSTableView {
     override func scrollWheel(with event: NSEvent) {
         super.scrollWheel(with: event)
         forgetPointer()
+    }
+
+    /// Whether it is drawn and nothing holds on to its rows: no press, no lifted row, no open menu.
+    var isAtRest: Bool {
+        guard window != nil, !isHiddenOrHasHiddenAncestor, !changedSinceDrawn else { return false }
+        return !pressed && lift == nil && NSEvent.pressedMouseButtons == 0 && RunLoop.main.currentMode != .eventTracking
+    }
+
+    /// The rows the pointer is on or was on since they got their views.
+    var rowsPointerWasOn: Set<Int> {
+        var rows = rowsUnderPointer
+        enumerateAvailableRowViews { _, row in
+            if cell(row)?.hadPointer == true { rows.insert(row) }
+        }
+        return rows
+    }
+
+    /// The row the pointer is on, and the one it was on as last heard.
+    private var rowsUnderPointer: Set<Int> {
+        guard let window else { return [] }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let pointedNow = visibleRect.contains(point) ? row(at: point) : -1
+        return Set([pointedNow, pointedRow ?? -1].filter { $0 >= 0 && $0 < numberOfRows })
     }
 
     private func point(at row: Int?) {
@@ -523,7 +670,25 @@ private final class FadingScrollView: NSScrollView {
     }
 }
 
-final class RecycledCell<Content: View>: NSView {
+/// Knows whether the pointer was ever on it. A row can stay lit once the pointer has left it, as when
+/// the list changed under a lifted row.
+class PointerCell: NSView {
+    fileprivate(set) var hadPointer = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag], owner: self))
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func mouseEntered(with event: NSEvent) { hadPointer = true }
+
+    /// Not passed on: the table would take it for the pointer leaving the list.
+    override func mouseExited(with event: NSEvent) {}
+}
+
+final class RecycledCell<Content: View>: PointerCell {
     let host: NSHostingView<Content>
 
     init(_ content: Content) {

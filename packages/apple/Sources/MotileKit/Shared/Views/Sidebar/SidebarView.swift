@@ -146,7 +146,7 @@ struct SidebarView: View {
                     if case .result(let result) = item, let index = results.firstIndex(where: { $0.id == result.id }) { highlighted.point(index) }
                     ThreadPeek.shared.point(at: item?.peeked, row: row, in: view, store: store)
                 },
-                jumps: listJumps
+                jumps: listJumps, keepsRows: !searching
             ) { item in
                 switch item {
                 case .drafts:
