@@ -7,10 +7,12 @@ pub mod passthrough;
 pub mod sign_in;
 
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use anyhow::{Context, bail};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use motile_protocol::gateway_wire::mcp_slug;
 use motile_protocol::gateway_wire::{
     McpAdding, McpAuth, McpChange, McpKey, McpServer, McpStatus, McpTool, ToolKind, ToolPermission, ToolResult,
@@ -18,6 +20,7 @@ use motile_protocol::gateway_wire::{
 use motile_protocol::now;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::gateway::Gateway;
 use crate::store::CallRecord;
@@ -109,9 +112,23 @@ impl McpEntry {
                 Login::OAuth(_) => McpAuth::SignIn,
             },
             status: self.status.clone(),
-            tools: tools.collect(),
+            tools: Arc::new(tools.collect()),
+            tools_digest: None,
             icon: self.icon.clone(),
         }
+    }
+}
+
+/// Names each MCP server's tools by the digest of what the client would be sent of them, and leaves
+/// out the ones it knows.
+pub fn leave_out_known_tools(mcp_servers: &mut [McpServer], known: &[String]) {
+    for mcp_server in mcp_servers.iter_mut().filter(|mcp_server| !mcp_server.tools.is_empty()) {
+        let Ok(sent) = serde_json::to_vec(&mcp_server.tools) else { continue };
+        let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(sent));
+        if known.contains(&digest) {
+            mcp_server.tools = Arc::default();
+        }
+        mcp_server.tools_digest = Some(digest);
     }
 }
 

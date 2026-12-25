@@ -9,13 +9,13 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, anyhow, bail};
 use chrono::{DateTime, FixedOffset};
 use iroh::Endpoint;
-use motile_protocol::GATEWAY_ALPN;
 use motile_protocol::auth_api::Device;
 use motile_protocol::gateway_wire::{
     AccountStatus, Capture, CapturedRequest, GatewayAccount, GatewayReply, GatewayRequest, GatewaySignIn, GatewayState,
-    LogEntry, Manage,
+    LogEntry, Manage, McpTool,
 };
 use motile_protocol::wire::Agent;
+use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_PACKED};
 use serde::Serialize;
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
@@ -77,6 +77,7 @@ pub struct GatewayLink {
     /// Whether to ask for the state every few seconds rather than once a connection.
     polling: AtomicBool,
     polling_on: Notify,
+    tools: KnownTools,
 }
 
 #[derive(Default)]
@@ -100,6 +101,7 @@ impl GatewayLink {
             attached: Notify::new(),
             polling: AtomicBool::new(polling),
             polling_on: Notify::new(),
+            tools: KnownTools::default(),
         });
         let dialer = tokio::spawn(link.clone().dial_forever(gateway));
         link.lock().dialer = Some(dialer.abort_handle());
@@ -221,9 +223,8 @@ impl GatewayLink {
     }
 
     async fn connect_until_closed(self: &Arc<Self>, endpoint: &Endpoint, gateway: &ServerAddr) -> Closed {
-        let dialed =
-            tokio::time::timeout(DIAL_TIMEOUT, Connection::dial_on(endpoint, gateway, &[], &[GATEWAY_ALPN])).await;
-        let connection = match dialed {
+        let dialing = Connection::dial_on(endpoint, gateway, &[], &[GATEWAY_ALPN_PACKED, GATEWAY_ALPN]);
+        let connection = match tokio::time::timeout(DIAL_TIMEOUT, dialing).await {
             Ok(Ok(connection)) => connection,
             Ok(Err(error)) => return Closed { refused: false, restarting: false, reason: format!("{error:#}") },
             Err(_) => {
@@ -249,7 +250,7 @@ impl GatewayLink {
     /// handshake first.
     async fn poll(self: Arc<Self>, connection: Connection) {
         loop {
-            match ask(&connection, Manage::State).await {
+            match self.ask(&connection, Manage::State).await {
                 Ok(GatewayReply::State { state }) => {
                     (self.emit)(GatewayEvent::State(state));
                     self.update_status(|status| *status = Status { state: State::Connected, error: None });
@@ -281,13 +282,55 @@ impl GatewayLink {
 
     /// Sends a command on a stream of its own and waits for its answer, however long it takes.
     pub async fn manage(&self, command: Manage) -> anyhow::Result<GatewayReply> {
-        ask(&self.connection().await?, command).await
+        self.ask(&self.connection().await?, command).await
+    }
+
+    /// Asks with the tools the link has left out of the answer, and puts them back into it. A gateway
+    /// that left out others is asked for everything.
+    async fn ask(&self, connection: &Connection, command: Manage) -> anyhow::Result<GatewayReply> {
+        let known = self.tools.latest();
+        let digests = known.keys().cloned().collect();
+        match ask(connection, command, Some(digests)).await? {
+            GatewayReply::State { mut state } => match self.tools.put_back(&known, &mut state) {
+                true => Ok(GatewayReply::State { state }),
+                false => ask(connection, Manage::State, None).await,
+            },
+            reply => Ok(reply),
+        }
     }
 }
 
-async fn ask(connection: &Connection, command: Manage) -> anyhow::Result<GatewayReply> {
+/// The tools of the gateway's MCP servers in the state it answered with last, by their digests.
+#[derive(Default)]
+struct KnownTools(Mutex<Arc<ToolsByDigest>>);
+
+type ToolsByDigest = HashMap<String, Arc<Vec<McpTool>>>;
+
+impl KnownTools {
+    fn latest(&self) -> Arc<ToolsByDigest> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    /// Puts the tools the gateway left out back into its answer to a request that said `known`, and
+    /// takes the digests out of it. False when it left out tools that weren't said to be known.
+    fn put_back(&self, known: &ToolsByDigest, state: &mut GatewayState) -> bool {
+        let mut latest = ToolsByDigest::new();
+        for mcp_server in state.mcp_servers.iter_mut().flatten() {
+            let Some(digest) = mcp_server.tools_digest.take() else { continue };
+            if mcp_server.tools.is_empty() {
+                let Some(tools) = known.get(&digest) else { return false };
+                mcp_server.tools = tools.clone();
+            }
+            latest.insert(digest, mcp_server.tools.clone());
+        }
+        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(latest);
+        true
+    }
+}
+
+async fn ask(connection: &Connection, command: Manage, known: Option<Vec<String>>) -> anyhow::Result<GatewayReply> {
     let answer = connection
-        .ask(&GatewayRequest::Manage { command })
+        .ask(&GatewayRequest::Manage { command, known })
         .await
         .map_err(|error| if offline(&error.to_string()) { anyhow!(LOST) } else { error })?;
     match answer.context("Your gateway didn't answer. Try again.")? {
@@ -810,6 +853,7 @@ pub(crate) fn short_key(key: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use motile_protocol::gateway_wire::{McpAuth, McpServer, McpStatus};
     use motile_protocol::wire::LimitWindow;
 
     use super::*;
@@ -1007,11 +1051,18 @@ mod tests {
         version: Mutex<String>,
         asked: std::sync::atomic::AtomicUsize,
         connections: Mutex<Vec<iroh::endpoint::Connection>>,
+        /// It leaves its tools out for a client that says what it knows, though it never named them.
+        leaves_tools_out: AtomicBool,
     }
 
     impl Fake {
         fn new(version: &str) -> Arc<Self> {
-            Arc::new(Self { version: Mutex::new(version.into()), asked: 0.into(), connections: Mutex::default() })
+            Arc::new(Self {
+                version: Mutex::new(version.into()),
+                asked: 0.into(),
+                connections: Mutex::default(),
+                leaves_tools_out: false.into(),
+            })
         }
 
         fn asked(&self) -> usize {
@@ -1024,6 +1075,22 @@ mod tests {
             for connection in self.connections.lock().unwrap().drain(..) {
                 connection.close(0u32.into(), b"restarting");
             }
+        }
+    }
+
+    fn mcp_server() -> McpServer {
+        let tool = serde_json::json!({"name": "list_issues", "input_schema": {}, "writes": false, "enabled": true});
+        McpServer {
+            id: "c1".into(),
+            slug: "linear".into(),
+            name: "Linear".into(),
+            url: "https://mcp.linear.app/mcp".into(),
+            enabled: true,
+            auth: McpAuth::SignIn,
+            status: McpStatus::Ready,
+            tools: Arc::new(vec![serde_json::from_value(tool).unwrap()]),
+            tools_digest: None,
+            icon: None,
         }
     }
 
@@ -1051,12 +1118,21 @@ mod tests {
                 let fake = fake.clone();
                 tokio::spawn(async move {
                     while let Ok((mut send, mut recv)) = connection.accept_bi().await {
-                        let Ok(Some(GatewayRequest::Manage { command })) = read_frame(&mut recv).await else { return };
+                        let Ok(Some(GatewayRequest::Manage { command, known })) = read_frame(&mut recv).await else {
+                            return;
+                        };
                         let reply = match command {
                             Manage::State => {
                                 fake.asked.fetch_add(1, Ordering::Relaxed);
                                 let version = fake.version.lock().unwrap().clone();
-                                let state = GatewayState { version, ..state(vec![account("main", Agent::Claude, 0)]) };
+                                let mut mcp_server = mcp_server();
+                                if known.is_some() && fake.leaves_tools_out.load(Ordering::Relaxed) {
+                                    mcp_server.tools = Arc::default();
+                                    mcp_server.tools_digest = Some("unheard of".into());
+                                }
+                                let mcp_servers = Some(vec![mcp_server]);
+                                let accounts = vec![account("main", Agent::Claude, 0)];
+                                let state = GatewayState { version, mcp_servers, ..state(accounts) };
                                 GatewayReply::State { state }
                             }
                             Manage::Log { .. } => GatewayReply::Log { entries: vec![entry()] },
@@ -1140,6 +1216,20 @@ mod tests {
         assert!(matches!(log, GatewayReply::Log { entries } if entries[0].id == 9));
         let refused = link.manage(Manage::RemoveAccount { id: "main".into() }).await.unwrap_err();
         assert_eq!(refused.to_string(), "Not here.");
+        link.shutdown();
+    }
+
+    #[tokio::test]
+    async fn the_link_has_every_tool_from_a_gateway_that_knows_no_digests_or_leaves_out_too_much() {
+        let fake = Fake::new("0.1.300");
+        let (_gateway, address) = fake_gateway_of(fake.clone()).await;
+        let client = crate::connection::bind(&motile_protocol::identity::DeviceKey::generate(), true).await.unwrap();
+        let link = GatewayLink::connect(client, address, Away::new(), false, Arc::new(|_| {}));
+        for leaves_out in [false, false, true, true, false] {
+            fake.leaves_tools_out.store(leaves_out, Ordering::Relaxed);
+            let GatewayReply::State { state } = link.manage(Manage::State).await.unwrap() else { panic!("a state") };
+            assert_eq!(state.mcp_servers, Some(vec![mcp_server()]));
+        }
         link.shutdown();
     }
 }

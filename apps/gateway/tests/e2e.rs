@@ -19,14 +19,18 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use iroh::endpoint::{Connection, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
+use motile_core::away::Away;
+use motile_core::connection::ServerAddr;
+use motile_core::gateway::{GatewayEvent, GatewayLink};
 use motile_gateway::access::Access;
 use motile_gateway::config::Upstreams;
 use motile_gateway::pricing::Prices;
 use motile_gateway::serve::BindOptions;
-use motile_protocol::frame::{read_frame, write_frame};
+use motile_protocol::frame::{read_body, read_frame, write_frame};
 use motile_protocol::gateway_wire::{
     AccountChange, AccountStatus, GatewayAccount, GatewayReply, GatewayRequest, GatewayState, MCP_APPROVED,
-    MCP_NEEDS_APPROVAL, Manage, McpAdding, McpAuth, McpChange, McpKey, McpStatus, ToolKind, ToolPermission, WsMessage,
+    MCP_NEEDS_APPROVAL, Manage, McpAdding, McpAuth, McpChange, McpKey, McpServer, McpStatus, ToolKind, ToolPermission,
+    WsMessage,
 };
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::Agent;
@@ -74,6 +78,8 @@ struct Fake {
     mcp_refuse_renewal: AtomicBool,
     /// The MCP server's registration keeps its own list of redirects, as Namecheap's does.
     mcp_fixed_redirects: AtomicBool,
+    /// The tools the MCP servers list instead of `mcp_tools`.
+    mcp_other_tools: Mutex<Option<Value>>,
     /// Every account's one reset was used.
     reset_used: AtomicBool,
     /// Claude's usage page fails.
@@ -359,7 +365,7 @@ async fn mcp_answer(fake: &Fake, path: &str, headers: &HeaderMap, body: &[u8]) -
     let result = match message["method"].as_str() {
         Some("initialize") => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
                                      "serverInfo": {"name": "fake-tracker", "title": "Fake Tracker"}}),
-        Some("tools/list") => json!({"tools": mcp_tools()}),
+        Some("tools/list") => json!({"tools": fake.mcp_other_tools.lock().unwrap().clone().unwrap_or_else(mcp_tools)}),
         Some("tools/call") => {
             let text = format!("called {} with {}", message["params"]["name"], message["params"]["arguments"]);
             let answer = json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}]}});
@@ -533,7 +539,7 @@ impl Harness {
     }
 
     async fn manage(&self, command: Manage) -> GatewayReply {
-        ask(&*self.client().await, &GatewayRequest::Manage { command }).await
+        ask(&*self.client().await, &GatewayRequest::Manage { command, known: None }).await
     }
 
     async fn state(&self) -> GatewayState {
@@ -1124,7 +1130,7 @@ async fn only_the_accounts_servers_send_traffic_and_only_its_clients_manage() {
         Ok(connection) => match connection.open_bi().await {
             Err(_) => true,
             Ok((mut send, mut recv)) => {
-                let _ = write_frame(&mut send, &GatewayRequest::Manage { command: Manage::State }).await;
+                let _ = write_frame(&mut send, &GatewayRequest::Manage { command: Manage::State, known: None }).await;
                 read_frame::<_, GatewayReply>(&mut recv).await.ok().flatten().is_none()
             }
         },
@@ -1132,7 +1138,7 @@ async fn only_the_accounts_servers_send_traffic_and_only_its_clients_manage() {
     assert!(refused, "a device of another account gets nothing");
 
     let server = harness.server().await;
-    let reply = ask(&server, &GatewayRequest::Manage { command: Manage::State }).await;
+    let reply = ask(&server, &GatewayRequest::Manage { command: Manage::State, known: None }).await;
     assert!(matches!(reply, GatewayReply::Error { .. }), "a server can't manage the gateway");
     let client = harness.client().await;
     let reply = ask(&client, &GatewayRequest::Pool { agent: Agent::Claude }).await;
@@ -1460,4 +1466,139 @@ async fn a_mcp_server_signs_in_once_and_its_login_is_renewed_when_refused() {
     };
     assert_eq!(result.error, None);
     assert_eq!(result.result["content"][0]["text"], r#"called "list_issues" with {}"#);
+}
+
+async fn add_mcp_server(harness: &Harness, name: &str) -> String {
+    let url = format!("{}/mcp/key", harness.fake.base.lock().unwrap());
+    let key = Some(McpKey { header: "x-api-key".into(), value: "k1".into() });
+    let reply = harness.manage(Manage::AddMcpServer { url, name: Some(name.into()), key }).await;
+    let GatewayReply::McpAdding { adding: McpAdding::Added { id } } = reply else { panic!("added, not {reply:?}") };
+    id
+}
+
+fn permit(id: &str, tool: &str, permission: ToolPermission) -> Manage {
+    Manage::UpdateMcpServer { id: id.into(), change: McpChange::ToolPermission { name: tool.into(), permission } }
+}
+
+fn mcp_servers(reply: GatewayReply) -> Vec<McpServer> {
+    let GatewayReply::State { state } = reply else { panic!("a state, not {reply:?}") };
+    state.mcp_servers.unwrap()
+}
+
+#[tokio::test]
+async fn a_client_is_sent_only_the_tools_it_does_not_say_it_knows() {
+    let harness = Harness::start().await;
+    let (first, second) = (add_mcp_server(&harness, "First").await, add_mcp_server(&harness, "Second").await);
+    harness.manage(permit(&second, "list_issues", ToolPermission::Ask)).await;
+    let client = harness.client().await;
+    let ask_knowing = async |known: &[String], command: Manage| {
+        mcp_servers(ask(&client, &GatewayRequest::Manage { command, known: Some(known.to_vec()) }).await)
+    };
+    let digests = |mcp_servers: &[McpServer]| -> Vec<String> {
+        mcp_servers.iter().map(|mcp_server| mcp_server.tools_digest.clone().unwrap()).collect()
+    };
+    let sent = |mcp_servers: &[McpServer]| -> Vec<usize> {
+        mcp_servers.iter().map(|mcp_server| mcp_server.tools.len()).collect()
+    };
+
+    let all = ask_knowing(&[], Manage::State).await;
+    assert_eq!(sent(&all), [2, 2]);
+    let known = digests(&all);
+    assert_ne!(known[0], known[1], "tools that differ only in a permission have digests of their own");
+    let unchanged = ask_knowing(&known, Manage::State).await;
+    assert_eq!((sent(&unchanged), digests(&unchanged)), (vec![0, 0], known.clone()));
+
+    let changed = ask_knowing(&known, permit(&first, "create_issue", ToolPermission::Block)).await;
+    assert_eq!(sent(&changed), [2, 0], "a command's answer leaves out the tools it didn't change");
+    assert_eq!(changed[0].tools[1].permission, Some(ToolPermission::Block));
+    let back = ask_knowing(&known, permit(&first, "create_issue", ToolPermission::Ask)).await;
+    assert_eq!(digests(&back), known, "the same tools have the same digest again");
+}
+
+#[tokio::test]
+async fn a_client_from_before_the_digests_is_sent_every_tool_plain_and_one_that_packs_is_answered_packed() {
+    let harness = Harness::start().await;
+    add_mcp_server(&harness, "First").await;
+    for (alpn, packs) in [(GATEWAY_ALPN, false), (GATEWAY_ALPN_PACKED, true)] {
+        let client = harness.connect_on(&harness.client_key, alpn).await.unwrap();
+        for _ in 0..2 {
+            let (mut send, mut recv) = client.open_bi().await.unwrap();
+            write_frame(&mut send, &json!({"type": "manage", "command": {"type": "state"}})).await.unwrap();
+            send.finish().unwrap();
+            let sent = tokio::time::timeout(TIMEOUT, recv.read_to_end(1 << 24)).await.unwrap().unwrap();
+            assert_eq!(sent[0] & 0x80 != 0, packs, "the frame says whether it is packed");
+            let body = read_body(&mut sent.as_slice()).await.unwrap().unwrap();
+            let reply: Value = serde_json::from_slice(&body).unwrap();
+            let mcp_server = &reply["state"]["mcp_servers"][0];
+            assert_eq!(mcp_server["tools"].as_array().unwrap().len(), 2);
+            assert_eq!(mcp_server.get("tools_digest"), None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_clients_link_always_shows_the_tools_as_the_gateway_has_them() {
+    let harness = Harness::start().await;
+    let (first, second) = (add_mcp_server(&harness, "First").await, add_mcp_server(&harness, "Second").await);
+    let endpoint = motile_core::connection::bind(&harness.client_key, true).await.unwrap();
+    let address: ServerAddr = format!("{}@{}", harness.gateway_key, harness.gateway_address).parse().unwrap();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let emit = Arc::new(move |event| {
+        let _ = events.send(event);
+    });
+    let link = GatewayLink::connect(endpoint, address, Away::new(), false, emit);
+    let state = async |command: Manage| {
+        let GatewayReply::State { state } = link.manage(command).await.unwrap() else { panic!("a state") };
+        state
+    };
+    let before = harness.state().await;
+    assert_eq!(state(Manage::State).await, before);
+    assert_eq!(state(Manage::State).await, before, "the tools it knew are back in the answer that left them out");
+
+    harness.manage(permit(&first, "list_issues", ToolPermission::Block)).await;
+    assert_eq!(state(Manage::State).await, harness.state().await, "a permission another device changed");
+
+    for permission in [ToolPermission::Allow, ToolPermission::Ask, ToolPermission::Block].into_iter().cycle().take(9) {
+        let before = harness.state().await;
+        let (answered, one, other) = tokio::join!(
+            state(permit(&second, "create_issue", permission)),
+            state(Manage::State),
+            state(Manage::State)
+        );
+        let after = harness.state().await;
+        assert_eq!(answered, after);
+        assert!([one, other].iter().all(|seen| *seen == before || *seen == after), "never a mix of two states");
+    }
+
+    let edited = json!([
+        {"name": "list_issues", "description": "Lists the open issues", "inputSchema": {"type": "object"},
+         "annotations": {"readOnlyHint": true}},
+        {"name": "close_issue", "inputSchema": {"type": "object"}},
+        {"name": "create_issue", "inputSchema": {"type": "object"}},
+    ]);
+    for tools in [edited, json!([]), mcp_tools()] {
+        *harness.fake.mcp_other_tools.lock().unwrap() = Some(tools.clone());
+        let refreshed = state(Manage::RefreshMcpServer { id: first.clone() }).await;
+        assert_eq!(refreshed, harness.state().await);
+        let shown = refreshed.mcp_servers.unwrap();
+        assert_eq!(shown[0].tools.len(), tools.as_array().unwrap().len());
+        assert_eq!(state(Manage::State).await, harness.state().await);
+    }
+
+    assert_eq!(state(Manage::RemoveMcpServer { id: first }).await, harness.state().await);
+    add_mcp_server(&harness, "First").await;
+    let added = state(Manage::State).await;
+    assert_eq!(added, harness.state().await, "one removed and added again");
+    assert_eq!(added.mcp_servers.unwrap().len(), 2);
+
+    link.redial_on(motile_core::connection::bind(&harness.client_key, true).await.unwrap());
+    while received.try_recv().is_ok() {}
+    let reconnected = loop {
+        let event = tokio::time::timeout(TIMEOUT, received.recv()).await.unwrap().unwrap();
+        if let GatewayEvent::State(state) = event {
+            break state;
+        }
+    };
+    assert_eq!(reconnected, harness.state().await, "a connection of its own later");
+    link.shutdown();
 }

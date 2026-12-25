@@ -2,6 +2,8 @@
 //! its own that starts with a `GatewayRequest` frame (`frame.rs`). A server tunnels its agents' HTTP
 //! requests and WebSockets; a client manages the gateway's accounts and reads its log.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::wire::{Agent, AgentLimits, LimitReset, LimitWindow};
@@ -61,8 +63,14 @@ pub enum GatewayRequest {
     /// A server spends one of the limit resets of the account its threads of `agent` are pinned to,
     /// `account`, or else of the one a new thread would start on. Answered with `Ok`.
     UseReset { agent: Agent, account: Option<String>, reset: String },
-    /// A client manages the gateway.
-    Manage { command: Manage },
+    /// A client manages the gateway. `known` are the `McpServer::tools_digest`s of the tools it has:
+    /// a `State` it is answered with leaves those out. Without it, as from a client from before it, a
+    /// `State` has every tool and no digests. The answer is packed on `GATEWAY_ALPN_PACKED`.
+    Manage {
+        command: Manage,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        known: Option<Vec<String>>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -259,7 +267,11 @@ pub struct McpServer {
     pub enabled: bool,
     pub auth: McpAuth,
     pub status: McpStatus,
-    pub tools: Vec<McpTool>,
+    pub tools: Arc<Vec<McpTool>>,
+    /// Names `tools` by all there is of them. With it and no tools, they are the ones the client said
+    /// it knows by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_digest: Option<String>,
     /// Its icon, as a URL or a `data:` URL.
     pub icon: Option<String>,
 }
