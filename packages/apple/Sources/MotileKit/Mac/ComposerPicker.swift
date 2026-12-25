@@ -180,7 +180,7 @@ struct ModelPicker: View {
     private static let listWidth: CGFloat = 300
     private static let settingsWidth: CGFloat = 200
     private static let checkGap: CGFloat = 12
-    private static let height: CGFloat = 348
+    private static let height: CGFloat = 360
     private static let shortest: CGFloat = 180
     /// Also around the access button, alike above, below and beside it, its corner concentric with the card's.
     private static let padding = DropdownList.padding
