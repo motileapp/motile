@@ -116,6 +116,7 @@ enum Symbol: String {
     case fileBraces = "\u{e36b}"
     case image = "\u{e0f6}"
     case images = "\u{e5c4}"
+    case infinity = "\u{e1e7}"
     case info = "\u{e0f9}"
     case keyRound = "\u{e4a3}"
     case keyboard = "\u{e284}"

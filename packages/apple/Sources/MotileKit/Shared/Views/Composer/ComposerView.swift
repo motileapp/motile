@@ -386,6 +386,7 @@ struct ComposerView: View {
         case "high": .effortHigh
         case "xhigh": .zap
         case "max": .rocket
+        case "persistent": .infinity
         case "ultracode": .botMessageSquare
         default: .gauge
         }

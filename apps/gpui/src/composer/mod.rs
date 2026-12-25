@@ -1347,6 +1347,7 @@ pub fn effort_symbol(effort: &str) -> &'static str {
         "high" => "effort-high",
         "xhigh" => "zap",
         "max" => "rocket",
+        "persistent" => "infinity",
         "ultracode" => "bot-message-square",
         _ => "gauge",
     }
