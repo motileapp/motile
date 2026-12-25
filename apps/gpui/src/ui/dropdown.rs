@@ -9,9 +9,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::theme::{Opacity, TextSize, colors};
+use crate::transcript::column::column_around;
 use crate::ui::dropdown_list as list;
 use crate::ui::menu::Anchor;
 use crate::ui::navigator::{NavItem, NavKey, NavMode, NavOutcome, Navigator};
+use crate::ui::parts::TriggerBounds;
 use crate::ui::{ActionButton, Variant, dropdown_card, icons};
 use crate::window_frame::content_bounds;
 
@@ -30,7 +32,13 @@ const MAX_WIDTH: f32 = 320.;
 /// more room there, lines up with the button's `trailing` edge or its leading one, and slides back
 /// inside the window where it would leave it.
 pub fn drop_from(button: Bounds<Pixels>, trailing: bool, window: &Window) -> Floating {
-    Floating { button, trailing, area: content_bounds(window), children: Vec::new() }
+    Floating {
+        button: Button::At(button),
+        trailing,
+        in_transcript: false,
+        room: Room { area: content_bounds(window), gap: px(GAP), margin: px(MARGIN), flips: Flips::WhereItFitsBetter },
+        children: Vec::new(),
+    }
 }
 
 /// The most a dropdown from `button` can be tall, on whichever side of it has more room; one
@@ -42,24 +50,106 @@ pub fn room(button: Bounds<Pixels>, window: &Window) -> Pixels {
     (below.max(above) - px(GAP + MARGIN)).max(px(0.))
 }
 
-/// Where a card of `card` size stands against `button` inside `area`, as `drop_from` places it.
-fn place(button: Bounds<Pixels>, card: Size<Pixels>, area: Bounds<Pixels>, trailing: bool) -> Point<Pixels> {
-    let (gap, margin) = (px(GAP), px(MARGIN));
+/// What a card is kept inside, how far from its edges and from the button, and when it opens over
+/// the button.
+struct Room {
+    area: Bounds<Pixels>,
+    gap: Pixels,
+    margin: Pixels,
+    flips: Flips,
+}
+
+enum Flips {
+    /// Where it doesn't fit under the button and has more room over it.
+    WhereItFitsBetter,
+    /// Where fewer than 220 are left under the button and more than 240 over it.
+    WhereShort,
+}
+
+/// Which of the button's edges a card lines up with.
+#[derive(Clone, Copy)]
+enum Edge {
+    Leading,
+    Trailing,
+    /// The leading one, or the trailing one where that keeps more of the card in the column, and slid
+    /// into the column where it still leaves it but fits.
+    Within(Bounds<Pixels>),
+}
+
+impl Edge {
+    fn left(self, button: Bounds<Pixels>, width: Pixels) -> Pixels {
+        let (leading, trailing) = (button.left(), button.right() - width);
+        match self {
+            Edge::Leading => leading,
+            Edge::Trailing => trailing,
+            Edge::Within(column) => {
+                let inside = |left: Pixels| (left + width).min(column.right()) - left.max(column.left());
+                let left = if inside(trailing) > inside(leading) + px(0.5) { trailing } else { leading };
+                if width > column.size.width {
+                    return left;
+                }
+                left.min(column.right() - width).max(column.left())
+            }
+        }
+    }
+}
+
+/// Where a card of `card` size stands against `button`.
+fn place(button: Bounds<Pixels>, card: Size<Pixels>, room: &Room, edge: Edge) -> Point<Pixels> {
+    let Room { area, gap, margin, ref flips } = *room;
     let below = area.bottom() - margin - button.bottom() - gap;
     let above = button.top() - gap - area.top() - margin;
-    let up = card.height > below && above > below;
+    let up = match flips {
+        Flips::WhereItFitsBetter => card.height > below && above > below,
+        Flips::WhereShort => below + margin < px(220.) && button.top() - area.top() > px(240.),
+    };
     let y = if up { button.top() - gap - card.height } else { button.bottom() + gap };
-    let x = if trailing { button.right() - card.width } else { button.left() };
-    let x = x.min(area.right() - margin - card.width).max(area.left() + margin);
+    let x = edge.left(button, card.width).min(area.right() - margin - card.width).max(area.left() + margin);
     point(x, y.min(area.bottom() - margin - card.height).max(area.top() + margin))
+}
+
+/// Where the button is: known, or as last painted.
+enum Button {
+    At(Bounds<Pixels>),
+    Tracked(TriggerBounds),
 }
 
 /// What `drop_from` makes: its card, placed once its size is known.
 pub struct Floating {
-    button: Bounds<Pixels>,
+    button: Button,
     trailing: bool,
-    area: Bounds<Pixels>,
+    in_transcript: bool,
+    room: Room,
     children: Vec<AnyElement>,
+}
+
+impl Floating {
+    /// Motile's popover by its trigger, as `anchored_popover` places it.
+    pub fn popover(trigger: TriggerBounds, window: &Window) -> Self {
+        Self {
+            button: Button::Tracked(trigger),
+            trailing: false,
+            in_transcript: false,
+            room: Room { area: content_bounds(window), gap: px(8.), margin: px(12.), flips: Flips::WhereShort },
+            children: Vec::new(),
+        }
+    }
+
+    /// It opens from something in a transcript, and lines up with the edge of it that keeps more of
+    /// the card inside the transcript's column.
+    pub fn in_transcript(mut self) -> Self {
+        self.in_transcript = true;
+        self
+    }
+
+    fn edge(&self, button: Bounds<Pixels>, window: &Window, cx: &App) -> Edge {
+        let column = self.in_transcript.then(|| column_around(button, window, cx)).flatten();
+        match column {
+            Some(column) => Edge::Within(column),
+            None if self.trailing => Edge::Trailing,
+            None => Edge::Leading,
+        }
+    }
 }
 
 impl ParentElement for Floating {
@@ -112,7 +202,11 @@ impl Element for Floating {
         let Some(card) = children.iter().map(|id| window.layout_bounds(*id)).reduce(|all, one| all.union(&one)) else {
             return;
         };
-        let at = place(self.button, card.size, self.area, self.trailing);
+        let button = match &self.button {
+            Button::At(button) => *button,
+            Button::Tracked(trigger) => trigger.read(cx).unwrap_or(bounds),
+        };
+        let at = place(button, card.size, &self.room, self.edge(button, window, cx));
         let offset = at - bounds.origin;
         window.with_element_offset(point(offset.x.round(), offset.y.round()), |window| {
             for child in &mut self.children {
@@ -510,7 +604,7 @@ impl RenderOnce for ChoiceDropdown {
 mod tests {
     use gpui_kit::{Bounds, Pixels, point, px, size};
 
-    use super::{GAP, place};
+    use super::{Edge, Flips, GAP, MARGIN, Room, place};
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
@@ -518,9 +612,26 @@ mod tests {
 
     const WINDOW: (f32, f32) = (1000., 800.);
 
-    fn placed(button: Bounds<Pixels>, card: (f32, f32), trailing: bool) -> (f32, f32) {
-        let at = place(button, size(px(card.0), px(card.1)), rect(0., 0., WINDOW.0, WINDOW.1), trailing);
+    fn stands(button: Bounds<Pixels>, card: (f32, f32), edge: Edge) -> (f32, f32) {
+        let area = rect(0., 0., WINDOW.0, WINDOW.1);
+        let room = Room { area, gap: px(GAP), margin: px(MARGIN), flips: Flips::WhereItFitsBetter };
+        let at = place(button, size(px(card.0), px(card.1)), &room, edge);
         (f32::from(at.x), f32::from(at.y))
+    }
+
+    fn placed(button: Bounds<Pixels>, card: (f32, f32), trailing: bool) -> (f32, f32) {
+        stands(button, card, if trailing { Edge::Trailing } else { Edge::Leading })
+    }
+
+    #[test]
+    fn lines_up_with_the_edge_that_keeps_more_of_it_in_the_column() {
+        let left = |chip: f32, width: f32| {
+            stands(rect(chip, 100., 50., 20.), (width, 200.), Edge::Within(rect(100., 0., 700., 800.))).0
+        };
+        assert_eq!((left(100., 300.), left(500., 300.)), (100., 500.));
+        assert_eq!(left(740., 300.), 490.);
+        assert_eq!((left(300., 600.), left(550., 600.)), (200., 100.));
+        assert_eq!((left(110., 720.), left(740., 720.)), (110., 70.));
     }
 
     #[test]

@@ -82,6 +82,9 @@ import app.motile.transcript.LocalTranscript
 import app.motile.transcript.boxRoom
 import app.motile.transcript.margins
 import app.motile.transcript.RowModel
+import app.motile.ui.DropdownColumn
+import app.motile.ui.LocalDropdownColumn
+import app.motile.ui.dropdownLeft
 import app.motile.ui.lined
 import androidx.compose.ui.unit.sp
 import kotlin.math.ceil
@@ -410,7 +413,7 @@ internal fun PopoverPanel(most: Float, onDismiss: () -> Unit, content: @Composab
     val palette = LocalPalette.current
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value }
     Popup(
-        popupPositionProvider = PopoverPlacement(with(LocalDensity.current) { 1.dp.toPx() }),
+        popupPositionProvider = PopoverPlacement(with(LocalDensity.current) { 1.dp.toPx() }, LocalDropdownColumn.current),
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
@@ -426,19 +429,20 @@ internal fun PopoverPanel(most: Float, onDismiss: () -> Unit, content: @Composab
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                content()
+                CompositionLocalProvider(LocalDropdownColumn provides null) { content() }
             }
         }
     }
 }
 
-/** Where a popover goes: 8 under its trigger at its leading edge, above it where there's no room under it, kept 12 in from the window's edges. */
-private class PopoverPlacement(val point: Float) : PopupPositionProvider {
+/** Where a popover goes: 8 under its trigger at its edge that keeps more of it in the transcript's column, above it where there's no room under it, kept 12 in from the window's edges. */
+private class PopoverPlacement(val point: Float, val column: DropdownColumn?) : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
         val margin = (12 * point).roundToInt()
         val gap = (8 * point).roundToInt()
         // The popup's content is inset by the margin on every side, for its shadow.
-        val x = (anchorBounds.left - margin).coerceIn(0, max(0, windowSize.width - popupContentSize.width))
+        val left = dropdownLeft(anchorBounds, popupContentSize.width - 2 * margin, column?.across)
+        val x = (left - margin).coerceIn(0, max(0, windowSize.width - popupContentSize.width))
         val below = anchorBounds.bottom + gap - margin
         val room = windowSize.height - anchorBounds.bottom - gap
         val above = anchorBounds.top - gap - popupContentSize.height + margin

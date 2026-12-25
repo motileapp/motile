@@ -162,7 +162,7 @@ impl PageRoute {
         Some(place.into_any_element())
     }
 
-    fn program(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn program(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let Some(open) = store.shown_page() else { return div().into_any_element() };
         let Some(ui) = open.ui.clone() else {
@@ -219,7 +219,9 @@ impl PageRoute {
                     .justify_center()
                     .child(
                         div()
+                            .relative()
                             .w(px(width))
+                            .child(super::column::tracks_column(cx.entity().downgrade().into()))
                             .flex()
                             .flex_col()
                             .gap(px(8.))

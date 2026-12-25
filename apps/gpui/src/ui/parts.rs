@@ -13,6 +13,7 @@ use motile_core::limits::Tone;
 
 use crate::theme::{Colors, ControlSize, IconSize, Layer, Opacity, Radius, ShadowSize, Surface, TextSize, colors};
 use crate::ui::control::{ActionButton, Variant, dotted};
+use crate::ui::dropdown::Floating;
 use crate::ui::dropdown_list as list;
 use crate::ui::menu::Anchor;
 use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
@@ -903,9 +904,6 @@ pub fn popover_card(element: Div, radius: f32, cx: &App) -> Div {
         .shadow(c.shadow(ShadowSize::Md, Opacity::Shadow))
 }
 
-const POPOVER_GAP: f32 = 8.;
-const POPOVER_MARGIN: f32 = 12.;
-
 /// Where the trigger of a popover was last painted, in the window.
 pub type TriggerBounds = Entity<Option<Bounds<Pixels>>>;
 
@@ -956,28 +954,11 @@ pub fn popover_panel(id: ElementId, width: f32, focus: &FocusHandle, close: Run,
 
 /// A popover's panel by its trigger, a child of it: 8 under it with their leading edges together,
 /// or 8 over it when fewer than 220 are left under it and more than 240 over it, kept 12 inside
-/// the window.
-pub fn anchored_popover(trigger: Option<Bounds<Pixels>>, panel: impl IntoElement, window: &Window) -> Div {
-    let room = f32::from(window.viewport_size().height);
-    let up = trigger.is_some_and(|trigger| {
-        let below = room - f32::from(trigger.bottom());
-        below < 220. + POPOVER_GAP && f32::from(trigger.top()) > 240.
-    });
-    let (place, corner, offset) = if up {
-        (div().absolute().left_0().bottom_full(), gpui_kit::Anchor::BottomLeft, -POPOVER_GAP)
-    } else {
-        (div().absolute().left_0().top_full(), gpui_kit::Anchor::TopLeft, POPOVER_GAP)
-    };
-    place.child(
-        deferred(
-            anchored()
-                .anchor(corner)
-                .snap_to_window_with_margin(px(POPOVER_MARGIN))
-                .offset(point(px(0.), px(offset)))
-                .child(panel),
-        )
-        .with_priority(1),
-    )
+/// the window. One `in_transcript` lines up with the trigger's edge that keeps more of it in the
+/// column.
+pub fn anchored_popover(trigger: TriggerBounds, in_transcript: bool, panel: impl IntoElement, window: &Window) -> Div {
+    let placed = Floating::popover(trigger, window).when(in_transcript, Floating::in_transcript).child(panel);
+    div().absolute().left_0().top_full().child(deferred(placed).with_priority(1))
 }
 
 /// One of the things a `CheckMenu` turns on and off.

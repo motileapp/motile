@@ -229,26 +229,11 @@ final class DecoratingLayoutManager: NSLayoutManager {
             let mention = storage.chipMention(at: range.location)
             let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? .skill)
             let lit = self.litChip == range || self.heldChip == range
-            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            let unselected = NSRange(location: NSNotFound, length: 0)
-            let font = Typesetter.messageFont
-            // A chip a line breaks is a piece on each line, open where it is cut, as CSS slices an inline box.
-            enumerateLineFragments(forGlyphRange: glyphs) { line, used, container, lineGlyphs, _ in
-                guard let onLine = lineGlyphs.intersection(glyphs), onLine.length > 0 else { return }
-                let cutBefore = onLine.location > glyphs.location
-                let cutAfter = NSMaxRange(onLine) < NSMaxRange(glyphs)
-                let piece = cutAfter ? self.withoutTrailingSpaces(onLine, in: storage) : onLine
-                guard piece.length > 0 else { return }
-                let baseline = line.minY + self.location(forGlyphAt: piece.location).y
-                self.enumerateEnclosingRects(forGlyphRange: piece, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
-                    let left = cutBefore ? rect.minX - SkillChip.padding : rect.minX
-                    let right = cutAfter ? rect.maxX + SkillChip.padding : rect.maxX
-                    let box = SkillChip.box(from: left, to: right, baseline: baseline, beside: font, within: used)
-                    SkillChip.drawBox(
-                        in: box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, mention: mention, lit: lit, cutBefore: cutBefore,
-                        cutAfter: cutAfter
-                    )
-                }
+            for piece in chipPieces(of: range) {
+                SkillChip.drawBox(
+                    in: piece.box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, mention: mention, lit: lit,
+                    cutBefore: piece.cutBefore, cutAfter: piece.cutAfter
+                )
             }
         }
 
@@ -274,6 +259,39 @@ final class DecoratingLayoutManager: NSLayoutManager {
                 line.offsetBy(dx: origin.x, dy: origin.y).fillCurrent()
             }
         }
+    }
+
+    /// A chip's box on one line, from the container's corner, open where a line break cuts it, as
+    /// CSS slices an inline box.
+    struct ChipPiece {
+        let box: CGRect
+        let characters: NSRange
+        let cutBefore: Bool
+        let cutAfter: Bool
+    }
+
+    func chipPieces(of range: NSRange) -> [ChipPiece] {
+        guard let storage = textStorage, range.length > 0, NSMaxRange(range) <= storage.length else { return [] }
+        let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let unselected = NSRange(location: NSNotFound, length: 0)
+        let font = Typesetter.messageFont
+        var pieces: [ChipPiece] = []
+        enumerateLineFragments(forGlyphRange: glyphs) { line, used, container, lineGlyphs, _ in
+            guard let onLine = lineGlyphs.intersection(glyphs), onLine.length > 0 else { return }
+            let cutBefore = onLine.location > glyphs.location
+            let cutAfter = NSMaxRange(onLine) < NSMaxRange(glyphs)
+            let piece = cutAfter ? self.withoutTrailingSpaces(onLine, in: storage) : onLine
+            guard piece.length > 0 else { return }
+            let baseline = line.minY + self.location(forGlyphAt: piece.location).y
+            let characters = self.characterRange(forGlyphRange: onLine, actualGlyphRange: nil)
+            self.enumerateEnclosingRects(forGlyphRange: piece, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
+                let left = cutBefore ? rect.minX - SkillChip.padding : rect.minX
+                let right = cutAfter ? rect.maxX + SkillChip.padding : rect.maxX
+                let box = SkillChip.box(from: left, to: right, baseline: baseline, beside: font, within: used)
+                pieces.append(ChipPiece(box: box, characters: characters, cutBefore: cutBefore, cutAfter: cutAfter))
+            }
+        }
+        return pieces
     }
 
     /// The glyphs without the spaces a line ends in, which the line's break leaves past the text.
@@ -457,6 +475,14 @@ final class TextSystem {
         guard range.length > 0, NSMaxRange(range) <= storage.length else { return nil }
         let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         return layout.boundingRect(forGlyphRange: glyphs, in: container)
+    }
+
+    /// The box the chip is drawn on, from the container's corner: on the line of the character at
+    /// `index` where a line breaks it. A line's own rect also has the room under it, which the
+    /// last line lacks.
+    func chipBox(of range: NSRange, at index: Int) -> CGRect? {
+        let pieces = (layout as? DecoratingLayoutManager)?.chipPieces(of: range) ?? []
+        return (pieces.first { NSLocationInRange(index, $0.characters) } ?? pieces.first)?.box
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {

@@ -302,8 +302,10 @@ Its content lies on the box's inner surface when it has a token background.
 - Panel: Motile's popover: `popover` fill, 1 `border-popover`, `Radius.lg`, `ShadowSize.md`; padding
   12 vertical, 14 horizontal; a column with gap 8; as wide as its content, at most min(280, window −
   24); text `body` at md 14 / 21 in `foreground`. Its content lies on `Surface.popover`.
-- Placed 8 below the trigger, its leading edge at the trigger's, kept 12 inside the window; above
-  the trigger instead when fewer than 220 are left below and more than 240 above.
+- Placed 8 below the trigger, its leading edge at the trigger's, or its trailing edge at the
+  trigger's where that keeps more of it inside the transcript's column, slid into the column where
+  it still leaves it but fits, kept 12 inside the window; above the trigger instead when fewer than
+  220 are left below and more than 240 above.
 - Closes on a press outside it, Esc (Mac, GPUI, a hardware keyboard), and when the transcript
   scrolls. iOS: a popover that never adapts to a sheet. Android: a `Popup`. GPUI: the modal stack's
   popover.

@@ -107,7 +107,7 @@ pub fn mic_button(
         let panel = popover_panel("dictation-offer".into(), OFFER_WIDTH, focus, close, cx)
             .w(px(OFFER_WIDTH))
             .children(offer(store, scope, cx));
-        anchored_popover(*bounds.read(cx), panel, window)
+        anchored_popover(bounds.clone(), false, panel, window)
     });
     let released = store.clone();
     div()

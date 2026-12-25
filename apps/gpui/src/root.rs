@@ -223,7 +223,7 @@ impl Render for Root {
         let ui_confirm = store.ui_confirm.clone();
         let closing_terminal = store.terminals.closing.clone();
         let asked_reset = store.usage.asked_reset.clone();
-        let thread_card = crate::transcript::thread_links::card(store, cx);
+        let thread_card = crate::transcript::thread_links::card(store, window, cx);
         let mention_card = crate::transcript::mention_cards::card(&self.store, window, cx);
         let updating_by_hand = store.updating_by_hand.clone();
         let explaining_gateway_update = store.gateway.explaining_update.clone();

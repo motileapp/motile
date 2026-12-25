@@ -99,6 +99,17 @@ struct TextSelection {
     let focus: CGPoint?
 }
 
+extension PlatformView {
+    /// The transcript's column the view lies in, which its row is as wide as, across `view` or, with
+    /// none, the window.
+    func transcriptColumn(in view: PlatformView?) -> ClosedRange<CGFloat>? {
+        let row = sequence(first: self, next: \.superview).first { $0 is RowView }
+        guard let row else { return nil }
+        let column = row.convert(row.bounds, to: view)
+        return column.minX ... column.maxX
+    }
+}
+
 class RowView: FlippedView {
     weak var owner: RowOwner?
     /// A row centred across the transcript, or drawn across it, as a line is: in a group chat it

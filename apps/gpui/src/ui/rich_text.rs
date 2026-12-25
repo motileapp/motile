@@ -836,7 +836,7 @@ fn is_chip(url: &str) -> bool {
         || crate::transcript::quotes::parse(url).is_some()
 }
 
-/// The thread whose chip is at `position`, and where the piece of the chip under it is.
+/// The thread whose chip is at `position`, and where the box of the piece under it is.
 fn thread_under(
     text: &str,
     layout: &TextLayout,
@@ -849,7 +849,8 @@ fn thread_under(
     let pieces = line_spans(text, layout, range.clone(), px(0.));
     let under = pieces.iter().find(|(_, _, top)| position.y >= *top && position.y < *top + line_height);
     let (from, to, top) = under.or(pieces.first()).copied()?;
-    Some((url.clone(), Bounds::from_corners(point(from, top), point(to, top + line_height))))
+    let (top, bottom) = skill_chip::box_span(top, line_height);
+    Some((url.clone(), Bounds::from_corners(point(from, top), point(to, bottom))))
 }
 
 /// What a right click on selected text offers, as the Mac's text views offer it: Copy first, then
