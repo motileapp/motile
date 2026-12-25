@@ -599,6 +599,7 @@ final class AppStore {
     /// Always a draft or a thread; `loadPreferences` opens the first draft.
     private(set) var selection: Selection = .draft("") {
         didSet {
+            refreshDraftPreviews()
             if selection != oldValue { dictation.left(.main) }
             keepSelection()
             showSelectedThread()
@@ -670,7 +671,12 @@ final class AppStore {
         let title = first.hasSuffix(".") ? first.dropLast() : first
         return (String(title), sentences.count > 1 ? String(sentences[1]) : "")
     }
-    private(set) var threadDrafts: [ThreadDraft] = []
+    private(set) var threadDrafts: [ThreadDraft] = [] {
+        didSet { refreshDraftPreviews() }
+    }
+    /// What the drafts that aren't open say, by draft. The lists read this and not `drafts`, which
+    /// changes with every key typed.
+    private(set) var draftPreviews: [String: String] = [:]
     /// What the open draft said when it was opened, if it said anything. Its row in the sidebar
     /// shows this, so the sidebar doesn't change while the draft is being written.
     private(set) var openedDraftPreview: String? {
@@ -685,9 +691,14 @@ final class AppStore {
     private(set) var mediaStorage: MediaStorage?
     /// The core's log, `client.log` in the data folder.
     private(set) var logFile: URL?
-    var drafts: [String: String] = [:]
+    private(set) var drafts: [String: String] = [:]
+    /// Keeps them, for every window's store.
+    @ObservationIgnored let draftTexts: DraftTexts
     var attachmentsByKey: [String: [Attachment]] = [:] {
-        didSet { dropEmptyFollowUps() }
+        didSet {
+            dropEmptyFollowUps()
+            refreshDraftPreviews()
+        }
     }
     /// The threads whose message was begun while a turn ran, which sending it doesn't leave.
     @ObservationIgnored private(set) var followUps: Set<String> = []
@@ -730,7 +741,7 @@ final class AppStore {
     let linear = Linear()
     let ricrac = Ricrac()
     /// The settings alike on every device of the account.
-    let preferences = Preferences()
+    let preferences: Preferences
     @ObservationIgnored let core: CoreBridge
     /// The store of the first window, which started the core and keeps what is the app's alone:
     /// the updater, the system's notifications, the badge. Another window's store has none.
@@ -783,7 +794,7 @@ final class AppStore {
     @ObservationIgnored var deletedGroups: [String: GroupInfo] = [:]
     @ObservationIgnored private var sendingDeletions: Set<String> = []
     @ObservationIgnored private var openThreadID: String?
-    @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private let defaults: UserDefaults
     /// The thread that was open when the client was last closed, until it has been opened again.
     @ObservationIgnored private var lastSelection: String? {
         didSet { keepSelection() }
@@ -797,7 +808,10 @@ final class AppStore {
     /// The draft whose server wasn't known yet when it was given its server's last choices.
     @ObservationIgnored private var draftAwaitingServer: String?
 
-    init() {
+    init(defaults: UserDefaults = .standard, draftTexts: DraftTexts = DraftTexts()) {
+        self.defaults = defaults
+        self.draftTexts = draftTexts
+        preferences = Preferences(defaults: defaults)
         core = CoreBridge()
         isPrimary = true
         updater = AppUpdater()
@@ -811,6 +825,9 @@ final class AppStore {
     /// The store of another window, on the core of the first one's.
     /// With `restoring`, it opens again what a window of the last launch showed.
     init(beside primary: AppStore, restoring: String? = nil) {
+        defaults = primary.defaults
+        draftTexts = primary.draftTexts
+        preferences = Preferences(defaults: defaults)
         core = CoreBridge(beside: primary.core)
         isPrimary = false
         updater = primary.updater
@@ -1567,7 +1584,7 @@ final class AppStore {
             if let sending = sendingDrafts[draft.id] {
                 return workingShelf ? nil : ListedDraft(draft: draft, preview: sending.preview, sending: true)
             }
-            let written = selection == .draft(draft.id) ? openedDraftPreview : preview(of: draft)
+            let written = selection == .draft(draft.id) ? openedDraftPreview : draftPreviews[draft.id]
             return written.map { ListedDraft(draft: draft, preview: $0) }
         }
     }
@@ -1591,6 +1608,12 @@ final class AppStore {
     /// draft that is still empty.
     private func preview(of draft: ThreadDraft) -> String? {
         Self.preview(text: drafts[draft.id] ?? "", attachments: attachmentsByKey[draft.id]?.count ?? 0)
+    }
+
+    private func refreshDraftPreviews() {
+        let others = threadDrafts.filter { selection != .draft($0.id) }
+        let previews = Dictionary(others.compactMap { draft in preview(of: draft).map { (draft.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        if draftPreviews != previews { draftPreviews = previews }
     }
 
     static func preview(text: String, attachments: Int) -> String? {
@@ -2091,10 +2114,8 @@ final class AppStore {
         if drafts[key] ?? "" != text { typedSinceUndo = true }
         drafts[key] = text.isEmpty ? nil : text
         if text.isEmpty { dropEmptyFollowUps() }
-        // Another window's store keeps the texts of its own drafts in the same place.
-        var kept = defaults.dictionary(forKey: "drafts") as? [String: String] ?? [:]
-        kept[key] = drafts[key]
-        defaults.set(kept, forKey: "drafts")
+        draftTexts.keep(text, for: key)
+        if selection != .draft(key), threadDrafts.contains(where: { $0.id == key }) { refreshDraftPreviews() }
     }
 
     private func holdsMessage(_ key: String) -> Bool {
@@ -2118,7 +2139,8 @@ final class AppStore {
     }
 
     private func loadPreferences(restoring: String?) {
-        drafts = defaults.dictionary(forKey: "drafts") as? [String: String] ?? [:]
+        if isPrimary { draftTexts.takeFormer() }
+        drafts = draftTexts.all
         lastSelection = isPrimary ? defaults.string(forKey: "selection") : restoring
         // Drafts whose first message the core still sends are kept until it says which.
         threadDrafts = savedThreadDrafts()
@@ -2384,7 +2406,7 @@ final class AppStore {
         attachmentsByKey = [:]
         memories = [:]
         threadDrafts = []
-        defaults.removeObject(forKey: "drafts")
+        draftTexts.clear()
         closePage()
         leftPages = [:]
         openEmptyDraft()

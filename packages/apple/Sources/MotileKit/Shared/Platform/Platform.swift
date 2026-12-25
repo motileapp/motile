@@ -153,6 +153,14 @@ enum Platform {
         #endif
     }
 
+    static var resignsActive: Notification.Name {
+        #if os(macOS)
+        NSApplication.didResignActiveNotification
+        #else
+        UIApplication.willResignActiveNotification
+        #endif
+    }
+
     /// The client quits, or goes to the background where the system may end it.
     static var goesAway: Notification.Name {
         #if os(macOS)
