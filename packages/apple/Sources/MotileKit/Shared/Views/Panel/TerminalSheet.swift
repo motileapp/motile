@@ -28,26 +28,26 @@ final class TerminalSheet {
     var selection: (from: Cell, to: Cell)?
     /// The view has the keyboard, which the cursor shows by being filled.
     var focused = false
-    private(set) var fontSize: CGFloat = 0
-    private var fonts: [PlatformFont] = []
-    private(set) var cell = CGSize(width: 7, height: 15)
-    private var ascent: CGFloat = 0
+    private(set) var fontSize: CGFloat
+    private var glyphs: TerminalGlyphs
+    var cell: CGSize { glyphs.cell }
 
     init(fontSize: CGFloat) {
-        setFontSize(fontSize)
+        self.fontSize = Self.allowed(fontSize)
+        glyphs = TerminalGlyphs(size: self.fontSize)
+    }
+
+    private static func allowed(_ size: CGFloat) -> CGFloat {
+        min(max(size, fontSizes.lowerBound), fontSizes.upperBound).rounded()
     }
 
     /// Changes the size of the text. `true` when it changed.
     @discardableResult
     func setFontSize(_ size: CGFloat) -> Bool {
-        let size = min(max(size, Self.fontSizes.lowerBound), Self.fontSizes.upperBound).rounded()
+        let size = Self.allowed(size)
         guard size != fontSize else { return false }
         fontSize = size
-        let regular = PlatformFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        let bold = PlatformFont.monospacedSystemFont(ofSize: size, weight: .bold)
-        fonts = [regular, bold, regular.italicised, bold.italicised]
-        cell = CGSize(width: regular.letterWidth, height: ceil(regular.textLineHeight))
-        ascent = ceil(regular.ascender)
+        glyphs = TerminalGlyphs(size: size)
         return true
     }
 
@@ -175,18 +175,39 @@ final class TerminalSheet {
     /// that what another font draws still keeps to its cells.
     private func draw(_ text: String, from col: Int, wide: Bool, style: UInt8, color: CGColor, y: CGFloat, in context: CGContext) {
         let has = { (flag: UInt8) in style & flag != 0 }
-        let font = fonts[(has(TerminalLine.Run.bold) ? 1 : 0) + (has(TerminalLine.Run.italic) ? 2 : 0)]
-        var attributes: [NSAttributedString.Key: Any] = [.font: font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): color]
-        if has(TerminalLine.Run.underline) { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        let baseline = y + ascent + floor((cell.height - ceil(font.ascender - font.descender)) / 2)
-        let parts: [(String, Int)] =
-            text.allSatisfy(\.isASCII) && !wide
-            ? [(text, col)] : text.enumerated().map { offset, character in (String(character), col + (wide ? 0 : offset)) }
-        for (part, at) in parts {
-            let typeset = CTLineCreateWithAttributedString(NSAttributedString(string: part, attributes: attributes))
+        let index = (has(TerminalLine.Run.bold) ? 1 : 0) + (has(TerminalLine.Run.italic) ? 2 : 0)
+        let underlined = has(TerminalLine.Run.underline)
+        let face = glyphs.faces[index]
+        let baseline = y + face.baseline
+        func typeset(_ part: String, _ at: Int) {
+            var attributes: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTForegroundColorAttributeName as String): color]
+            if underlined { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
             context.textPosition = CGPoint(x: x(of: at), y: baseline)
-            CTLineDraw(typeset, context)
+            CTLineDraw(TerminalGlyphs.typeset(part, font: face.font, attributes), context)
+        }
+        func draw(_ ids: [CGGlyph], _ font: CTFont, _ at: Int) {
+            context.setFillColor(color)
+            context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            context.textPosition = CGPoint(x: x(of: at), y: baseline)
+            CTFontDrawGlyphs(font, ids, ids.indices.map { CGPoint(x: CGFloat($0) * cell.width, y: 0) }, ids.count, context)
+        }
+        if !wide, text.utf8.allSatisfy({ $0 < 0x80 }) {
+            if !underlined, let ascii = glyphs.ascii(text, face: index) {
+                draw(ascii, face.font, col)
+            } else {
+                typeset(text, col)
+            }
+        } else {
+            // One by one: glyphs that overlap blend otherwise when they are drawn together.
+            for (offset, character) in text.enumerated() {
+                let at = col + (wide ? 0 : offset)
+                if !underlined, let glyph = glyphs.glyph(of: character, face: index) {
+                    draw([glyph.id], glyph.font, at)
+                } else {
+                    typeset(String(character), at)
+                }
+            }
         }
         if has(TerminalLine.Run.strikethrough) {
             let width = CGFloat(wide ? 2 : text.count) * cell.width
@@ -253,8 +274,16 @@ struct TerminalPalette {
         }
     }
 
+    /// The colours made so far, as one takes longer to make than a glyph to draw.
+    private static var made: [Int: CGColor] = [:]
+
     private static func rgb(_ red: Int, _ green: Int, _ blue: Int) -> CGColor {
-        CGColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+        let value = red << 16 | green << 8 | blue
+        if let known = made[value] { return known }
+        let color = CGColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+        if made.count >= 4096 { made.removeAll(keepingCapacity: true) }
+        made[value] = color
+        return color
     }
 
     /// What the run's text is drawn in, and what is under it when that isn't the background.
