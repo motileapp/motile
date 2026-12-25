@@ -40,7 +40,7 @@ const RAIL_GAP: f32 = 4.;
 const LIST_WIDTH: f32 = 300.;
 const SETTINGS_WIDTH: f32 = 200.;
 const CHECK_GAP: f32 = 12.;
-const HEIGHT: f32 = 348.;
+const HEIGHT: f32 = 360.;
 const SHORTEST: f32 = 180.;
 const HEADER_GAP: f32 = 6.;
 /// The picker and the lines between its columns, as wide as its columns make it. The card's own
