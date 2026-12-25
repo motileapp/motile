@@ -190,6 +190,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   photos and routes.
 - `files.rs`, `media.rs`, `icons.rs`: files, media and project icons. `reply_files.rs` finds the
   files a reply names: where it says as it is written, by name in the projects once its turn ends.
+- `shown_media.rs`: which media the threads show, which the sweep and the backup keep. SQL triggers
+  note each item's in a table; the items from before it are filled in behind, and read until then.
 - `project_search.rs`: Go to File and Search Project Contents: a thread's folder's files by name,
   and the lines of its files that have what was typed.
 - `title.rs`, `drafts.rs`, `generate.rs`: titles, commit messages, pull request texts, branch names.

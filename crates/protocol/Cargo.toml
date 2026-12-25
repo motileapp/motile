@@ -11,7 +11,7 @@ auth-client = ["dep:reqwest", "dep:anyhow", "dep:rustls"]
 relay = ["dep:iroh", "tokio/sync", "tokio/rt"]
 
 [dependencies]
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 hex.workspace = true

@@ -97,6 +97,12 @@ data class SkillSpan(
     /** A link's chip, a bot's link too, which is one as soon as the link is whole. */
     val isLink: Boolean get() = kind.isLink || (mention as? MemberMention)?.link != null
 
+    /**
+     * Whether what it names is whole in `text`: a link always is, anything else once its word is finished, by a space or a line after
+     * whatever punctuation follows it, or with `atEnd` by the end of the text.
+     */
+    fun ended(text: String, atEnd: Boolean): Boolean = isLink || atEnd || (end until text.length).any { text[it].isWhitespace() }
+
     companion object {
         /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, or a model's, a server's or a bot's mention. */
         fun mayBeIn(text: String): Boolean =
@@ -258,17 +264,19 @@ fun AppStore.skillKey(key: SkillMenuKey, orElse: (() -> Unit)? = null) = when (k
 
 /**
  * The skills of the composer's agent that `text` names by their `$name`s, the threads it links to, and in the open thread's composer
- * the side chat command it starts with; none when they can't be read.
+ * the side chat command it starts with; none when they can't be read. Answers at once, and says whether skills never heard yet were left
+ * out, which with `wait` it waits for.
  */
-fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.Main, then: (List<SkillSpan>) -> Unit) {
-    if (!SkillSpan.mayBeIn(text)) return then(emptyList())
-    val place = composerMenuPlace(scope) ?: return then(emptyList())
+fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.Main, wait: Boolean = false, then: (List<SkillSpan>, Boolean) -> Unit) {
+    if (!SkillSpan.mayBeIn(text)) return then(emptyList(), false)
+    val place = composerMenuPlace(scope) ?: return then(emptyList(), false)
     val fields = mapOf(
         "server_id" to place.server, "project_id" to place.project, "account" to place.account, "text" to text, "thread_id" to composerThreadID(scope),
+        "wait" to wait,
     )
     core.send("skill_chips", fields) { result ->
-        val answer = result.getOrNull() ?: return@send then(emptyList())
-        then(answer.objects("chips").map(::SkillSpan))
+        val answer = result.getOrNull() ?: return@send then(emptyList(), false)
+        then(answer.objects("chips").map(::SkillSpan), answer.bool("waiting"))
     }
 }
 
@@ -276,7 +284,7 @@ fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.M
 fun AppStore.readAnswering() {
     val text = draft(ComposerScope.Main)
     val group = selectedGroup?.takeIf { '$' in text } ?: run { composerAnswering = null; return }
-    val fields = mapOf("server_id" to group.serverID, "project_id" to "", "account" to "", "text" to text, "thread_id" to group.chatID)
+    val fields = mapOf("server_id" to group.serverID, "project_id" to "", "account" to "", "text" to text, "thread_id" to group.chatID, "wait" to true)
     core.send("skill_chips", fields) { result ->
         val answer = result.getOrNull() ?: return@send
         if (selectedGroup?.id != group.id || draft(ComposerScope.Main) != text) return@send

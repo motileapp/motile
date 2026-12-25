@@ -851,6 +851,42 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         }
     }
     assert!(offered(client.ask(new_menu()).await.unwrap()).contains(&"preview".to_string()));
+
+    // A message pasted in another new project names its models at once, and its skill once it is heard.
+    let docs_folder = folder.path().join("docs");
+    let skill = docs_folder.join(".claude/skills/goal");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: goal\ndescription: Set the goal\n---\n").unwrap();
+    let add = Request::AddProject { path: docs_folder.to_string_lossy().into_owned() };
+    client.ask(Command::Request { server_id: server.id.clone(), request: add }).await.unwrap();
+    client.until("the docs project is listed", |client| client.projects.len() == 3).await;
+    let docs_project = client.projects.iter().find(|view| view.project.name == "docs").unwrap().project.id.clone();
+    let pasted = |project_id: &str, wait: bool| Command::SkillChips {
+        server_id: server.id.clone(),
+        project_id: project_id.to_string(),
+        account: "claude".into(),
+        text: "your $goal is quality. You can use model:claude-code/claude-opus-5-6, \
+               model:claude-code/claude-fable-5-2 and model:codex/gpt-6.3-astra. Launch them"
+            .into(),
+        thread_id: None,
+        wait,
+    };
+    let chipped = |answer: &Value| -> Vec<String> {
+        answer["chips"].as_array().unwrap().iter().map(|chip| chip["name"].as_str().unwrap().to_string()).collect()
+    };
+    let models = ["claude-opus-5-6", "claude-fable-5-2", "gpt-6.3-astra"];
+    let at_once = client.ask(pasted(&docs_project, false)).await.unwrap();
+    assert_eq!((chipped(&at_once), &at_once["waiting"]), (models.map(String::from).to_vec(), &Value::Bool(true)));
+    let whole = client.ask(pasted(&docs_project, true)).await.unwrap();
+    assert_eq!(chipped(&whole).len(), 4, "{whole}");
+    assert!(chipped(&whole).contains(&"goal".to_string()), "{whole}");
+    let heard = client.ask(pasted(&docs_project, false)).await.unwrap();
+    assert_eq!((chipped(&heard), heard["waiting"].as_bool().unwrap_or_default()), (chipped(&whole), false));
+    let refused = client.ask(pasted("never-heard", true)).await.unwrap();
+    assert_eq!(chipped(&refused), models, "only the skill is missing when the server can't list them");
+    let remove = Request::RemoveProject { project_id: docs_project };
+    client.ask(Command::Request { server_id: server.id.clone(), request: remove }).await.unwrap();
+
     let remove = Request::RemoveProject { project_id: new_project.clone() };
     client.ask(Command::Request { server_id: server.id.clone(), request: remove }).await.unwrap();
     client.until("the new project is gone", |client| client.projects.len() == 1).await;
@@ -862,6 +898,9 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
     let menu = tokio::time::timeout(Duration::from_secs(5), reopened.ask(menu())).await;
     let menu = menu.expect("the menu doesn't wait for the server").unwrap();
     assert_eq!(offered(menu), names, "the skills are offered without the server");
+    let unheard = tokio::time::timeout(Duration::from_secs(5), reopened.ask(pasted("never-heard", false))).await;
+    let unheard = unheard.expect("the chips don't wait for a server out of reach").unwrap();
+    assert_eq!(chipped(&unheard), models, "only the skill is missing without the server");
     assert!(reopened.account.signed_in);
     assert_eq!(reopened.servers[0].name, "build-box");
     assert_eq!(reopened.projects.len(), 1);

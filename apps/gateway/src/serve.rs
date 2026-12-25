@@ -9,7 +9,7 @@ use anyhow::Context;
 use futures_util::StreamExt;
 use iroh::endpoint::{Connection, PathEvent, PathEventStream, RecvStream, SendStream, presets};
 use iroh::{Endpoint, SecretKey};
-use motile_protocol::frame::{read_frame, write_frame};
+use motile_protocol::frame::{read_frame, write_frame, write_frame_packed};
 use motile_protocol::gateway_wire::{GatewayReply, GatewayRequest, Manage};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::Agent;
@@ -155,7 +155,12 @@ async fn handle_stream(
                 Err(error) => GatewayReply::Error { message: motile_protocol::error_text(&error) },
             }
         }
-        (GatewayRequest::Manage { command }, Role::Client) => manage::handle(&gateway, command).await,
+        (GatewayRequest::Manage { command, known }, Role::Client) => {
+            let reply = manage::handle(&gateway, command, known).await;
+            write_frame_packed(&mut send, &reply, packs).await?;
+            send.finish()?;
+            return Ok(());
+        }
         _ => GatewayReply::Error { message: "This device can't ask the gateway that.".into() },
     };
     write_frame(&mut send, &reply).await?;
@@ -170,7 +175,7 @@ fn not_served(request: &GatewayRequest) -> Option<Agent> {
         | GatewayRequest::WebSocket { agent, .. }
         | GatewayRequest::Pool { agent }
         | GatewayRequest::UseReset { agent, .. }
-        | GatewayRequest::Manage { command: Manage::SignIn { agent } } => agent,
+        | GatewayRequest::Manage { command: Manage::SignIn { agent }, .. } => agent,
         _ => return None,
     };
     matches!(agent, Agent::Antigravity | Agent::OpenCode).then_some(*agent)

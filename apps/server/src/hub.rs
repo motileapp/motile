@@ -2895,6 +2895,9 @@ impl Hub {
         if let Err(error) = self.store.forget_old_moved_media() {
             tracing::error!("couldn't let go of the files of moved threads: {error:#}");
         }
+        if let Err(error) = self.store.fill_item_media() {
+            tracing::error!("couldn't note which media the earlier items show: {error:#}");
+        }
         match self.store.shown_media() {
             Ok(shown) => self.media.sweep(&shown, UNSHOWN_MEDIA_STAYS),
             Err(error) => tracing::error!("couldn't read which media the threads show: {error:#}"),

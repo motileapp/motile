@@ -60,7 +60,7 @@ fun AppStore.sideChat(quoting: String, rowID: String) {
         val answer = result.getOrNull() ?: return@quoteLink alert(result)
         val id = UUID.randomUUID().toString()
         val text = "${answer.string("link")} "
-        readSkillSpans(text) { spans ->
+        readSkillSpans(text) { spans, _ ->
             chippedDraft = text to spans
             setText(text, id)
             sideChats.open(id)
@@ -88,7 +88,7 @@ private fun AppStore.appendToDraft(result: Result<JSON>) {
     val draft = written(key)
     val space = if (draft.isEmpty() || draft.last().isWhitespace()) "" else " "
     val text = "$draft$space${answer.string("link")} "
-    readSkillSpans(text) { spans ->
+    readSkillSpans(text) { spans, _ ->
         chippedDraft = text to spans
         setText(text, key)
         if (Platform.panelCoversThread) rightPanel.isOpen = false

@@ -498,7 +498,8 @@ mod tests {
             enabled,
             auth: McpAuth::SignIn,
             status,
-            tools,
+            tools: tools.into(),
+            tools_digest: None,
             icon: None,
         }
     }

@@ -2435,6 +2435,9 @@ async fn a_terminal_is_sent_packed_to_a_client_that_reads_it_so_and_plain_to_one
     let (mut new_send, mut new_recv) = packed.open(&open).await.unwrap();
     old.follow(&mut old_recv, Some("first-42")).await;
     new.follow(&mut new_recv, Some("first-42")).await;
+    // Only what opening it sends: how the lines after it split into updates, the short of which go
+    // plain, depends on how fast the machine is.
+    assert!(new.bytes < old.bytes / 4, "{} bytes packed, {} plain", new.bytes, old.bytes);
     write_frame(&mut new_send, &text(lines(500, "second"))).await.unwrap();
     old.follow(&mut old_recv, Some("second-42")).await;
     new.follow(&mut new_recv, Some("second-42")).await;
@@ -2446,7 +2449,6 @@ async fn a_terminal_is_sent_packed_to_a_client_that_reads_it_so_and_plain_to_one
     assert_eq!(new.history, old.history);
     assert_eq!(new.rows, old.rows);
     assert_eq!(old.packed_frames, 0);
-    assert!(new.bytes < old.bytes / 4, "{} bytes packed, {} plain", new.bytes, old.bytes);
 }
 
 #[tokio::test]

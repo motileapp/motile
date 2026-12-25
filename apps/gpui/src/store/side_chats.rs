@@ -373,7 +373,7 @@ impl Store {
         let Some(parent) = thread.side_chat_of().map(str::to_string) else { return };
         let link = thread_links::link(Some(&thread.server_id), &thread.id, &thread.title);
         let draft = with_link(self.drafts.get(&parent).map_or("", String::as_str), &link);
-        self.read_skill_spans(&ComposerScope::Main, draft.clone(), cx, move |store, spans, cx| {
+        self.read_skill_spans(&ComposerScope::Main, draft.clone(), false, cx, move |store, spans, _, cx| {
             store.skills.chipped = Some((draft.clone(), spans));
             store.set_text(draft, &parent);
             if parent == store.draft_key() {

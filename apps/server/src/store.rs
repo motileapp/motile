@@ -1,6 +1,6 @@
 //! Threads, their transcripts and the projects, in SQLite.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -71,6 +71,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0054_session_uses_screen.sql"),
     include_str!("../migrations/0055_items_sent_media.sql"),
     include_str!("../migrations/0056_moved_media.sql"),
+    include_str!("../migrations/0057_item_media.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -271,15 +272,6 @@ pub(crate) fn from_text<T: serde::de::DeserializeOwned>(text: &str) -> Option<T>
 /// How many images and videos the item shows and how many of those are videos.
 fn media_counts(item: &Item) -> (u32, u32) {
     item.shown_media().fold((0, 0), |(count, videos), media| (count + 1, videos + u32::from(media.video)))
-}
-
-/// The ids and posters of the files the items in `table` show.
-fn items_media(table: &str) -> String {
-    format!(
-        "SELECT json_extract(m.value, '$.id'), json_extract(m.value, '$.poster')
-         FROM {table}, json_each({table}.payload, '$.media') AS m
-         WHERE instr({table}.payload, '\"media\":[') > 0"
-    )
 }
 
 fn due_media(row: &rusqlite::Row) -> rusqlite::Result<DueMedia> {
@@ -671,23 +663,6 @@ impl Store {
         connection.execute("DELETE FROM due_media WHERE at < ?1", [before])?;
         connection.execute("DELETE FROM owed_media WHERE at < ?1", [before])?;
         Ok(())
-    }
-
-    /// Every file a thread shows, of the server's own threads and of its copies of the others', and
-    /// those kept for the servers threads moved to.
-    pub fn shown_media(&self) -> rusqlite::Result<HashSet<String>> {
-        let connection = self.reader();
-        let mut shown = HashSet::new();
-        let mut kept = connection.prepare("SELECT id, NULL FROM media UNION SELECT id, NULL FROM owed_media")?;
-        let mut items = connection.prepare(&items_media("items"))?;
-        let mut copied = connection.prepare(&items_media("copied_items"))?;
-        for statement in [&mut kept, &mut items, &mut copied] {
-            let rows = statement.query_map([], |row| Ok([row.get::<_, Option<String>>(0)?, row.get(1)?]))?;
-            for ids in rows {
-                shown.extend(ids?.into_iter().flatten());
-            }
-        }
-        Ok(shown)
     }
 
     /// The photos kept for a query. One that found none is asked again after a day.
@@ -1125,22 +1100,23 @@ impl Store {
 
     pub(crate) fn write_item(connection: &Connection, thread_id: &str, item: &Item) -> rusqlite::Result<()> {
         let (media, videos) = media_counts(item);
-        connection.execute(
+        // Kept prepared: parsing it with every trigger on the items takes longer than most writes.
+        let mut write = connection.prepare_cached(
             "INSERT INTO items (thread_id, id, seq, rev, payload, media_count, video_count, media_sent)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(thread_id, id) DO UPDATE SET rev = excluded.rev, payload = excluded.payload,
              media_count = excluded.media_count, video_count = excluded.video_count, media_sent = excluded.media_sent",
-            params![
-                thread_id,
-                item.id,
-                item.seq as i64,
-                item.rev as i64,
-                serde_json::to_string(item).unwrap_or_default(),
-                media,
-                videos,
-                media > 0 && item.is_sent_to_user(),
-            ],
         )?;
+        write.execute(params![
+            thread_id,
+            item.id,
+            item.seq as i64,
+            item.rev as i64,
+            serde_json::to_string(item).unwrap_or_default(),
+            media,
+            videos,
+            media > 0 && item.is_sent_to_user(),
+        ])?;
         Ok(())
     }
 

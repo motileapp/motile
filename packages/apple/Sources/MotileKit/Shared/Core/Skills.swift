@@ -113,6 +113,16 @@ struct SkillSpan {
         }
     }
 
+    /// Whether what it names is whole in `text`: a link always is, anything else once its word is
+    /// finished, by a space or a line after whatever punctuation follows it, or with `atEnd` by the
+    /// end of the text.
+    func ended(in text: String, atEnd: Bool) -> Bool {
+        let text = text as NSString
+        let end = NSMaxRange(range)
+        guard !isLink, !atEnd, end < text.length else { return isLink || atEnd }
+        return text.rangeOfCharacter(from: .whitespacesAndNewlines, range: NSRange(location: end, length: text.length - end)).location != NSNotFound
+    }
+
     /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a
     /// quote's or an answer's, or a model's, a server's or a bot's mention.
     static func mayBeIn(_ text: String) -> Bool {
@@ -139,7 +149,9 @@ struct SkillTyping {
     var pick: SkillPick?
     var typing: (String) -> Void
     var key: (SkillMenuKey) -> Void
-    var spans: (String, @escaping ([SkillSpan]) -> Void) -> Void
+    /// The chips of the text, and whether skills still on their way may add to them. With `wait`, once
+    /// those came.
+    var spans: (_ text: String, _ wait: Bool, @escaping ([SkillSpan], Bool) -> Void) -> Void
     /// The chips of the text when the store read them before it wrote it.
     var known: (String) -> [SkillSpan]?
     /// The composer's text as it is written and the chips it shows of it, for a message sent to
@@ -206,8 +218,8 @@ extension AppStore {
                 case .dismiss: self?.dismissSkillMenu()
                 }
             },
-            spans: { [weak self] text, then in
-                self?.readSkillSpans(in: text, thread: scope == .main ? self?.composerThreadID : nil, then: then)
+            spans: { [weak self] text, wait, then in
+                self?.readSkillSpans(in: text, thread: scope == .main ? self?.composerThreadID : nil, wait: wait, then: then)
             },
             known: { [weak self] text in
                 self?.chippedDraft.flatMap { $0.text == text ? $0.spans : nil }
@@ -359,14 +371,15 @@ extension AppStore {
     }
 
     /// The skills of the composer's agent that `text` names by their `$name`s, and in a `thread`
-    /// that can have side chats the side chat command it starts with.
-    func readSkillSpans(in text: String, thread: String? = nil, then: @escaping ([SkillSpan]) -> Void) {
-        guard SkillSpan.mayBeIn(text), let place = composerMenuPlace else { return then([]) }
-        var fields: JSON = ["server_id": place.server, "project_id": place.project, "account": place.account, "text": text]
+    /// that can have side chats the side chat command it starts with. Answers at once, and says
+    /// whether skills never heard yet were left out, which with `wait` it waits for.
+    func readSkillSpans(in text: String, thread: String? = nil, wait: Bool = false, then: @escaping ([SkillSpan], Bool) -> Void) {
+        guard SkillSpan.mayBeIn(text), let place = composerMenuPlace else { return then([], false) }
+        var fields: JSON = ["server_id": place.server, "project_id": place.project, "account": place.account, "text": text, "wait": wait]
         if let thread { fields["thread_id"] = thread }
         core.send("skill_chips", fields) { result in
-            guard case .success(let answer) = result else { return then([]) }
-            then(answer.objects("chips").map(SkillSpan.init(json:)))
+            guard case .success(let answer) = result else { return then([], false) }
+            then(answer.objects("chips").map(SkillSpan.init(json:)), answer.bool("waiting"))
         }
     }
 
@@ -374,7 +387,7 @@ extension AppStore {
     func readAnswering() {
         let text = draft(.main)
         guard let group = selectedGroup, text.contains("$") else { return composerAnswering = nil }
-        let fields: JSON = ["server_id": group.serverID, "project_id": "", "account": "", "text": text, "thread_id": group.chatID]
+        let fields: JSON = ["server_id": group.serverID, "project_id": "", "account": "", "text": text, "thread_id": group.chatID, "wait": true]
         core.send("skill_chips", fields) { [weak self] result in
             guard let self, case .success(let answer) = result, selectedGroup?.id == group.id, draft(.main) == text else { return }
             composerAnswering = answer.object("answering").map(GroupAnswering.init(json:))

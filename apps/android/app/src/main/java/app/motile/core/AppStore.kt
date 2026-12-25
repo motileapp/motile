@@ -3824,7 +3824,7 @@ class AppStore(private val context: Context) {
         val shown = attached.map { it.attached }
         val known = shownSpans(text, written)
         transcript.setPending(text, shown, queued, known.orEmpty(), collapsesOnItsWay(text, queued), switchesTo)
-        if (known == null) readSkillSpans(text) { spans -> transcript.setPendingSkills(spans, text, shown, queued, switchesTo) }
+        if (known == null) readSkillSpans(text) { spans, _ -> transcript.setPendingSkills(spans, text, shown, queued, switchesTo) }
         transcriptIsEmpty = false
 
         // The core keeps the message in its outbox until the server has it; `unsent` says if it won't be sent.

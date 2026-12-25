@@ -165,7 +165,7 @@ class SideChats {
         val written = store.written(parentID)
         val space = if (written.isEmpty() || written.last().isWhitespace()) "" else " "
         val text = "$written$space$link "
-        store.readSkillSpans(text) { spans ->
+        store.readSkillSpans(text) { spans, _ ->
             store.chippedDraft = text to spans
             store.setText(text, parentID)
             then()

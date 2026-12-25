@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use motile_protocol::wire::{AccountSkills, Message, Request, SkillSource, bot_of_project};
+use motile_protocol::wire::{AccountSkills, Message, Request, SkillSource};
 use serde_json::Value;
 
 use super::{Core, Input, error_text, unexpected};
@@ -71,16 +71,17 @@ fn merged(mut list: Vec<AccountSkills>, answered: Vec<AccountSkills>) -> Vec<Acc
 
 impl Core {
     /// Answers with what `answer` makes of the skills listed for each of `projects`, as they were
-    /// last heard, and asks the server again behind the answer. Until a project's are heard, `account`
-    /// has those it has in the server's other projects. Only skills never heard are waited for: those
-    /// of `account`, or without one a project's at all. A server too old to list them has none, as has
-    /// a bot's chat on a server too old to list a bot's.
+    /// last heard, and asks the server again behind the answer. Until a project's are heard,
+    /// `account` has with `guess` those it has in the server's other projects. Only skills never
+    /// heard are waited for: those of `account`, or without one a project's at all. There are none
+    /// where the server can't be asked or can't list them.
     pub(super) fn answer_with_listings(
         &mut self,
         id: u64,
         server_id: String,
         projects: Vec<String>,
         account: Option<String>,
+        guess: bool,
         answer: impl FnOnce(&[Vec<AccountSkills>]) -> Value + Send + 'static,
     ) {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
@@ -99,18 +100,22 @@ impl Core {
             if known {
                 continue;
             }
-            if self.listed_elsewhere(&server_id, account.as_deref()).is_some() {
+            if guess && self.listed_elsewhere(&server_id, account.as_deref()).is_some() {
                 self.skills.guessed.insert((server_id.clone(), project_id.clone()));
                 continue;
             }
             missing.insert(project_id.clone());
         }
         let waiting = Waiting { id, server_id, projects, account, missing, answer: Box::new(answer) };
-        match link {
-            _ if waiting.missing.is_empty() => self.answer_waiting(waiting),
-            Ok(_) => self.skills.waiting.push(waiting),
-            Err(error) => self.reply(id, Err(error)),
+        match waiting.missing.is_empty() || link.is_err() {
+            true => self.answer_waiting(waiting),
+            false => self.skills.waiting.push(waiting),
         }
+    }
+
+    /// Whether this device heard the skills `account` has in the project, or without one any there.
+    pub(super) fn heard_skills(&mut self, server_id: &str, project_id: &str, account: Option<&str>) -> bool {
+        has(self.skill_list(server_id, project_id), account)
     }
 
     /// Asks the server for the project's skills, unless it is being asked for them already.
@@ -138,29 +143,20 @@ impl Core {
     pub(super) fn skills_listed(&mut self, asked: Asked, result: Result<Vec<AccountSkills>, String>) {
         let overtaken = self.skills.asking.remove(&asked).unwrap_or_default();
         let Asked { server_id, project_id, account } = asked;
-        let error = match result {
-            Ok(_) if overtaken => None,
+        match result {
+            Ok(_) if overtaken => {}
             // An answer that waited for one account may lack others.
             Ok(accounts) if account.is_some() => {
                 let known = self.skill_list(&server_id, &project_id).cloned().unwrap_or_default();
                 self.keep_skills(&server_id, &project_id, merged(known, accounts));
-                None
             }
-            Ok(accounts) => {
-                self.keep_skills(&server_id, &project_id, accounts);
-                None
-            }
-            Err(error) => Some(error),
-        };
+            Ok(accounts) => self.keep_skills(&server_id, &project_id, accounts),
+            Err(error) => tracing::warn!(project_id, error, "couldn't list the skills"),
+        }
         // The server had its say about that account: without skills listed for it, it has none.
         for mut waiting in self.take_waiting(&server_id, &project_id, |waiting| waiting.account == account) {
-            match &error {
-                Some(error) if bot_of_project(&project_id).is_none() => self.reply(waiting.id, Err(error.clone())),
-                _ => {
-                    waiting.missing.remove(&project_id);
-                    self.answer_or_wait(waiting);
-                }
-            }
+            waiting.missing.remove(&project_id);
+            self.answer_or_wait(waiting);
         }
     }
 

@@ -211,26 +211,25 @@ struct ComposerTextView: UIViewRepresentable {
             skills.typing(typing ? (textView.text as NSString).substring(to: selection.location) : "")
         }
 
-        /// Makes the text's `$name`s of skills chips, the side chat command it starts with and its
-        /// threads' links: a skill or a command once a space or a line follows it, or with `atEnd`
-        /// when it ends the text, and a link as soon as it is whole.
-        func chipify(atEnd: Bool) {
+        /// Makes the text's `$name`s of skills chips, the side chat command it starts with, and the
+        /// models, the servers, the bots and the threads it names: each once its word is finished, or
+        /// with `atEnd` when it ends the text, and a link as soon as it is whole. Skills still on
+        /// their way become chips once they came.
+        func chipify(atEnd: Bool, wait: Bool = false) {
             guard let view = textView, let skills = parent.skills, SkillSpan.mayBeIn(view.text ?? "") else { return }
+            if let known = skills.known(view.text ?? "") { chip(known, in: view.text ?? "", atEnd: atEnd) }
             let asked = view.text ?? ""
-            if let known = skills.known(asked) { return chip(known, in: asked, atEnd: atEnd) }
-            skills.spans(asked) { [weak self, weak view] spans in
-                guard let self, let view, view.text == asked else { return }
+            skills.spans(asked, wait) { [weak self, weak view] spans, waiting in
+                guard let self, let view else { return }
+                guard view.text == asked else { return wait ? self.chipify(atEnd: false) : () }
                 self.chip(spans, in: asked, atEnd: atEnd)
+                guard waiting else { return }
+                self.chipify(atEnd: atEnd, wait: true)
             }
         }
 
         private func chip(_ spans: [SkillSpan], in asked: String, atEnd: Bool) {
-            let text = asked as NSString
-            let ended = spans.filter { span in
-                let end = NSMaxRange(span.range)
-                guard !span.isLink, end < text.length else { return atEnd || span.isLink }
-                return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
-            }
+            let ended = spans.filter { $0.ended(in: asked, atEnd: atEnd) }
             guard !ended.isEmpty else { return }
             for span in ended.reversed() {
                 replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, mention: span.mention, beside: parent.font), space: false)
@@ -253,9 +252,7 @@ struct ComposerTextView: UIViewRepresentable {
             chipped.addAttributes(view.typingAttributes, range: NSRange(location: 0, length: chipped.length))
             let selection = view.selectedRange
             view.textStorage.replaceCharacters(in: range, with: chipped)
-            let shift = chipped.length - range.length
-            let cursor = selection.location >= NSMaxRange(range) ? selection.location + shift : NSMaxRange(range) + shift
-            view.selectedRange = NSRange(location: cursor, length: 0)
+            view.selectedRange = selection.moved(replacing: range, with: chipped.length)
             textViewDidChange(view)
         }
 
