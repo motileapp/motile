@@ -29,6 +29,9 @@ impl Group {
     pub fn process_id(&self) -> u32 {
         self.process_id
     }
+
+    /// Lets what still runs of the group go on without it, as it does here anyway.
+    pub fn let_go(self) {}
 }
 
 pub fn spawn_group(command: &mut tokio::process::Command) -> io::Result<(tokio::process::Child, Group)> {

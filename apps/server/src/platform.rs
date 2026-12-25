@@ -12,6 +12,9 @@ pub use windows::*;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use tokio::io::AsyncWriteExt;
 
 /// How a process group is asked to stop.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,6 +35,46 @@ pub fn std_command(program: impl AsRef<OsStr>) -> std::process::Command {
     let mut command = std::process::Command::new(program);
     hide_window(&mut command);
     command
+}
+
+/// What the child prints, read while it is given its input: one that answers as it reads stops
+/// reading once nobody takes its answer. Input it didn't read fails only a child that says it succeeded.
+pub async fn output_given(mut child: tokio::process::Child, input: Option<&str>) -> std::io::Result<Output> {
+    let stdin = child.stdin.take();
+    let write = async move {
+        let (Some(mut stdin), Some(input)) = (stdin, input) else { return Ok(()) };
+        stdin.write_all(input.as_bytes()).await
+    };
+    let (written, output) = tokio::join!(write, child.wait_with_output());
+    let output = output?;
+    if output.status.success() {
+        written?;
+    }
+    Ok(output)
+}
+
+/// Stops the group once dropped, unless its program ended by itself.
+pub struct StopOnDrop(Option<Group>);
+
+impl StopOnDrop {
+    pub fn new(group: Group) -> Self {
+        Self(Some(group))
+    }
+
+    /// What the program left running, such as a daemon of git's, goes on.
+    pub fn ended(mut self) {
+        if let Some(group) = self.0.take() {
+            group.let_go();
+        }
+    }
+}
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        if let Some(group) = &self.0 {
+            stop_group(group.process_id(), Stop::Kill);
+        }
+    }
 }
 
 /// The path with its links resolved, refused when it is on another machine. On Windows it has no

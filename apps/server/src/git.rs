@@ -12,11 +12,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use motile_protocol::wire::{Branch, Change, ChangedFile, GitStatus, PullRequest};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::process::{ChildStdout, Command};
 use tokio::sync::{Mutex, Semaphore, watch};
 
 use crate::agents::environment::Environment;
+use crate::platform::{StopOnDrop, output_given};
 
 const QUICK: Duration = Duration::from_secs(30);
 /// Caps concurrent status/branch pipelines so a reconnect storm doesn't thrash disk and memory.
@@ -1526,17 +1527,17 @@ pub(crate) async fn run(mut command: Command, input: Option<&str>, timeout: Dura
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.spawn().with_context(|| match program.as_str() {
+    // In a group, so that what it started, as a commit's hook, is stopped with it.
+    let (child, group) = crate::platform::spawn_group(&mut command).with_context(|| match program.as_str() {
         "gh" => "GitHub's gh isn't installed on your server.".to_string(),
         _ => "Git isn't installed on your server.".to_string(),
     })?;
-    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
-        stdin.write_all(input.as_bytes()).await?;
-    }
-    let Ok(output) = tokio::time::timeout(timeout, child.wait_with_output()).await else {
+    let running = StopOnDrop::new(group);
+    let Ok(output) = tokio::time::timeout(timeout, output_given(child, input)).await else {
         bail!("{program} took too long and was stopped.");
     };
     let output = output?;
+    running.ended();
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1960,5 +1961,107 @@ mod tests {
 
         assert_eq!((second.await.unwrap(), third.await.unwrap()), (Some(2), Some(2)));
         assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn every_ignored_name_is_found_however_many_there_are_and_however_git_quotes_them() {
+        let environment = test_environment();
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().to_str().unwrap();
+        let odd = ["deps/with space", "deps/new\nline", "deps/größe-日本", "deps/\"quoted\""].map(String::from);
+        assert_eq!(ignored(folder, &environment, &odd).await, HashSet::new(), "outside a repository");
+        init(folder, &environment).await.unwrap();
+        std::fs::write(Path::new(folder).join(".gitignore"), "deps/\n").unwrap();
+        let kept = "src/main.rs".to_string();
+
+        for count in [0, 1, 5_000, 50_000] {
+            let names = (0..count).map(|index| format!("deps/libsomething_long-{index:032x}.rmeta"));
+            let names: Vec<String> = names.chain(odd.clone()).collect();
+            let asked: Vec<String> = names.iter().cloned().chain([kept.clone()]).collect();
+
+            assert!(ignored(folder, &environment, &asked).await == names.into_iter().collect(), "{count} names");
+        }
+        assert_eq!(ignored(folder, &environment, &[kept]).await, HashSet::new());
+    }
+
+    /// More than any pipe holds, and than tokio hands over at once on Windows.
+    fn long_input() -> String {
+        "a line of the input\n".repeat(200_000)
+    }
+
+    #[tokio::test]
+    async fn a_program_that_ends_without_reading_its_input_is_told_by_its_own_words() {
+        let refusing = crate::platform::shell_script("echo 'fatal: not today' >&2; exit 1").unwrap();
+        let refused = run(refusing, Some(&long_input()), QUICK).await.unwrap_err();
+        assert_eq!(refused.to_string(), "Not today");
+
+        let folder = tempfile::tempdir().unwrap();
+        let commit = command("git", folder.path().to_str().unwrap(), &test_environment(), &["commit", "-F", "-"]);
+        let refused = run(commit, Some(&long_input()), QUICK).await.unwrap_err();
+        assert!(refused.to_string().starts_with("Not a git repository"), "{refused}");
+
+        let deaf = crate::platform::shell_script("exit 0").unwrap();
+        assert!(run(deaf, Some(&long_input()), QUICK).await.is_err(), "its input was lost");
+    }
+
+    /// A program that starts another, says so in `started` and never reads its input, as a hook that
+    /// hangs. The other would write `outlived` once `go` is there.
+    fn hanging(folder: &Path) -> Command {
+        let script = "(touch started; while [ ! -e go ]; do sleep 0.1; done; touch outlived) & wait";
+        let mut command = crate::platform::shell_script(script).unwrap();
+        command.current_dir(folder);
+        command
+    }
+
+    async fn assert_nothing_outlived(folder: &Path) {
+        std::fs::write(folder.join("go"), "").unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!folder.join("outlived").exists(), "what it started still runs");
+    }
+
+    #[tokio::test]
+    async fn a_program_that_hangs_is_stopped_at_the_timeout_with_what_it_started() {
+        let folder = tempfile::tempdir().unwrap();
+
+        let stopped = run(hanging(folder.path()), Some(&long_input()), Duration::from_secs(5)).await.unwrap_err();
+
+        assert!(stopped.to_string().ends_with("took too long and was stopped."), "{stopped}");
+        assert_nothing_outlived(folder.path()).await;
+    }
+
+    #[tokio::test]
+    async fn a_program_is_stopped_with_what_it_started_once_nobody_waits_for_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let started = async {
+            while !folder.path().join("started").exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+
+        let input = long_input();
+        tokio::select! {
+            ran = run(hanging(folder.path()), Some(&input), COMMIT_TIMEOUT) => panic!("it ended: {ran:?}"),
+            _ = started => {}
+        }
+
+        assert_nothing_outlived(folder.path()).await;
+    }
+
+    #[tokio::test]
+    async fn what_a_program_leaves_running_goes_on_once_it_ended() {
+        let folder = tempfile::tempdir().unwrap();
+        let script = "(while [ ! -e go ]; do sleep 0.1; done; touch outlived) </dev/null >/dev/null 2>&1 & echo done";
+        let mut command = crate::platform::shell_script(script).unwrap();
+        command.current_dir(folder.path());
+
+        assert_eq!(run(command, None, QUICK).await.unwrap(), "done\n");
+
+        std::fs::write(folder.path().join("go"), "").unwrap();
+        let outlived = async {
+            while !folder.path().join("outlived").exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), outlived).await.expect("git's own daemons go on");
     }
 }
