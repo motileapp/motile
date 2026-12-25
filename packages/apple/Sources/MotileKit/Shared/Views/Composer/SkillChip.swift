@@ -312,6 +312,19 @@ extension NSAttributedString.Key {
     static let motileChipLink = NSAttributedString.Key("motile.chipLink")
 }
 
+extension NSRange {
+    /// The selection once `length` characters stand in place of `range`, an end of it that was within
+    /// them after them.
+    func moved(replacing range: NSRange, with length: Int) -> NSRange {
+        let end = { (place: Int) in
+            guard place > range.location else { return place }
+            return Swift.max(place, NSMaxRange(range)) + length - range.length
+        }
+        let start = end(location)
+        return NSRange(location: start, length: end(NSMaxRange(self)) - start)
+    }
+}
+
 extension NSString {
     /// The word that ends at `cursor` when it starts with `$`, `/` or `@`, which a skill or a
     /// thread picked from the menu replaces: what is typed now, which the menu may not have caught

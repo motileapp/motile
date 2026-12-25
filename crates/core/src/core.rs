@@ -1254,6 +1254,14 @@ impl SkillsOf {
             Self::Group { members } => members.iter().map(|member| bot_project_id(&member.bot_id)).collect(),
         }
     }
+
+    /// The account whose skills alone they are.
+    fn account(&self) -> Option<String> {
+        match self {
+            Self::Project { account, .. } => Some(account.clone()),
+            Self::Bot { .. } | Self::Group { .. } => None,
+        }
+    }
 }
 
 impl Core {
@@ -1406,14 +1414,11 @@ impl Core {
         id: u64,
         server_id: String,
         of: SkillsOf,
+        guess: bool,
         answer: impl FnOnce(&[Offered], &[(String, String, Vec<Skill>)]) -> Value + Send + 'static,
     ) {
-        let projects = of.projects();
-        let account = match &of {
-            SkillsOf::Project { account, .. } => Some(account.clone()),
-            SkillsOf::Bot { .. } | SkillsOf::Group { .. } => None,
-        };
-        self.answer_with_listings(id, server_id, projects, account, move |listings| {
+        let (projects, account) = (of.projects(), of.account());
+        self.answer_with_listings(id, server_id, projects, account, guess, move |listings| {
             let first = |accounts: &Vec<AccountSkills>| accounts.first().map(|listed| listed.skills.clone());
             match of {
                 SkillsOf::Project { account, .. } => {
@@ -1440,6 +1445,12 @@ impl Core {
                 }
             }
         })
+    }
+
+    /// Whether this device never heard some of the skills there are.
+    fn lacks_skills(&mut self, server_id: &str, of: &SkillsOf) -> bool {
+        let account = of.account();
+        of.projects().iter().any(|project_id| !self.heard_skills(server_id, project_id, account.as_deref()))
     }
 
     /// Whose skills a composer offers: its project's agent's, the bot's whose chat it writes in, or
@@ -6673,7 +6684,7 @@ impl Core {
                     return self.reply(id, Ok(serde_json::to_value(skills::Menu::default()).unwrap_or_default()));
                 };
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
-                self.answer_with_offers(id, server_id, of, move |offered, _| {
+                self.answer_with_offers(id, server_id, of, true, move |offered, _| {
                     let menu = skills::menu(&before_cursor, offered, side_chats);
                     serde_json::to_value(menu.unwrap_or_default()).unwrap_or_default()
                 });
@@ -6682,16 +6693,18 @@ impl Core {
                 self.ask_skills(&server_id, &project_id, None);
                 self.reply(id, Ok(json!({})));
             }
-            Command::SkillChips { server_id, project_id, account, text, thread_id } => {
+            Command::SkillChips { server_id, project_id, account, text, thread_id, wait } => {
                 let members = thread_id.as_deref().and_then(|thread| self.chat_of(thread)).unwrap_or_default();
                 let side_chats = thread_id.as_ref().is_some_and(|thread| self.can_have_side_chats(&server_id, thread));
                 let named = self.named();
                 let of = self.skills_of(&server_id, project_id, account, thread_id.as_deref());
-                let Some(of) = of.filter(|_| !motile_protocol::skills::mentions(&text).is_empty()) else {
+                let of = of.filter(|_| !motile_protocol::skills::mentions(&text).is_empty());
+                let waiting = !wait && of.as_ref().is_some_and(|of| self.lacks_skills(&server_id, of));
+                let Some(of) = of.filter(|_| !waiting) else {
                     let chips = with_mentions(skills::chips(&text, &[], &named, side_chats), &text, &members);
-                    return self.reply(id, Ok(json!({ "chips": chips })));
+                    return self.reply(id, Ok(json!({ "chips": chips, "waiting": waiting })));
                 };
-                self.answer_with_offers(id, server_id, of, move |offered, listed| {
+                self.answer_with_offers(id, server_id, of, false, move |offered, listed| {
                     let skills: Vec<Skill> = offered.iter().map(|offer| offer.skill.clone()).collect();
                     let chips = with_mentions(skills::chips(&text, &skills, &named, side_chats), &text, &members);
                     json!({ "chips": chips, "answering": skills::answering_view(&text, listed) })

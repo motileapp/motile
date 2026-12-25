@@ -3801,7 +3801,7 @@ final class AppStore {
         let known = shownSpans(of: text, in: written)
         transcript.setPending(text, attachments: attached.map(\.attached), queued: queued, skills: known ?? [], switchesTo: switchesTo)
         if known == nil {
-            readSkillSpans(in: text) { [weak self] spans in
+            readSkillSpans(in: text) { [weak self] spans, _ in
                 self?.transcript.setPendingSkills(spans, of: text, attachments: attached.map(\.attached), queued: queued, switchesTo: switchesTo)
             }
         }

@@ -18,7 +18,7 @@ use motile_protocol::server_groups;
 
 use super::{Composer, strips};
 use crate::store::ComposerScope;
-use crate::store::skills::{PickKind, SkillPick, SkillRow, SkillSpan, skill_word};
+use crate::store::skills::{PickKind, SkillPick, SkillRow, SkillSpan, skill_word, word_ended};
 use crate::theme::{self, IconSize, Layer, Radius, Surface, colors};
 use crate::ui::parts::{hidden_edges, with_edge_fades};
 use crate::ui::{Chip, Spinner, icons, skill_chip};
@@ -93,7 +93,7 @@ impl Composer {
                 store.close_skill_menu(cx);
             }
         });
-        self.chipify(true, window, cx);
+        self.chipify(true, false, window, cx);
     }
 
     /// After an edit, the `$name`s of skills and the threads' links that a space or a line follows
@@ -105,7 +105,7 @@ impl Composer {
         let spaced =
             value.get(..text.cursor()).and_then(|before| before.chars().next_back()).is_some_and(char::is_whitespace);
         if pasted || spaced {
-            self.chipify(pasted, window, cx);
+            self.chipify(pasted, false, window, cx);
         }
     }
 
@@ -130,15 +130,30 @@ impl Composer {
         });
     }
 
-    /// Makes chips of the text's `$name`s of skills and threads' links: those a space or a line
-    /// follows, and with `at_end` the one that ends the text too.
-    fn chipify(&mut self, at_end: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Makes chips of the text's `$name`s of skills and of the models, the servers, the bots and the
+    /// threads it names: each once its word is finished, and with `at_end` the one that ends the text
+    /// too. Skills still on their way become chips once they came, which `wait` waits for.
+    fn chipify(&mut self, at_end: bool, wait: bool, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.text.read(cx).value().to_string();
-        let (text, handle, scope) = (self.text.downgrade(), window.window_handle(), self.scope.clone());
+        let (composer, handle, scope) = (cx.weak_entity(), window.window_handle(), self.scope.clone());
         self.store.update(cx, |store, cx| {
-            store.read_skill_spans(&scope, asked.clone(), cx, move |_, spans, cx| {
-                let Some(text) = text.upgrade() else { return };
-                let _ = handle.update(cx, |_, window, cx| put_chips(&text, &asked, spans, at_end, window, cx));
+            store.read_skill_spans(&scope, asked.clone(), wait, cx, move |_, spans, waiting, cx| {
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        composer.update(cx, |composer, cx| {
+                            if composer.text.read(cx).value().as_ref() != asked {
+                                if wait {
+                                    composer.chipify(false, false, window, cx);
+                                }
+                                return;
+                            }
+                            put_chips(&composer.text, &asked, spans, at_end, window, cx);
+                            if waiting {
+                                composer.chipify(at_end, true, window, cx);
+                            }
+                        })
+                    });
+                });
             })
         });
     }
@@ -482,9 +497,8 @@ fn server_icon(key: &str, group: bool, cx: &App) -> &'static str {
     store.server(Some(key)).map_or(DEFAULT_SERVER_ICON, |server| server.icon)
 }
 
-/// Makes chips of the `$name`s of `spans`, of the command and of the threads' links, that a space
-/// or a line follows, and with `at_end` the one that ends the text, while the text is still what
-/// they were found in.
+/// Makes chips of the `spans` whose words are finished, and with `at_end` of the one that ends the
+/// text, while the text is still what they were found in.
 pub(super) fn put_chips(
     text: &Entity<TextareaState>,
     asked: &str,
@@ -498,9 +512,7 @@ pub(super) fn put_chips(
             return;
         }
         let selection = text.selected_range();
-        let ended = spans.into_iter().filter(|(range, _)| {
-            asked.get(range.end..).and_then(|after| after.chars().next()).map_or(at_end, char::is_whitespace)
-        });
+        let ended = spans.into_iter().filter(|(range, _)| at_end || word_ended(asked, range.end));
         let mut changed = false;
         for (range, span) in ended.rev() {
             let chip = span_token(span);

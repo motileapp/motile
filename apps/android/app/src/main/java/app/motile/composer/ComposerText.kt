@@ -144,7 +144,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         if (state.text.toString() != draft) state.setTextAndPlaceCursorAtEnd(draft)
         val known = store.chippedDraft?.takeIf { it.first == draft }?.second
         chips = known?.let { chipRanges(draft, it) }.orEmpty()
-        if (known == null) chipify(atEnd = true)
+        chipify(atEnd = true)
     }
 
     /** Keeps the store's draft as the text is, and makes chips of what was just finished. */
@@ -209,26 +209,23 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
     }
 
     /**
-     * Makes the text's `$name`s of skills chips and the side chat command it starts with, those a space or a line follows and with
-     * `atEnd` the one that ends the text too, and its threads' and quotes' links once they are whole.
+     * Makes the text's `$name`s of skills chips, the side chat command it starts with, and the models, the servers, the bots and the
+     * threads it names: each once its word is finished, or with `atEnd` when it ends the text, and a link as soon as it is whole.
+     * Skills still on their way become chips once they came.
      */
-    private fun chipify(atEnd: Boolean) {
+    private fun chipify(atEnd: Boolean, wait: Boolean = false) {
         val asked = state.text.toString()
         if (!SkillSpan.mayBeIn(asked)) return
-        store.readSkillSpans(asked, scope) { spans ->
-            if (state.text.toString() != asked) return@readSkillSpans
+        store.readSkillSpans(asked, scope, wait) { spans, waiting ->
+            if (state.text.toString() != asked) return@readSkillSpans if (wait) chipify(atEnd = false) else Unit
             val made = chips(asked)
             val ended = spans.filter { span ->
                 if (span.start < 0 || span.end > asked.length) return@filter false
                 if (made.any { it.start < span.end && span.start < it.end }) return@filter false
-                when {
-                    span.isLink -> true
-                    span.end == asked.length -> atEnd
-                    else -> asked[span.end].isWhitespace()
-                }
+                span.ended(asked, atEnd)
             }
-            if (ended.isEmpty()) return@readSkillSpans
-            chips = made + chipRanges(asked, ended)
+            if (ended.isNotEmpty()) chips = made + chipRanges(asked, ended)
+            if (waiting) chipify(atEnd, wait = true)
         }
     }
 

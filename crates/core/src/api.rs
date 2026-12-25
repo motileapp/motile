@@ -264,7 +264,8 @@ pub enum Command {
     },
     /// The `$name`s of `text` that are skills of the agent's `account` in the project, the threads
     /// it links to, and in a `thread_id` that can have side chats the `/side` or `/btw` it starts
-    /// with. Answers with them as `chips`, each a `SkillChip`.
+    /// with. Answers with them as `chips`, each a `SkillChip`. Skills this device never heard are
+    /// left out and the answer says it is `waiting` for them; with `wait` it comes once they have.
     SkillChips {
         server_id: String,
         project_id: String,
@@ -272,6 +273,8 @@ pub enum Command {
         text: String,
         #[serde(default)]
         thread_id: Option<String>,
+        #[serde(default)]
+        wait: bool,
     },
     /// Picks what the thread's next message runs with, which its view then has as `pick`. Nothing
     /// is changed on its server until that message is sent, which carries it, as `continue` does.
