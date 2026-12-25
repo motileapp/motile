@@ -637,6 +637,7 @@ fun effortSymbol(effort: String): Symbol = when (effort) {
     "high" -> Symbol.EffortHigh
     "xhigh" -> Symbol.Zap
     "max" -> Symbol.Rocket
+    "persistent" -> Symbol.Infinity
     "ultracode" -> Symbol.BotMessageSquare
     else -> Symbol.Gauge
 }

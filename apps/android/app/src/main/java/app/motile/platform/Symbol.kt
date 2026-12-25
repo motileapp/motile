@@ -112,6 +112,7 @@ enum class Symbol(val character: String?) {
     FileBraces("\uE36B"),
     Image("\uE0F6"),
     Images("\uE5C4"),
+    Infinity("\uE1E7"),
     Info("\uE0F9"),
     KeyRound("\uE4A3"),
     Keyboard("\uE284"),
