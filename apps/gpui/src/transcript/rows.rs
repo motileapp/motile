@@ -3402,8 +3402,6 @@ fn show_screen_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     div().h(px(RowButton::METRICS.height() + 8.)).flex().items_center().child(show).into_any_element()
 }
 
-/// The room under an open note, between what the agent read and what follows.
-const NOTE_END_HEIGHT: f32 = 12.;
 /// The shortest the line gets on each side of a server's note before its label wraps.
 const SHORTEST_NOTE_LINE: f32 = 24.;
 /// The room above and under a server's note's label inside its light: as a tool call's for one line.
@@ -3463,7 +3461,6 @@ fn beside_bubbles(model: &RowModel) -> bool {
             | RowKind::Member { .. }
             | RowKind::ServerNote { .. }
             | RowKind::ShowScreen
-            | RowKind::NoteEnd
             | RowKind::Gap
             | RowKind::Time { .. }
             | RowKind::Moved { .. }
@@ -3504,7 +3501,6 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
         RowKind::Time { label, .. } => super::bot_rows::time_row(label, cx),
         RowKind::ServerNote { .. } => server_note_row(model, ctx, cx),
         RowKind::ShowScreen => show_screen_row(model, ctx, cx),
-        RowKind::NoteEnd => div().h(px(NOTE_END_HEIGHT)).into_any_element(),
         RowKind::Gap => gap_row(model, ctx, cx),
         RowKind::Moved { moved } => moved_row(model, moved, ctx, cx),
         RowKind::Queued { text, skills, attachments, status, switches_to, sends, .. } => {

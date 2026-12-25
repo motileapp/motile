@@ -497,6 +497,8 @@ final class IconButton: NSButton {
         self.action = #selector(pressed)
         action_ = action
         setButtonType(.momentaryChange)
+        // AppKit would whiten the symbol while it is pressed, which looks as under the pointer.
+        (cell as? NSButtonCell)?.highlightsBy = []
     }
 
     func set(symbol: Symbol, title: String = "") {

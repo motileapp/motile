@@ -779,7 +779,6 @@ extension RowModel {
         case .compaction: "compaction"
         case .serverNote: "server_note"
         case .showScreen: "show_screen"
-        case .noteEnd: "note_end"
         case .routine: "routine"
         case .page: "page"
         case .member: "member"

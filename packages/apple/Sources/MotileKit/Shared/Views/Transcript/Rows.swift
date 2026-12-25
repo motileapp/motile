@@ -180,9 +180,7 @@ final class RowModel {
         case serverNote(ServerNote)
         /// The button at the top of an open note of the server's screen.
         case showScreen
-        /// The room under an open note.
-        case noteEnd
-        /// The line under what an open fold shows, over the turn's last message.
+        /// The line under what an open fold, server's note or quiet routine shows, over what follows.
         case foldEnd
         /// The thread went on on another server, or came from one; the row opens it there.
         case moved(MovedThread)
@@ -337,8 +335,6 @@ final class RowModel {
             kind = .serverNote(ServerNote(json: json))
         case "show_screen":
             kind = .showScreen
-        case "note_end":
-            kind = .noteEnd
         case "fold_end":
             kind = .foldEnd
         case "moved":
