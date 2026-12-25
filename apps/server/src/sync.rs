@@ -782,20 +782,20 @@ impl Store {
             )?;
         }
         for logged in set.items.iter().filter(|logged| alive("thread", &logged.thread_id, logged.change)) {
-            transaction.execute(
+            let mut write = transaction.prepare_cached(
                 "INSERT INTO copied_items (origin, thread_id, id, seq, change, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (origin, thread_id, id) DO UPDATE SET
                      seq = excluded.seq, change = excluded.change, payload = excluded.payload
                  WHERE excluded.change > copied_items.change",
-                params![
-                    origin,
-                    logged.thread_id,
-                    logged.item.id,
-                    logged.item.seq as i64,
-                    logged.change as i64,
-                    serde_json::to_string(&logged.item)?
-                ],
             )?;
+            write.execute(params![
+                origin,
+                logged.thread_id,
+                logged.item.id,
+                logged.item.seq as i64,
+                logged.change as i64,
+                serde_json::to_string(&logged.item)?
+            ])?;
         }
         for logged in set.chats.iter().filter(|logged| alive("thread", &logged.value.thread.id, logged.change)) {
             upsert_copy(&transaction, "copied_chats", origin, &logged.value.thread.id, logged.change, &logged.value)?;

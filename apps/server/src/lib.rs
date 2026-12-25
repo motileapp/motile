@@ -46,6 +46,7 @@ pub mod search;
 pub mod serve;
 pub mod service;
 pub mod setup;
+pub mod shown_media;
 pub mod sign_in;
 pub mod stats;
 pub mod store;
