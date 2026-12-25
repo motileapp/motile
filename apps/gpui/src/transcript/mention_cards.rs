@@ -209,7 +209,7 @@ pub fn card(store: &Entity<Store>, window: &Window, cx: &App) -> Option<AnyEleme
                 close(cx);
             }
         })
-        .child(drop_from(open.chip, false, window).child(card));
+        .child(drop_from(open.chip, false, window).in_transcript().child(card));
     Some(over_content(layer, window).into_any_element())
 }
 

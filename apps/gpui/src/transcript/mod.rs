@@ -2,6 +2,7 @@
 
 pub mod bot_rows;
 pub mod canvas;
+pub mod column;
 pub mod columns;
 pub mod file_links;
 pub mod find;

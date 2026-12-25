@@ -11,6 +11,7 @@ use motile_protocol::thread_links::{self, BOT_SCHEME, GROUP_SCHEME, SCHEME};
 use crate::models::{Project, ThreadInfo, agent_name};
 use crate::store::Store;
 use crate::theme::{IconSize, Radius, TextSize, colors};
+use crate::ui::dropdown::drop_from;
 use crate::ui::skill_chip::Lead;
 use crate::ui::{icons, logos};
 use motile_core::render::rows::ChipMember;
@@ -20,7 +21,6 @@ const UNKNOWN: &str = "message-square";
 
 /// How long the pointer rests on a chip before its card shows, as long as a tooltip waits.
 const CARD_DELAY: Duration = Duration::from_millis(600);
-const CARD_GAP: f32 = 6.;
 const CARD_WIDTH: f32 = 280.;
 
 #[derive(Default)]
@@ -227,17 +227,16 @@ pub fn leave(cx: &mut App) {
 }
 
 /// The card of the thread under the pointer, under its chip, once the pointer has rested on it.
-pub fn card(store: &Store, cx: &App) -> Option<AnyElement> {
+pub fn card(store: &Store, window: &Window, cx: &App) -> Option<AnyElement> {
     let hovered = cx.try_global::<ThreadLinks>()?.hovered.as_ref().filter(|hovered| hovered.shown)?;
     let thread = store.threads.get(&thread_id_of(&hovered.url, store)?)?;
-    let origin = point(hovered.bounds.left(), hovered.bounds.bottom() + px(CARD_GAP));
     let details = match (store.bot_of_chat(&thread.id), store.group_of_chat(&thread.id)) {
         (Some(bot), _) => chat_details(bot.bot.name.clone(), store.bot_subtitle(bot), cx),
         (_, Some(group)) => chat_details(group.group.title.clone(), group.subtitle.clone(), cx),
         _ => details(store, thread, cx),
     };
     let card = crate::ui::parts::popover_card(details, Radius::MD, cx);
-    let placed = anchored().position(origin).snap_to_window_with_margin(px(8.)).child(card);
+    let placed = drop_from(hovered.bounds, false, window).in_transcript().child(card);
     Some(deferred(placed).with_priority(3).into_any_element())
 }
 

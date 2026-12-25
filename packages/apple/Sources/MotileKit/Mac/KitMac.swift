@@ -755,6 +755,11 @@ final class RowTextView: PointerTextView {
         return rects
     }
 
+    /// Where the chip's box is drawn, in the view, on the line of the character at `index`.
+    func chipBox(of range: NSRange, at index: Int) -> CGRect? {
+        system.chipBox(of: range, at: index)?.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
     /// The first character of the first line that starts at or below `y` in the view.
     func firstCharacter(below y: CGFloat) -> Int {
         system.firstCharacter(below: y - textContainerOrigin.y)
@@ -837,7 +842,7 @@ final class RowTextView: PointerTextView {
     }
 
     override func clicked(onLink link: Any, at charIndex: Int) {
-        if let mention = textStorage?.chipMention(at: charIndex), let range = textStorage?.chipRange(at: charIndex), let place = rect(of: range) {
+        if let mention = textStorage?.chipMention(at: charIndex), let range = textStorage?.chipRange(at: charIndex), let place = chipBox(of: range, at: charIndex) {
             return openCard(of: mention, at: range, place: place)
         }
         guard let url = link as? URL else { return super.clicked(onLink: link, at: charIndex) }

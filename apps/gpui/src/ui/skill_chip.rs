@@ -195,14 +195,19 @@ pub struct Ends {
     pub tight: bool,
 }
 
+/// Where a chip's box starts and ends down a line `line_height` tall whose top is `top`.
+pub fn box_span(top: Pixels, line_height: Pixels) -> (Pixels, Pixels) {
+    let top = top + (line_height - px(HEIGHT)) / 2.;
+    (top, top + px(HEIGHT))
+}
+
 /// The box a piece of a chip's name from `from` to `to` is drawn on, on a line `line_height` tall
 /// whose top is `top`.
 fn box_bounds(from: Pixels, to: Pixels, top: Pixels, line_height: Pixels, ends: Ends) -> Bounds<Pixels> {
-    let height = px(HEIGHT);
-    let top = top + (line_height - height) / 2.;
+    let (top, bottom) = box_span(top, line_height);
     let left = from - px(if ends.start { lead() } else { PADDING });
     let right = to + px(if ends.end && ends.tight { ICON_INSET } else { PADDING });
-    Bounds::from_corners(point(left, top), point(right, top + height))
+    Bounds::from_corners(point(left, top), point(right, bottom))
 }
 
 /// A piece of a chip's box behind a message's name of a skill or a thread, from `from` to `to` on a

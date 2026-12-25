@@ -99,7 +99,7 @@ impl RenderOnce for SenderAvatar {
                     cx.stop_propagation();
                     escape(false, window, cx)
                 })
-                .child(drop_from(anchor.bounds(), false, window).child(card));
+                .child(drop_from(anchor.bounds(), false, window).in_transcript().child(card));
             over_content(layer, window)
         });
         let lit = Surface::Bubble.layer(Layer::Control, c);

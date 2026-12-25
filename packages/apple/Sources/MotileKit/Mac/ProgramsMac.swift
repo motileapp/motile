@@ -100,8 +100,8 @@ final class ProgramPopoverPanel {
         let below = flipped ? host.bounds.height - trigger.maxY : trigger.minY
         let above = flipped ? trigger.minY : host.bounds.height - trigger.maxY
         let up = below < 220 + 8 && above > 240
-        var x = min(max(12, trigger.minX), host.bounds.width - 12 - size.width)
-        x = max(12, x)
+        let aligned = anchor.transcriptColumn(in: host).map { DropdownAcross.left(width: size.width, button: trigger, column: $0) }
+        let x = max(12, min(aligned ?? trigger.minX, host.bounds.width - 12 - size.width))
         var y: CGFloat
         if flipped {
             y = up ? trigger.minY - 8 - size.height : trigger.maxY + 8

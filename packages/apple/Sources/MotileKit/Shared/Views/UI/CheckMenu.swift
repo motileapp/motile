@@ -240,6 +240,8 @@ final class HungDropdown {
     struct Shown {
         /// The view's frame in its window, from the window's top left corner.
         var frame: CGRect
+        /// The transcript's column the view lies in, across the window.
+        var column: ClosedRange<CGFloat>?
         let content: AnyView
     }
 
@@ -264,7 +266,7 @@ final class HungDropdown {
         source = view
         self.part = part
         self.closed = closed
-        shown = Shown(frame: frame, content: content)
+        shown = Shown(frame: frame, column: view.transcriptColumn(in: nil), content: content)
     }
 
     /// Moves the dropdown with the view it hangs from, which scrolled or was laid out again.
@@ -272,6 +274,7 @@ final class HungDropdown {
         guard isOpen(from: view) else { return }
         guard let frame = Self.frame(of: view, part: part) else { return close() }
         shown?.frame = frame
+        shown?.column = view.transcriptColumn(in: nil)
     }
 
     /// Moves the dropdown with whatever it hangs from.
@@ -310,6 +313,7 @@ private struct DropdownLayer: View {
     private let close: () -> Void
     private let closeAll: (() -> Void)?
     private let place: (GeometryProxy) -> CGRect
+    private let column: (GeometryProxy) -> ClosedRange<CGFloat>?
 
     init(open: OpenDropdown.Shown) {
         content = open.content
@@ -318,6 +322,7 @@ private struct DropdownLayer: View {
         close = open.close
         closeAll = open.closeAll
         place = { $0[open.anchor] }
+        column = { _ in nil }
     }
 
     init(hung: HungDropdown.Shown) {
@@ -329,6 +334,10 @@ private struct DropdownLayer: View {
         place = { proxy in
             let origin = proxy.frame(in: .global).origin
             return hung.frame.offsetBy(dx: -origin.x, dy: -origin.y)
+        }
+        column = { proxy in
+            let left = proxy.frame(in: .global).minX
+            return hung.column.map { $0.lowerBound - left ... $0.upperBound - left }
         }
     }
 
@@ -347,7 +356,7 @@ private struct DropdownLayer: View {
         GeometryReader { proxy in
             ZStack {
                 backdrop
-                DropdownPlacement(button: place(proxy), up: up, trailing: trailing) { content }
+                DropdownPlacement(button: place(proxy), column: column(proxy), up: up, trailing: trailing) { content }
             }
         }
         .backgroundPreferenceValue(DropdownKeys.self) { list in
@@ -430,15 +439,30 @@ private struct DropdownKeyCatcher: View {
 }
 #endif
 
+/// Where what opens from a button in the transcript stands across it.
+enum DropdownAcross {
+    /// The left edge of a card `width` wide: at the button's leading edge, or as far in as lines the
+    /// card up with its trailing one where that keeps more of the card inside `column`, and slid into
+    /// the column where it still leaves it but fits.
+    static func left(width: CGFloat, button: CGRect, column: ClosedRange<CGFloat>) -> CGFloat {
+        let (leading, trailing) = (button.minX, button.maxX - width)
+        let inside = { (left: CGFloat) in min(left + width, column.upperBound) - max(left, column.lowerBound) }
+        let left = inside(trailing) > inside(leading) + 0.5 ? trailing : leading
+        guard width <= column.upperBound - column.lowerBound else { return left }
+        return max(column.lowerBound, min(left, column.upperBound - width))
+    }
+}
+
 /// Places a dropdown against its button: on the side it prefers, `up` or under it, unless it only
-/// fits on the other, which has more room; lined up with the button's leading or `trailing` edge;
-/// and slid back inside the window where it would leave it. One too tall for its side is cut to
+/// fits on the other, which has more room; lined up with the button's leading or `trailing` edge,
+/// or in the transcript's `column` with the one that keeps more of it inside the column; and slid back inside the window where it would leave it. One too tall for its side is cut to
 /// it, to scroll.
 private struct DropdownPlacement: Layout {
     private static let gap = OpenDropdown.gap
     private static let margin = OpenDropdown.margin
 
     let button: CGRect
+    let column: ClosedRange<CGFloat>?
     let up: Bool
     let trailing: Bool
 
@@ -455,7 +479,8 @@ private struct DropdownPlacement: Layout {
         let opensUp = up ? natural <= above || above >= below : natural > below && above > below
         let room = max(0, opensUp ? above : below)
         let size = card.sizeThatFits(ProposedViewSize(width: width, height: min(natural, room)))
-        let aligned = trailing ? button.maxX - size.width : button.minX
+        let aligned = column.map { DropdownAcross.left(width: size.width, button: button, column: $0) }
+            ?? (trailing ? button.maxX - size.width : button.minX)
         let x = max(Self.margin, min(aligned, bounds.width - Self.margin - size.width))
         let y = opensUp ? button.minY - Self.gap - size.height : button.maxY + Self.gap
         card.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(size))

@@ -477,7 +477,7 @@ fn popover(
         let close =
             Rc::new(move |_: &mut Window, cx: &mut App| closes.send(&close_id, UiEvent::Expand { open: false }, cx));
         let card = crate::ui::popover_panel(cx.id(id, "panel"), width, &focus, close, app).children(parts);
-        crate::ui::anchored_popover(*trigger.read(app), card, window)
+        crate::ui::anchored_popover(trigger.clone(), true, card, window)
     });
     element
         .relative()

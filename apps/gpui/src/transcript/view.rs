@@ -1097,6 +1097,7 @@ impl Render for TranscriptView {
             })
         };
         let placed = self.selection_bar_placed.clone();
+        let view = cx.entity().downgrade().into();
         let lets_revealed_go = cx.listener(|this, _, _, cx| this.let_revealed_go(cx));
         let watch = self.quotes_replies().then(|| self.watch_around_selection_bar(cx));
 
@@ -1274,6 +1275,15 @@ impl Render for TranscriptView {
             .relative()
             .capture_any_mouse_down(lets_revealed_go)
             .child(held)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .px(px(padding))
+                    .flex()
+                    .justify_center()
+                    .child(div().relative().w_full().max_w(px(column)).child(super::column::tracks_column(view))),
+            )
             .child(list)
             .children(faces)
             .child(fade_top)

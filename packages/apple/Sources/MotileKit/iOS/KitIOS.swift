@@ -635,6 +635,11 @@ final class RowTextView: UITextView, UITextViewDelegate {
         system.rect(of: range)?.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
     }
 
+    /// Where the chip's box is drawn, in the view, on the line of the character at `index`.
+    func chipBox(of range: NSRange, at index: Int) -> CGRect? {
+        system.chipBox(of: range, at: index)?.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
+    }
+
     /// The first character of the first line that starts at or below `y` in the view.
     func firstCharacter(below y: CGFloat) -> Int {
         system.firstCharacter(below: y - textContainerInset.top)
@@ -719,7 +724,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
 
     fileprivate func openChip(at index: Int) {
         let storage = system.storage
-        if let mention = storage.chipMention(at: index), let range = storage.chipRange(at: index), let place = rect(of: range) {
+        if let mention = storage.chipMention(at: index), let range = storage.chipRange(at: index), let place = chipBox(of: range, at: index) {
             return openCard(of: mention, at: range, place: place)
         }
         guard let url = storage.attribute(.motileChipLink, at: index, effectiveRange: nil) as? URL else { return }
@@ -758,7 +763,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
             found = (mention, range)
             stop.pointee = true
         }
-        guard let (mention, range) = found, let place = rect(of: range) else { return false }
+        guard let (mention, range) = found, let place = chipBox(of: range, at: range.location) else { return false }
         openCard(of: mention, at: range, place: place)
         return true
     }

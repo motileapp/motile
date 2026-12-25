@@ -103,7 +103,10 @@ import app.motile.theme.LocalPalette
 import app.motile.theme.Palette
 import app.motile.theme.Theme
 import app.motile.theme.symbolSide
+import app.motile.ui.DropdownColumn
 import app.motile.ui.Icon
+import app.motile.ui.LocalDropdownColumn
+import app.motile.ui.dropdownColumn
 import app.motile.ui.JumpButton
 import app.motile.ui.drawFace
 import app.motile.ui.Text
@@ -726,7 +729,9 @@ fun TranscriptView(
         val faceSpots = remember { FaceSpots() }
         val topFade = if (inPanel) Theme.panelComposerPadding else TranscriptView.topFade
         val bottomFade = max(0f, ((bottom - TranscriptView.composerGap) / 2).value).dp
-        CompositionLocalProvider(LocalTranscript provides actions, LocalTranscriptMoves provides moves) {
+        val dropdowns = remember { DropdownColumn() }
+        Box(Modifier.fillMaxSize().padding(start = start, end = side + contentPadding.calculateEndPadding(direction)).dropdownColumn(dropdowns))
+        CompositionLocalProvider(LocalTranscript provides actions, LocalTranscriptMoves provides moves, LocalDropdownColumn provides dropdowns) {
             LazyColumn(
                 Modifier
                     .fillMaxSize()
