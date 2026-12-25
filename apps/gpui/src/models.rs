@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use motile_core::api::{
     Children, CopiedBotView, Moved, Pick, ProjectView, Section, ServerAccess, ServerView, SyncState, SyncView,
@@ -932,7 +933,8 @@ pub struct Project {
     pub git_control: Option<Control>,
     /// The worktree of the thread the project is seen from, when it works in one.
     pub worktree: Option<Worktree>,
-    pub worktrees: Vec<Worktree>,
+    /// Shared by every copy of the project, as a server can have hundreds.
+    pub worktrees: Rc<[Worktree]>,
     /// The shell script that runs in every new worktree.
     pub setup: Option<String>,
     /// The icon as a file on this device, once the core has fetched it.
@@ -1833,7 +1835,7 @@ pub fn path_folder(path: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -2212,5 +2214,73 @@ mod tests {
         assert_eq!(duration(185_000), "3m 05s");
         assert_eq!(duration(750_000), "12m 30s");
         assert_eq!(duration(3_720_000), "1h 02m");
+    }
+
+    pub(crate) fn thread(id: &str, title: &str, cwd: &str) -> ThreadInfo {
+        let thread = serde_json::json!({
+            "id": id, "title": title, "project_id": "api", "cwd": cwd, "agent": "claude", "model": null,
+            "effort": null, "access": "full", "created_at": 1.0, "updated_at": 1.0, "done_at": null,
+            "running": false, "needs_approval": false, "turn_ended_at": null, "rev": 0,
+        });
+        ThreadInfo::from(ThreadView {
+            thread: serde_json::from_value(thread).unwrap(),
+            server_id: "studio".into(),
+            unread: false,
+            woke: false,
+            section: Section::Active,
+            deleting: false,
+            children: None,
+            moved: None,
+            read_only: false,
+            out_of_reach: false,
+            long: false,
+            pick: None,
+        })
+    }
+
+    #[test]
+    fn a_project_seen_from_a_thread_takes_its_worktree_and_shares_the_list() {
+        let git = |branch: &str, number: Option<u64>| {
+            serde_json::json!({
+                "branch": branch, "default": false, "remote": true, "upstream": true, "ahead": 0, "behind": 0,
+                "ahead_of_default": 0, "changed": 0, "added": 0, "removed": 0, "pull_requests": true,
+                "pull_request": number.map(|number| serde_json::json!({
+                    "number": number, "title": "", "url": "", "draft": false,
+                })),
+            })
+        };
+        let control = |label: &str| Control {
+            quick: motile_core::git::Quick { label: label.into(), ..Default::default() },
+            menu: Vec::new(),
+            warning: None,
+        };
+        let project = serde_json::json!({
+            "id": "api", "path": "/api", "name": "api", "branch": "main", "git": git("main", None), "created_at": 1.0,
+            "worktrees": [
+                { "path": "/w/one", "branch": "one", "git": git("one", Some(1)) },
+                { "path": "/w/two", "branch": "two", "git": git("two", Some(2)) },
+            ],
+        });
+        let view = ProjectView {
+            project: serde_json::from_value(project).unwrap(),
+            key: "api".into(),
+            icon_path: None,
+            git_control: Some(control("Pull")),
+            worktree_controls: HashMap::from([("/w/two".to_string(), control("Push"))]),
+        };
+        let project = Project::new(view, "studio");
+        let kept = project.clone();
+        let label = |project: &Project| project.git_control.as_ref().map(|control| control.quick.label.clone());
+
+        let there = project.seen(&thread("a", "a", "/w/two"));
+        assert_eq!((there.branch.as_deref(), label(&there).as_deref()), (Some("two"), Some("Push")));
+        assert_eq!(there.git.as_ref().and_then(|git| git.branch.as_deref()), Some("two"));
+        assert_eq!((there.worktree.as_ref(), there.checkout_id()), (Some(&project.worktrees[1]), "api:/w/two".into()));
+        assert_eq!(project.pull_request(&thread("a", "a", "/w/two")).map(|found| found.number), Some(2));
+
+        let here = project.seen(&thread("a", "a", "/api"));
+        assert!(here == project && project == kept);
+        assert_eq!(project.pull_request(&thread("a", "a", "/api")), None);
+        assert!([&there, &here, &kept].iter().all(|copy| Rc::ptr_eq(&copy.worktrees, &project.worktrees)));
     }
 }
