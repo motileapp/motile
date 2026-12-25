@@ -26,17 +26,41 @@ pub async fn write_frame_packed<W: AsyncWrite + Unpin, T: Serialize>(
     pack: bool,
 ) -> io::Result<()> {
     let body = serde_json::to_vec(message)?;
+    let pack = pack && body.len() >= PACK_FROM;
+    write_body(writer, body, pack).await
+}
+
+/// Writes the message, compressed from `from` bytes on. One too large to go plain is refused however
+/// small it packs, as its reader would refuse it.
+pub async fn write_frame_packed_from<W: AsyncWrite + Unpin, T: Serialize>(
+    writer: &mut W,
+    message: &T,
+    from: usize,
+) -> io::Result<()> {
+    let body = serde_json::to_vec(message)?;
+    if body.len() > MAX_FRAME as usize {
+        return Err(too_large());
+    }
+    let pack = body.len() >= from;
+    write_body(writer, body, pack).await
+}
+
+fn too_large() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "message too large")
+}
+
+async fn write_body<W: AsyncWrite + Unpin>(writer: &mut W, body: Vec<u8>, pack: bool) -> io::Result<()> {
     let (body, packed) = match (pack, body.len()) {
         (true, PACK_OFF_RUNTIME_FROM..) => {
             let packing = tokio::task::spawn_blocking(move || zstd::bulk::compress(&body, PACK_LEVEL));
             (packing.await.map_err(io::Error::other)??, PACKED)
         }
-        (true, PACK_FROM..) => (zstd::bulk::compress(&body, PACK_LEVEL)?, PACKED),
-        _ => (body, 0),
+        (true, _) => (zstd::bulk::compress(&body, PACK_LEVEL)?, PACKED),
+        (false, _) => (body, 0),
     };
     let length = u32::try_from(body.len()).ok().filter(|length| *length <= MAX_FRAME);
     let Some(length) = length else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "message too large"));
+        return Err(too_large());
     };
     writer.write_all(&(length | packed).to_be_bytes()).await?;
     writer.write_all(&body).await
@@ -103,6 +127,24 @@ mod tests {
             assert_eq!(&read, expected);
         }
         assert!(read_frame::<_, serde_json::Value>(&mut reader).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_message_is_packed_from_the_length_asked_for_and_refused_when_too_large_to_go_plain() {
+        let message = serde_json::json!({"text": "all work and no play ".repeat(200)});
+        let length = serde_json::to_vec(&message).unwrap().len();
+        let (mut plain, mut below, mut at) = (Vec::new(), Vec::new(), Vec::new());
+        write_frame(&mut plain, &message).await.unwrap();
+        write_frame_packed_from(&mut below, &message, length + 1).await.unwrap();
+        write_frame_packed_from(&mut at, &message, length).await.unwrap();
+        assert_eq!(below, plain);
+        assert!(at.len() < plain.len() / 4);
+        assert_eq!(read_frame::<_, serde_json::Value>(&mut at.as_slice()).await.unwrap(), Some(message));
+
+        let mut refused = Vec::new();
+        let error = write_frame_packed_from(&mut refused, &" ".repeat(MAX_FRAME as usize), 1).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(refused.is_empty());
     }
 
     #[tokio::test]

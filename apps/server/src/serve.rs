@@ -28,6 +28,7 @@ use crate::activity::{self as kept, Sender};
 use crate::alerts::{Alerts, ConnectionActivity};
 use crate::backup::Backup;
 use crate::hub::{FolderTaken, GitRun, Hub, NewMessage, ThreadSubscription};
+use crate::terminal::Shown;
 use crate::{files, history, linear, ricrac, stats, ui_tools, update};
 
 const NOT_LINKED: u32 = 403;
@@ -371,7 +372,8 @@ impl Server {
             }
             Request::OpenTerminal { thread_id, terminal_id, cols, rows, create, project_id } => {
                 let start = create.then_some(project_id);
-                return hub.open_terminal(&thread_id, &terminal_id, (cols, rows), start, send, recv).await;
+                let shown = Shown { cols, rows, packs: caller.packed };
+                return hub.open_terminal(&thread_id, &terminal_id, shown, start, send, recv).await;
             }
             Request::CloseTerminal { thread_id, terminal_id, force } => {
                 Ok(hub.close_terminal(&thread_id, &terminal_id, force).await)

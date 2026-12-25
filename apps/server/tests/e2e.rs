@@ -2358,6 +2358,97 @@ async fn a_terminal_opened_before_its_thread_starts_runs_in_the_project_and_is_t
     assert_eq!(started.terminals, vec!["early".to_string()]);
 }
 
+/// What a client of a terminal has of it, and how it came.
+#[derive(Default)]
+struct ShownTerminal {
+    rows: Vec<motile_protocol::terminal::Line>,
+    history: Vec<motile_protocol::terminal::Line>,
+    bytes: usize,
+    packed_frames: usize,
+}
+
+impl ShownTerminal {
+    /// Takes updates until a row says `text`, or until the shell ends, whose exit code it returns.
+    async fn follow(&mut self, recv: &mut iroh::endpoint::RecvStream, text: Option<&str>) -> Option<i32> {
+        use motile_protocol::terminal::TerminalUpdate;
+        loop {
+            let mut frame = vec![0u8; 4];
+            tokio::time::timeout(TIMEOUT, recv.read_exact(&mut frame)).await.expect("the terminal went quiet").unwrap();
+            let header = u32::from_be_bytes(frame[..4].try_into().unwrap());
+            frame.resize(4 + (header & !(1 << 31)) as usize, 0);
+            recv.read_exact(&mut frame[4..]).await.unwrap();
+            self.bytes += frame.len();
+            self.packed_frames += (header >> 31) as usize;
+            let change = match read_frame(&mut frame.as_slice()).await.unwrap().unwrap() {
+                TerminalUpdate::Screen(change) => change,
+                TerminalUpdate::Exited { code } => return code,
+                other => panic!("unexpected update: {other:?}"),
+            };
+            if let Some((_, rows)) = change.size {
+                self.rows = vec![Default::default(); rows as usize];
+            }
+            if let Some(history) = change.history {
+                self.history = history;
+            }
+            self.history.extend(change.scrolled);
+            for changed in change.rows {
+                self.rows[changed.row as usize] = changed.line;
+            }
+            if text.is_some_and(|text| self.rows.iter().any(|line| line.text() == text)) {
+                return None;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_terminal_is_sent_packed_to_a_client_that_reads_it_so_and_plain_to_one_from_before() {
+    use motile_protocol::terminal::TerminalInput;
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let packed = harness.connect().await;
+    let endpoint = bind(&harness.app_key, true).await.unwrap();
+    let plain = Connection::dial_on(&endpoint, &harness.address, &[], &[motile_protocol::ALPN]).await.unwrap();
+    let project_id = harness.project(&packed).await.id;
+    let open = Request::OpenTerminal {
+        thread_id: uuid::Uuid::new_v4().to_string(),
+        terminal_id: "first".into(),
+        cols: 80,
+        rows: 24,
+        create: true,
+        project_id: Some(project_id),
+    };
+    let lines = |count: u32, end: &str| match cfg!(windows) {
+        true => format!("1..{count} | % {{ \"$([char]27)[32mline $_$([char]27)[0m is built\" }}; \"{end}-$(6*7)\"\n"),
+        false => format!(
+            "for i in $(seq {count}); do printf '\\033[32mline %s\\033[0m is built\\n' $i; done; echo {end}-$((6*7))\n"
+        ),
+    };
+    let text = |text: String| TerminalInput::Text { text };
+
+    let (mut send, mut recv) = packed.open(&open).await.unwrap();
+    write_frame(&mut send, &text(lines(3000, "first"))).await.unwrap();
+    ShownTerminal::default().follow(&mut recv, Some("first-42")).await;
+    drop((send, recv));
+
+    let (mut old, mut new) = (ShownTerminal::default(), ShownTerminal::default());
+    let (_old_send, mut old_recv) = plain.open(&open).await.unwrap();
+    let (mut new_send, mut new_recv) = packed.open(&open).await.unwrap();
+    old.follow(&mut old_recv, Some("first-42")).await;
+    new.follow(&mut new_recv, Some("first-42")).await;
+    write_frame(&mut new_send, &text(lines(500, "second"))).await.unwrap();
+    old.follow(&mut old_recv, Some("second-42")).await;
+    new.follow(&mut new_recv, Some("second-42")).await;
+    write_frame(&mut new_send, &text("exit 7\n".into())).await.unwrap();
+    assert_eq!(old.follow(&mut old_recv, None).await, Some(7));
+    assert_eq!(new.follow(&mut new_recv, None).await, Some(7));
+
+    assert!(new.history.len() > 3000, "{} lines", new.history.len());
+    assert_eq!(new.history, old.history);
+    assert_eq!(new.rows, old.rows);
+    assert_eq!(old.packed_frames, 0);
+    assert!(new.bytes < old.bytes / 4, "{} bytes packed, {} plain", new.bytes, old.bytes);
+}
+
 #[tokio::test]
 async fn a_client_watches_the_screen_controls_it_unlocks_it_hears_when_nothing_is_open_and_shares_copies() {
     use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate, read_packet};
