@@ -173,6 +173,9 @@ const SNAPSHOTS_AT_ONCE: usize = 4;
 /// How long a new process of Claude Code holds its first prompt for its MCP servers to connect.
 const MCP_WAIT: Duration = Duration::from_secs(5);
 const MCP_ASK_EVERY: Duration = Duration::from_millis(250);
+/// How long a process that may start early is left between the first questions, which come as often
+/// in all as `MCP_ASK_EVERY` has them, and end on one of its ticks.
+const MCP_ASK_SOON_MS: [u64; 8] = [100, 100, 150, 200, 250, 350, 400, 450];
 const PRICES: &str = "prices";
 /// How often the gateway is asked what accounts it has, which Gateway accounts are pinned to.
 const GATEWAY_ACCOUNTS_EVERY: Duration = Duration::from_secs(60);
@@ -6590,7 +6593,7 @@ impl Hub {
         // Its own group, so stopping the turn also stops whatever the agent started.
         let (child, group) =
             platform::spawn_group(&mut command).with_context(|| format!("{name} couldn't be started."))?;
-        Ok(Spawned { child, group, files })
+        Ok(Spawned { child, group, files, only_motile: claude::only_motile(turn) })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6605,13 +6608,14 @@ impl Hub {
         interrupted: Arc<AtomicBool>,
         ends: watch::Sender<bool>,
     ) {
-        let Spawned { mut child, group, files } = spawned;
+        let Spawned { mut child, group, files, only_motile } = spawned;
         let started = Instant::now();
-        let (mcp_sender, mcp_ready) = watch::channel(false);
+        let (mcp_sender, mcp_said) = watch::channel(McpSaid::NotReady);
         if let Some(mut stdin) = child.stdin.take() {
+            let may_be_early = only_motile.is_some();
             tokio::spawn(async move {
                 if agent == Agent::Claude {
-                    wait_for_mcp(&mut stdin, mcp_ready).await;
+                    wait_for_mcp(&mut stdin, mcp_said, may_be_early).await;
                 }
                 while let Some(line) = lines.recv().await {
                     if stdin.write_all(line.as_bytes()).await.is_err() {
@@ -6649,8 +6653,13 @@ impl Hub {
                     },
                 };
                 let Ok(Some(line)) = line else { break };
-                if let Some(ready) = claude::mcp_ready(&line, started.elapsed()) {
-                    mcp_sender.send_replace(ready);
+                if let Some(servers) = claude::mcp_servers(&line) {
+                    let early = only_motile.as_ref().is_some_and(|url| claude::only_motile_is_ready(&servers, url));
+                    mcp_sender.send_replace(match early {
+                        true => McpSaid::Everything,
+                        false if claude::mcp_ready(&servers, started.elapsed()) => McpSaid::Ready,
+                        false => McpSaid::NotReady,
+                    });
                     continue;
                 }
                 let events = compact_images(parser.parse(&line)).await;
@@ -8508,17 +8517,26 @@ fn let_go_of_account(threads: &mut [OwnedMutexGuard<Live>], account_id: &str) {
 
 /// Holds Claude Code's first prompt until its MCP servers are ready, asking it every
 /// `MCP_ASK_EVERY` for at most `MCP_WAIT`. It starts a turn without waiting for claude.ai's
-/// connectors, which would leave the turn without them.
-async fn wait_for_mcp(stdin: &mut ChildStdin, ready: watch::Receiver<bool>) {
+/// connectors, which would leave the turn without them. The prompt goes out at once when there is
+/// nothing to wait for.
+async fn wait_for_mcp(stdin: &mut ChildStdin, mut said: watch::Receiver<McpSaid>, may_be_early: bool) {
+    let ready = said.clone();
+    let soon = if may_be_early { &MCP_ASK_SOON_MS[..] } else { &[] };
     let asking = async {
-        while !*ready.borrow() {
+        for pause in soon.iter().copied().map(Duration::from_millis).chain(std::iter::repeat(MCP_ASK_EVERY)) {
+            if *ready.borrow() != McpSaid::NotReady {
+                return;
+            }
             if stdin.write_all(claude::mcp_status_line().as_bytes()).await.is_err() {
                 return;
             }
-            tokio::time::sleep(MCP_ASK_EVERY).await;
+            tokio::time::sleep(pause).await;
         }
     };
-    let _ = tokio::time::timeout(MCP_WAIT, asking).await;
+    tokio::select! {
+        Ok(_) = said.wait_for(|said| *said == McpSaid::Everything) => {}
+        _ = tokio::time::timeout(MCP_WAIT, asking) => {}
+    }
 }
 
 /// The model with the default effort it was known to have, where its agent couldn't say it now.
@@ -8811,6 +8829,17 @@ struct Spawned {
     child: Child,
     group: platform::Group,
     files: tempfile::TempDir,
+    /// The address of Motile's MCP server, when the agent waits for that one alone.
+    only_motile: Option<String>,
+}
+
+/// What Claude Code last said of its MCP servers.
+#[derive(Clone, Copy, PartialEq)]
+enum McpSaid {
+    NotReady,
+    Ready,
+    /// Nothing is left that could still come.
+    Everything,
 }
 
 /// How long the output of an agent that ended is still read.
@@ -9155,6 +9184,12 @@ async fn refuse_terminal<W: tokio::io::AsyncWrite + Unpin>(send: &mut W, message
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_that_may_start_early_is_asked_no_more_often_and_then_on_the_same_ticks() {
+        let soon: Duration = MCP_ASK_SOON_MS.iter().copied().map(Duration::from_millis).sum();
+        assert_eq!(soon, MCP_ASK_EVERY * MCP_ASK_SOON_MS.len() as u32);
+    }
 
     #[test]
     fn a_picked_writer_stays_with_its_agent() {

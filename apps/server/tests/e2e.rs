@@ -8298,6 +8298,112 @@ async fn a_restarted_server_reads_what_the_gateways_accounts_used_once_the_gatew
     assert!(used(&agents).is_some_and(|now| now > before), "{before} then {agents:?}");
 }
 
+/// A server whose Claude Code lists the MCP servers it is given, once it offers the Gateway accounts,
+/// with a connection to it, a thread to start and the gateway, which answers every request.
+async fn on_a_gateway(mcp_servers: &'static [&'static str]) -> (Harness, Connection, NewThread, iroh::Endpoint) {
+    let answers = Arc::new(tokio::sync::Notify::new());
+    let (gateway, _asked) = fake_gateway_with(answers.clone(), mcp_servers).await;
+    tokio::spawn(async move {
+        loop {
+            answers.notify_waiters();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    let harness = Harness::start_with(
+        fixture(Agent::Claude),
+        "0",
+        &[("FAKE_AGENT_MCP_FILE", "asked.txt"), ("FAKE_AGENT_PROMPTS_FILE", "prompts.txt")],
+    )
+    .await;
+    reach(harness.endpoint.as_ref().unwrap(), &gateway);
+    harness.access.set_gateway(Some(gateway.id().to_string()));
+    harness.serve_gateway().await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await.unwrap();
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    loop {
+        if let Message::Server { server } | Message::Welcome { server, .. } = next(&mut list).await
+            && server.agent_accounts.iter().any(|account| account.id == "gateway-claude")
+        {
+            return (harness, connection, new_thread, gateway);
+        }
+    }
+}
+
+/// How often the last process was asked of its MCP servers before its first prompt.
+fn asked_of_mcp(harness: &Harness) -> usize {
+    let asked = std::fs::read_to_string(harness.dir.path().join("asked.txt")).unwrap();
+    asked.lines().last().unwrap().parse().unwrap()
+}
+
+/// The server asks this often before the two seconds are over, whatever the machine's speed.
+const WHOLE_WAIT: usize = 8;
+
+#[tokio::test]
+async fn a_gateway_threads_prompt_goes_out_once_motiles_own_server_is_all_there_is_and_ready() {
+    let (harness, connection, new_thread, _gateway) = on_a_gateway(&[]).await;
+    let start = async |account: &str| {
+        let new_thread = NewThread { agent_account: Some(account.into()), ..new_thread.clone() };
+        let thread_id = send(&connection, None, Some(new_thread), "Say hello").await;
+        finished_transcript(&connection, &thread_id).await;
+        (thread_id, asked_of_mcp(&harness))
+    };
+    let (mut thread_id, mut asked) = start("gateway-claude").await;
+    let mut tries = 0;
+    // An agent that takes two seconds to start is asked as often, so a busy machine gets more tries.
+    while asked >= WHOLE_WAIT {
+        tries += 1;
+        assert!(tries < 10, "the prompt always waited, though there was nothing to wait for");
+        (thread_id, asked) = start("gateway-claude").await;
+    }
+    let (_, other) = start("claude").await;
+    assert!(other >= WHOLE_WAIT, "another account's process may still list connectors, asked {other} times");
+
+    send_picking(&connection, &thread_id, picking(Agent::Claude, None), false, "Say hello again").await;
+    finished_transcript(&connection, &thread_id).await;
+    let moved = asked_of_mcp(&harness);
+    assert!(moved >= WHOLE_WAIT, "a thread that left the gateway waits as its new account does, asked {moved} times");
+}
+
+#[tokio::test]
+async fn a_gateway_thread_with_another_mcp_server_waits_as_long_as_ever() {
+    let (harness, connection, new_thread, _gateway) = on_a_gateway(&["tracker"]).await;
+    for _ in 0..2 {
+        let new_thread = NewThread { agent_account: Some("gateway-claude".into()), ..new_thread.clone() };
+        let thread_id = send(&connection, None, Some(new_thread), "Say hello").await;
+        finished_transcript(&connection, &thread_id).await;
+        let asked = asked_of_mcp(&harness);
+        assert!(asked >= WHOLE_WAIT, "the server may list more tools, yet it was asked only {asked} times");
+    }
+}
+
+#[tokio::test]
+async fn what_happens_while_claude_code_waits_for_its_mcp_servers_is_carried_out_in_order() {
+    for mcp_servers in [&[][..], &["tracker"]] {
+        let (harness, connection, new_thread, _gateway) = on_a_gateway(mcp_servers).await;
+        let account = "gateway-claude";
+        let new_thread = || Some(NewThread { agent_account: Some(account.into()), ..new_thread.clone() });
+        let thread_id = send(&connection, None, new_thread(), "Say one").await;
+        let same = || RunSettings { agent_account: account.into(), ..picking(Agent::Claude, None) };
+        send_picking(&connection, &thread_id, same(), true, "Say two").await;
+        send_picking(&connection, &thread_id, same(), true, "Say three").await;
+        let transcript = finished_transcript(&connection, &thread_id).await;
+        assert!(transcript.errors().is_empty(), "{:?}", transcript.errors());
+        assert_eq!(harness.recorded_prompts(), ["Say one", "Say two", "Say three"]);
+
+        let stopped = send(&connection, None, new_thread(), "Say hello").await;
+        connection.request(&Request::Stop { thread_id: stopped.clone() }).await.unwrap();
+        finished_transcript(&connection, &stopped).await;
+        let went_on = turn(&connection, &stopped, "Say hello again").await;
+        assert!(went_on.errors().is_empty(), "{:?}", went_on.errors());
+
+        let crashed = send(&connection, None, new_thread(), "Now crash before taking this").await;
+        assert_eq!(finished_transcript(&connection, &crashed).await.errors().len(), 1);
+        turn(&connection, &crashed, "Say hello").await;
+        assert!(harness.recorded_prompts().last().unwrap().contains("Say hello"));
+    }
+}
+
 #[tokio::test]
 async fn a_gateway_threads_limit_resets_when_the_gateway_said() {
     let (gateway, _asked) = fake_gateway(Arc::new(tokio::sync::Notify::new())).await;
@@ -8346,6 +8452,13 @@ type Asked = mpsc::UnboundedReceiver<(GatewayRequest, Vec<u8>)>;
 /// A gateway that answers an HTTP request with two pieces of a stream, the second once `release`
 /// is notified, echoes a WebSocket's texts, and says its pool's limits.
 async fn fake_gateway(release: Arc<tokio::sync::Notify>) -> (iroh::Endpoint, Asked) {
+    fake_gateway_with(release, &["tracker"]).await
+}
+
+async fn fake_gateway_with(
+    release: Arc<tokio::sync::Notify>,
+    mcp_servers: &'static [&'static str],
+) -> (iroh::Endpoint, Asked) {
     let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .alpns(vec![motile_protocol::GATEWAY_ALPN.to_vec()])
         .bind()
@@ -8359,7 +8472,7 @@ async fn fake_gateway(release: Arc<tokio::sync::Notify>) -> (iroh::Endpoint, Ask
             let (asked, release) = (asked.clone(), release.clone());
             tokio::spawn(async move {
                 while let Ok((send, recv)) = connection.accept_bi().await {
-                    tokio::spawn(answer_as_gateway(send, recv, asked.clone(), release.clone()));
+                    tokio::spawn(answer_as_gateway(send, recv, asked.clone(), release.clone(), mcp_servers));
                 }
             });
         }
@@ -8372,6 +8485,7 @@ async fn answer_as_gateway(
     mut recv: iroh::endpoint::RecvStream,
     asked: mpsc::UnboundedSender<(GatewayRequest, Vec<u8>)>,
     release: Arc<tokio::sync::Notify>,
+    mcp_servers: &[&str],
 ) {
     let request: GatewayRequest = read_frame(&mut recv).await.unwrap().unwrap();
     match &request {
@@ -8450,7 +8564,8 @@ async fn answer_as_gateway(
             send.finish().unwrap();
         }
         GatewayRequest::McpServers => {
-            write_frame(&mut send, &GatewayReply::McpServers { mcp_servers: vec!["tracker".into()] }).await.unwrap();
+            let mcp_servers = mcp_servers.iter().map(|slug| slug.to_string()).collect();
+            write_frame(&mut send, &GatewayReply::McpServers { mcp_servers }).await.unwrap();
             send.finish().unwrap();
         }
         GatewayRequest::Mcp { .. } => {
