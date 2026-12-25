@@ -87,6 +87,18 @@ const MOVED_MEDIA_KEPT: f64 = 30.0 * 24.0 * 60.0 * 60.0;
 /// A file over this many bytes comes after the smaller ones of every moved thread.
 const LARGE_MEDIA: u64 = 5_000_000;
 
+/// The messages with attached files. Those of a thread are found as `items_user_messages` is written.
+/// Only a bot's chat has others: what the user sends while the bot saves its memory hangs under that.
+const MESSAGES_WITH_ATTACHED: &str = "
+    SELECT rowid, thread_id, payload FROM items
+    WHERE json_extract(payload, '$.type') = 'user' AND json_extract(payload, '$.parent') IS NULL
+        AND json_array_length(json_extract(payload, '$.attachments')) > 0
+    UNION ALL
+    SELECT rowid, thread_id, payload FROM items
+    WHERE thread_id IN (SELECT id FROM threads WHERE bot_id IS NOT NULL)
+        AND json_extract(payload, '$.type') = 'user' AND json_extract(payload, '$.parent') IS NOT NULL
+        AND json_array_length(json_extract(payload, '$.attachments')) > 0";
+
 pub struct Store {
     connection: Mutex<Connection>,
     /// Reads beside the writes, so that reading a transcript or searching waits for none of them
@@ -1038,22 +1050,19 @@ impl Store {
 
     /// The thread and id of each message whose attached files aren't all kept as media.
     pub fn messages_missing_attached(&self) -> rusqlite::Result<Vec<(String, String)>> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(
-            "SELECT thread_id, payload FROM items WHERE json_extract(payload, '$.type') = 'user'
-                 AND json_array_length(json_extract(payload, '$.attachments')) > 0",
-        )?;
-        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let connection = self.reader();
+        let mut statement = connection.prepare(MESSAGES_WITH_ATTACHED)?;
+        let mut rows = statement.query([])?;
         let mut missing = Vec::new();
-        for row in rows {
-            let (thread_id, payload) = row?;
-            let Ok(item) = serde_json::from_str::<Item>(&payload) else { continue };
+        while let Some(row) = rows.next()? {
+            let Ok(item) = serde_json::from_str::<Item>(row.get_ref(2)?.as_str()?) else { continue };
             let ItemKind::User { attachments, .. } = &item.kind else { continue };
             if attachments.iter().any(|path| !item.media.iter().any(|media| &media.src == path)) {
-                missing.push((thread_id, item.id));
+                missing.push((row.get::<_, i64>(0)?, row.get(1)?, item.id));
             }
         }
-        Ok(missing)
+        missing.sort_unstable();
+        Ok(missing.into_iter().map(|(_, thread_id, id)| (thread_id, id)).collect())
     }
 
     pub fn item(&self, thread_id: &str, item_id: &str) -> rusqlite::Result<Option<Item>> {
@@ -1516,6 +1525,69 @@ mod tests {
         }
 
         assert_eq!(store.load_threads().unwrap()[0].thread.user_messages, 2);
+    }
+
+    #[test]
+    fn the_messages_missing_attached_files_are_those_reading_every_item_finds_while_a_write_goes_on() {
+        fn read_all(store: &Store) -> Vec<(String, String)> {
+            let connection = store.connection();
+            let mut statement = connection.prepare("SELECT thread_id, payload FROM items ORDER BY rowid").unwrap();
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?))).unwrap();
+            let items = rows.map(|row| row.unwrap()).map(|(thread, payload)| (thread, serde_json::from_str(&payload)));
+            let missing = items.map(|(thread, item)| (thread, item.unwrap())).filter(|(_, item): &(String, Item)| {
+                let ItemKind::User { attachments, .. } = &item.kind else { return false };
+                attachments.iter().any(|path| !item.media.iter().any(|media| &media.src == path))
+            });
+            missing.map(|(thread, item)| (thread, item.id)).collect()
+        }
+
+        let mut state = 7_u64;
+        let mut below = |end: u64| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) % end
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
+        let (mut in_threads, mut under_a_parent) = (0, 0);
+        for step in 0..1500 {
+            // The even ones are bots' chats, the only ones where a message has a parent.
+            let thread = below(8);
+            let (id, bot) = (format!("t{thread}"), (thread % 2 == 0).then(|| format!("b{thread}")));
+            if below(100) == 0 {
+                store.delete_thread(&id).unwrap();
+            }
+            let insert = "INSERT OR IGNORE INTO threads (id, title, title_source, project_id, cwd, agent, access,
+                                                         created_at, updated_at, bot_id)
+                          VALUES (?1, 'Title', 'user', 'p', '/tmp', 'claude', 'full', 0, 0, ?2)";
+            store.connection().execute(insert, params![id, bot]).unwrap();
+            let kind = if below(2) == 0 { "user" } else { "assistant" };
+            let nested = below(3) == 0 && (bot.is_some() || kind == "assistant");
+            let attached: Vec<String> = (0..below(3)).map(|file| format!("/uploads/{file}.png")).collect();
+            let kept: Vec<_> = attached.iter().filter(|_| below(2) == 0).collect();
+            let media: Vec<_> = kept
+                .iter()
+                .map(|src| serde_json::json!({ "id": "a.png", "src": src, "video": false, "size": 1 }))
+                .collect();
+            let item = serde_json::json!({
+                "id": format!("i{}", below(40)), "seq": step, "rev": step, "created_at": 0.0, "type": kind,
+                "text": r#"{"type":"user","attachments":["/uploads/said.png"]}"#, "attachments": attached,
+                "media": media, "parent": nested.then_some("saving"),
+            });
+            store.save_item(&id, &serde_json::from_value(item).unwrap()).unwrap();
+            if step % 10 != 0 {
+                continue;
+            }
+            let expected = read_all(&store);
+            for (thread, item) in &expected {
+                match store.item(thread, item).unwrap().unwrap().parent {
+                    Some(_) => under_a_parent += 1,
+                    None => in_threads += 1,
+                }
+            }
+            let _writing = store.connection();
+            assert_eq!(store.messages_missing_attached().unwrap(), expected);
+        }
+        assert!(in_threads > 0 && under_a_parent > 0);
     }
 
     #[test]
