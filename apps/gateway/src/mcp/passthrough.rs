@@ -15,7 +15,8 @@ use motile_protocol::gateway_wire::{GatewayReply, MCP_APPROVED, MCP_NEEDS_APPROV
 use motile_protocol::now;
 use serde_json::{Value, json};
 
-use super::client::Events;
+use super::client::{Events, SESSION_HEADER};
+use super::listings::Reader;
 use super::{Login, McpEntry, cut, result_error, tool_of};
 use crate::gateway::Gateway;
 use crate::store::CallRecord;
@@ -39,6 +40,8 @@ struct Asked {
     id: Option<Value>,
     tool: Option<String>,
     arguments: Value,
+    /// The page of a list it asks for, unless it is the first.
+    cursor: Option<String>,
 }
 
 impl Asked {
@@ -49,6 +52,7 @@ impl Asked {
             id: message.get("id").cloned(),
             tool: message["params"]["name"].as_str().map(String::from),
             arguments: message["params"]["arguments"].clone(),
+            cursor: message["params"]["cursor"].as_str().map(String::from),
         }
     }
 
@@ -65,7 +69,8 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     let body = recv.read_to_end(MAX_REQUEST).await.context("The request's body didn't arrive whole.")?;
     let asked = Asked::of(&body);
-    let Some(mcp_server) = gateway.mcp_servers.by_slug(&incoming.mcp_server).filter(|mcp_server| mcp_server.enabled)
+    let Some(mut mcp_server) =
+        gateway.mcp_servers.by_slug(&incoming.mcp_server).filter(|mcp_server| mcp_server.enabled)
     else {
         let message = format!("Your gateway has no MCP server {} that is on.", incoming.mcp_server);
         return answer(&mut send, 404, &asked, &message).await;
@@ -74,6 +79,7 @@ pub async fn serve(
     let calling = asked.is("tools/call").then(|| asked.tool.clone()).flatten();
     let approved = incoming.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(MCP_APPROVED));
     if let Some(tool) = &calling {
+        mcp_server = gateway.mcp_server_with(mcp_server, tool).await;
         match mcp_server.permission(tool) {
             ToolPermission::Block => {
                 let error = format!("{tool} is blocked for agents in Motile's settings.");
@@ -158,7 +164,7 @@ pub async fn serve(
 
     if asked.is("tools/list") && status < 300 {
         let listed = read_all(response, MAX_LIST).await;
-        let filtered = filtered_list(&gateway, &mcp_server, &listed, streams);
+        let filtered = filtered_list(&gateway, &incoming, &mcp_server, &asked, &listed, streams);
         write_frame(&mut send, &GatewayReply::HttpHead { status, headers: passed, account: None }).await?;
         send.write_all(&filtered).await?;
         send.finish()?;
@@ -271,12 +277,22 @@ async fn read_all(response: reqwest::Response, limit: usize) -> Vec<u8> {
 }
 
 /// The answer with the blocked tools left out, as JSON or as the events it came in.
-fn filtered_list(gateway: &Gateway, mcp_server: &McpEntry, body: &[u8], streams: bool) -> Vec<u8> {
+fn filtered_list(
+    gateway: &Gateway,
+    incoming: &McpIncoming,
+    mcp_server: &McpEntry,
+    asked: &Asked,
+    body: &[u8],
+    streams: bool,
+) -> Vec<u8> {
     let filter = |message: &mut Value| {
-        let first_page = message["result"]["nextCursor"].as_str().is_none_or(str::is_empty);
+        let next = message["result"]["nextCursor"].as_str().filter(|next| !next.is_empty()).map(String::from);
         let Some(tools) = message["result"]["tools"].as_array_mut() else { return };
-        if first_page {
-            gateway.saw_tools(&mcp_server.id, tools);
+        let read = tools.iter().filter_map(tool_of).collect();
+        let reader = reader(incoming, mcp_server);
+        match gateway.mcp_servers.listings.read(reader, asked.cursor.as_deref(), read, next.as_deref()) {
+            Some(whole) => gateway.saw_tools(&mcp_server.id, whole),
+            None => gateway.mcp_server_status(&mcp_server.id, McpStatus::Ready),
         }
         tools.retain(|tool| {
             tool_of(tool).is_none_or(|tool| mcp_server.permissions.of(&tool.name, tool.kind()) != ToolPermission::Block)
@@ -308,6 +324,16 @@ fn filtered_list(gateway: &Gateway, mcp_server: &McpEntry, body: &[u8], streams:
         out.push('\n');
     }
     out.into_bytes()
+}
+
+fn reader(incoming: &McpIncoming, mcp_server: &McpEntry) -> Reader {
+    let session = incoming.headers.iter().find(|(name, _)| name.eq_ignore_ascii_case(SESSION_HEADER));
+    Reader {
+        server: incoming.server.clone(),
+        thread: incoming.thread.clone(),
+        mcp_server: mcp_server.id.clone(),
+        session: session.map(|(_, value)| value.clone()),
+    }
 }
 
 /// The answer to request `id` in what came back.
