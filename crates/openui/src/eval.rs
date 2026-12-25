@@ -4,6 +4,7 @@
 //! A component whose inputs did not change since the last evaluation is not evaluated again: it
 //! is the same value as before, so a host can tell what changed by pointer.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -17,7 +18,7 @@ use crate::element::{ActionPlan, ActionStep, Binding, Element};
 use crate::error::{Code, Error, Source};
 use crate::js;
 use crate::library::{Args, Env, FixedEnv, Library};
-use crate::node::{Dep, ElementNode, Node};
+use crate::node::{Dep, ElementNode, Node, SharedNode};
 use crate::schema::Field;
 use crate::value::{Map, Value};
 
@@ -99,11 +100,44 @@ fn lookup<'s>(scope: Option<&'s Scope<'s>>, name: &str) -> Option<&'s Value> {
     None
 }
 
+/// The environment, noting whether anything read it.
+struct Watched<'a> {
+    env: &'a dyn Env,
+    reads: Cell<u64>,
+}
+
+impl<'a> Watched<'a> {
+    fn new(env: &'a dyn Env) -> Watched<'a> {
+        Watched { env, reads: Cell::new(0) }
+    }
+
+    fn read(&self) -> &'a dyn Env {
+        self.reads.set(self.reads.get() + 1);
+        self.env
+    }
+}
+
+impl Env for Watched<'_> {
+    fn now(&self) -> f64 {
+        self.read().now()
+    }
+
+    fn random(&self) -> f64 {
+        self.read().random()
+    }
+
+    fn utc_offset_minutes(&self, at: f64) -> f64 {
+        self.read().utc_offset_minutes(at)
+    }
+}
+
 pub struct Evaluator<'a> {
     library: Option<&'a Library>,
-    env: &'a dyn Env,
+    env: Watched<'a>,
     inputs: &'a dyn Inputs,
     cache: Option<&'a mut Cache>,
+    /// The values of the shared nodes met, for this evaluation only, by their address.
+    shared: HashMap<usize, (Arc<SharedNode>, Value)>,
     /// The runtime errors met, each a prop that became null.
     pub errors: Vec<Error>,
     /// The statement, component and prop being evaluated, which errors name.
@@ -116,9 +150,10 @@ pub fn constant(node: &Node) -> Value {
     let env = FixedEnv::default();
     Evaluator {
         library: None,
-        env: &env,
+        env: Watched::new(&env),
         inputs: &NoInputs,
         cache: None,
+        shared: HashMap::new(),
         errors: Vec::new(),
         statement: None,
         at: None,
@@ -128,7 +163,16 @@ pub fn constant(node: &Node) -> Value {
 
 impl<'a> Evaluator<'a> {
     pub fn new(library: &'a Library, env: &'a dyn Env, inputs: &'a dyn Inputs) -> Evaluator<'a> {
-        Evaluator { library: Some(library), env, inputs, cache: None, errors: Vec::new(), statement: None, at: None }
+        Evaluator {
+            library: Some(library),
+            env: Watched::new(env),
+            inputs,
+            cache: None,
+            shared: HashMap::new(),
+            errors: Vec::new(),
+            statement: None,
+            at: None,
+        }
     }
 
     pub fn with_cache(mut self, cache: &'a mut Cache) -> Evaluator<'a> {
@@ -165,6 +209,7 @@ impl<'a> Evaluator<'a> {
                 Value::Object(entries.iter().map(|(key, value)| (key.clone(), self.eval(value, scope))).collect())
             }
             Node::Element(element) => self.element(element, scope),
+            Node::Shared(shared) => self.shared(shared),
             Node::State(name) | Node::Assign(name, _) => self.inputs.state(name),
             Node::Query(statement) => self.inputs.query(statement),
             Node::Mutation(statement) => self.inputs.mutation(statement),
@@ -222,6 +267,21 @@ impl<'a> Evaluator<'a> {
                 step(ActionStep::Set { variable: variable.clone(), value: Arc::new(substitute(value, scope, &[])) })
             }
         }
+    }
+
+    /// A referenced statement's value, kept unless working it out again would show: what reports an
+    /// error reports it wherever it is read, and what reads the environment reads it anew.
+    fn shared(&mut self, shared: &Arc<SharedNode>) -> Value {
+        let key = Arc::as_ptr(shared) as usize;
+        if let Some((_, value)) = self.shared.get(&key) {
+            return value.clone();
+        }
+        let before = (self.errors.len(), self.env.reads.get());
+        let value = self.eval(&shared.node, None);
+        if (self.errors.len(), self.env.reads.get()) == before {
+            self.shared.insert(key, (shared.clone(), value.clone()));
+        }
+        value
     }
 
     fn binary(&mut self, op: BinaryOp, left: &Node, right: &Node, scope: Option<&Scope<'_>>) -> Value {
@@ -362,7 +422,7 @@ impl<'a> Evaluator<'a> {
             return Value::Null;
         };
         let values: Vec<Value> = values.into_iter().map(Option::unwrap_or_default).collect();
-        let result = match run(&Args::new(&def.params, &values, self.env)) {
+        let result = match run(&Args::new(&def.params, &values, &self.env)) {
             Ok(result) => result,
             Err(error) => {
                 self.report(format!("@{name} threw: {error}"));

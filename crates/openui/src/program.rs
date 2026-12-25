@@ -331,6 +331,7 @@ impl Pass<'_> {
         let statement_before = self.statement.replace(name.to_owned());
         let scope = std::mem::take(&mut self.scope);
         let node = tag(self.lower(&statement.expr, position), name);
+        let node = if position == Position::Computed { node.shared() } else { node };
         self.scope = scope;
         self.statement = statement_before;
         self.visiting.pop();

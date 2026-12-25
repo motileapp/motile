@@ -8,7 +8,7 @@ use crate::ast::{BinaryOp, UnaryOp};
 use crate::builtins::Builtin;
 use crate::value::Value;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Node {
     /// A value that never changes: data, a component whose props never change, an action plan.
     Lit(Value),
@@ -47,6 +47,20 @@ pub enum Node {
     /// `@Set` inside an `@Each` template: the loop variables are put into the value when the
     /// action is built.
     Set(String, Arc<Node>),
+    /// The value of a statement referenced in an expression, computed once in an evaluation.
+    /// Everywhere else it is the expression inside: it equals it and is written as it.
+    Shared(Arc<SharedNode>),
+}
+
+/// A statement's expression, which builds no component or action and reads no loop variable but
+/// those of the `@Each`s inside it.
+#[derive(Debug)]
+pub struct SharedNode {
+    pub node: Node,
+    /// As in [`ElementNode`].
+    pub deps: Vec<Dep>,
+    pub volatile: bool,
+    pub scoped: bool,
 }
 
 /// A component call whose props are not all constant.
@@ -87,6 +101,59 @@ impl Node {
         Some(value)
     }
 
+    /// What a statement's node is where an expression refers to it. A component or an action is a
+    /// new one each time it is built, which `@Includes` and others tell apart, so those stay copies.
+    pub fn shared(self) -> Node {
+        #[cfg(test)]
+        if crate::shared_tests::copying() {
+            return self;
+        }
+        let computes = matches!(
+            self,
+            Node::Array(_)
+                | Node::Object(_)
+                | Node::Unary(..)
+                | Node::Binary(..)
+                | Node::Ternary(..)
+                | Node::Member(..)
+                | Node::Index(..)
+                | Node::Builtin(..)
+                | Node::Each(..)
+                | Node::Function(..)
+        );
+        if !computes || self.builds() {
+            return self;
+        }
+        let mut deps = Vec::new();
+        let volatile = self.collect_deps(&mut deps);
+        deps.sort();
+        deps.dedup();
+        let scoped = self.is_scoped();
+        Node::Shared(Arc::new(SharedNode { node: self, deps, volatile, scoped }))
+    }
+
+    /// The expression itself, when it is shared.
+    pub fn unshared(&self) -> &Node {
+        match self {
+            Node::Shared(shared) => &shared.node,
+            node => node,
+        }
+    }
+
+    /// Whether it builds a component or an action anywhere.
+    fn builds(&self) -> bool {
+        match self {
+            Node::Element(_)
+            | Node::Steps(_)
+            | Node::ToAssistant(..)
+            | Node::OpenUrl(_)
+            | Node::Set(..)
+            | Node::Custom(..) => true,
+            Node::Shared(_) => false,
+            node => node.children().into_iter().any(Node::builds),
+        }
+    }
+
     /// The node's direct children.
     pub fn children(&self) -> Vec<&Node> {
         match self {
@@ -105,6 +172,7 @@ impl Node {
             Node::ToAssistant(message, context) => {
                 std::iter::once(message.as_ref()).chain(context.as_deref()).collect()
             }
+            Node::Shared(shared) => vec![&shared.node],
             Node::Lit(_) | Node::Nothing | Node::State(_) | Node::Query(_) | Node::Mutation(_) | Node::Loop(_) => {
                 Vec::new()
             }
@@ -116,6 +184,7 @@ impl Node {
         match self {
             Node::Loop(_) => true,
             Node::Element(element) => element.scoped,
+            Node::Shared(shared) => shared.scoped,
             node => node.children().into_iter().any(Node::is_scoped),
         }
     }
@@ -158,6 +227,10 @@ impl Node {
                 deps.extend(element.deps.iter().cloned());
                 element.volatile
             }
+            Node::Shared(shared) => {
+                deps.extend(shared.deps.iter().cloned());
+                shared.volatile
+            }
             Node::Function(_, args) | Node::Custom(_, args) => {
                 args.iter().flatten().for_each(|arg| {
                     arg.collect_deps(deps);
@@ -165,6 +238,39 @@ impl Node {
                 true
             }
             node => node.children().into_iter().fold(false, |volatile, child| child.collect_deps(deps) | volatile),
+        }
+    }
+}
+
+/// A shared expression equals the same one written in place.
+impl PartialEq for Node {
+    fn eq(&self, other: &Node) -> bool {
+        match (self.unshared(), other.unshared()) {
+            (Node::Lit(a), Node::Lit(b)) => a == b,
+            (Node::Nothing, Node::Nothing) => true,
+            (Node::Array(a), Node::Array(b)) => a == b,
+            (Node::Object(a), Node::Object(b)) => a == b,
+            (Node::Element(a), Node::Element(b)) => a == b,
+            (Node::State(a), Node::State(b))
+            | (Node::Query(a), Node::Query(b))
+            | (Node::Mutation(a), Node::Mutation(b))
+            | (Node::Loop(a), Node::Loop(b)) => a == b,
+            (Node::Unary(op, a), Node::Unary(other, b)) => op == other && a == b,
+            (Node::Binary(op, a, b), Node::Binary(other, c, d)) => op == other && a == c && b == d,
+            (Node::Ternary(a, b, c), Node::Ternary(d, e, f)) => a == d && b == e && c == f,
+            (Node::Member(a, field), Node::Member(b, other)) => a == b && field == other,
+            (Node::Index(a, b), Node::Index(c, d)) => a == c && b == d,
+            (Node::Assign(name, a), Node::Assign(other, b)) | (Node::Set(name, a), Node::Set(other, b)) => {
+                name == other && a == b
+            }
+            (Node::Builtin(builtin, a), Node::Builtin(other, b)) => builtin == other && a == b,
+            (Node::Each(a, var, b), Node::Each(c, other, d)) => a == c && var == other && b == d,
+            (Node::Function(name, a), Node::Function(other, b)) | (Node::Custom(name, a), Node::Custom(other, b)) => {
+                name == other && a == b
+            }
+            (Node::Steps(a), Node::Steps(b)) | (Node::OpenUrl(a), Node::OpenUrl(b)) => a == b,
+            (Node::ToAssistant(a, b), Node::ToAssistant(c, d)) => a == c && b == d,
+            _ => false,
         }
     }
 }

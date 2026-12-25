@@ -213,6 +213,9 @@ impl Checker {
             }
             Node::Array(items) => self.array_node(items, schema, path),
             Node::Object(entries) => self.object_node(entries, schema, path),
+            Node::Shared(shared) if matches!(shared.node, Node::Array(_) | Node::Object(_)) => {
+                self.node(shared.node.clone(), schema, path)
+            }
             node => Some(node),
         }
     }
