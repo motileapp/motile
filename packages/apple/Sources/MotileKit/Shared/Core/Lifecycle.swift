@@ -36,6 +36,10 @@ final class Lifecycle {
         }
         NotificationCenter.default.addObserver(forName: Platform.goesAway, object: nil, queue: .main) { [weak self] _ in
             self?.store?.saveDeletionOffer()
+            self?.store?.draftTexts.leaveForFormer()
+        }
+        NotificationCenter.default.addObserver(forName: Platform.resignsActive, object: nil, queue: .main) { [weak self] _ in
+            self?.store?.draftTexts.leaveForFormer()
         }
         #if os(macOS)
         let workspace = NSWorkspace.shared.notificationCenter

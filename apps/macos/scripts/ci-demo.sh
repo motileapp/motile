@@ -85,6 +85,7 @@ plutil -replace CFBundleIdentifier -string "$IDENTIFIER" "$WORK/Motile.app/Conte
 codesign --force --deep --sign - "$WORK/Motile.app" >/dev/null 2>&1
 APP="$WORK/Motile.app/Contents/MacOS/Motile"
 defaults delete "$IDENTIFIER" >/dev/null 2>&1 || true
+defaults delete "$IDENTIFIER.drafts" >/dev/null 2>&1 || true
 defaults write "$IDENTIFIER" adoptedFormerSettings -bool true
 MOTILE_DEMO=1 MOTILE_DEMO_OUTPUT="$OUT" MOTILE_DEMO_TOKEN_FILE="$WORK/token" MOTILE_DEMO_PROJECT="$PROJECT" \
     MOTILE_DATA_DIR="$WORK/app" MOTILE_AUTH_URL="$AUTH_URL" MOTILE_LOCAL=1 MOTILE_SERVER_ADDR="127.0.0.1:$SERVER_PORT" \
