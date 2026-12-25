@@ -7750,7 +7750,7 @@ async fn a_removed_servers_bots_are_taken_over_with_their_chats_memory_and_pause
     let chat = finished_transcript(&on_a, &bot.chat_id).await;
     let bucket: Arc<dyn object_store::ObjectStore> = Arc::new(object_store::memory::InMemory::new());
     let home = vec![(bot.id.clone(), PathBuf::from(&bot.home))];
-    homes::upload(bucket.clone(), &a.server_key.public(), home, &mut homes::Kept::default()).await.unwrap();
+    homes::upload(bucket.clone(), &a.server_key.public(), home, &mut homes::Kept::default(), || true).await.unwrap();
     relay::round(peers(&[&a, &b]).await, named(&[&a, &b]), false, |_| {}).await;
 
     let ids = [bot.id.clone()];

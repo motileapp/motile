@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Stand-in for S3, for the dev apps.
 
-    scripts/fake-s3 <port>
+    scripts/fake-s3 <port> [--told]
 
 It keeps every bucket as a folder under FAKE_S3_DIR and answers what the servers ask of one:
 putting, reading and deleting objects, multipart uploads, and listing. It takes any keys but an
 access key with "wrong" in it, and checks no signature. Set a backup up in a client with the
 endpoint http://127.0.0.1:<port>, any region, any bucket and keys.
+
+A test gives port 0, which prints the one it took, and `--told`, which reads a line at a time what to
+do with the requests that start as it says, as in `hold PUT bucket/server/media/` or
+`refuse LIST bucket/` (deletes are `POST bucket/`): a held one prints `held` and waits until `hold`
+says something else, and a refused one fails. A `hold` or `refuse` alone ends it.
 """
 
 import datetime
@@ -15,6 +20,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import uuid
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +29,16 @@ from xml.sax.saxutils import escape, unescape
 
 ROOT = os.environ.get("FAKE_S3_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "s3")
 UPLOADS = ".uploads"
+TOLD = {"hold": "", "refuse": ""}
+TOLD_CHANGED = threading.Condition()
+
+
+def listen():
+    for line in sys.stdin:
+        what, _, requests = line.strip().partition(" ")
+        with TOLD_CHANGED:
+            TOLD[what] = requests
+            TOLD_CHANGED.notify_all()
 
 
 def iso(seconds):
@@ -77,7 +93,22 @@ class Handler(BaseHTTPRequestHandler):
         xml = f"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{code}</Code><Message>{escape(message)}</Message></Error>"
         self.reply(status, xml.encode())
 
+    def is_told(self, what):
+        bucket, key, query = self.target()
+        listing = self.command == "GET" and not key
+        method, path = ("LIST", query.get("prefix", "")) if listing else (self.command, key)
+        return bool(TOLD[what]) and f"{method} {bucket}/{path}".startswith(TOLD[what])
+
     def allowed(self):
+        with TOLD_CHANGED:
+            if self.is_told("hold"):
+                print("held", flush=True)
+                TOLD_CHANGED.wait_for(lambda: not self.is_told("hold"))
+            refused = self.is_told("refuse")
+        if refused:
+            self.body()
+            self.error(403, "AccessDenied", "Access Denied")
+            return False
         if "wrong" in (self.headers.get("authorization") or ""):
             self.body()
             self.error(403, "InvalidAccessKeyId", "The AWS Access Key Id you provided does not exist in our records.")
@@ -202,4 +233,8 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(ROOT, exist_ok=True)
-    ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler)
+    print(server.server_port, flush=True)
+    if "--told" in sys.argv:
+        threading.Thread(target=listen, daemon=True).start()
+    server.serve_forever()

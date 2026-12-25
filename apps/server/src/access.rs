@@ -120,6 +120,11 @@ impl Access {
         self.servers.read().await.clone()
     }
 
+    #[cfg(test)]
+    pub async fn list_servers(&self, servers: HashMap<String, Named>) {
+        *self.servers.write().await = servers;
+    }
+
     /// The account's servers now, this one too, by key.
     pub async fn account_servers(&self) -> HashMap<String, Named> {
         self.current.read().await.clone()

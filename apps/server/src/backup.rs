@@ -34,6 +34,8 @@ use crate::store::Store;
 use crate::sync::LogPart;
 
 pub mod homes;
+#[cfg(test)]
+mod switch_tests;
 
 const EVERY: Duration = Duration::from_secs(60);
 /// A part of a pass that ends sooner than this never says how far it is: the minute's few new
@@ -84,11 +86,15 @@ async fn blocking<D: Database, T: Send + 'static>(
     tokio::task::spawn_blocking(move || work(database.store())).await?
 }
 
+/// A bucket as it was set. The same settings set again open another.
 #[derive(Clone)]
 struct Opened {
     settings: Bucket,
     store: Arc<dyn ObjectStore>,
 }
+
+/// Why a pass stops, which no one reads: the settings say how the new bucket stands.
+const SET_ANEW: &str = "The backup was set anew.";
 
 #[derive(Default)]
 struct Kept {
@@ -116,7 +122,7 @@ impl Backup {
         let saved =
             backup.hub.store().setting(BUCKET_SETTING).and_then(|json| serde_json::from_str::<Bucket>(&json).ok());
         if let Some(settings) = saved {
-            backup.keep_open(settings);
+            backup.keep_open(&mut backup.kept(), settings);
         }
         backup
     }
@@ -125,9 +131,18 @@ impl Backup {
         self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn keep_open(&self, settings: Bucket) {
+    /// What is kept of the bucket a pass runs on, while it is the one set.
+    fn kept_of(&self, opened: &Opened) -> Option<std::sync::MutexGuard<'_, Kept>> {
+        let kept = self.kept();
+        kept.opened.as_ref().is_some_and(|now| Arc::ptr_eq(&now.store, &opened.store)).then_some(kept)
+    }
+
+    fn is_set(&self, opened: &Opened) -> bool {
+        self.kept_of(opened).is_some()
+    }
+
+    fn keep_open(&self, kept: &mut Kept, settings: Bucket) {
         let opened = open(&settings);
-        let mut kept = self.kept();
         kept.state = BackupState { bucket: without_secret(&settings), ..BackupState::default() };
         match opened {
             Ok(store) => kept.opened = Some(Opened { settings, store }),
@@ -136,25 +151,19 @@ impl Backup {
         kept.origins.clear();
         kept.media = None;
         kept.homes = homes::Kept::default();
-        let state = kept.state.clone();
-        drop(kept);
-        self.hub.set_backup(Some(state));
+        self.hub.set_backup(Some(kept.state.clone()));
     }
 
-    /// Changes what the server's state says, telling the clients when it changed.
-    fn report(&self, change: impl FnOnce(&mut BackupState)) {
-        let mut kept = self.kept();
-        if kept.opened.is_none() {
-            return;
-        }
+    /// Changes what the server's state says of the bucket while it is the one set, telling the
+    /// clients when it changed.
+    fn report(&self, opened: &Opened, change: impl FnOnce(&mut BackupState)) {
+        let Some(mut kept) = self.kept_of(opened) else { return };
         let before = kept.state.clone();
         change(&mut kept.state);
         if kept.state == before {
             return;
         }
-        let state = kept.state.clone();
-        drop(kept);
-        self.hub.set_backup(Some(state));
+        self.hub.set_backup(Some(kept.state.clone()));
     }
 
     /// The servers whose logs it copies from the bucket, which no client needs to carry to it.
@@ -165,15 +174,17 @@ impl Backup {
     /// Keeps the bucket once it can list, write, read and delete in it, or stops with `None`.
     pub async fn set(&self, bucket: Option<Bucket>) -> anyhow::Result<()> {
         let Some(settings) = bucket else {
+            let mut kept = self.kept();
             self.hub.store().set_setting(BUCKET_SETTING, None)?;
-            *self.kept() = Kept::default();
+            *kept = Kept::default();
             self.hub.set_backup(None);
             return Ok(());
         };
         let store = open(&settings)?;
         check(store.as_ref(), &self.me).await.map_err(|error| anyhow::anyhow!(said(&error)))?;
+        let mut kept = self.kept();
         self.hub.store().set_setting(BUCKET_SETTING, Some(&serde_json::to_string(&settings)?))?;
-        self.keep_open(settings);
+        self.keep_open(&mut kept, settings);
         self.wake.notify_one();
         Ok(())
     }
@@ -192,7 +203,8 @@ impl Backup {
         });
     }
 
-    /// Puts what the bucket lacks of this server there, then copies what it has of the others.
+    /// Puts what the bucket lacks of this server there, then copies what it has of the others. Stops
+    /// at the next file or batch once the backup is set anew or turned off.
     async fn pass(&self) {
         let Some(opened) = self.kept().opened.clone() else {
             self.hub.media.take_removed();
@@ -200,19 +212,25 @@ impl Backup {
         };
         if self.access.is_unlinked() {
             let error = "This server is no longer linked to your account, so it backs nothing up.".to_string();
-            return self.report(|state| state.error = Some(error));
+            return self.report(&opened, |state| state.error = Some(error));
         }
         let uploaded = self.upload(&opened).await;
-        self.report(|state| state.progress = None);
+        if !self.is_set(&opened) {
+            return;
+        }
+        self.report(&opened, |state| state.progress = None);
         if let Err(error) = &uploaded {
             tracing::warn!("couldn't back up to the bucket: {error:#}");
         }
         let copied = self.copy_others(&opened).await;
+        if !self.is_set(&opened) {
+            return;
+        }
         if let Err(error) = &copied {
             tracing::warn!("couldn't copy the other servers' threads from the bucket: {error:#}");
         }
         let error = uploaded.err().or(copied.err()).map(|error| said(&error));
-        self.report(|state| {
+        self.report(&opened, |state| {
             state.progress = None;
             state.error = error;
         });
@@ -230,17 +248,22 @@ impl Backup {
             platform: named.map_or_else(|| std::env::consts::OS.to_string(), |named| named.platform),
             log_id: String::new(),
         };
-        let listed = self.kept().media.take();
+        let goes_on = || self.is_set(opened);
+        let listed = self.kept_of(opened).context(SET_ANEW)?.media.take();
         let (mut known, mut unshown) = match listed {
             Some(known) => (known, HashSet::new()),
             None => {
                 let known = listed_media(opened.store.as_ref(), &self.me).await?;
+                anyhow::ensure!(goes_on(), SET_ANEW);
                 let shown = blocking(&self.hub, |store| Ok(store.shown_media()?)).await?;
                 let unshown = known.iter().filter(|id| !shown.contains(*id)).cloned().collect();
                 (known, unshown)
             }
         };
-        unshown.extend(self.hub.media.take_removed().into_iter().filter(|id| known.contains(id)));
+        {
+            let _kept = self.kept_of(opened).context(SET_ANEW)?;
+            unshown.extend(self.hub.media.take_removed().into_iter().filter(|id| known.contains(id)));
+        }
         let folder = self.media.clone();
         let (checked, missing) = tokio::task::spawn_blocking(move || {
             let missing = missing_media(&folder, &known);
@@ -249,7 +272,7 @@ impl Backup {
         .await?;
         known = checked;
         let media_bytes: u64 = missing.iter().map(|(_, size)| size).sum();
-        let meter = Meter::new(self, true);
+        let meter = Meter::new(self, opened, true);
         let log_bytes = AtomicU64::new(0);
         let log = async {
             let report = |sent: LogSent| {
@@ -258,39 +281,48 @@ impl Backup {
             };
             let hub = self.hub.clone();
             let bucket_id = bucket_id(&opened.settings);
-            let uploaded = upload_log(&hub, opened.store.as_ref(), &self.me, &bucket_id, kept, &file, report).await?;
-            self.hub.store().set_setting(UPLOADED_SETTING, Some(&serde_json::to_string(&uploaded)?))?;
+            let marked = kept.as_ref().map(|mark: &Uploaded| mark.bucket.clone());
+            let bucket = opened.store.as_ref();
+            let uploaded = upload_log(&hub, bucket, &self.me, &bucket_id, kept, &file, report, goes_on).await?;
+            // The mark of a bucket set again meanwhile stays, for the server to go on there from it.
+            let now = self.kept().opened.as_ref().map(|now| self::bucket_id(&now.settings));
+            if now.is_none() || now.as_ref() == Some(&bucket_id) || now != marked {
+                self.hub.store().set_setting(UPLOADED_SETTING, Some(&serde_json::to_string(&uploaded)?))?;
+            }
             anyhow::Ok(())
         };
         if let Err(error) = log.await {
-            self.hub.media.keep_removed(unshown);
-            self.kept().media = Some(known);
+            self.give_back_media(opened, known, unshown);
             return Err(error);
         }
         let log_bytes = log_bytes.load(Ordering::Relaxed);
         let report = |sent| meter.show(log_bytes + sent, log_bytes + media_bytes);
-        let media = upload_media(opened.store.clone(), &self.me, &self.media, missing, &mut known, report).await;
+        let store = opened.store.clone();
+        let media = upload_media(store, &self.me, &self.media, missing, &mut known, report, goes_on).await;
         let unshown: Vec<String> = unshown.into_iter().filter(|id| !self.hub.media.has(id)).collect();
         let deleted = match media {
-            Ok(()) => delete_media(opened.store.as_ref(), &self.me, &unshown, &mut known).await,
+            Ok(()) => delete_media(opened.store.as_ref(), &self.me, &unshown, &mut known, goes_on).await,
             failed => failed,
         };
-        if deleted.is_err() {
-            self.hub.media.keep_removed(unshown.into_iter().filter(|id| known.contains(id)));
-        }
-        self.kept().media = Some(known);
+        self.give_back_media(opened, known, unshown);
         deleted?;
         let bots = self.hub.bots().into_iter().map(|bot| (bot.id, PathBuf::from(bot.home))).collect();
-        let mut kept_homes = std::mem::take(&mut self.kept().homes);
-        let uploaded = homes::upload(opened.store.clone(), &self.me, bots, &mut kept_homes).await;
-        let mut kept = self.kept();
-        if kept.opened.as_ref().is_some_and(|now| now.settings == opened.settings) {
+        let mut kept_homes = std::mem::take(&mut self.kept_of(opened).context(SET_ANEW)?.homes);
+        let uploaded = homes::upload(opened.store.clone(), &self.me, bots, &mut kept_homes, goes_on).await;
+        if let Some(mut kept) = self.kept_of(opened) {
             kept.homes = kept_homes;
         }
-        drop(kept);
         uploaded?;
-        self.report(|state| state.backed_up_at = Some(motile_protocol::now()));
+        self.report(opened, |state| state.backed_up_at = Some(motile_protocol::now()));
         Ok(())
+    }
+
+    /// Keeps what the bucket has of the media, and of the `removed` what it still has for the next
+    /// pass to delete. A bucket set since is listed itself, which finds what to delete there.
+    fn give_back_media(&self, opened: &Opened, known: HashSet<String>, removed: impl IntoIterator<Item = String>) {
+        let Some(mut kept) = self.kept_of(opened) else { return };
+        self.hub.media.keep_removed(removed.into_iter().filter(|id| known.contains(id)));
+        kept.media = Some(known);
     }
 
     async fn copy_others(&self, opened: &Opened) -> anyhow::Result<()> {
@@ -299,11 +331,15 @@ impl Backup {
             return Ok(());
         }
         let deleted: HashSet<String> = self.access.deleted().await.into_iter().collect();
-        let meter = Meter::new(self, false);
+        let meter = Meter::new(self, opened, false);
         let report = |done, total| meter.show(done, total);
         let hub = self.hub.clone();
-        let origins = copy_others(&hub, opened.store.as_ref(), &self.me, &servers, &deleted, report).await?;
-        self.kept().origins = origins;
+        let goes_on = || self.is_set(opened);
+        let bucket = opened.store.as_ref();
+        let origins = copy_others(&hub, bucket, &self.me, &servers, &deleted, report, goes_on).await?;
+        if let Some(mut kept) = self.kept_of(opened) {
+            kept.origins = origins;
+        }
         Ok(())
     }
 
@@ -368,14 +404,15 @@ impl Backup {
 /// longer than [`QUIET`].
 struct Meter<'a> {
     backup: &'a Backup,
+    opened: &'a Opened,
     uploading: bool,
     started: Instant,
     shown: AtomicU8,
 }
 
 impl<'a> Meter<'a> {
-    fn new(backup: &'a Backup, uploading: bool) -> Self {
-        Self { backup, uploading, started: Instant::now(), shown: AtomicU8::new(0) }
+    fn new(backup: &'a Backup, opened: &'a Opened, uploading: bool) -> Self {
+        Self { backup, opened, uploading, started: Instant::now(), shown: AtomicU8::new(0) }
     }
 
     fn show(&self, done: u64, total: u64) {
@@ -385,7 +422,7 @@ impl<'a> Meter<'a> {
         let percent = (u128::from(done.min(total)) * 100 / u128::from(total)) as u8;
         let percent = self.shown.fetch_max(percent, Ordering::Relaxed).max(percent);
         let uploading = self.uploading;
-        self.backup.report(|state| state.progress = Some(BackupProgress { uploading, percent }));
+        self.backup.report(self.opened, |state| state.progress = Some(BackupProgress { uploading, percent }));
     }
 }
 
@@ -480,7 +517,9 @@ impl LogSent {
 }
 
 /// Puts the server's log in the bucket after where `kept` says it is there, then its
-/// `server.json`, and says how far the log is there now.
+/// `server.json`, and says how far the log is there now. Leaves the rest out once it no longer
+/// `goes_on`.
+#[allow(clippy::too_many_arguments)]
 pub async fn upload_log<D: Database>(
     database: &Arc<D>,
     bucket: &dyn ObjectStore,
@@ -489,6 +528,7 @@ pub async fn upload_log<D: Database>(
     kept: Option<Uploaded>,
     file: &ServerFile,
     report: impl Fn(LogSent),
+    goes_on: impl Fn() -> bool,
 ) -> anyhow::Result<Uploaded> {
     let own = blocking(database, |store| Ok(store.watermark()?)).await?;
     let mut uploaded = match kept {
@@ -512,6 +552,9 @@ pub async fn upload_log<D: Database>(
         bucket.put(&batch_key(me, &part.log_id, part.up_to, part.after), compressed.into()).await?;
         uploaded.change = part.up_to;
         report(LogSent { changes: uploaded.change - start, of: own.change - start, bytes });
+        if !goes_on() {
+            return Ok(uploaded);
+        }
         if !part.more {
             break;
         }
@@ -539,7 +582,7 @@ fn missing_media(folder: &Path, known: &HashSet<String>) -> Vec<(String, u64)> {
     entries.flatten().filter_map(missing).collect()
 }
 
-/// Puts the missing media there, saying how many bytes went.
+/// Puts the missing media there, saying how many bytes went, until it no longer `goes_on`.
 pub async fn upload_media(
     bucket: Arc<dyn ObjectStore>,
     me: &str,
@@ -547,9 +590,13 @@ pub async fn upload_media(
     missing: Vec<(String, u64)>,
     known: &mut HashSet<String>,
     report: impl Fn(u64),
+    goes_on: impl Fn() -> bool,
 ) -> anyhow::Result<()> {
     let (mut sent, mut chunk) = (0, vec![0; 1 << 20]);
     for (name, _) in missing {
+        if !goes_on() {
+            return Ok(());
+        }
         let mut file = tokio::fs::File::open(folder.join(&name)).await?;
         let mut upload = BufWriter::new(bucket.clone(), Key::from(format!("{me}/media/{name}")));
         loop {
@@ -560,6 +607,9 @@ pub async fn upload_media(
             upload.write_all(&chunk[..read]).await?;
             sent += read as u64;
             report(sent);
+            if !goes_on() {
+                return Ok(upload.abort().await?);
+            }
         }
         upload.shutdown().await?;
         known.insert(name);
@@ -567,14 +617,18 @@ pub async fn upload_media(
     Ok(())
 }
 
-/// Deletes the bucket's copies of the files this server no longer keeps.
+/// Deletes the bucket's copies of the files this server no longer keeps, until it no longer `goes_on`.
 pub async fn delete_media(
     bucket: &dyn ObjectStore,
     me: &str,
     ids: &[String],
     known: &mut HashSet<String>,
+    goes_on: impl Fn() -> bool,
 ) -> anyhow::Result<()> {
     for id in ids {
+        if !goes_on() {
+            return Ok(());
+        }
         bucket.delete(&Key::from(format!("{me}/media/{id}"))).await?;
         known.remove(id);
     }
@@ -612,7 +666,7 @@ impl Copy {
 
 /// Copies what the bucket has of every other server of the account, and deletes what it has of
 /// the servers the account deleted completely. Says whose logs it copied, and how many of the
-/// changes it found it has copied as it goes.
+/// changes it found it has copied as it goes. Leaves the rest out once it no longer `goes_on`.
 pub async fn copy_others<D: Database>(
     database: &Arc<D>,
     bucket: &dyn ObjectStore,
@@ -620,6 +674,7 @@ pub async fn copy_others<D: Database>(
     servers: &HashMap<String, Named>,
     deleted: &HashSet<String>,
     report: impl Fn(u64, u64),
+    goes_on: impl Fn() -> bool,
 ) -> anyhow::Result<Vec<String>> {
     let listed = bucket.list_with_delimiter(None).await?;
     let keys: Vec<String> = listed.common_prefixes.iter().map(|prefix| prefix.as_ref().to_string()).collect();
@@ -627,8 +682,11 @@ pub async fn copy_others<D: Database>(
     let mut copies = Vec::new();
     let mut failed = None;
     for key in keys.iter().filter(|key| *key != me) {
+        if !goes_on() {
+            return Ok(origins);
+        }
         if deleted.contains(key) {
-            if let Err(error) = delete_prefix(bucket, key).await {
+            if let Err(error) = delete_prefix(bucket, key, &goes_on).await {
                 tracing::warn!(key, "couldn't delete a deleted server's backup: {error:#}");
             }
             continue;
@@ -639,6 +697,9 @@ pub async fn copy_others<D: Database>(
             Err(object_store::Error::NotFound { .. }) => continue,
             Err(error) => return Err(error.into()),
         };
+        if !goes_on() {
+            return Ok(origins);
+        }
         origins.push(key.clone());
         match lacking(database, bucket, key, named, &file.log_id).await {
             Ok(copy) => copies.push(copy),
@@ -650,7 +711,7 @@ pub async fn copy_others<D: Database>(
     for copy in copies {
         let name = copy.named.name.clone();
         let changes = copy.changes();
-        if let Err(error) = apply_copy(database, bucket, copy, |copied| report(done + copied, total)).await {
+        if let Err(error) = apply_copy(database, bucket, copy, |copied| report(done + copied, total), &goes_on).await {
             failed = Some(error.context(format!("Couldn't copy {name}'s threads.")));
         }
         done += changes;
@@ -694,8 +755,12 @@ async fn apply_copy<D: Database>(
     bucket: &dyn ObjectStore,
     copy: Copy,
     report: impl Fn(u64),
+    goes_on: impl Fn() -> bool,
 ) -> anyhow::Result<()> {
     for (up_to, after, location) in copy.batches {
+        if !goes_on() {
+            return Ok(());
+        }
         let compressed = bucket.get(&location).await?.bytes().await?;
         let part = LogPart::decompress(&copy.log_id, after, up_to, &compressed)?;
         let (origin, named) = (copy.origin.clone(), copy.named.clone());
@@ -706,9 +771,12 @@ async fn apply_copy<D: Database>(
     Ok(())
 }
 
-async fn delete_prefix(bucket: &dyn ObjectStore, key: &str) -> anyhow::Result<()> {
+async fn delete_prefix(bucket: &dyn ObjectStore, key: &str, goes_on: impl Fn() -> bool) -> anyhow::Result<()> {
     let listed: Vec<_> = bucket.list(Some(&Key::from(key))).try_collect().await?;
     for meta in listed {
+        if !goes_on() {
+            return Ok(());
+        }
         bucket.delete(&meta.location).await?;
     }
     Ok(())
@@ -719,13 +787,13 @@ mod tests {
     use super::*;
     use object_store::memory::InMemory;
 
-    fn store() -> (tempfile::TempDir, Arc<Store>) {
+    pub(super) fn store() -> (tempfile::TempDir, Arc<Store>) {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(&folder.path().join("motile.db")).unwrap();
         (folder, Arc::new(store))
     }
 
-    fn add_thread(store: &Store, id: &str, items: usize) {
+    pub(super) fn add_thread(store: &Store, id: &str, items: usize) {
         store
             .connection()
             .execute(
@@ -747,18 +815,18 @@ mod tests {
         bucket.list(None).try_collect::<_, _, Vec<_>>().await.unwrap().len()
     }
 
-    fn file() -> ServerFile {
+    pub(super) fn file() -> ServerFile {
         ServerFile { name: "studio".into(), platform: "macos".into(), log_id: String::new() }
     }
 
-    fn account(keys: &[&str]) -> HashMap<String, Named> {
+    pub(super) fn account(keys: &[&str]) -> HashMap<String, Named> {
         let named = |key: &&str| {
             (key.to_string(), Named { name: format!("{key}-box"), platform: "linux".into(), sometimes_off: false })
         };
         keys.iter().map(named).collect()
     }
 
-    fn thread_ids(store: &Store, origin: &str) -> Vec<String> {
+    pub(super) fn thread_ids(store: &Store, origin: &str) -> Vec<String> {
         let mut ids: Vec<String> = store.copies(origin).unwrap().1.into_iter().map(|thread| thread.id).collect();
         ids.sort();
         ids
@@ -773,16 +841,17 @@ mod tests {
         add_thread(&a, "gone", 1);
 
         let sent = Mutex::new(None);
-        let first = upload_log(&a, &bucket, "a", "bucket", None, &file(), |log| *sent.lock().unwrap() = Some(log))
-            .await
-            .unwrap();
+        let first =
+            upload_log(&a, &bucket, "a", "bucket", None, &file(), |log| *sent.lock().unwrap() = Some(log), || true)
+                .await
+                .unwrap();
         assert_eq!(first.change, a.watermark().unwrap().change);
         let sent = sent.into_inner().unwrap().unwrap();
         assert_eq!((sent.changes, sent.whole()), (sent.of, sent.bytes), "the pass ends with all of it there");
         let none = HashSet::new();
         let copied = Mutex::new(Vec::new());
         let report = |done, total| copied.lock().unwrap().push((done, total));
-        let origins = copy_others(&b, &bucket, "b", &account(&["a", "b"]), &none, report).await.unwrap();
+        let origins = copy_others(&b, &bucket, "b", &account(&["a", "b"]), &none, report, || true).await.unwrap();
         assert_eq!(origins, vec!["a".to_string()]);
         let copied = copied.into_inner().unwrap();
         assert_eq!(copied.last(), Some(&(first.change, first.change)), "{copied:?}");
@@ -791,15 +860,15 @@ mod tests {
         a.delete_thread("gone").unwrap();
         add_thread(&a, "new", 1);
         let before = objects(&bucket).await;
-        let second = upload_log(&a, &bucket, "a", "bucket", Some(first), &file(), |_| {}).await.unwrap();
+        let second = upload_log(&a, &bucket, "a", "bucket", Some(first), &file(), |_| {}, || true).await.unwrap();
         assert_eq!(objects(&bucket).await, before + 1, "only the new batch goes up");
-        copy_others(&b, &bucket, "b", &account(&["a", "b"]), &none, |_, _| {}).await.unwrap();
+        copy_others(&b, &bucket, "b", &account(&["a", "b"]), &none, |_, _| {}, || true).await.unwrap();
 
         assert_eq!(thread_ids(&b, "a"), vec!["kept", "new"]);
         assert_eq!(b.copied_items("a", "kept").unwrap().len(), 3);
         assert_eq!(b.origin_watermark("a").unwrap().unwrap().change, second.change);
         let copy_in_another_bucket =
-            upload_log(&a, &bucket, "a", "other", Some(second), &file(), |_| {}).await.unwrap();
+            upload_log(&a, &bucket, "a", "other", Some(second), &file(), |_| {}, || true).await.unwrap();
         assert_eq!(copy_in_another_bucket.change, a.watermark().unwrap().change, "another bucket gets the whole log");
     }
 
@@ -809,11 +878,11 @@ mod tests {
         let (_a, a) = store();
         let (_b, b) = store();
         add_thread(&a, "t", 1);
-        upload_log(&a, &bucket, "a", "bucket", None, &file(), |_| {}).await.unwrap();
-        upload_log(&a, &bucket, "stranger", "bucket", None, &file(), |_| {}).await.unwrap();
+        upload_log(&a, &bucket, "a", "bucket", None, &file(), |_| {}, || true).await.unwrap();
+        upload_log(&a, &bucket, "stranger", "bucket", None, &file(), |_| {}, || true).await.unwrap();
 
         let deleted = HashSet::from(["a".to_string()]);
-        let origins = copy_others(&b, &bucket, "b", &account(&["b"]), &deleted, |_, _| {}).await.unwrap();
+        let origins = copy_others(&b, &bucket, "b", &account(&["b"]), &deleted, |_, _| {}, || true).await.unwrap();
 
         assert!(origins.is_empty());
         assert!(thread_ids(&b, "a").is_empty() && thread_ids(&b, "stranger").is_empty());
@@ -855,7 +924,7 @@ mod tests {
         assert_eq!(missing, vec![(id.clone(), 7)], "only what is named by its contents");
         let sent = AtomicU64::new(0);
         let report = |bytes| sent.store(bytes, Ordering::Relaxed);
-        upload_media(bucket.clone(), "a", folder.path(), missing, &mut known, report).await.unwrap();
+        upload_media(bucket.clone(), "a", folder.path(), missing, &mut known, report, || true).await.unwrap();
         assert_eq!(sent.load(Ordering::Relaxed), 7);
         assert!(missing_media(folder.path(), &known).is_empty());
         assert_eq!(known, HashSet::from([id.clone()]));
@@ -867,7 +936,7 @@ mod tests {
         assert_eq!(std::fs::read(elsewhere.path().join(&id)).unwrap(), b"picture");
         assert!(keep_media(elsewhere.path(), &id, b"something else").is_err());
 
-        delete_media(bucket.as_ref(), "a", std::slice::from_ref(&id), &mut known).await.unwrap();
+        delete_media(bucket.as_ref(), "a", std::slice::from_ref(&id), &mut known, || true).await.unwrap();
         assert!(known.is_empty());
         assert!(listed_media(bucket.as_ref(), "a").await.unwrap().is_empty());
     }
