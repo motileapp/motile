@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use axum::extract::{Request, State};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
@@ -117,8 +117,15 @@ pub const AUTHORIZATION_VARIABLE: &str = "MOTILE_MCP_AUTHORIZATION";
 pub const TOOL_TIMEOUT_SECS: u64 = 65 * 60;
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 100;
-const DEFAULT_CHARS: usize = 20_000;
-const MAX_CHARS: usize = 50_000;
+const DEFAULT_CHARS: usize = 4_000;
+const MAX_CHARS: usize = 20_000;
+/// The most a page takes. Codex cuts a tool's result past 10,000 tokens, about 40,000 bytes, and
+/// Claude Code saves one past 25,000 to a file.
+const PAGE_BYTES: usize = 30_000;
+/// The page's own keys and its `next`.
+const ENVELOPE_BYTES: usize = 200;
+const CUT_NOTE: &str = "Some items are cut short (`text_truncated`). For the rest of one, read its `item_id` with \
+                        `text_offset` set to its `next_text_offset`.";
 
 /// Where an agent reads threads and reaches the gateway's MCP servers, and the token it does both with.
 #[derive(Clone, Debug, PartialEq)]
@@ -308,14 +315,16 @@ impl Tools {
     }
 
     /// Reads a thread of this server: its messages, or everything that happened in it, a page at
-    /// a time.
+    /// a time from the latest back. `next` in the answer is what to add to the same call for the
+    /// next page, null when there is none.
     #[tool(name = "read_thread", annotations(title = "Read a thread", read_only_hint = true))]
     async fn read_thread(
         &self,
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<ReadThread>,
     ) -> CallToolResult {
-        answered(self.call(&parts, "read_thread", request.server.clone(), &request).await)
+        let read = self.call(&parts, "read_thread", request.server.clone(), &request).await;
+        answered(read.and_then(|read| from_linked(read, &request)))
     }
 
     /// How to write an openui-lang program: the language, Motile's components and functions, the
@@ -552,8 +561,8 @@ impl Tools {
     /// Lists your server's threads, the last active first, or searches them with `query`, by their
     /// titles and what was said in them, the best first. Each comes with what agent_status says of
     /// its work, and one found by a message with `found`: an excerpt of its best message, and the
-    /// `item_id` and `position` to read it at with read_thread. For what came around it, give
-    /// read_thread an `after` some way before the position.
+    /// `item_id` and `position` to read it at with read_thread. For what led up to it, give
+    /// read_thread the position as `before_position`, for what came after it, as `after_position`.
     #[tool(name = "list_threads", annotations(title = "List threads", read_only_hint = true))]
     async fn list_threads(
         &self,
@@ -1389,17 +1398,29 @@ pub struct ReadThread {
     /// everything, the agents' tool calls and the agents they started included.
     #[serde(default)]
     pub view: View,
-    /// Only items after this position. -1 to start from the first.
-    pub after: Option<i64>,
-    /// How many items, at most 100. 50 when not given.
+    /// Only items before this position, the latest of them first. With neither position, the
+    /// thread's latest.
+    pub before_position: Option<i64>,
+    /// Only items after this position, the earliest of them first. -1 to start from the first.
+    /// With `before_position`, the items between the two.
+    // Named `after` before, which running agents still send and servers not yet updated still read.
+    #[serde(rename(serialize = "after"), alias = "after")]
+    pub after_position: Option<i64>,
+    /// How many items, at most 100. 50 when not given. A page of long items holds fewer.
     pub limit: Option<usize>,
     /// Only this item.
     pub item_id: Option<String>,
     /// Where each item's text starts, in characters. Page through a long one with
     /// `next_text_offset`.
     pub text_offset: Option<usize>,
-    /// How much of each item's text, at most 50,000 characters. 20,000 when not given.
+    /// How much of each item's text, at most 20,000 characters. 4,000 when not given.
     pub max_chars_per_item: Option<usize>,
+}
+
+impl ReadThread {
+    fn reads_back(&self) -> bool {
+        self.before_position.is_some() || self.after_position.is_none()
+    }
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default, Clone, Copy, PartialEq, Eq)]
@@ -1410,37 +1431,107 @@ pub enum View {
     Activity,
 }
 
-/// A page of the thread's items.
+/// A page of the thread's items, the oldest first, with what to add to the same call for the next.
 pub fn read_thread(store: &Store, request: &ReadThread) -> anyhow::Result<Value> {
     let thread_id = &request.thread_id;
     let thread = store.thread_summary(thread_id)?.context("No thread on this server has that id.")?;
+    let thread = json!({"id": thread_id, "title": thread.title, "project": thread.project,
+                        "agent": agent_name(thread.agent), "model": thread.model});
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let items = match &request.item_id {
-        Some(item_id) => vec![store.item(thread_id, item_id)?.context("That thread has no item with that id.")?],
-        None => {
-            let from = u64::try_from(request.after.unwrap_or(-1).saturating_add(1)).unwrap_or(0);
-            // One more than the page, to say whether there are more.
-            let mut items = Vec::new();
-            store.walk_items(thread_id, from, false, |item| {
-                if shown(&item, request.view) {
-                    items.push(item);
-                }
-                items.len() <= limit
-            })?;
-            items
+    let room = PAGE_BYTES.saturating_sub(json_bytes(&thread) + CUT_NOTE.len() + ENVELOPE_BYTES);
+    let mut page = Page { entries: Vec::new(), room, more: false };
+    let back = request.reads_back();
+    match &request.item_id {
+        Some(item_id) => {
+            let item = store.item(thread_id, item_id)?.context("That thread has no item with that id.")?;
+            page.add(&item, request);
         }
-    };
-    let max_chars = request.max_chars_per_item.unwrap_or(DEFAULT_CHARS).clamp(1, MAX_CHARS);
-    let offset = request.text_offset.unwrap_or(0);
-    let page: Vec<&Item> = items.iter().take(limit).collect();
-    let entries: Vec<Value> = page.iter().map(|item| entry(item, offset, max_chars)).collect();
-    Ok(json!({
-        "thread": {"id": thread_id, "title": thread.title, "project": thread.project,
-                   "agent": agent_name(thread.agent), "model": thread.model},
-        "items": entries,
-        "next_position": page.last().map(|item| item.seq),
-        "has_more": items.len() > page.len(),
-    }))
+        None => {
+            let after = request.after_position.and_then(|position| u64::try_from(position).ok());
+            let from = match request.before_position {
+                Some(position) => u64::try_from(position).ok().and_then(|position| position.checked_sub(1)),
+                None if back => Some(u64::MAX),
+                None => after.map_or(Some(0), |position| position.checked_add(1)),
+            };
+            if let Some(from) = from {
+                store.walk_items(thread_id, from, back, |item| {
+                    if back && after.is_some_and(|after| item.seq <= after) {
+                        return false;
+                    }
+                    if !shown(&item, request.view) {
+                        return true;
+                    }
+                    page.more = page.entries.len() == limit || !page.add(&item, request);
+                    !page.more
+                })?;
+            }
+        }
+    }
+    let reached = page.entries.last().map(|entry| entry["position"].clone());
+    let next = reached.filter(|_| page.more).map(|reached| match (back, request.after_position) {
+        (true, Some(after)) => json!({"after_position": after, "before_position": reached}),
+        (true, None) => json!({"before_position": reached}),
+        (false, _) => json!({"after_position": reached}),
+    });
+    if back {
+        page.entries.reverse();
+    }
+    let cut = page.entries.iter().any(|entry| entry["text_truncated"] == true);
+    let mut read = json!({"thread": thread, "items": page.entries, "next": next});
+    if cut {
+        read["note"] = json!(CUT_NOTE);
+    }
+    Ok(read)
+}
+
+/// The entries of a page as it fills, and the bytes it has left.
+struct Page {
+    entries: Vec<Value>,
+    room: usize,
+    more: bool,
+}
+
+impl Page {
+    /// Adds the item unless the page is too full for it. The first one always fits, its text cut.
+    fn add(&mut self, item: &Item, request: &ReadThread) -> bool {
+        let offset = request.text_offset.unwrap_or(0);
+        let mut max_chars = request.max_chars_per_item.unwrap_or(DEFAULT_CHARS).clamp(1, MAX_CHARS);
+        let mut added = entry(item, offset, max_chars);
+        let mut bytes = json_bytes(&added) + 1;
+        while self.entries.is_empty() && bytes > self.room && max_chars > 1 {
+            max_chars = (max_chars * self.room / bytes).clamp(1, max_chars - 1);
+            added = entry(item, offset, max_chars);
+            bytes = json_bytes(&added) + 1;
+        }
+        if !self.entries.is_empty() && bytes > self.room {
+            return false;
+        }
+        self.room = self.room.saturating_sub(bytes);
+        self.entries.push(added);
+        true
+    }
+}
+
+fn json_bytes(value: &Value) -> usize {
+    value.to_string().len()
+}
+
+/// What a linked server answered. One from before `next` only reads on from a position, so it is
+/// never taken for the latest page.
+fn from_linked(read: Value, request: &ReadThread) -> anyhow::Result<Value> {
+    if read.get("next").is_some() || request.item_id.is_some() {
+        return Ok(read);
+    }
+    if request.reads_back() {
+        bail!(
+            "That server needs an update to read a thread back from its latest. Until then, read it from its start \
+             with `after_position` -1."
+        );
+    }
+    let mut read = read;
+    let next = (read["has_more"] == true).then(|| json!({"after_position": read["next_position"]}));
+    read["next"] = json!(next);
+    Ok(read)
 }
 
 fn shown(item: &Item, view: View) -> bool {
@@ -1667,25 +1758,125 @@ mod tests {
         let types: Vec<&str> =
             messages["items"].as_array().unwrap().iter().map(|item| item["type"].as_str().unwrap()).collect();
         assert_eq!(types, ["user", "assistant"]);
-        assert_eq!((&messages["next_position"], &messages["has_more"]), (&json!(4), &json!(false)));
+        assert_eq!((messages.get("next"), messages.get("note")), (Some(&Value::Null), None));
 
-        let request = |after| ReadThread {
+        let request = |after_position| ReadThread {
             thread_id: "t".into(),
             view: View::Activity,
-            after,
+            after_position: Some(after_position),
             limit: Some(2),
             ..Default::default()
         };
-        let first = read(&store, request(None));
+        let first = read(&store, request(-1));
         assert_eq!(first["items"][1]["text"], "hmm");
-        assert_eq!((&first["next_position"], &first["has_more"]), (&json!(1), &json!(true)));
-        let second = read(&store, request(Some(1)));
+        assert_eq!(first["next"], json!({"after_position": 1}));
+        let second = read(&store, request(1));
         assert_eq!(second["items"][0]["text"], "$ cargo test\nok");
         assert_eq!(second["items"][0]["status"], "succeeded");
         assert_eq!(second["items"][1]["text"], "Read {\"file_path\":\"/a\"}\nok");
-        let last = read(&store, request(Some(4)));
+        let last = read(&store, request(4));
         assert_eq!(last["items"][0]["text"], "Turn ended");
-        assert_eq!(last["has_more"], false);
+        assert_eq!(last["next"], Value::Null);
+    }
+
+    /// The positions of a page of the thread's activity, and its `next`.
+    fn positions(store: &Store, before: Option<i64>, after: Option<i64>, limit: usize) -> (Vec<u64>, Value) {
+        let request = ReadThread {
+            thread_id: "t".into(),
+            view: View::Activity,
+            before_position: before,
+            after_position: after,
+            limit: Some(limit),
+            ..Default::default()
+        };
+        let page = read(store, request);
+        let items = page["items"].as_array().unwrap();
+        (items.iter().map(|item| item["position"].as_u64().unwrap()).collect(), page["next"].clone())
+    }
+
+    #[test]
+    fn a_thread_is_read_back_from_its_latest_and_between_two_positions() {
+        let (_folder, store) = store_with_thread();
+        assert_eq!(positions(&store, None, None, 4), (vec![2, 3, 4, 5], json!({"before_position": 2})));
+        assert_eq!(positions(&store, Some(2), None, 4), (vec![0, 1], Value::Null));
+        assert_eq!(positions(&store, Some(2), None, 2), (vec![0, 1], Value::Null));
+        assert_eq!(positions(&store, Some(0), None, 4), (vec![], Value::Null));
+        assert_eq!(positions(&store, None, Some(5), 4), (vec![], Value::Null));
+
+        let between = json!({"after_position": 0, "before_position": 3});
+        assert_eq!(positions(&store, Some(5), Some(0), 2), (vec![3, 4], between));
+        assert_eq!(positions(&store, Some(3), Some(0), 2), (vec![1, 2], Value::Null));
+    }
+
+    #[test]
+    fn a_page_of_long_items_stays_small_and_the_next_ones_hold_the_rest() {
+        let (_folder, store) = store_with_thread();
+        for seq in 6..30 {
+            let mut item = store.item("t", "i4").unwrap().unwrap();
+            (item.id, item.seq) = (format!("i{seq}"), seq);
+            item.kind = ItemKind::Assistant { text: "\u{1f600}\"\n".repeat(3_000) };
+            store.save_item("t", &item).unwrap();
+        }
+        for (before, after) in [(None, None), (None, Some(-1))] {
+            let (mut before, mut after, mut seen) = (before, after, Vec::new());
+            loop {
+                let request = ReadThread {
+                    thread_id: "t".into(),
+                    view: View::Activity,
+                    before_position: before,
+                    after_position: after,
+                    limit: Some(100),
+                    ..Default::default()
+                };
+                let page = read(&store, request);
+                assert!(json_bytes(&page) <= PAGE_BYTES, "{}", json_bytes(&page));
+                seen.extend(page["items"].as_array().unwrap().iter().map(|item| item["position"].as_u64().unwrap()));
+                if page["next"].is_null() {
+                    break;
+                }
+                (before, after) = (page["next"]["before_position"].as_i64(), page["next"]["after_position"].as_i64());
+            }
+            seen.sort();
+            assert_eq!(seen, (0..30).collect::<Vec<u64>>());
+        }
+
+        let mut item = store.item("t", "i4").unwrap().unwrap();
+        item.kind = ItemKind::Assistant { text: "\u{1f600}\u{1}".repeat(10_000) };
+        store.save_item("t", &item).unwrap();
+        let request = ReadThread {
+            thread_id: "t".into(),
+            item_id: Some("i4".into()),
+            max_chars_per_item: Some(MAX_CHARS),
+            ..Default::default()
+        };
+        let page = read(&store, request);
+        assert!((PAGE_BYTES / 2..=PAGE_BYTES).contains(&json_bytes(&page)), "{}", json_bytes(&page));
+        let read = page["items"][0]["text"].as_str().unwrap().chars().count();
+        assert_eq!((&page["items"][0]["next_text_offset"], &page["note"]), (&json!(read), &json!(CUT_NOTE)));
+    }
+
+    #[test]
+    fn a_position_is_read_by_its_old_name_which_agents_are_not_told() {
+        let request: ReadThread = serde_json::from_value(json!({"thread_id": "t", "after": 3})).unwrap();
+        assert_eq!(request.after_position, Some(3));
+        assert_eq!(serde_json::to_value(&request).unwrap()["after"], 3, "a server not yet updated reads it");
+        let tools = Tools::tool_router().list_all();
+        let tool = tools.iter().find(|tool| tool.name == "read_thread").unwrap();
+        let told = tool.input_schema["properties"].as_object().unwrap();
+        assert!(told.contains_key("after_position") && !told.contains_key("after"), "{told:?}");
+    }
+
+    #[test]
+    fn a_linked_server_not_yet_updated_is_only_read_on_from_a_position() {
+        let page = json!({"items": [], "next_position": 7, "has_more": true});
+        let request =
+            |before_position, after_position| ReadThread { before_position, after_position, ..Default::default() };
+        let on = from_linked(page.clone(), &request(None, Some(-1))).unwrap();
+        assert_eq!(on["next"], json!({"after_position": 7}));
+        assert!(from_linked(page.clone(), &request(None, None)).is_err());
+        assert!(from_linked(page, &request(Some(9), Some(2))).is_err());
+        let updated = json!({"items": [], "next": null});
+        assert_eq!(from_linked(updated.clone(), &request(None, None)).unwrap(), updated);
     }
 
     #[test]
