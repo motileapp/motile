@@ -2,6 +2,7 @@
 
 use gpui_kit::prelude::*;
 use motile_core::api::{AccountView, Command};
+use motile_core::connection::PathKind;
 use motile_core::link::State;
 
 use motile_protocol::wire::{Request, RestartWhen};
@@ -114,6 +115,21 @@ impl Store {
         if self.shows_add_server && self.servers.len() > self.add_server_count {
             self.shows_add_server = false;
         }
+    }
+
+    /// Another way or time to a server. It goes the way of `apply_servers` with nothing else changed,
+    /// whose pace what waits for a server follows: deletions to send, an outage another toast held back.
+    pub(super) fn apply_server_path(
+        &mut self,
+        server_id: &str,
+        path: Option<PathKind>,
+        rtt_ms: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut servers = self.servers.clone();
+        let Some(server) = servers.iter_mut().find(|server| server.id == server_id) else { return };
+        server.reached_over(path, rtt_ms);
+        self.apply_servers(servers, cx);
     }
 
     /// Opens the sidebar's servers on one that newly can't connect until it or this client is

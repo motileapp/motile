@@ -1141,6 +1141,7 @@ impl Store {
                 self.ensure_draft_project();
             }
             Event::Servers { servers } => self.apply_servers(servers.into_iter().map(Server::from).collect(), cx),
+            Event::ServerPath { server_id, path, rtt_ms } => self.apply_server_path(&server_id, path, rtt_ms, cx),
             Event::Preferences { preferences } => self.apply_preferences(preferences),
             Event::Threads { server_id, threads } => {
                 for thread in &threads {

@@ -861,7 +861,7 @@ class AppStore(private val context: Context) {
     // Events
 
     /** Runs off the main thread: reads the event and returns what to do with it on the main thread. */
-    private fun decode(event: JSON): (() -> Unit)? {
+    internal fun decode(event: JSON): (() -> Unit)? {
         when (event.string("type")) {
             "keybindings" -> {
                 val shortcuts = Shortcuts(event.obj("keybindings") ?: EmptyJSON)
@@ -909,6 +909,12 @@ class AppStore(private val context: Context) {
                     if (this.roundTrips != roundTrips) this.roundTrips = roundTrips
                     apply(servers)
                 }
+            }
+            "server_path" -> {
+                val serverID = event.string("server_id")
+                val path = event.optionalString("path")
+                val roundTrip = event.optionalInt("rtt_ms")
+                return { applyPath(path, roundTrip, serverID) }
             }
             "preferences" -> {
                 val values = event.obj("preferences") ?: EmptyJSON
@@ -1299,6 +1305,18 @@ class AppStore(private val context: Context) {
         ensureDraftProject()
         // The server has arrived; the install command has done its job.
         if (showsAddServer && servers.size > addServerCount) showsAddServer = false
+    }
+
+    /**
+     * Another way or time to a server. It goes the way of `servers` with nothing else changed, whose
+     * pace what waits for a server follows: deletions to send, an outage another toast held back.
+     */
+    private fun applyPath(path: String?, roundTrip: Int?, serverID: String) {
+        val all = servers + removedServers
+        if (all.none { it.id == serverID }) return
+        val roundTrips = if (roundTrip == null) roundTrips - serverID else roundTrips + (serverID to roundTrip)
+        if (this.roundTrips != roundTrips) this.roundTrips = roundTrips
+        apply(all.map { if (it.id == serverID && it.path != path) it.copy(path = path) else it })
     }
 
     /** Opens the sidebar's servers on one that can't connect until it or this client is updated, and looks for the client's update at once. */
