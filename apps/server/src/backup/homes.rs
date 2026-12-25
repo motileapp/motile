@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use futures_lite::StreamExt;
 use motile_protocol::media::{Namer, is_id};
 use object_store::path::Path as Key;
@@ -246,12 +246,14 @@ fn executable(_: &std::fs::Metadata) -> bool {
     false
 }
 
-async fn list(bucket: &dyn ObjectStore, me: &str) -> anyhow::Result<Listed> {
+async fn list(bucket: &dyn ObjectStore, me: &str, goes_on: impl Fn() -> bool) -> anyhow::Result<Listed> {
     let files: Vec<_> = bucket.list(Some(&Key::from(format!("{me}/bot-files")))).try_collect().await?;
     let files = files.into_iter().filter_map(|meta| meta.location.filename().map(String::from)).collect();
+    ensure!(goes_on(), super::SET_ANEW);
     let listed: Vec<_> = bucket.list(Some(&Key::from(format!("{me}/bots")))).try_collect().await?;
     let mut manifests = HashMap::new();
     for meta in listed {
+        ensure!(goes_on(), super::SET_ANEW);
         let Some(bot_id) = meta.location.filename().and_then(|name| name.strip_suffix(".json")) else { continue };
         let bytes = bucket.get(&meta.location).await?.bytes().await?;
         manifests.insert(bot_id.to_string(), serde_json::from_slice(&bytes).unwrap_or_default());
@@ -260,14 +262,16 @@ async fn list(bucket: &dyn ObjectStore, me: &str) -> anyhow::Result<Listed> {
 }
 
 /// Puts each bot's home in the bucket as it is now, and deletes what no bot's home has any more.
-/// After a failure the bucket is listed again, as a put that seemed to fail may have gone in.
+/// After a failure the bucket is listed again, as a put that seemed to fail may have gone in. Leaves
+/// the rest out once it no longer `goes_on`.
 pub async fn upload(
     bucket: Arc<dyn ObjectStore>,
     me: &str,
     homes: Vec<(String, PathBuf)>,
     kept: &mut Kept,
+    goes_on: impl Fn() -> bool,
 ) -> anyhow::Result<()> {
-    let uploaded = upload_listed(bucket, me, homes, kept).await;
+    let uploaded = upload_listed(bucket, me, homes, kept, goes_on).await;
     if uploaded.is_err() {
         kept.listed = None;
     }
@@ -279,15 +283,19 @@ async fn upload_listed(
     me: &str,
     homes: Vec<(String, PathBuf)>,
     kept: &mut Kept,
+    goes_on: impl Fn() -> bool,
 ) -> anyhow::Result<()> {
     if kept.listed.is_none() {
-        kept.listed = Some(list(bucket.as_ref(), me).await?);
+        kept.listed = Some(list(bucket.as_ref(), me, &goes_on).await?);
     }
     let Some(listed) = kept.listed.as_mut() else { return Ok(()) };
     let live: HashSet<String> = homes.iter().map(|(bot_id, _)| bot_id.clone()).collect();
     let mut scanned = HashSet::new();
     let mut failed = None;
     for (bot_id, home) in homes {
+        if !goes_on() {
+            return Ok(());
+        }
         let named = std::mem::take(&mut kept.named);
         let before = listed.manifests.get(&bot_id).cloned();
         let read = tokio::task::spawn_blocking(move || {
@@ -303,8 +311,12 @@ async fn upload_listed(
             if listed.manifests.get(&bot_id) == Some(&manifest) {
                 return anyhow::Ok(());
             }
-            let put = put_files(bucket.as_ref(), me, &home, &mut manifest, &mut listed.files, &mut kept.named).await;
+            let (files, named) = (&mut listed.files, &mut kept.named);
+            let put = put_files(bucket.as_ref(), me, &home, &mut manifest, files, named, &goes_on).await;
             scanned.extend(manifest.files.iter().map(|file| file.id.clone()));
+            if !goes_on() {
+                return Ok(());
+            }
             if !put? {
                 // Its last manifest still restores it; a bot with none has nothing in the bucket yet.
                 if !listed.manifests.contains_key(&bot_id) {
@@ -323,6 +335,9 @@ async fn upload_listed(
     }
     let gone: Vec<String> = listed.manifests.keys().filter(|bot_id| !live.contains(*bot_id)).cloned().collect();
     for bot_id in gone {
+        if !goes_on() {
+            return Ok(());
+        }
         bucket.delete(&manifest_key(me, &bot_id)).await?;
         listed.manifests.remove(&bot_id);
     }
@@ -331,6 +346,9 @@ async fn upload_listed(
     let unnamed: Vec<String> =
         listed.files.iter().filter(|id| !named.contains(id) && !scanned.contains(*id)).cloned().collect();
     for id in unnamed {
+        if !goes_on() {
+            return Ok(());
+        }
         bucket.delete(&file_key(me, &id)).await?;
         listed.files.remove(&id);
     }
@@ -339,7 +357,7 @@ async fn upload_listed(
 
 /// Puts the files the bucket lacks, as they are now: a file that changed since it was scanned goes
 /// up as it reads now and one that went leaves the manifest. False when what changed would take
-/// the home past its cap, for the next pass to scan it again.
+/// the home past its cap, for the next pass to scan it again, or it no longer `goes_on`.
 async fn put_files(
     bucket: &dyn ObjectStore,
     me: &str,
@@ -347,6 +365,7 @@ async fn put_files(
     manifest: &mut Manifest,
     files: &mut HashSet<String>,
     named: &mut Named,
+    goes_on: impl Fn() -> bool,
 ) -> anyhow::Result<bool> {
     let mut total = manifest.files.iter().map(|file| file.size).sum::<u64>();
     let mut gone = Vec::new();
@@ -358,6 +377,9 @@ async fn put_files(
         }
         if files.contains(&file.id) {
             continue;
+        }
+        if !goes_on() {
+            return Ok(false);
         }
         let path = home.join(&file.path);
         let read = async {
@@ -561,12 +583,12 @@ mod tests {
         let mut kept = Kept::default();
         let homes = vec![("scout".to_string(), home.clone())];
 
-        upload(bucket.clone(), "me", homes.clone(), &mut kept).await.unwrap();
+        upload(bucket.clone(), "me", homes.clone(), &mut kept, || true).await.unwrap();
         assert_eq!(objects(&bucket, "me/bot-files").await.len(), 2);
         let first = tags(&bucket).await;
-        upload(bucket.clone(), "me", homes.clone(), &mut kept).await.unwrap();
+        upload(bucket.clone(), "me", homes.clone(), &mut kept, || true).await.unwrap();
         let mut fresh = Kept::default();
-        upload(bucket.clone(), "me", homes, &mut fresh).await.unwrap();
+        upload(bucket.clone(), "me", homes, &mut fresh, || true).await.unwrap();
         assert_eq!(tags(&bucket).await, first, "nothing changed, so nothing went up again");
 
         let restored = folder.path().join("restored");
@@ -580,16 +602,16 @@ mod tests {
         }
 
         lock(&home.join("memory"), true);
-        upload(bucket.clone(), "me", vec![("scout".to_string(), home.clone())], &mut kept).await.unwrap();
+        upload(bucket.clone(), "me", vec![("scout".to_string(), home.clone())], &mut kept, || true).await.unwrap();
         lock(&home.join("memory"), false);
         let again = folder.path().join("again");
         download(bucket.as_ref(), "me", "scout", &again).await.unwrap();
         assert!(again.join("memory/deploys.md").exists(), "a folder it once read keeps its files while it can't");
 
         std::fs::remove_file(home.join("memory/deploys.md")).unwrap();
-        upload(bucket.clone(), "me", vec![("scout".to_string(), home)], &mut kept).await.unwrap();
+        upload(bucket.clone(), "me", vec![("scout".to_string(), home)], &mut kept, || true).await.unwrap();
         assert_eq!(objects(&bucket, "me/bot-files").await.len(), 1, "a file no home has is deleted");
-        upload(bucket.clone(), "me", Vec::new(), &mut kept).await.unwrap();
+        upload(bucket.clone(), "me", Vec::new(), &mut kept, || true).await.unwrap();
         assert!(objects(&bucket, "me").await.is_empty());
         assert!(!has_home(bucket.as_ref(), "me", "scout").await.unwrap());
     }
@@ -612,7 +634,7 @@ mod tests {
         let bucket = InMemory::new();
 
         let mut files = HashSet::new();
-        let put = put_files(&bucket, "me", folder.path(), &mut manifest, &mut files, &mut named);
+        let put = put_files(&bucket, "me", folder.path(), &mut manifest, &mut files, &mut named, || true);
         assert!(put.await.unwrap());
 
         let id = id_of(b"- Monday\n- Tuesday");
