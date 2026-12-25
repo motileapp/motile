@@ -157,7 +157,7 @@ it lists made-up ones, Fable and gpt-6.1-sol with a default effort of their own.
 for Claude Code and `.agents/skills` for Codex, and made-up ones of the user's, of a plugin and of
 its own. A message that starts one has it say that it followed the skill: Claude Code's last part
 starts with `/name`, Codex's text names `$name`. While the file FAKE_AGENT_SKILLS_HELD_FILE names
-"claude" or "codex", that agent waits to list its skills.
+"claude" or "codex", or both, those agents wait to list their skills.
 
 A prompt that tells what the thread said before ends with its message after "User message:", which
 is what picks its turn. "crash before taking this" has it exit before it takes the prompt; in a group
@@ -638,7 +638,7 @@ def hold_skills(agent):
     while held:
         try:
             with open(held) as file:
-                if file.read().strip() != agent:
+                if agent not in file.read().split():
                     return
         except OSError:
             return

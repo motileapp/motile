@@ -128,12 +128,11 @@ fn codex_skill(skill: CodexSkill) -> Skill {
     }
 }
 
-/// What changes when a skill is added, removed or edited where the agents find them: those
-/// folders, what is in them and each one's `SKILL.md`, by path and time.
-pub fn folders_stamp(agents: &[(Agent, Environment)], project: &Path) -> u64 {
+/// What changes when a skill is added, removed or edited where `agent` finds them: those folders,
+/// what is in them and each one's `SKILL.md`, by path and time.
+pub fn folders_stamp(agent: Agent, environment: &Environment, project: &Path) -> u64 {
     let mut hasher = DefaultHasher::new();
-    let mut folders: Vec<PathBuf> =
-        agents.iter().flat_map(|(agent, environment)| skill_folders(*agent, environment, project)).collect();
+    let mut folders = skill_folders(agent, environment, project);
     folders.sort();
     folders.dedup();
     for folder in folders {
@@ -235,19 +234,20 @@ mod tests {
         std::fs::create_dir_all(project.join(".claude/skills/review")).unwrap();
         std::fs::write(project.join(".claude/skills/review/SKILL.md"), "Review").unwrap();
         let variables = [("HOME".to_string(), home.path().display().to_string())].into();
-        let agents = [(Agent::Claude, Environment::fixed(variables, Default::default()))];
-        let first = folders_stamp(&agents, &project);
-        assert_eq!(folders_stamp(&agents, &project), first);
+        let environment = Environment::fixed(variables, Default::default());
+        let stamp = || folders_stamp(Agent::Claude, &environment, &project);
+        let first = stamp();
+        assert_eq!(stamp(), first);
 
         let skill = home.path().join(".claude/skills/ship-it");
         std::fs::create_dir_all(&skill).unwrap();
         std::fs::write(skill.join("SKILL.md"), "Ship").unwrap();
-        let added = folders_stamp(&agents, &project);
+        let added = stamp();
         assert_ne!(added, first, "a skill of the account");
 
         let edited = std::fs::File::options().write(true).open(project.join(".claude/skills/review/SKILL.md")).unwrap();
         edited.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
-        assert_ne!(folders_stamp(&agents, &project), added, "a skill of the project");
+        assert_ne!(stamp(), added, "a skill of the project");
     }
 
     #[test]

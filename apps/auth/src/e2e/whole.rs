@@ -818,6 +818,38 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
 
+    // In a project whose skills were never heard it opens at once with the account's own.
+    let new_folder = folder.path().join("web");
+    let skill = new_folder.join(".claude/skills/preview");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: preview\ndescription: Preview the site\n---\n").unwrap();
+    let add = Request::AddProject { path: new_folder.to_string_lossy().into_owned() };
+    client.ask(Command::Request { server_id: server.id.clone(), request: add }).await.unwrap();
+    client.until("the new project is listed", |client| client.projects.len() == 2).await;
+    let new_project = client.projects.iter().find(|view| view.project.name == "web").unwrap().project.id.clone();
+    let new_menu = || Command::SkillMenu {
+        server_id: server.id.clone(),
+        project_id: new_project.clone(),
+        account: "claude".into(),
+        before_cursor: "$".into(),
+        thread_id: None,
+    };
+    let at_once = offered(client.ask(new_menu()).await.unwrap());
+    assert!(at_once.contains(&"review".to_string()), "{at_once:?}");
+    assert!(!at_once.contains(&"preview".to_string()) && !at_once.contains(&"deploy".to_string()), "{at_once:?}");
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let event = client.next_event(deadline, "until the new project's skills are heard").await;
+        client.apply(&event);
+        if matches!(&event, Event::SkillsChanged { project_id, .. } if *project_id == new_project) {
+            break;
+        }
+    }
+    assert!(offered(client.ask(new_menu()).await.unwrap()).contains(&"preview".to_string()));
+    let remove = Request::RemoveProject { project_id: new_project.clone() };
+    client.ask(Command::Request { server_id: server.id.clone(), request: remove }).await.unwrap();
+    client.until("the new project is gone", |client| client.projects.len() == 1).await;
+
     client.handle.stop();
     server_endpoint.close().await;
     let mut reopened = Client::start(&client_data, &auth.base, server_port);
