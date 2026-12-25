@@ -54,6 +54,13 @@ impl Seen {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Broken {
+    Status,
+    Error,
+    Midway,
+}
+
 #[derive(Default)]
 struct Fake {
     seen: Mutex<Vec<Seen>>,
@@ -80,6 +87,12 @@ struct Fake {
     mcp_fixed_redirects: AtomicBool,
     /// The tools the MCP servers list instead of `mcp_tools`.
     mcp_other_tools: Mutex<Option<Value>>,
+    /// How many tools the MCP servers list a page, all of them at 0.
+    mcp_page_size: AtomicUsize,
+    /// They list their tools as events.
+    mcp_lists_as_events: AtomicBool,
+    /// How every page after the first fails.
+    mcp_later_pages: Mutex<Option<Broken>>,
     /// Every account's one reset was used.
     reset_used: AtomicBool,
     /// Claude's usage page fails.
@@ -365,7 +378,7 @@ async fn mcp_answer(fake: &Fake, path: &str, headers: &HeaderMap, body: &[u8]) -
     let result = match message["method"].as_str() {
         Some("initialize") => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
                                      "serverInfo": {"name": "fake-tracker", "title": "Fake Tracker"}}),
-        Some("tools/list") => json!({"tools": fake.mcp_other_tools.lock().unwrap().clone().unwrap_or_else(mcp_tools)}),
+        Some("tools/list") => return mcp_list(fake, &message),
         Some("tools/call") => {
             let text = format!("called {} with {}", message["params"]["name"], message["params"]["arguments"]);
             let answer = json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}]}});
@@ -376,6 +389,42 @@ async fn mcp_answer(fake: &Fake, path: &str, headers: &HeaderMap, body: &[u8]) -
     };
     let answer = json!({"jsonrpc": "2.0", "id": id, "result": result});
     ([("mcp-session-id", "session-1")], Json(answer)).into_response()
+}
+
+/// A page of the tools: a cursor is the count of the tools before it.
+fn mcp_list(fake: &Fake, message: &Value) -> Response {
+    let tools = fake.mcp_other_tools.lock().unwrap().clone().unwrap_or_else(mcp_tools);
+    let tools = tools.as_array().unwrap();
+    let before: usize = message["params"]["cursor"].as_str().map_or(0, |cursor| cursor.parse().unwrap());
+    let size = match fake.mcp_page_size.load(Ordering::SeqCst) {
+        0 => tools.len(),
+        size => size,
+    };
+    let mut page = json!({"tools": tools.iter().skip(before).take(size).collect::<Vec<_>>()});
+    if before + size < tools.len() {
+        page["nextCursor"] = json!((before + size).to_string());
+    }
+    let mut answer = json!({"jsonrpc": "2.0", "id": message["id"], "result": page});
+    let broken = fake.mcp_later_pages.lock().unwrap().filter(|_| before > 0);
+    match broken {
+        Some(Broken::Status) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Some(Broken::Error) => {
+            answer =
+                json!({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32602, "message": "No such page"}});
+        }
+        _ => {}
+    }
+    let (kind, mut body) = match fake.mcp_lists_as_events.load(Ordering::SeqCst) {
+        true => ("text/event-stream", format!("event: message\ndata: {answer}\n\n")),
+        false => ("application/json", answer.to_string()),
+    };
+    let headers = [("content-type", kind), ("mcp-session-id", "session-1")];
+    if matches!(broken, Some(Broken::Midway)) {
+        body.truncate(body.len() / 2);
+        let events = async_stream(Arc::default(), body, String::new(), false, true);
+        return (headers, Body::from_stream(events)).into_response();
+    }
+    (headers, body).into_response()
 }
 
 async fn mcp_with_key(State(fake): Shared, headers: HeaderMap, body: Bytes) -> Response {
@@ -1601,4 +1650,190 @@ async fn a_clients_link_always_shows_the_tools_as_the_gateway_has_them() {
     };
     assert_eq!(reconnected, harness.state().await, "a connection of its own later");
     link.shutdown();
+}
+
+/// A tool of each kind: one that reads, one that writes and one that says neither.
+fn a_tool_of_each_kind() -> Value {
+    json!([
+        {"name": "list_issues", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}},
+        {"name": "create_issue", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": false}},
+        {"name": "comment", "inputSchema": {"type": "object"}},
+    ])
+}
+
+/// An MCP server with a tool of each kind, whose writing tools are blocked and whose tools of no
+/// kind run by themselves.
+async fn add_guarded_mcp_server(harness: &Harness) -> String {
+    *harness.fake.mcp_other_tools.lock().unwrap() = Some(a_tool_of_each_kind());
+    let id = add_mcp_server(harness, "Tracker").await;
+    for (kind, permission) in [(ToolKind::Write, ToolPermission::Block), (ToolKind::Other, ToolPermission::Allow)] {
+        let change = McpChange::GroupPermission { kind, permission };
+        harness.manage(Manage::UpdateMcpServer { id: id.clone(), change }).await;
+    }
+    id
+}
+
+/// The page of the tools at `cursor`, as the agent's session `session` asks for it.
+async fn page(connection: &Connection, session: &str, cursor: Option<&str>) -> Value {
+    let params = cursor.map_or(json!({}), |cursor| json!({"cursor": cursor}));
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params});
+    mcp_call(connection, "Tracker", list, &[("mcp-session-id", session)]).await.2
+}
+
+/// The names of the tools on every page, as an agent reads them when it starts.
+async fn every_page(connection: &Connection, session: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let answer = page(connection, session, cursor.as_deref()).await;
+        names.extend(tool_names(&answer).into_iter().map(String::from));
+        cursor = answer["result"]["nextCursor"].as_str().map(String::from);
+        if cursor.is_none() {
+            return names;
+        }
+    }
+}
+
+async fn shown(harness: &Harness) -> Vec<(String, ToolPermission)> {
+    let mcp_server = harness.state().await.mcp_servers.unwrap().remove(0);
+    mcp_server.tools.iter().map(|tool| (tool.name.clone(), tool.permission())).collect()
+}
+
+fn guarded() -> Vec<(String, ToolPermission)> {
+    vec![
+        ("list_issues".into(), ToolPermission::Allow),
+        ("create_issue".into(), ToolPermission::Block),
+        ("comment".into(), ToolPermission::Allow),
+    ]
+}
+
+/// Calls `tool` as an agent, and says whether it reached the MCP server.
+async fn runs(harness: &Harness, connection: &Connection, tool: &str) -> bool {
+    let calls = || harness.fake.seen("/mcp/key").iter().filter(|seen| seen.body.contains("tools/call")).count();
+    let before = calls();
+    mcp(connection, "Tracker", call(9, tool)).await;
+    calls() > before
+}
+
+#[tokio::test]
+async fn the_tools_of_every_page_keep_their_kinds_and_permissions() {
+    for as_events in [false, true] {
+        for page_size in [0, 2, 1] {
+            let harness = Harness::start().await;
+            harness.fake.mcp_page_size.store(page_size, Ordering::SeqCst);
+            harness.fake.mcp_lists_as_events.store(as_events, Ordering::SeqCst);
+            add_guarded_mcp_server(&harness).await;
+            let server = harness.server().await;
+            for session in ["first", "second"] {
+                assert_eq!(every_page(&server, session).await, ["list_issues", "comment"]);
+                assert_eq!(shown(&harness).await, guarded(), "{page_size} a page, as events: {as_events}");
+            }
+            assert!(runs(&harness, &server, "list_issues").await);
+            assert!(runs(&harness, &server, "comment").await);
+            assert!(!runs(&harness, &server, "create_issue").await);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_paged_list_that_changed_reaches_the_clients_and_keeps_what_the_user_set() {
+    let harness = Harness::start().await;
+    harness.fake.mcp_page_size.store(1, Ordering::SeqCst);
+    let id = add_guarded_mcp_server(&harness).await;
+    harness.manage(permit(&id, "list_issues", ToolPermission::Ask)).await;
+    let (server, client) = (harness.server().await, harness.client().await);
+    let mut known = Vec::new();
+    let mut news = async || {
+        let request = GatewayRequest::Manage { command: Manage::State, known: Some(known.clone()) };
+        let mcp_server = mcp_servers(ask(&client, &request).await).remove(0);
+        known = vec![mcp_server.tools_digest.unwrap()];
+        mcp_server.tools.iter().map(|tool| (tool.name.clone(), tool.permission())).collect::<Vec<_>>()
+    };
+    let set = vec![
+        ("list_issues".to_string(), ToolPermission::Ask),
+        ("create_issue".to_string(), ToolPermission::Block),
+        ("comment".to_string(), ToolPermission::Allow),
+    ];
+    assert_eq!(news().await, set);
+
+    let without_the_first = json!([
+        {"name": "create_issue", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": false}},
+        {"name": "comment", "inputSchema": {"type": "object"}},
+        {"name": "close_issue", "inputSchema": {"type": "object"}, "annotations": {"destructiveHint": true}},
+    ]);
+    *harness.fake.mcp_other_tools.lock().unwrap() = Some(without_the_first);
+    every_page(&server, "first").await;
+    let closing = ("close_issue".to_string(), ToolPermission::Block);
+    assert_eq!(news().await, [set[1].clone(), set[2].clone(), closing], "one tool left and one came");
+
+    *harness.fake.mcp_other_tools.lock().unwrap() = Some(a_tool_of_each_kind());
+    every_page(&server, "second").await;
+    assert_eq!(news().await, set, "the tool that came back has the permission it had");
+    every_page(&server, "third").await;
+    assert_eq!(news().await, [], "the same list is no news");
+}
+
+#[tokio::test]
+async fn pages_that_dont_make_a_whole_list_never_replace_it() {
+    let harness = Harness::start().await;
+    harness.fake.mcp_page_size.store(1, Ordering::SeqCst);
+    add_guarded_mcp_server(&harness).await;
+    let server = harness.server().await;
+
+    for broken in [Broken::Status, Broken::Error, Broken::Midway] {
+        for as_events in [false, true] {
+            harness.fake.mcp_lists_as_events.store(as_events, Ordering::SeqCst);
+            *harness.fake.mcp_later_pages.lock().unwrap() = Some(broken);
+            page(&server, "first", None).await;
+            page(&server, "first", Some("1")).await;
+            assert_eq!(shown(&harness).await, guarded(), "a page that failed");
+            *harness.fake.mcp_later_pages.lock().unwrap() = None;
+            page(&server, "second", Some("2")).await;
+            assert_eq!(shown(&harness).await, guarded(), "a cursor another session was given");
+            page(&server, "first", Some("2")).await;
+            assert_eq!(shown(&harness).await, guarded(), "a cursor of a page never given");
+        }
+    }
+
+    page(&server, "older", None).await;
+    let mut renamed = a_tool_of_each_kind();
+    renamed[0]["name"] = json!("find_issues");
+    *harness.fake.mcp_other_tools.lock().unwrap() = Some(renamed);
+    page(&server, "newer", None).await;
+    page(&server, "older", Some("1")).await;
+    page(&server, "newer", Some("1")).await;
+    page(&server, "newer", Some("2")).await;
+    page(&server, "older", Some("2")).await;
+    let names: Vec<String> = shown(&harness).await.into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["find_issues", "create_issue", "comment"], "of two lists read at once, the newer one stays");
+}
+
+#[tokio::test]
+async fn a_list_that_lost_its_earlier_pages_is_whole_again_before_a_lost_tool_is_called() {
+    let harness = Harness::start().await;
+    let id = add_guarded_mcp_server(&harness).await;
+    let server = harness.server().await;
+    let lose_the_earlier_pages = async || {
+        *harness.fake.mcp_other_tools.lock().unwrap() = Some(json!([a_tool_of_each_kind()[2]]));
+        harness.manage(Manage::RefreshMcpServer { id: id.clone() }).await;
+        assert_eq!(shown(&harness).await.len(), 1);
+        *harness.fake.mcp_other_tools.lock().unwrap() = Some(a_tool_of_each_kind());
+    };
+    harness.fake.mcp_page_size.store(1, Ordering::SeqCst);
+
+    lose_the_earlier_pages().await;
+    every_page(&server, "first").await;
+    assert_eq!(shown(&harness).await, guarded(), "an agent that lists the tools repairs the list");
+
+    for (tool, runs_by_itself) in [("list_issues", true), ("create_issue", false)] {
+        lose_the_earlier_pages().await;
+        assert_eq!(runs(&harness, &server, tool).await, runs_by_itself);
+        assert_eq!(shown(&harness).await, guarded(), "so does a call to a tool it lost");
+    }
+
+    lose_the_earlier_pages().await;
+    *harness.fake.mcp_later_pages.lock().unwrap() = Some(Broken::Status);
+    assert!(!runs(&harness, &server, "create_issue").await, "a tool of an unknown kind may do what every kind may");
+    harness.manage(permit(&id, "create_issue", ToolPermission::Allow)).await;
+    assert!(runs(&harness, &server, "create_issue").await, "but one the user allowed by name runs");
 }

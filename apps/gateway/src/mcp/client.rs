@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 const MAX_ANSWER: usize = 16 * 1024 * 1024;
-const SESSION_HEADER: &str = "mcp-session-id";
+pub const SESSION_HEADER: &str = "mcp-session-id";
 
 pub enum Failure {
     /// The MCP server wants a login, or a better one; what it said in `WWW-Authenticate`.
@@ -61,13 +61,15 @@ impl<'a> Session<'a> {
     /// Every tool, over as many pages as it takes.
     pub async fn tools(&mut self) -> Result<Vec<Value>, Failure> {
         let mut tools = Vec::new();
-        let mut cursor: Option<String> = None;
+        let mut cursors: Vec<String> = Vec::new();
         loop {
-            let params = cursor.as_ref().map(|cursor| json!({"cursor": cursor})).unwrap_or_else(|| json!({}));
+            let params = cursors.last().map(|cursor| json!({"cursor": cursor})).unwrap_or_else(|| json!({}));
             let page = self.request("tools/list", params).await?;
             tools.extend(page["tools"].as_array().cloned().unwrap_or_default());
             match page["nextCursor"].as_str() {
-                Some(next) if !next.is_empty() && cursor.as_deref() != Some(next) => cursor = Some(next.to_string()),
+                Some(next) if !next.is_empty() && !cursors.iter().any(|cursor| cursor == next) => {
+                    cursors.push(next.to_string())
+                }
                 _ => return Ok(tools),
             }
         }

@@ -3,6 +3,7 @@
 //! (`gateway.rs`); the gateway itself only asks one for its tools and for a tool the user tries.
 
 pub mod client;
+pub mod listings;
 pub mod passthrough;
 pub mod sign_in;
 
@@ -25,6 +26,7 @@ use sha2::{Digest, Sha256};
 use crate::gateway::Gateway;
 use crate::store::CallRecord;
 use client::{Failure, Session};
+use listings::Listings;
 use sign_in::{OAuth, RenewError, SignIns};
 
 /// A login is renewed when it expires within this.
@@ -77,13 +79,27 @@ impl Permissions {
         };
         own.or_else(|| self.groups.get(&kind)).copied().unwrap_or(fallback)
     }
+
+    /// What agents may do with a tool whose kind isn't known: only what they may whatever it is.
+    fn of_unknown(&self, name: &str) -> ToolPermission {
+        let any = [ToolKind::Read, ToolKind::Write, ToolKind::Other].map(|kind| self.of(name, kind));
+        let strictest = [ToolPermission::Block, ToolPermission::Ask].into_iter().find(|strict| any.contains(strict));
+        strictest.unwrap_or(ToolPermission::Allow)
+    }
 }
 
 impl McpEntry {
-    /// What agents may do with the tool `name`; one the MCP server hasn't listed is of no kind.
+    /// What agents may do with the tool `name`.
     pub fn permission(&self, name: &str) -> ToolPermission {
-        let kind = self.tools.iter().find(|tool| tool.name == name).map_or(ToolKind::Other, McpTool::kind);
-        self.permissions.of(name, kind)
+        match self.tools.iter().find(|tool| tool.name == name) {
+            Some(tool) => self.permissions.of(name, tool.kind()),
+            None => self.permissions.of_unknown(name),
+        }
+    }
+
+    /// Whether what agents may do with the tool `name` hangs on a kind that isn't known.
+    fn lacks(&self, name: &str) -> bool {
+        !self.permissions.tools.contains_key(name) && self.tools.iter().all(|tool| tool.name != name)
     }
 
     /// The headers its login goes in.
@@ -136,6 +152,7 @@ pub fn leave_out_known_tools(mcp_servers: &mut [McpServer], known: &[String]) {
 pub struct McpServers {
     list: RwLock<Vec<McpEntry>>,
     pub sign_ins: SignIns,
+    pub listings: Listings,
     /// One renewal at a time: a refresh token may work only once.
     renewing: tokio::sync::Mutex<()>,
 }
@@ -350,6 +367,16 @@ impl Gateway {
         Ok(id)
     }
 
+    /// The MCP server for a call to its tool `name`. Its list is asked for again when it lacks the tool,
+    /// as one saved before paged lists were kept whole may.
+    pub async fn mcp_server_with(&self, mcp_server: McpEntry, name: &str) -> McpEntry {
+        if !mcp_server.lacks(name) {
+            return mcp_server;
+        }
+        self.refresh_mcp_server(&mcp_server.id).await;
+        self.mcp_servers.get(&mcp_server.id).unwrap_or(mcp_server)
+    }
+
     /// Asks the MCP server for its tools again, and says how it answered.
     pub async fn refresh_mcp_server(&self, id: &str) {
         let mut renewed = false;
@@ -368,6 +395,7 @@ impl Gateway {
             match listed {
                 Ok((tools, info)) => {
                     let tools: Vec<McpTool> = tools.iter().filter_map(tool_of).collect();
+                    self.mcp_servers.listings.forget(id);
                     self.change_mcp_server(id, |mcp_server| {
                         mcp_server.tools = tools;
                         mcp_server.icon = icon_of(&info).or(mcp_server.icon.take());
@@ -511,10 +539,8 @@ impl Gateway {
         }
     }
 
-    /// Takes the tools a `tools/list` that passed through gave, so that Settings shows what the
-    /// agents see.
-    pub fn saw_tools(&self, id: &str, tools: &[Value]) {
-        let tools: Vec<McpTool> = tools.iter().filter_map(tool_of).collect();
+    /// Takes every tool of a list an agent read whole, so that Settings shows what the agents see.
+    pub fn saw_tools(&self, id: &str, tools: Vec<McpTool>) {
         let Some(mcp_server) = self.mcp_servers.get(id) else { return };
         if mcp_server.tools != tools || mcp_server.status != McpStatus::Ready {
             self.change_mcp_server(id, |mcp_server| {
@@ -641,6 +667,7 @@ mod tests {
         assert_eq!(permissions.of("create", ToolKind::Write), ToolPermission::Ask);
         assert_eq!(permissions.of("comment", ToolKind::Other), ToolPermission::Ask);
         permissions.groups.insert(ToolKind::Write, ToolPermission::Allow);
+        assert_eq!(permissions.of_unknown("unlisted"), ToolPermission::Ask);
         permissions.tools.insert("delete".into(), ToolPermission::Block);
         assert_eq!(permissions.of("create", ToolKind::Write), ToolPermission::Allow);
         assert_eq!(permissions.of("delete", ToolKind::Write), ToolPermission::Block);
