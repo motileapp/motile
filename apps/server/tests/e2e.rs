@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures_util::{SinkExt, StreamExt};
 use motile_core::away::Away;
@@ -8421,14 +8421,20 @@ async fn on_a_gateway(mcp_servers: &'static [&'static str]) -> (Harness, Connect
     }
 }
 
-/// How often the last process was asked of its MCP servers before its first prompt.
-fn asked_of_mcp(harness: &Harness) -> usize {
-    let asked = std::fs::read_to_string(harness.dir.path().join("asked.txt")).unwrap();
-    asked.lines().last().unwrap().parse().unwrap()
+/// How often the last process was asked of its MCP servers before its first prompt, and when that came.
+fn first_prompt(harness: &Harness) -> (usize, SystemTime) {
+    let prompts = std::fs::read_to_string(harness.dir.path().join("asked.txt")).unwrap();
+    let (asked, at) = prompts.lines().last().unwrap().split_once(' ').unwrap();
+    (asked.parse().unwrap(), SystemTime::UNIX_EPOCH + Duration::from_secs_f64(at.parse().unwrap()))
 }
 
-/// The server asks this often before the two seconds are over, whatever the machine's speed.
-const WHOLE_WAIT: usize = 8;
+fn assert_waited_whole(harness: &Harness, sent: SystemTime) {
+    let waited = first_prompt(harness).1.duration_since(sent).unwrap();
+    assert!(
+        waited >= Duration::from_secs(2),
+        "more MCP servers or tools may still come, yet it waited only {waited:?}"
+    );
+}
 
 #[tokio::test]
 async fn a_gateway_threads_prompt_goes_out_once_motiles_own_server_is_all_there_is_and_ready() {
@@ -8437,23 +8443,26 @@ async fn a_gateway_threads_prompt_goes_out_once_motiles_own_server_is_all_there_
         let new_thread = NewThread { agent_account: Some(account.into()), ..new_thread.clone() };
         let thread_id = send(&connection, None, Some(new_thread), "Say hello").await;
         finished_transcript(&connection, &thread_id).await;
-        (thread_id, asked_of_mcp(&harness))
+        (thread_id, first_prompt(&harness).0)
     };
     let (mut thread_id, mut asked) = start("gateway-claude").await;
     let mut tries = 0;
-    // An agent that takes two seconds to start is asked as often, so a busy machine gets more tries.
-    while asked >= WHOLE_WAIT {
+    // An agent that takes two seconds to start is asked as often as one that waits them, so a busy
+    // machine gets more tries.
+    while asked >= 8 {
         tries += 1;
         assert!(tries < 10, "the prompt always waited, though there was nothing to wait for");
         (thread_id, asked) = start("gateway-claude").await;
     }
-    let (_, other) = start("claude").await;
-    assert!(other >= WHOLE_WAIT, "another account's process may still list connectors, asked {other} times");
+    let sent = SystemTime::now();
+    start("claude").await;
+    assert_waited_whole(&harness, sent);
 
+    // A thread that leaves the gateway waits as its new account does.
+    let sent = SystemTime::now();
     send_picking(&connection, &thread_id, picking(Agent::Claude, None), false, "Say hello again").await;
     finished_transcript(&connection, &thread_id).await;
-    let moved = asked_of_mcp(&harness);
-    assert!(moved >= WHOLE_WAIT, "a thread that left the gateway waits as its new account does, asked {moved} times");
+    assert_waited_whole(&harness, sent);
 }
 
 #[tokio::test]
@@ -8461,10 +8470,10 @@ async fn a_gateway_thread_with_another_mcp_server_waits_as_long_as_ever() {
     let (harness, connection, new_thread, _gateway) = on_a_gateway(&["tracker"]).await;
     for _ in 0..2 {
         let new_thread = NewThread { agent_account: Some("gateway-claude".into()), ..new_thread.clone() };
+        let sent = SystemTime::now();
         let thread_id = send(&connection, None, Some(new_thread), "Say hello").await;
         finished_transcript(&connection, &thread_id).await;
-        let asked = asked_of_mcp(&harness);
-        assert!(asked >= WHOLE_WAIT, "the server may list more tools, yet it was asked only {asked} times");
+        assert_waited_whole(&harness, sent);
     }
 }
 

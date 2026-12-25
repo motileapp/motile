@@ -384,7 +384,7 @@ arguments_file = os.environ.get("FAKE_AGENT_ARGUMENTS_FILE")
 prompts_file = os.environ.get("FAKE_AGENT_PROMPTS_FILE")
 sessions_file = os.environ.get("FAKE_AGENT_SESSIONS_FILE")
 # With it, Claude Code lists the MCP servers it was given and no connector, as on a Gateway account, and
-# writes there how often it was asked of them before its first prompt.
+# writes there how often it was asked of them before its first prompt, and when that came.
 mcp_file = os.environ.get("FAKE_AGENT_MCP_FILE")
 
 
@@ -589,7 +589,7 @@ def read_stdin():
         message = json.loads(line)
         if mcp_file and message["type"] == "user" and not prompted:
             prompted = True
-            append(mcp_file, f"{asked_of_mcp}\n")
+            append(mcp_file, f"{asked_of_mcp} {time.time()}\n")
         if message["type"] == "user":
             ask_through_gateway(text_of(message["message"]["content"]))
             prompts.put(message)
