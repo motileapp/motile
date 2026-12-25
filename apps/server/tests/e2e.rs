@@ -356,7 +356,9 @@ impl Harness {
         let recorded = std::fs::read_to_string(self.dir.path().join("arguments.txt")).unwrap_or_default();
         let lines = recorded.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
         let asked = |line: &serde_json::Value| {
-            ["list_models", "get_settings", "mcp_status"].iter().any(|subtype| line["subtype"] == *subtype)
+            ["list_models", "get_settings", "get_context_usage", "mcp_status"]
+                .iter()
+                .any(|subtype| line["subtype"] == *subtype)
         };
         lines.filter(|line| line.is_object() && !asked(line)).collect()
     }
@@ -6522,7 +6524,7 @@ async fn what_names_a_model_that_left_the_list_goes_on_with_the_newest_of_its_fa
         finished_transcript(&connection, &thread_id).await;
         thread_id
     };
-    let opus = started("claude-opus-5-5[1m]", "high").await;
+    let opus = started("claude-opus-5-5[200k]", "high").await;
     let sonnet = started("claude-sonnet-5-5", "low").await;
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     next(&mut list).await;
@@ -6546,9 +6548,9 @@ async fn what_names_a_model_that_left_the_list_goes_on_with_the_newest_of_its_fa
     release_newer_opus(&harness).await;
 
     let thread = harness.hub.thread(&opus).await.unwrap();
-    assert_eq!((thread.model.as_deref(), thread.effort.as_deref()), (Some("claude-opus-5-6[1m]"), Some("high")));
+    assert_eq!((thread.model.as_deref(), thread.effort.as_deref()), (Some("claude-opus-5-6[200k]"), Some("high")));
     let ran = thread.ran();
-    assert_eq!((ran.model.as_deref(), ran.effort.as_deref()), (Some("claude-opus-5-5[1m]"), Some("high")));
+    assert_eq!((ran.model.as_deref(), ran.effort.as_deref()), (Some("claude-opus-5-5[200k]"), Some("high")));
     let thread = harness.hub.thread(&sonnet).await.unwrap();
     assert_eq!(thread.model.as_deref(), Some("claude-sonnet-5-5"), "a model still listed stays");
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
@@ -6564,9 +6566,73 @@ async fn what_names_a_model_that_left_the_list_goes_on_with_the_newest_of_its_fa
     assert_eq!(preferences["new.model-another-server"].value, json!("claude-opus-5-5"), "each server renews its own");
 
     turn(&connection, &opus, "And in LICENSE?").await;
-    assert!(harness.recorded_changes().contains(&json!({"subtype": "set_model", "model": "claude-opus-5-6[1m]"})));
+    assert!(harness.recorded_changes().contains(&json!({"subtype": "set_model", "model": "claude-opus-5-6"})));
     let thread = harness.hub.thread(&opus).await.unwrap();
-    assert_eq!(thread.ran().model.as_deref(), Some("claude-opus-5-6[1m]"));
+    assert_eq!(thread.ran().model.as_deref(), Some("claude-opus-5-6[200k]"));
+}
+
+#[tokio::test]
+async fn each_model_is_offered_with_the_context_windows_its_agent_runs_it_with() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    harness.hub.refresh_models().await;
+    let models = harness.hub.models();
+    let offered = |id: &str| {
+        let contexts = models.iter().find(|model| model.id == id).unwrap().contexts.iter();
+        contexts.map(|context| format!("{} {} {}", context.label, context.model, context.default)).collect::<Vec<_>>()
+    };
+    assert_eq!(offered("claude-opus-5-5"), ["200k claude-opus-5-5[200k] false", "1M claude-opus-5-5 true"]);
+    assert!(offered("claude-haiku-4-5-20251001").is_empty(), "it has only the smaller one");
+    assert_eq!(offered("gpt-6.1-sol"), ["500k gpt-6.1-sol true", "872k gpt-6.1-sol[872k] false"]);
+}
+
+/// Starts a thread that runs `model` and waits for its first turn to end.
+async fn thread_running(harness: &Harness, connection: &Connection, agent: Agent, model: &str) -> String {
+    let new_thread = harness.new_thread(connection, agent).await.unwrap();
+    let new_thread = NewThread { model: Some(model.into()), ..new_thread };
+    let thread_id = send(connection, None, Some(new_thread), "What is in README.md?").await;
+    finished_transcript(connection, &thread_id).await;
+    thread_id
+}
+
+/// The context window of the turn that answers a message sent with `model` picked.
+async fn window_with(connection: &Connection, thread_id: &str, agent: Agent, model: &str) -> Option<u64> {
+    send_picking(connection, thread_id, picking(agent, Some(model)), false, "And in LICENSE?").await;
+    finished_transcript(connection, thread_id).await;
+    opened_context(connection, thread_id).await.unwrap().window
+}
+
+#[tokio::test]
+async fn a_context_window_picked_in_a_thread_starts_claude_code_again_with_it() {
+    let harness = Harness::with_sessions(fixture(Agent::Claude), &[]).await;
+    let connection = harness.connect().await;
+    let thread_id = thread_running(&harness, &connection, Agent::Claude, "claude-opus-5-5").await;
+    let window = async |model: &str| window_with(&connection, &thread_id, Agent::Claude, model).await;
+
+    assert_eq!(opened_context(&connection, &thread_id).await.unwrap().window, Some(1_000_000));
+    assert_eq!(window("claude-opus-5-5[200k]").await, Some(200_000));
+    assert_eq!(window("claude-sonnet-5-5[200k]").await, Some(200_000));
+    let turns = claude_turns(&harness);
+    assert_eq!(turns.len(), 2, "another model with the same window is run by the same process");
+    assert!(turns[1].contains("--resume") && turns[1].contains("--model\nclaude-opus-5-5\n"), "{}", turns[1]);
+    assert_eq!(window("claude-sonnet-5-5").await, Some(1_000_000));
+}
+
+#[tokio::test]
+async fn a_context_window_picked_in_a_thread_starts_codex_again_with_it() {
+    let harness = Harness::with_sessions(fixture(Agent::Codex), &[]).await;
+    let connection = harness.connect().await;
+    let thread_id = thread_running(&harness, &connection, Agent::Codex, "gpt-6-luna").await;
+    let window = async |model: &str| window_with(&connection, &thread_id, Agent::Codex, model).await;
+
+    assert_eq!(opened_context(&connection, &thread_id).await.unwrap().window, Some(258_400));
+    assert_eq!(window("gpt-6-luna[872k]").await, Some(828_400));
+    assert_eq!(window("gpt-6-luna").await, Some(258_400));
+    let resumed = harness.recorded_requests("thread/resume");
+    assert_eq!(resumed[0]["model"], "gpt-6-luna");
+    assert_eq!(resumed[0]["config"]["model_context_window"], 872_000);
+    assert!(resumed[1]["config"]["model_context_window"].is_null());
+    let turns = harness.recorded_requests("turn/start");
+    assert!(turns.iter().all(|turn| turn["model"] == "gpt-6-luna"), "{turns:?}");
 }
 
 #[tokio::test]

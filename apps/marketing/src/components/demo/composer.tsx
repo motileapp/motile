@@ -22,7 +22,7 @@ import {
   ServerMark,
 } from "./icons"
 import type { Chat } from "./chats"
-import { shortName, type Status, type Thread } from "./threads"
+import { shortName, type Agent, type Status, type Thread } from "./threads"
 import { cn } from "@/lib/utils"
 
 export function Composer({
@@ -176,7 +176,13 @@ export function Composer({
                 <Dotted text={thread.model} />
               </Setting>
               <SettingDivider />
-              <Setting icon={<EffortIcon level={3} />}>High</Setting>
+              <Setting icon={<EffortIcon level={3} />}>
+                <Dotted
+                  text={["High", CONTEXT_WINDOWS[thread.agent]]
+                    .filter(Boolean)
+                    .join(" · ")}
+                />
+              </Setting>
               <span className="ml-[5px] flex">
                 <ContextRing usedPercent={CONTEXT_USED} />
               </span>
@@ -288,6 +294,12 @@ function Control({
 
 /** How much of its context window the demo's threads take, which the ring after the effort shows. */
 const CONTEXT_USED = 18
+
+/** The context windows of the agents whose models offer more than one, written after the effort. */
+const CONTEXT_WINDOWS: Partial<Record<Agent, string>> = {
+  claude: "1M",
+  codex: "500k",
+}
 
 /** A part of the button that picks the model, its effort and the access: one button, as on the Mac. */
 function Setting({ icon, children }: { icon: ReactNode; children: ReactNode }) {

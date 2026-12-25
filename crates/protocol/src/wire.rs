@@ -4600,7 +4600,7 @@ pub struct ModelInfo {
 pub struct ModelContext {
     /// "200k", "1M".
     pub label: String,
-    /// What the agent is told to run: `claude-opus-5-5`, `claude-opus-5-5[1m]`.
+    /// The model id that a thread asks for it with: `claude-opus-5-6[200k]`, `claude-opus-5-6`.
     pub model: String,
     /// The one it runs with unless the thread picks another.
     #[serde(default)]

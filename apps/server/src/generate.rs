@@ -14,7 +14,7 @@ use tokio::process::Command;
 use tokio::time::error::Elapsed;
 
 use crate::agents::environment::Environment;
-use crate::agents::{ModelUsage, antigravity, claude, opencode};
+use crate::agents::{self, ModelUsage, antigravity, claude, opencode};
 
 /// The agents that write, the one that does when none is picked first.
 pub const WRITERS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Antigravity];
@@ -150,7 +150,7 @@ async fn ask_claude(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Re
         "dontAsk",
     ]);
     if let Some(model) = &writer.model {
-        command.args(["--model", model]);
+        command.args(["--model", agents::model_and_window(writer.agent, model).0]);
     }
     if let Some(effort) = &writer.effort {
         command.args(["--effort", effort]);
@@ -178,7 +178,7 @@ async fn ask_codex(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Res
     let effort = writer.effort.as_deref().unwrap_or(CODEX_EFFORT);
     command.args(["--config", &format!("model_reasoning_effort=\"{effort}\"")]);
     if let Some(model) = &writer.model {
-        command.args(["--model", model]);
+        command.args(["--model", agents::model_and_window(writer.agent, model).0]);
     }
     command.arg("--output-schema").arg(&schema_file).arg("--output-last-message").arg(&answer_file).arg("-");
     let events = run(command, environment, folder.path(), prompt).await?;

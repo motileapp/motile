@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+use motile_protocol::models::split_window;
 use motile_protocol::wire::{TokenCosts, Tokens, UsageBucket};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -57,17 +58,14 @@ impl Prices {
 
     fn rates(&self, model: &str) -> Option<Rates> {
         let model = model.to_lowercase();
-        // Claude Code names a model with a larger context as `claude-…[1m]`.
+        // A thread names a model with another context window as `claude-…[200k]`.
         let model = model.split('[').next().unwrap_or_default();
         self.0.get(model).copied()
     }
 
     /// How many tokens the model reads at most, as the list says.
     pub fn context_window(&self, model: &str) -> Option<u64> {
-        if model.to_lowercase().ends_with("[1m]") {
-            return Some(1_000_000);
-        }
-        self.rates(model)?.context_window
+        split_window(model).1.or_else(|| self.rates(model)?.context_window)
     }
 
     /// What the tokens cost: what the agent said they did, or else what the list's prices make them.

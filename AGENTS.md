@@ -54,8 +54,8 @@ What the programs agree on.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
 - `select.rs`: which account a new thread starts on, and which one a thread goes on with when its
   account reaches its limit.
-- `models.rs`: a model's name from its id, and the newer one of its family that goes on for one its
-  account no longer lists.
+- `models.rs`: a model's name from its id, the context window an id asks for (`gpt-6.3-astra[872k]`),
+  and the newer one of its family that goes on for one its account no longer lists.
 - `media.rs`, `skills.rs`: naming an agent's files by their contents; `$name` skills in a message.
 - `file_links.rs`: the files a reply names, by a link or as a path in code. The server finds each
   (`apps/server/src/reply_files.rs`) and the clients show those it found as chips that open them.

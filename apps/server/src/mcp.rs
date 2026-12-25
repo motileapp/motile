@@ -1070,8 +1070,8 @@ pub struct StartAgent {
     pub account: Option<String>,
     /// "claude", "codex", "antigravity" or "opencode": that agent's default account, or yours when you are that agent.
     pub agent: Option<String>,
-    /// A model the account offers. Yours when it runs your agent, and the account's default
-    /// otherwise.
+    /// A model the account offers, by its id, its name or the `model` of one of its `contexts`.
+    /// Yours when it runs your agent, and the account's default otherwise.
     pub model: Option<String>,
     /// A reasoning effort the model offers. Without it, yours or the user's last chosen, or the
     /// strongest below it that the model offers.
@@ -1233,8 +1233,8 @@ pub struct CreateThread {
     pub account: Option<String>,
     /// "claude", "codex", "antigravity" or "opencode": that agent's default account, or yours when you are that agent.
     pub agent: Option<String>,
-    /// A model the account offers. Yours when it runs your agent, and the account's default
-    /// otherwise.
+    /// A model the account offers, by its id, its name or the `model` of one of its `contexts`.
+    /// Yours when it runs your agent, and the account's default otherwise.
     pub model: Option<String>,
     /// A reasoning effort the model offers. Without it, yours or the user's last chosen, or the
     /// strongest below it that the model offers.

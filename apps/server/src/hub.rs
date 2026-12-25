@@ -20,6 +20,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use motile_protocol::file_links;
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount};
+use motile_protocol::models::is_named;
 use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
     AccountSkills, AccountSwitching, ActionRecord, Activity, Actor, ActorKind, Agent, AgentAccount, AgentInfo,
@@ -46,6 +47,7 @@ use crate::agents::opencode::link::Cutter;
 use crate::agents::opencode::tools::McpServers;
 use crate::agents::{
     self, AgentEvent, Background, Parser, Settings, ToolImage, Turn, claude, executable_name, models, opencode, skills,
+    window_of,
 };
 use crate::computer_use::{BotScreens, ComputerUse};
 use crate::files::{FileBytes, Readable};
@@ -647,6 +649,8 @@ struct Run {
     /// Since when the process has waited for the thread's next message, with nothing it started
     /// still running.
     resting: Option<Instant>,
+    /// The context window it was started with, when that isn't its model's own.
+    window: Option<u64>,
     /// Writes lines to the process's stdin, which closes when this is dropped.
     input: Option<mpsc::UnboundedSender<String>>,
     background: Background,
@@ -1400,10 +1404,35 @@ impl Hub {
     fn context_used(&self, thread: &Thread) -> rusqlite::Result<Option<ContextUsed>> {
         let Some(session) = self.store.session(&thread.id, &self.continuation(thread))? else { return Ok(None) };
         let Some(tokens) = session.session_id.as_ref().and(session.context_used) else { return Ok(None) };
-        let model = thread.model.as_deref().or(session.model.as_deref());
-        let prices = self.prices.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let window = session.context_window.or_else(|| prices.context_window(model?)).filter(|window| *window > 0);
-        Ok(Some(ContextUsed { tokens, window }))
+        Ok(Some(ContextUsed { tokens, window: self.context_window(thread, &session) }))
+    }
+
+    /// The context window of the thread's session: what its agent said, or else the one picked for
+    /// the thread, the one its model is listed with, or the most the prices' list says it reads.
+    fn context_window(&self, thread: &Thread, session: &Session) -> Option<u64> {
+        let id = thread.model.as_deref().or(session.model.as_deref());
+        let listed = |id: &str| {
+            let models = self.models();
+            let model = models.iter().find(|model| model.agent == thread.agent && is_named(model, id))?;
+            model.contexts.iter().find(|context| context.model == id)?.window()
+        };
+        let priced = |id: &str| self.prices.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).context_window(id);
+        let known = session.context_window.or_else(|| listed(id?)).or_else(|| priced(id?));
+        known.filter(|window| *window > 0)
+    }
+
+    /// Has the thread run `model` from its next turn on. The context window its session had is no
+    /// longer known once the model is to run with another.
+    fn set_model(&self, thread: &mut Thread, model: Option<String>) -> rusqlite::Result<()> {
+        let before = window_of(thread.agent, thread.model.as_deref());
+        thread.model = model;
+        if window_of(thread.agent, thread.model.as_deref()) == before {
+            return Ok(());
+        }
+        let continuation = self.continuation(thread);
+        let Some(mut session) = self.store.session(&thread.id, &continuation)? else { return Ok(()) };
+        session.context_window = None;
+        self.store.save_session(&thread.id, &continuation, &session)
     }
 
     /// Tells the thread's clients how much of its context the session takes, when that changed.
@@ -2438,10 +2467,7 @@ impl Hub {
         .await??;
         live.context = session.and_then(|session| {
             let tokens = session.session_id.as_ref().and(session.context_used)?;
-            let model = live.stored.thread.model.as_deref().or(session.model.as_deref());
-            let prices = self.prices.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let window = session.context_window.or_else(|| prices.context_window(model?)).filter(|window| *window > 0);
-            Some(ContextUsed { tokens, window })
+            Some(ContextUsed { tokens, window: self.context_window(&live.stored.thread, &session) })
         });
         let activity = live.activity();
         Ok(ThreadSubscription {
@@ -3577,7 +3603,7 @@ impl Hub {
         // What a process that is still there has to be told; a new one starts with it.
         let mut told = Vec::new();
         if let Some(model) = change.model {
-            thread.model = checked_model(thread.agent, Some(model))?;
+            self.set_model(thread, checked_model(thread.agent, Some(model))?)?;
             told.push(claude::model_line(thread.model.as_deref()));
         }
         if let Some(effort) = change.effort {
@@ -3697,7 +3723,8 @@ impl Hub {
             live.moved_by = message.by.clone();
         }
         let thread = &mut live.stored.thread;
-        (thread.model, thread.effort) = (picked.model, picked.effort);
+        self.set_model(thread, picked.model)?;
+        thread.effort = picked.effort;
         if thread.agent == Agent::Claude {
             if thread.running {
                 thread.last_run = Some(thread.run_settings());
@@ -6178,6 +6205,9 @@ impl Hub {
         live.flush(&self.store)?;
         self.renew_model(live)?;
         live.memory = self.memory_of(live);
+        if live.has_other_window(&live.stored.thread.run_settings()) {
+            live.let_go();
+        }
         if live.run.as_ref().is_some_and(|run| run.resting.is_some()) {
             let prompt_id = new_id();
             let (sent, memory) = live.give_memory(&self.store, &prompt);
@@ -6325,6 +6355,7 @@ impl Hub {
             received_result: false,
             signed_out: false,
             resting: None,
+            window: window_of(agent, live.stored.thread.model.as_deref()),
             input: Some(input),
             background: Background::default(),
             turn_id: None,
@@ -6365,9 +6396,7 @@ impl Hub {
             }
             _ => prompt.len(),
         };
-        let model = thread.model.as_deref().or(session.model.as_deref());
-        let prices = self.prices.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let window = session.context_window.or_else(|| prices.context_window(model?));
+        let window = self.context_window(thread, session);
         let used = session.session_id.as_ref().and(session.context_used).unwrap_or(0);
         handoff::budget(window, used, cost)
     }
@@ -6538,6 +6567,9 @@ impl Hub {
             && let Some(bash) = platform::git_bash()
         {
             command.env("CLAUDE_CODE_GIT_BASH_PATH", bash);
+        }
+        if turn.agent == Agent::Claude && window_of(turn.agent, turn.model).is_some() {
+            command.env(claude::SMALLER_CONTEXT, "1");
         }
         if platform::is_root() {
             command.env(crate::service::SANDBOX_VARIABLE, "1");
@@ -7611,12 +7643,20 @@ impl Live {
         self.queued.iter().position(|queued| !queued.held)
     }
 
-    /// Whether another agent, account or model answers the message than the thread runs, which the
-    /// process can't take it for: one whose turn is over (`idle`) can still change its model.
+    /// Whether another agent, account or model answers the message than the thread runs, or one with
+    /// another context window, which the process can't take it for: one whose turn is over (`idle`)
+    /// can still change its model.
     fn waits_to_switch(&self, message: &Queued, idle: bool) -> bool {
-        let Some(picked) = &message.runs_with else { return false };
         let running = self.stored.thread.run_settings();
-        picked.switches_from(&running) && !(idle && picked.agent_account == running.agent_account)
+        let picked = message.runs_with.as_ref().unwrap_or(&running);
+        let moves = picked.agent_account != running.agent_account;
+        moves || self.has_other_window(picked) || (!idle && picked.switches_from(&running))
+    }
+
+    /// Whether the process runs with another context window than `settings` ask for.
+    fn has_other_window(&self, settings: &RunSettings) -> bool {
+        let asked = window_of(settings.agent, settings.model.as_deref());
+        self.run.as_ref().is_some_and(|run| run.window != asked)
     }
 
     /// Writes a prompt to the agent's process, with the thread's settings. `false` when it takes
