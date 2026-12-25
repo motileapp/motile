@@ -5,7 +5,7 @@ import app.motile.core.AppStore
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.EaseOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Rect
@@ -209,10 +209,12 @@ private object Viewer {
     val edgeGap = 16.dp
     /** How the picture flies out of its thumbnail and back into it: about a quarter of a second. */
     val flight = spring<Float>(dampingRatio = 0.9f, stiffness = 700f)
-    /** How the buttons slide off their edge and fade as a tap hides them, as Telegram's do. */
-    val slide = tween<IntOffset>(400, easing = CubicBezierEasing(0.38f, 0.7f, 0.125f, 1f))
-    val topFade = tween<Float>(300, easing = EaseInOut)
-    val bottomFade = tween<Float>(200, easing = EaseInOut)
+    /** How the buttons slide off their edge as a tap hides them, on Telegram's curve. */
+    private val buttonsEasing = CubicBezierEasing(0.38f, 0.7f, 0.125f, 1f)
+    val slide = tween<IntOffset>(400, easing = buttonsEasing)
+    /** The buttons only show while they are clear of the screen's edge: gone before they reach it, faded in once they have left it. */
+    val fadeOut = tween<Float>(150, easing = buttonsEasing)
+    val fadeIn = tween<Float>(200, delayMillis = 100, easing = EaseOut)
     /** How long after a tap lifts another may land to make it a double tap, as in Telegram's gallery. */
     const val QUICK_TAP_MS = 160L
     /** How long the black takes to fade in, and out as the viewer closes. */
@@ -595,8 +597,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
             val chromePalette = LocalPalette.current
             AnimatedVisibility(
                 buttonsShown, Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = min(buttonsOpacity, black.value) },
-                enter = fadeIn(Viewer.topFade) + slideInVertically(Viewer.slide) { -it },
-                exit = fadeOut(Viewer.topFade) + slideOutVertically(Viewer.slide) { -it },
+                enter = fadeIn(Viewer.fadeIn) + slideInVertically(Viewer.slide) { -it },
+                exit = fadeOut(Viewer.fadeOut) + slideOutVertically(Viewer.slide) { -it },
             ) {
                 Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).padding(start = 16.dp, end = 16.dp, top = Viewer.barGap)) {
                     val session = markup
@@ -635,8 +637,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
             val file = files[place]
             AnimatedVisibility(
                 buttonsShown && file != null && markup == null, Modifier.align(Alignment.BottomEnd).graphicsLayer { alpha = min(buttonsOpacity, black.value) },
-                enter = fadeIn(Viewer.bottomFade) + slideInVertically(Viewer.slide) { it },
-                exit = fadeOut(Viewer.bottomFade) + slideOutVertically(Viewer.slide) { it },
+                enter = fadeIn(Viewer.fadeIn) + slideInVertically(Viewer.slide) { it },
+                exit = fadeOut(Viewer.fadeOut) + slideOutVertically(Viewer.slide) { it },
             ) {
                 val shown = file ?: return@AnimatedVisibility
                 val viewed = item ?: return@AnimatedVisibility

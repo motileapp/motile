@@ -324,18 +324,22 @@ private extension View {
             .ignoresSafeArea(.container)
     }
 
-    /// Hidden with a tap, the buttons fade as they slide on Telegram's curves to just past their edge
-    /// of the screen. As the viewer is pulled or closes, they only fade.
+    /// Hidden with a tap, the buttons slide on Telegram's curve to just past their edge of the screen,
+    /// and only show while they are clear of it: they are gone before they reach it, and fade in once
+    /// they have left it. As the viewer is pulled or closes, they only fade.
     func shown(_ shown: Bool, closing: Bool, edge: VerticalEdge, screenBottom: CGFloat) -> some View {
-        animation(.easeInOut(duration: edge == .top ? 0.3 : 0.2)) { $0.opacity(shown && !closing ? 1 : 0) }
-            .animation(.timingCurve(0.38, 0.7, 0.125, 1, duration: 0.4)) {
+        let visible = shown && !closing
+        let slide = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.38, y: 0.7), endControlPoint: UnitPoint(x: 0.125, y: 1))
+        let fade: Animation = visible ? .easeOut(duration: 0.2).delay(0.1) : .timingCurve(slide, duration: 0.15)
+        return animation(fade) { $0.opacity(visible ? 1 : 0) }
+            .animation(.timingCurve(slide, duration: 0.4)) {
                 $0.visualEffect { content, proxy in
                     let frame = proxy.frame(in: .global)
                     let away = edge == .top ? -frame.maxY : screenBottom - frame.minY
                     return content.offset(y: shown ? 0 : away)
                 }
             }
-            .allowsHitTesting(shown && !closing)
+            .allowsHitTesting(visible)
     }
 }
 
