@@ -281,9 +281,9 @@ impl CommandPanel {
                     return this.close(cx);
                 }
                 this.follow_github(window, cx);
+                this.refresh(cx);
                 this.adopt_ranking(cx);
                 this.rank(cx);
-                this.refresh(cx);
             }),
         ];
         let projects_added = store.read(cx).projects_added;
@@ -2864,4 +2864,123 @@ fn go_to_detail(store: &Store) -> String {
     let parts = [(threads, "thread"), (bots, "bot"), (groups, "group")];
     let shown = parts.iter().enumerate().filter(|(index, (count, _))| *index == 0 || *count > 0);
     shown.map(|(_, (count, one))| counted(*count, one)).collect::<Vec<_>>().join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+    use crate::models::tests::thread;
+    use crate::prefs::Prefs;
+
+    /// Go To, open over a store of its own.
+    struct GoTo {
+        cx: HeadlessAppContext,
+        store: Entity<Store>,
+        window: WindowHandle<CommandPanel>,
+        prefs: std::path::PathBuf,
+    }
+
+    impl Drop for GoTo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.prefs);
+        }
+    }
+
+    impl GoTo {
+        fn open(threads: &[&str]) -> Option<Self> {
+            let Some(text) = crate::transcript::canvas::tests::platform_text() else {
+                eprintln!("skipped: GPUI has no text system here");
+                return None;
+            };
+            let mut cx = HeadlessAppContext::new(text);
+            cx.update(gpui_kit::init);
+            let prefs = std::env::temp_dir().join(format!("motile-go-to-{}", uuid::Uuid::new_v4()));
+            let store = cx.update(|cx| cx.new(|cx| Store::with_prefs(Prefs::load(prefs.clone()), true, None, cx)));
+            let shown = store.clone();
+            let window = cx
+                .open_window(size(px(900.), px(700.)), |window, cx| {
+                    crate::theme::apply(true, window, cx);
+                    cx.new(|cx| CommandPanel::new(shown, PanelPage::Threads, window, cx))
+                })
+                .expect("a window");
+            let mut go_to = Self { cx, store, window, prefs };
+            go_to.tell(|store, _| {
+                store.threads.extend(threads.iter().map(|id| (id.to_string(), thread(id, id, "/api"))));
+            });
+            Some(go_to)
+        }
+
+        /// Changes the store as the core's events do.
+        fn tell(&mut self, change: impl FnOnce(&mut Store, u64)) {
+            let session = self.panel(|panel| panel.session);
+            let store = self.store.clone();
+            self.cx.update(|cx| {
+                store.update(cx, |store, cx| {
+                    change(store, session);
+                    cx.notify();
+                })
+            });
+        }
+
+        fn panel<T>(&mut self, read: impl FnOnce(&mut CommandPanel) -> T) -> T {
+            self.window.update(&mut self.cx, |panel, _, _| read(panel)).expect("the panel")
+        }
+
+        /// The threads of the rows, in capitals those said to be archived, and the row under the keyboard.
+        fn shown(&mut self) -> (String, usize) {
+            self.window
+                .update(&mut self.cx, |panel, _, cx| {
+                    let sections = panel.current(cx);
+                    let rows = sections.iter().flat_map(|section| &section.items).map(|item| {
+                        if item.detail.ends_with("archived") { item.pick.to_uppercase() } else { item.pick.clone() }
+                    });
+                    (rows.collect(), panel.highlighted)
+                })
+                .expect("the panel")
+        }
+    }
+
+    fn ranked(session: u64, ids: &[&str]) -> Option<Rc<PanelRanking>> {
+        let row = |id: &&str| palette::Row {
+            kind: RowKind::Thread,
+            id: id.to_string(),
+            server_id: "studio".into(),
+            title: Vec::new(),
+            detail: Vec::new(),
+            hint: None,
+            message: None,
+        };
+        let sections = vec![palette::Section { title: "Recent".into(), rows: ids.iter().map(row).collect() }];
+        Some(Rc::new(PanelRanking { session, query: String::new(), sections, searching: false }))
+    }
+
+    fn archived(id: &str) -> ThreadInfo {
+        let mut thread = thread(id, id, "/api");
+        thread.thread.archived_at = Some(1.);
+        thread
+    }
+
+    #[test]
+    fn go_to_shows_what_changes_with_a_ranking_and_after_it() {
+        let Some(mut go_to) = GoTo::open(&["a", "b", "c"]) else { return };
+        go_to.tell(|store, session| {
+            store.panel_ranking = ranked(session, &["a", "b", "c"]);
+            store.threads.insert("b".into(), archived("b"));
+        });
+        assert_eq!(go_to.shown(), ("aBc".into(), 0));
+
+        go_to.panel(|panel| panel.highlighted = 1);
+        go_to.tell(|store, _| {
+            store.threads.insert("c".into(), archived("c"));
+        });
+        assert_eq!(go_to.shown(), ("aBC".into(), 1));
+
+        go_to.tell(|store, session| {
+            store.threads.remove("a");
+            store.panel_ranking = ranked(session, &["c", "a", "b"]);
+        });
+        assert_eq!(go_to.shown(), ("CB".into(), 1));
+    }
 }

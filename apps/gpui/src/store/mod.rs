@@ -672,7 +672,7 @@ impl Store {
         bridge.owner_of(thread_id).filter(|port| *port != bridge.port())
     }
 
-    fn with_prefs(prefs: Prefs, primary: bool, restoring: Option<String>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn with_prefs(prefs: Prefs, primary: bool, restoring: Option<String>, cx: &mut Context<Self>) -> Self {
         let data_dir = data_dir();
         let preferences = Self::opening_preferences(&prefs);
         let right_panel = RightPanel::new(
