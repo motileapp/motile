@@ -5,9 +5,16 @@ use motile_protocol::error_text;
 use motile_protocol::gateway_wire::{GatewayReply, Manage, McpChange};
 
 use crate::gateway::Gateway;
+use crate::mcp::leave_out_known_tools;
 
-pub async fn handle(gateway: &Gateway, command: Manage) -> GatewayReply {
+pub async fn handle(gateway: &Gateway, command: Manage, known: Option<Vec<String>>) -> GatewayReply {
     match answer(gateway, command).await {
+        Ok(GatewayReply::State { mut state }) => {
+            if let (Some(known), Some(mcp_servers)) = (known, &mut state.mcp_servers) {
+                leave_out_known_tools(mcp_servers, &known);
+            }
+            GatewayReply::State { state }
+        }
         Ok(reply) => reply,
         Err(error) => GatewayReply::Error { message: error_text(&error) },
     }

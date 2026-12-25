@@ -3126,6 +3126,7 @@ dependencies = [
  "hex",
  "hkdf 0.12.4",
  "iroh",
+ "motile-core",
  "motile-protocol",
  "reqwest",
  "rusqlite",

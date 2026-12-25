@@ -33,4 +33,5 @@ zstd = "0.13"
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "ws", "json", "form", "original-uri"] }
+motile-core.workspace = true
 tempfile.workspace = true
