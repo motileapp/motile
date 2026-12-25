@@ -510,7 +510,7 @@ struct Server: Equatable, Identifiable {
     let state: State
     let error: String?
     /// "relay" or "direct".
-    let path: String?
+    var path: String?
     let home: String
     /// Where new projects and clones go. Older servers don't say, and put them in `~/projects`.
     let projectsFolder: String?

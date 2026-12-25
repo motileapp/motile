@@ -154,13 +154,23 @@ pub struct Server {
     pub bot_takers: Vec<String>,
 }
 
+fn path_name(path: PathKind) -> String {
+    match path {
+        PathKind::Relay => "relay".to_string(),
+        PathKind::Direct => "direct".to_string(),
+    }
+}
+
+impl Server {
+    pub fn reached_over(&mut self, path: Option<PathKind>, rtt_ms: Option<u64>) {
+        self.path = path.map(path_name);
+        self.rtt_ms = rtt_ms;
+    }
+}
+
 impl From<ServerView> for Server {
     fn from(view: ServerView) -> Self {
         let info = view.info;
-        let path = view.path.map(|path| match path {
-            PathKind::Relay => "relay".to_string(),
-            PathKind::Direct => "direct".to_string(),
-        });
         let version = info.as_ref().map(|info| info.version.clone()).unwrap_or_default();
         let accounts = info.as_ref().map(|info| info.agent_accounts.clone()).unwrap_or_default();
         let agent_releases = info.as_ref().map(|info| info.agents.clone()).unwrap_or_default();
@@ -178,7 +188,7 @@ impl From<ServerView> for Server {
             queued_update: view.queued_update,
             state: view.state,
             error: view.error,
-            path,
+            path: view.path.map(path_name),
             rtt_ms: view.rtt_ms,
             offline_since: view.offline_since,
             known: info.is_some(),
@@ -2005,7 +2015,11 @@ mod tests {
     }
 
     fn studio() -> Server {
-        Server::from(ServerView {
+        Server::from(studio_view())
+    }
+
+    fn studio_view() -> ServerView {
+        ServerView {
             id: "key".into(),
             name: "studio".into(),
             short_name: "studio".into(),
@@ -2036,7 +2050,18 @@ mod tests {
             access: Default::default(),
             copied_bots: Vec::new(),
             bot_takers: Vec::new(),
-        })
+        }
+    }
+
+    #[test]
+    fn a_server_reached_another_way_is_as_the_core_would_tell_it_anew() {
+        let told = |path, rtt_ms| Server::from(ServerView { path, rtt_ms, ..studio_view() });
+        let ways = [(Some(PathKind::Relay), Some(80)), (Some(PathKind::Direct), Some(12)), (None, None)];
+        let mut server = studio();
+        for (path, rtt_ms) in ways {
+            server.reached_over(path, rtt_ms);
+            assert_eq!(server, told(path, rtt_ms));
+        }
     }
 
     #[test]

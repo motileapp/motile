@@ -1340,6 +1340,13 @@ pub enum Event {
     Servers {
         servers: Vec<ServerView>,
     },
+    /// A server of the last `Servers` is reached another way or in another time, and nothing else of
+    /// what `Servers` says has changed.
+    ServerPath {
+        server_id: String,
+        path: Option<PathKind>,
+        rtt_ms: Option<u64>,
+    },
     /// The account's preferences by name, the newest of each: before `Restored`, and whenever they
     /// change.
     Preferences {

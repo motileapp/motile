@@ -962,7 +962,7 @@ final class AppStore {
     // MARK: Events
 
     /// Runs off the main thread: reads the event and returns what to do with it on the main thread.
-    private func decode(_ event: JSON) -> (() -> Void)? {
+    func decode(_ event: JSON) -> (() -> Void)? {
         switch event.string("type") {
         case "keybindings":
             var shortcuts = Shortcuts(json: event.object("keybindings") ?? [:])
@@ -1021,6 +1021,10 @@ final class AppStore {
                 if self.roundTrips != roundTrips { self.roundTrips = roundTrips }
                 self.apply(servers: servers)
             }
+        case "server_path":
+            let (serverID, path) = (event.string("server_id"), event.optionalString("path"))
+            let roundTrip = (event["rtt_ms"] as? NSNumber)?.intValue
+            return { [weak self] in self?.apply(path: path, roundTrip: roundTrip, serverID: serverID) }
         case "backup":
             let backup = Backup(json: event.object("backup") ?? [:])
             return { [weak self] in
@@ -1369,6 +1373,16 @@ final class AppStore {
         if showsAddServer, servers.count > addServerCount {
             showsAddServer = false
         }
+    }
+
+    /// Another way or time to a server. It goes the way of `servers` with nothing else changed, whose
+    /// pace what waits for a server follows: deletions to send, an outage another toast held back.
+    private func apply(path: String?, roundTrip: Int?, serverID: String) {
+        var all = servers + removedServers
+        guard let index = all.firstIndex(where: { $0.id == serverID }) else { return }
+        if roundTrips[serverID] != roundTrip { roundTrips[serverID] = roundTrip }
+        all[index].path = path
+        apply(servers: all)
     }
 
     /// Opens the sidebar's servers on one that can't connect until it or this client is updated,

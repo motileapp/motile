@@ -117,6 +117,11 @@ impl Client {
         match event.clone() {
             Event::Account { account } => self.account = account,
             Event::Servers { servers } => self.servers = servers,
+            Event::ServerPath { server_id, path, rtt_ms } => {
+                if let Some(server) = self.servers.iter_mut().find(|server| server.id == server_id) {
+                    (server.path, server.rtt_ms) = (path, rtt_ms);
+                }
+            }
             Event::Threads { server_id, threads } => {
                 self.threads.retain(|_, thread| thread.server_id != server_id);
                 self.threads.extend(threads.into_iter().map(|thread| (thread.thread.id.clone(), thread)));

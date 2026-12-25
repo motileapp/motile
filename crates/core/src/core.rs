@@ -39,10 +39,10 @@ use tokio::task::AbortHandle;
 
 use crate::actions;
 use crate::alerts;
-use crate::all_servers;
+use crate::all_servers::{self, AllServersView};
 use crate::api::{
-    AccountView, Children, Command, Config, CopiedBotView, Event, FindFrom, Lit, Moved, Pick, ProjectView, ScrollAt,
-    Section, ServerView, SyncState, SyncView, ThreadView, WaitingChild,
+    AccountView, BackupView, Children, Command, Config, CopiedBotView, Event, FindFrom, Lit, Moved, Pick, ProjectView,
+    ScrollAt, Section, ServerView, SyncState, SyncView, ThreadView, WaitingChild,
 };
 use crate::away::{Away, STALE_AFTER};
 use crate::backup::{self, BACKUP_PROTOCOL};
@@ -82,7 +82,7 @@ use crate::ricrac;
 use crate::screen::{ScreenStatus, ScreenView};
 use crate::search;
 use crate::server_groups;
-use crate::server_links;
+use crate::server_links::{self, LinksView};
 use crate::server_mentions::KnownServer;
 use crate::server_stats;
 use crate::skills::{self, Named, Offered};
@@ -964,6 +964,17 @@ struct Core {
     preferences: Preferences,
     /// The account's preferences as the client was last told them, once it was.
     preferences_shown: Option<BTreeMap<String, Value>>,
+    /// What every window has been told of the servers, once they were.
+    servers_shown: Option<ShownServers>,
+}
+
+/// What `emit_servers` tells of the servers.
+#[derive(Clone, PartialEq)]
+struct ShownServers {
+    servers: Vec<ServerView>,
+    backup: BackupView,
+    all_servers: AllServersView,
+    links: LinksView,
 }
 
 /// Voice input as the core has it: the device's settings and models, the dictations on their way
@@ -1056,8 +1067,13 @@ struct Search {
 type Browsed = Arc<std::sync::Mutex<Option<((String, String, bool), Vec<String>)>>>;
 type SearchedImages = Arc<std::sync::Mutex<Option<((String, String), (String, Vec<String>))>>>;
 
-/// Starts the core on the current tokio runtime.
-pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
+/// The core as it was left on this device, before it does anything.
+fn load(
+    config: Config,
+    sink: EventSink,
+    inputs: mpsc::UnboundedSender<Input>,
+    link_events: mpsc::UnboundedSender<(String, LinkEvent)>,
+) -> anyhow::Result<Core> {
     std::fs::create_dir_all(&config.data_dir)
         .with_context(|| format!("{} can't be created.", config.data_dir.display()))?;
     let key = DeviceKey::load_or_create(&key_file(&config))?;
@@ -1069,26 +1085,6 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
     tokio::task::spawn_blocking(move || {
         if let Err(error) = cache::sweep_media_once(&cache_path, |shown| swept.keep_only(shown, started)) {
             tracing::warn!("couldn't sweep the media no thread shows: {error}");
-        }
-    });
-
-    let (inputs, mut received) = mpsc::unbounded_channel();
-    let (link_events, mut from_links) = mpsc::unbounded_channel();
-    let forward = inputs.clone();
-    tokio::spawn(async move {
-        while let Some((server_id, event)) = from_links.recv().await {
-            if forward.send(Input::Link(server_id, event)).is_err() {
-                break;
-            }
-        }
-    });
-    let ticker = inputs.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(TICK).await;
-            if ticker.send(Input::Tick).is_err() {
-                break;
-            }
         }
     });
 
@@ -1106,7 +1102,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         sessions: voice::Sessions::default(),
         project_words: HashMap::new(),
     };
-    let mut core = Core {
+    Ok(Core {
         auth: AuthClient::new(&config.auth_url),
         me: cache.account().unwrap_or_default(),
         links_given: None,
@@ -1137,7 +1133,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         backup: Backup { saved: backup::Saved::load(&config.data_dir), giving: HashSet::new(), failed: HashMap::new() },
         config,
         sink,
-        inputs: inputs.clone(),
+        inputs,
         link_events,
         outbox: Outbox::load(&cache),
         picks: Picks::load(&cache),
@@ -1180,7 +1176,33 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         voice,
         preferences: own,
         preferences_shown: None,
-    };
+        servers_shown: None,
+    })
+}
+
+/// Starts the core on the current tokio runtime.
+pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
+    let (inputs, mut received) = mpsc::unbounded_channel();
+    let (link_events, mut from_links) = mpsc::unbounded_channel();
+    let forward = inputs.clone();
+    tokio::spawn(async move {
+        while let Some((server_id, event)) = from_links.recv().await {
+            if forward.send(Input::Link(server_id, event)).is_err() {
+                break;
+            }
+        }
+    });
+    let ticker = inputs.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(TICK).await;
+            if ticker.send(Input::Tick).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut core = load(config, sink, inputs.clone(), link_events)?;
     // Loading the syntax definitions takes a moment; better now than at the first code block.
     tokio::task::spawn_blocking(|| highlight::highlight("rust", "fn main() {}"));
     tokio::spawn(async move {
@@ -1496,7 +1518,10 @@ impl Core {
         self.emit_badge();
         self.emit_account();
         self.preferences_shown = None;
+        // The other windows aren't told of these, so what they were told stays.
+        let shown = self.servers_shown.take();
         self.emit_servers();
+        self.servers_shown = shown;
         let server_ids: Vec<String> = self.servers.iter().map(|server| server.device.public_key.clone()).collect();
         for server_id in &server_ids {
             let projects = self.cache.projects(server_id);
@@ -2798,19 +2823,56 @@ impl Core {
     fn emit_servers(&mut self) {
         let account = self.account_preferences();
         self.show_preferences(&account);
+        let shown = self.servers_as_shown(&account);
+        self.show_servers(shown);
+    }
+
+    fn show_servers(&mut self, shown: ShownServers) {
+        let ShownServers { servers, backup, all_servers, links } = shown.clone();
+        self.servers_shown = Some(shown);
+        self.emit(Event::Servers { servers });
+        self.emit(Event::Backup { backup });
+        self.emit(Event::AllServers { all_servers });
+        self.emit(Event::ServerLinks { links });
+    }
+
+    /// Shows the servers after a status of this one's link. While the link stays up, most statuses
+    /// only bring another round trip, which goes out alone unless something else has changed since
+    /// the servers were last shown, as the limits do by themselves.
+    fn emit_status(&mut self, server_id: &str) {
+        let account = self.account_preferences();
+        self.show_preferences(&account);
+        let now = self.servers_as_shown(&account);
+        let reached =
+            now.servers.iter().find(|server| server.id == server_id).map(|server| (server.path, server.rtt_ms));
+        let (Some((path, rtt_ms)), Some(shown)) = (reached, &mut self.servers_shown) else {
+            return self.show_servers(now);
+        };
+        if let Some(server) = shown.servers.iter_mut().find(|server| server.id == server_id) {
+            (server.path, server.rtt_ms) = (path, rtt_ms);
+        }
+        if *shown != now {
+            return self.show_servers(now);
+        }
+        self.emit(Event::ServerPath { server_id: server_id.to_string(), path, rtt_ms });
+    }
+
+    fn servers_as_shown(&self, account: &Preferences) -> ShownServers {
         let mut named: Vec<(&str, &str, &str)> = self
             .servers
             .iter()
             .filter(|server| !server.removed)
             .map(|server| (server.device.public_key.as_str(), server.device.name.as_str(), server.icon()))
             .collect();
-        preferences::arrange(&mut named, &account, |(id, ..)| id);
+        preferences::arrange(&mut named, account, |(id, ..)| id);
         let running: HashSet<&String> =
             self.servers.iter().filter(|server| !server.removed).flat_map(|server| server.bots.keys()).collect();
         let restorable = |server: &Server| -> Vec<CopiedBotView> {
             let bots = server.copied_bots.iter().filter(|bot| !running.contains(&bot.id));
             bots.map(CopiedBotView::of).collect()
         };
+        let groups = self.account_groups();
+        let links = server_groups::with_members_linked(self.current_links(), &groups);
         let view = |server: &Server| ServerView {
             id: server.device.public_key.clone(),
             name: server.device.name.clone(),
@@ -2871,7 +2933,7 @@ impl Core {
                 server.info.as_ref().and_then(|info| info.full_disk_access.as_ref()),
                 &server.device.name,
             ),
-            access: server_links::access(&named, &self.commanding_links(), &server.device.public_key),
+            access: server_links::access(&named, &links, &server.device.public_key),
             bot_takers: match restorable(server).is_empty() {
                 true => Vec::new(),
                 false => self.bot_takers(&server.device.public_key),
@@ -2880,11 +2942,13 @@ impl Core {
         };
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
         let mut servers: Vec<ServerView> = self.servers.iter().map(view).collect();
-        preferences::arrange(&mut servers, &account, |server| &server.id);
-        self.emit(Event::Servers { servers });
-        self.emit(Event::Backup { backup: backup::view(self.backup.saved.bucket.as_ref(), infos.clone()) });
-        self.emit(Event::AllServers { all_servers: all_servers::view(infos) });
-        self.emit_server_links();
+        preferences::arrange(&mut servers, account, |server| &server.id);
+        ShownServers {
+            servers,
+            backup: backup::view(self.backup.saved.bucket.as_ref(), infos.clone()),
+            all_servers: all_servers::view(infos),
+            links: self.links_view(groups),
+        }
     }
 
     /// The links as the user sees them: those on their way to the auth server, or else its own.
@@ -2898,9 +2962,13 @@ impl Core {
     }
 
     fn emit_server_links(&self) {
+        self.emit(Event::ServerLinks { links: self.links_view(self.account_groups()) });
+    }
+
+    fn links_view(&self, groups: Vec<server_groups::ServerGroup>) -> LinksView {
         let servers = self.servers.iter().filter(|server| !server.removed);
         let known = servers.map(|server| (server.device.public_key.as_str(), server.info.as_ref()));
-        self.emit(Event::ServerLinks { links: server_links::view(self.current_links(), self.account_groups(), known) });
+        server_links::view(self.current_links(), groups, known)
     }
 
     /// The account's server groups of the servers it has.
@@ -4540,7 +4608,7 @@ impl Core {
                 if changed {
                     self.cache.keep(&seen_key(server_id), &now());
                 }
-                self.emit_servers();
+                self.emit_status(server_id);
                 if reach_changed {
                     self.reach_changed(server_id);
                 }
@@ -9707,6 +9775,7 @@ fn runs_no_programs(info: Option<&ServerInfo>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connection::PathKind;
 
     #[test]
     fn a_round_of_copying_shows_how_far_it_is_only_once_it_takes_long_and_a_few_times_a_second() {
@@ -9862,15 +9931,232 @@ mod tests {
         assert_eq!(listed, [("a", "A again"), ("c", "C"), ("d", "D")]);
     }
 
+    /// What a client keeps of the servers, by the core's events.
+    #[derive(Default, PartialEq, Debug)]
+    struct ServersKept {
+        servers: Value,
+        backup: Value,
+        all_servers: Value,
+        links: Value,
+    }
+
+    impl ServersKept {
+        /// Takes the event in and says its type.
+        fn take(&mut self, event: &Event) -> String {
+            let mut event = serde_json::to_value(event).unwrap();
+            let kind = event["type"].as_str().unwrap().to_string();
+            match kind.as_str() {
+                "servers" => self.servers = event["servers"].take(),
+                "backup" => self.backup = event["backup"].take(),
+                "all_servers" => self.all_servers = event["all_servers"].take(),
+                "server_links" => self.links = event["links"].take(),
+                "server_path" => {
+                    let servers = self.servers.as_array_mut().into_iter().flatten();
+                    for server in servers.filter(|server| server["id"] == event["server_id"]) {
+                        server["path"] = event["path"].clone();
+                        server["rtt_ms"] = event["rtt_ms"].clone();
+                    }
+                }
+                _ => {}
+            }
+            kind
+        }
+    }
+
+    struct Client {
+        core: Core,
+        events: mpsc::UnboundedReceiver<Event>,
+        kept: ServersKept,
+        _folder: tempfile::TempDir,
+        _inputs: mpsc::UnboundedReceiver<Input>,
+    }
+
+    impl Client {
+        /// A client whose servers are known from the cache, each with two accounts whose sessions reset
+        /// half an hour past the hour, so that their limits read the same all through a test.
+        fn of(ids: &[&str]) -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let (sender, events) = mpsc::unbounded_channel();
+            let sink: EventSink = Arc::new(move |event| drop(sender.send(event)));
+            let (inputs, received) = mpsc::unbounded_channel();
+            let mut core =
+                load(offline_config(folder.path().into()), sink, inputs, mpsc::unbounded_channel().0).unwrap();
+            let device = |id: &&str| Device {
+                public_key: id.to_string(),
+                kind: DeviceKind::Server,
+                name: id.to_string(),
+                platform: "macos".into(),
+                created_at: 0.0,
+                sometimes_off: *id == "laptop",
+                icon: None,
+            };
+            core.me.devices = ids.iter().map(device).collect();
+            core.sync_servers();
+            for server in &mut core.servers {
+                let account = |id: &str| json!({ "id": id, "agent": "claude", "name": id, "folder": "" });
+                let info = json!({
+                    "version": "1", "protocol": 1, "hostname": "box", "home": "/", "agents": [],
+                    "models": [{ "id": "opus", "name": "Opus", "agent": "claude", "efforts": [], "default_effort": null }],
+                    "agent_accounts": [account("work"), account("home")],
+                });
+                let limits = |id: &str, used: f64, hours: f64| {
+                    let window = json!({
+                        "label": "Session", "used_percent": used, "warning": false, "window_secs": 18000,
+                        "resets_at": now() + hours * 3600.0 + 1830.0,
+                    });
+                    json!({ "agent": "claude", "account_name": id, "account": null, "plan": "Max", "windows": [window], "error": null })
+                };
+                server.info = Some(serde_json::from_value(info).unwrap());
+                server.limits =
+                    serde_json::from_value(json!([limits("work", 20.0, 3.0), limits("home", 30.0, 2.0)])).unwrap();
+                server.limits_read_at = Some(now());
+            }
+            core.emit_servers();
+            let mut client = Self { core, events, kept: ServersKept::default(), _folder: folder, _inputs: received };
+            client.told();
+            client
+        }
+
+        fn server(&mut self, id: &str) -> &mut Server {
+            self.core.server_mut(id).unwrap()
+        }
+
+        /// The types of the events since it was last asked, which it takes in.
+        fn told(&mut self) -> Vec<String> {
+            std::iter::from_fn(|| self.events.try_recv().ok()).map(|event| self.kept.take(&event)).collect()
+        }
+
+        /// What the core tells once the server's link says this.
+        fn hears(&mut self, id: &str, state: State, path: Option<PathKind>, rtt_ms: Option<u64>) -> Vec<String> {
+            let error = (state == State::Disconnected).then(|| "It stopped answering.".to_string());
+            self.core.link_event(id, LinkEvent::Status(Status { state, error, path, rtt_ms }));
+            self.told()
+        }
+
+        /// What it would keep had it been told all there is of the servers now.
+        fn told_anew(&self) -> ServersKept {
+            let ShownServers { servers, backup, all_servers, links } =
+                self.core.servers_as_shown(&self.core.account_preferences());
+            let mut kept = ServersKept::default();
+            kept.take(&Event::Servers { servers });
+            kept.take(&Event::Backup { backup });
+            kept.take(&Event::AllServers { all_servers });
+            kept.take(&Event::ServerLinks { links });
+            kept
+        }
+    }
+
+    const ALL_OF_SERVERS: [&str; 4] = ["servers", "backup", "all_servers", "server_links"];
+
     #[tokio::test]
-    async fn a_window_that_opens_later_is_told_the_account_as_it_is_now() {
-        let folder = tempfile::tempdir().unwrap();
-        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
-        let sink: EventSink = Arc::new(move |event| {
-            let _ = sender.send(event);
-        });
-        let config = Config {
-            data_dir: folder.path().into(),
+    async fn another_round_trip_or_path_is_told_alone() {
+        let mut client = Client::of(&["studio", "vibe"]);
+        client.hears("studio", State::Connected, Some(PathKind::Relay), Some(80));
+
+        client.core.link_event(
+            "studio",
+            LinkEvent::Status(Status {
+                state: State::Connected,
+                error: None,
+                path: Some(PathKind::Direct),
+                rtt_ms: Some(12),
+            }),
+        );
+        let told = client.events.try_recv().unwrap();
+
+        let expected = json!({ "type": "server_path", "server_id": "studio", "path": "direct", "rtt_ms": 12 });
+        assert_eq!(serde_json::to_value(told).unwrap(), expected);
+        assert!(client.events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn what_drifts_between_statuses_comes_with_the_next_one() {
+        let mut client = Client::of(&["studio", "vibe"]);
+        client.hears("studio", State::Connected, Some(PathKind::Direct), Some(12));
+        let hour_passes = |client: &mut Client| {
+            let limits = &mut client.server("vibe").limits;
+            limits
+                .iter_mut()
+                .flat_map(|limits| &mut limits.windows)
+                .for_each(|window| *window.resets_at.as_mut().unwrap() -= 3600.0);
+        };
+        let thread_runs_another_model = |client: &mut Client| {
+            let mut thread = thread(true, false, false);
+            thread.model = Some("claude-opus-4-1".into());
+            client.core.link_event("vibe", LinkEvent::List(Message::ThreadUpsert { thread }));
+        };
+        let account_fills_up = |client: &mut Client| client.server("vibe").limits[1].windows[0].used_percent = 99.0;
+        let changes: [&dyn Fn(&mut Client); 3] = [&hour_passes, &thread_runs_another_model, &account_fills_up];
+        for (rtt_ms, change) in (20..).step_by(10).zip(changes) {
+            change(&mut client);
+            client.told();
+            let told = client.hears("studio", State::Connected, Some(PathKind::Direct), Some(rtt_ms));
+            assert_eq!(told, ALL_OF_SERVERS);
+            assert_eq!(client.kept, client.told_anew());
+            let told = client.hears("studio", State::Connected, Some(PathKind::Direct), Some(rtt_ms + 1));
+            assert_eq!(told, ["server_path"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_keeps_the_same_of_the_servers_whichever_way_it_is_told() {
+        let mut client = Client::of(&["studio", "laptop"]);
+        let direct = Some(PathKind::Direct);
+        let statuses = [
+            ("studio", State::Connecting, None, None),
+            ("studio", State::Connecting, Some(PathKind::Relay), Some(90)),
+            ("studio", State::Connected, Some(PathKind::Relay), Some(85)),
+            ("laptop", State::Connecting, direct, Some(3)),
+            ("laptop", State::Connected, direct, Some(3)),
+            ("studio", State::Connected, direct, Some(14)),
+            ("studio", State::Connected, direct, Some(15)),
+            ("gone", State::Connected, direct, Some(1)),
+            ("laptop", State::Off, None, None),
+            ("studio", State::Connected, None, None),
+            ("studio", State::Connected, direct, Some(15)),
+            ("studio", State::Disconnected, None, None),
+            ("studio", State::Connecting, None, None),
+            ("laptop", State::Connected, direct, Some(4)),
+            ("studio", State::Connected, direct, Some(16)),
+            ("studio", State::Refused, None, None),
+        ];
+        let mut alone = 0;
+        for (id, state, path, rtt_ms) in statuses {
+            alone += client.hears(id, state, path, rtt_ms).iter().filter(|kind| *kind == "server_path").count();
+            assert_eq!(client.kept, client.told_anew(), "after {id} was {state:?} over {path:?} in {rtt_ms:?}");
+        }
+        assert_eq!(alone, 7);
+    }
+
+    #[tokio::test]
+    async fn a_window_that_opens_later_takes_nothing_from_the_others() {
+        let mut client = Client::of(&["studio"]);
+        client.hears("studio", State::Connected, Some(PathKind::Direct), Some(12));
+        client.server("studio").limits[0].windows[0].used_percent = 50.0;
+
+        client.core.replay();
+
+        assert_eq!(client.told(), Vec::<String>::new());
+        assert_eq!(client.hears("studio", State::Connected, Some(PathKind::Direct), Some(13)), ALL_OF_SERVERS);
+        assert_eq!(client.kept, client.told_anew());
+    }
+
+    #[tokio::test]
+    async fn a_dropdown_whose_server_went_away_follows_it_again_with_a_status_of_its_path() {
+        let mut client = Client::of(&["studio"]);
+        client.hears("studio", State::Connected, Some(PathKind::Direct), Some(12));
+        let ended = tokio::spawn(async {});
+        client.core.watched_stats.insert("studio".into(), ended.abort_handle());
+        ended.await.unwrap();
+
+        let told = client.hears("studio", State::Connected, Some(PathKind::Direct), Some(13));
+
+        assert_eq!(told[..2], ["server_path", "server_stats"]);
+    }
+
+    fn offline_config(data_dir: PathBuf) -> Config {
+        Config {
+            data_dir,
             auth_url: "http://127.0.0.1:9".into(),
             device_name: "test".into(),
             platform: "linux".into(),
@@ -9879,8 +10165,17 @@ mod tests {
             direct_addrs: HashMap::new(),
             media_limit: None,
             client: None,
-        };
-        let handle = start(config, sink).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_window_that_opens_later_is_told_the_account_as_it_is_now() {
+        let folder = tempfile::tempdir().unwrap();
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let sink: EventSink = Arc::new(move |event| {
+            let _ = sender.send(event);
+        });
+        let handle = start(offline_config(folder.path().into()), sink).unwrap();
         handle.send(7, Command::Replay);
         let replayed = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
