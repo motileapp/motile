@@ -25,7 +25,7 @@ use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::{Processor, Rgb, StdSyncHandler};
-use motile_protocol::frame::{read_frame, write_frame};
+use motile_protocol::frame::{read_frame, write_frame, write_frame_packed_from};
 use motile_protocol::terminal::{HISTORY_LINES, MAX_COLUMNS, MAX_ROWS, TerminalInput, TerminalUpdate};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
@@ -40,6 +40,9 @@ const GRACE: Duration = Duration::from_secs(1);
 const LAST_WORDS: Duration = Duration::from_millis(300);
 /// Read at a time, which bounds how many lines go into the history between two looks at it.
 const CHUNK: usize = 4096;
+/// Updates are packed from this many bytes on, where that saves time even on the fastest network. A
+/// key's echo is shorter, and packing it would only hold it up.
+const PACK_FROM: usize = 8 * 1024;
 /// The variables of the server's own terminal or multiplexer, which a shell must not think it is in.
 const NOT_PASSED: [&str; 9] = [
     "TMUX",
@@ -114,6 +117,14 @@ impl Terminals {
         });
         sessions.len() != before
     }
+}
+
+/// How a client shows a terminal: its size there, and whether it reads packed updates.
+#[derive(Clone, Copy)]
+pub struct Shown {
+    pub cols: u16,
+    pub rows: u16,
+    pub packs: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -331,14 +342,14 @@ impl Session {
         let _ = self.input.send(bytes);
     }
 
-    /// Shows the terminal to a client, `cols` by `rows`, and does what it does to it, until it
-    /// stops watching or the shell ends.
-    pub async fn serve<W, R>(self: Arc<Self>, cols: u16, rows: u16, mut send: W, mut recv: R) -> anyhow::Result<()>
+    /// Shows the terminal to a client and does what it does to it, until it stops watching or the
+    /// shell ends.
+    pub async fn serve<W, R>(self: Arc<Self>, shown: Shown, mut send: W, mut recv: R) -> anyhow::Result<()>
     where
         W: AsyncWrite + Unpin,
         R: AsyncRead + Unpin,
     {
-        let mut size = Size::clamped(cols, rows);
+        let mut size = Size::clamped(shown.cols, shown.rows);
         self.resize(size);
         let reading = async {
             while let Some(input) = read_frame::<_, TerminalInput>(&mut recv).await? {
@@ -347,18 +358,20 @@ impl Session {
             anyhow::Ok(())
         };
         let showing = async {
+            let pack_from = if shown.packs { PACK_FROM } else { usize::MAX };
             let mut viewer = Viewer::default();
             let mut version = self.version.subscribe();
             loop {
                 version.mark_unchanged();
+                // Looked at before the screen, which has all the shell wrote once it ended.
+                let ended = *self.ended.borrow();
                 let change = {
                     let screen = self.lock();
                     viewer.update(&screen.term, &screen.history, &screen.title)
                 };
                 if let Some(change) = change {
-                    write_frame(&mut send, &TerminalUpdate::Screen(change)).await?;
+                    write_frame_packed_from(&mut send, &TerminalUpdate::Screen(change), pack_from).await?;
                 }
-                let ended = *self.ended.borrow();
                 if let Some(code) = ended {
                     write_frame(&mut send, &TerminalUpdate::Exited { code }).await?;
                     return anyhow::Ok(());
@@ -429,4 +442,47 @@ fn palette(index: usize) -> Rgb {
         _ => (229, 229, 229),
     };
     Rgb { r, g, b }
+}
+
+#[cfg(test)]
+mod tests {
+    use motile_protocol::terminal::Line;
+    use tokio::io::AsyncReadExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_client_that_stalled_as_the_shell_ended_is_sent_its_last_output() {
+        let home = tempfile::tempdir().unwrap();
+        let mut variables: HashMap<String, String> =
+            std::env::vars().filter(|(name, _)| cfg!(windows) || name == "PATH").collect();
+        variables.insert("HOME".into(), home.path().to_string_lossy().into_owned());
+        let session = Session::start(home.path(), &variables, 80, 24).unwrap();
+
+        // The first screen doesn't fit, so its write waits until the client reads on.
+        let (send, mut received) = tokio::io::duplex(64);
+        let (_inputs, recv) = tokio::io::duplex(64);
+        let serving = tokio::spawn(session.clone().serve(Shown { cols: 80, rows: 24, packs: false }, send, recv));
+        let mut header = [0u8; 4];
+        received.read_exact(&mut header).await.unwrap();
+        session.input.send(b"echo \"last-$((6*7))\"; exit 3\r".to_vec()).unwrap();
+        tokio::time::timeout(Duration::from_secs(60), session.ended()).await.expect("the shell ends");
+
+        let mut updates = header.as_slice().chain(received);
+        let mut rows = vec![Line::default(); 24];
+        let code = loop {
+            match read_frame(&mut updates).await.unwrap().unwrap() {
+                TerminalUpdate::Screen(change) => {
+                    for changed in change.rows {
+                        rows[changed.row as usize] = changed.line;
+                    }
+                }
+                TerminalUpdate::Exited { code } => break code,
+                other => panic!("unexpected update: {other:?}"),
+            }
+        };
+        assert_eq!(code, Some(3));
+        assert!(rows.iter().any(|line| line.text() == "last-42"), "{rows:?}");
+        serving.await.unwrap().unwrap();
+    }
 }
