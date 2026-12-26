@@ -287,6 +287,8 @@ enum Key {
 
 /// How long a row that streams in takes to fade in.
 pub const FADE: Duration = Duration::from_millis(350);
+/// How many pages above the end the viewport has to be for the thread to open there again.
+const KEEPS_PLACE_AFTER_PAGES: f32 = 0.5;
 
 /// A row to scroll to: the part of its text and what to light there, and the image or the video
 /// it lights.
@@ -328,6 +330,8 @@ pub struct Transcript {
     /// What the agent of the thread opened does, shown once its rows replace the ones kept.
     opened_activity: Activity,
     pub list: ListState,
+    /// Room left under the last row for what floats over the transcript's end.
+    pub bottom_inset: f32,
     /// The viewport glides after a reply that streams, which follows the end as the list does.
     pub gliding: bool,
     /// How many times the rows were replaced, which stops a glide that followed the ones before.
@@ -377,6 +381,7 @@ impl Transcript {
             kept_place: None,
             opened_activity: Activity::default(),
             list,
+            bottom_inset: 0.,
             gliding: false,
             resets: 0,
             items: Rc::default(),
@@ -630,14 +635,41 @@ impl Transcript {
         Some(ScrollAt { row_id: self.rows[row].row.id.clone(), delta: f64::from(delta) })
     }
 
-    /// The thread and where the viewport settled in its rows, None at the end, when that changed
-    /// since the core last kept it. Not before the thread's own rows are in.
-    pub fn settled(&mut self, at_end: bool) -> Option<(String, Option<ScrollAt>)> {
+    /// How far the viewport's top is below the top of the list, and how far it can go.
+    pub fn scroll_offsets(&self) -> (f32, f32) {
+        let top = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
+        let end = f32::from(self.list.max_offset_for_scrollbar().y);
+        (top, end)
+    }
+
+    /// Whether the viewport is far enough above the end for the thread to open there again. The
+    /// list counts rows it never measured as no height; those are past the ones it lays out ahead.
+    fn is_far_from_end(&self) -> bool {
+        let mut below = self.list.logical_scroll_top().item_ix..self.items.len();
+        if below.any(|item| self.list.bounds_for_item(item).is_none()) {
+            return true;
+        }
+        let page = f32::from(self.list.viewport_bounds().size.height) - self.bottom_inset;
+        let (top, end) = self.scroll_offsets();
+        end - top >= page * KEEPS_PLACE_AFTER_PAGES
+    }
+
+    /// Where the thread opens again: None, its end, when the viewport isn't far from it. Where it
+    /// opened stays, as how far the end is can only be told once the rows below are measured.
+    pub fn place_to_keep(&self) -> Option<ScrollAt> {
+        let place = self.place()?;
+        let opened = self.kept_place.as_ref() == Some(&Some(place.clone()));
+        (opened || self.is_far_from_end()).then_some(place)
+    }
+
+    /// The thread and where it opens again now that the viewport settled, None at the end, when
+    /// that changed since the core last kept it. Not before the thread's own rows are in.
+    pub fn settled(&mut self) -> Option<(String, Option<ScrollAt>)> {
         let thread_id = self.thread_id.clone()?;
         if self.awaits_rows || self.rows.is_empty() {
             return None;
         }
-        let place = if at_end { None } else { self.place() };
+        let place = self.place_to_keep();
         if self.kept_place.as_ref() == Some(&place) {
             return None;
         }
@@ -918,8 +950,9 @@ impl Transcript {
         self.list.splice(0..1, 1);
     }
 
-    /// Has the list measure the room under the last row again, which changed.
-    pub fn bottom_changed(&self) {
+    /// Changes the room under the last row, which the list measures again.
+    pub fn set_bottom_inset(&mut self, inset: f32) {
+        self.bottom_inset = inset;
         let Some(last) = self.items.len().checked_sub(1) else { return };
         self.list.splice(last..last + 1, 1);
     }
@@ -1024,22 +1057,22 @@ mod tests {
     fn a_place_is_kept_only_once_the_threads_own_rows_are_in_and_only_when_it_changed() {
         let mut transcript = Transcript::new();
         transcript.begin(Some("t".into()), false, false);
-        assert_eq!(transcript.settled(true), None, "no rows yet");
+        assert_eq!(transcript.settled(), None, "no rows yet");
 
         let row = Arc::new(RowModel::pending("Hi".into(), Vec::new(), None, Vec::new()));
         transcript.apply(true, 0, 0, vec![row], false, None, None);
-        assert_eq!(transcript.settled(true), None, "it opened at the end, which the core knows");
+        assert_eq!(transcript.settled(), None, "it opened at the end, which the core knows");
 
         transcript.begin(Some("u".into()), false, true);
-        assert_eq!(transcript.settled(true), None, "the rows shown are still t's");
+        assert_eq!(transcript.settled(), None, "the rows shown are still t's");
 
         transcript.drop_kept_rows(false);
         assert!(transcript.rows.is_empty() && !transcript.is_empty(), "u loads, and may have rows");
-        assert_eq!(transcript.settled(true), None, "u's rows aren't in");
+        assert_eq!(transcript.settled(), None, "u's rows aren't in");
         let row = Arc::new(RowModel::pending("Yo".into(), Vec::new(), None, Vec::new()));
         transcript.apply(true, 0, 0, vec![row], false, Some(ScrollAt { row_id: "gone".into(), delta: 0. }), None);
-        assert_eq!(transcript.settled(true), Some(("u".into(), None)), "back at the end, after opening above it");
-        assert_eq!(transcript.settled(true), None);
+        assert_eq!(transcript.settled(), Some(("u".into(), None)), "back at the end, after opening above it");
+        assert_eq!(transcript.settled(), None);
     }
 
     #[test]

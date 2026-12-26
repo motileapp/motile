@@ -242,7 +242,7 @@ impl Store {
         if transcript.awaits_rows || transcript.thread_id.as_deref() != Some(&thread_id) {
             return;
         }
-        let at = transcript.place();
+        let at = transcript.place_to_keep();
         self.send(Command::KeepPlace { thread_id, agent_id, at });
     }
 

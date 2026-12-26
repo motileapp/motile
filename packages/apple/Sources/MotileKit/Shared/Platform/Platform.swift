@@ -65,6 +65,17 @@ enum Platform {
         #endif
     }
 
+    /// How much of the bottom of the window the keyboard takes under `frame`.
+    static func keyboardHeight(under frame: CGRect) -> CGFloat {
+        #if os(macOS)
+        0
+        #else
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard let window else { return 0 }
+        return max(0, window.bounds.maxY - frame.maxY - window.safeAreaInsets.bottom)
+        #endif
+    }
+
     static func open(_ url: URL) {
         #if os(macOS)
         NSWorkspace.shared.open(url)

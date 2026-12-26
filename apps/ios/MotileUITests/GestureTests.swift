@@ -179,6 +179,27 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(settled(same), top, accuracy: 2)
     }
 
+    func testAThreadScrolledUpLessThanHalfAPageOpensAtItsEnd() {
+        openSidebar()
+        guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
+        thread.tap()
+        guard let reply = shownReply(), let text = reply.value as? String else { return XCTFail("no reply") }
+        let top = settled(reply)
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 90)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertGreaterThan(settled(reply), top + 40)
+
+        openSidebar()
+        guard let other = row("Screenshot of the Landing Page") else { return XCTFail("no row") }
+        other.tap()
+        openSidebar()
+        guard let again = row("Add API Rate Limiting") else { return XCTFail("no row") }
+        again.tap()
+
+        guard let same = shownReply(saying: text) else { return XCTFail("the thread isn't at its end") }
+        XCTAssertEqual(settled(same), top, accuracy: 2)
+    }
+
     /// The first reply on the screen above the composer, or the one that says `text`.
     private func shownReply(saying text: String? = nil) -> XCUIElement? {
         let composer = app.textViews.firstMatch

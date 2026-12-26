@@ -41,6 +41,8 @@ final class TranscriptModel {
         let reset: ([RowModel], TranscriptPlace?) -> Void
         /// Where the view shows the rows, or nil at the end.
         let place: () -> TranscriptPlace?
+        /// Whether the view is far enough above the end for the thread to open there again.
+        let isFarFromEnd: () -> Bool
         /// The view keeps what it shows until the next reset.
         let keep: () -> Void
         let splice: (Int, Int, [RowModel]) -> Void
@@ -67,6 +69,8 @@ final class TranscriptModel {
     private(set) var rows: [RowModel] = []
     /// Where the rows are shown when a view next shows them.
     private var place: TranscriptPlace?
+    /// Whether the view that last showed the rows was far from the end when it went.
+    private var wasFarFromEnd = false
     /// Where the core last kept the thread's place, so that a viewport settling there isn't kept again.
     private var keptPlace: TranscriptPlace??
     private(set) var activity = Activity()
@@ -124,7 +128,7 @@ final class TranscriptModel {
     /// Lets go of the view, unless another one has attached since.
     func detach(owner: AnyObject) {
         guard self.owner == ObjectIdentifier(owner) else { return }
-        if !keepsRows { place = hooks?.place() }
+        if !keepsRows, let hooks { (place, wasFarFromEnd) = (hooks.place(), hooks.isFarFromEnd()) }
         hooks = nil
         self.owner = nil
     }
@@ -161,17 +165,26 @@ final class TranscriptModel {
         showState()
     }
 
-    /// Tells `keep` where the view leaves the thread's rows, nil at the end. It isn't told before
-    /// they came.
-    func leave(_ keep: (TranscriptPlace?) -> Void) {
-        guard threadID != nil, !awaitsRows else { return }
-        keep(hooks.map { $0.place() } ?? place)
+    /// Where the thread opens again: nil, its end, when the view isn't far from it. Where it opened
+    /// stays, as how far the end is can only be told once the rows below have been laid out.
+    private var placeToKeep: TranscriptPlace? {
+        guard let place = hooks.map({ $0.place() }) ?? place else { return nil }
+        let opened = keptPlace == .some(place)
+        let isFar = hooks?.isFarFromEnd() ?? wasFarFromEnd
+        return opened || isFar ? place : nil
     }
 
-    /// Tells `keep` where the view settled in the thread's rows, nil at the end, when that changed.
+    /// Tells `keep` where the thread opens again as the view leaves its rows, nil at the end. It
+    /// isn't told before they came.
+    func leave(_ keep: (TranscriptPlace?) -> Void) {
+        guard threadID != nil, !awaitsRows else { return }
+        keep(placeToKeep)
+    }
+
+    /// Tells `keep` where the thread opens again once the view settled, nil at the end, when that changed.
     func settled(_ keep: (_ threadID: String, TranscriptPlace?) -> Void) {
-        guard let threadID, !awaitsRows, !rows.isEmpty, let hooks else { return }
-        let place = hooks.place()
+        guard let threadID, !awaitsRows, !rows.isEmpty, hooks != nil else { return }
+        let place = placeToKeep
         guard keptPlace != .some(place) else { return }
         keptPlace = .some(place)
         keep(threadID, place)
