@@ -13,12 +13,13 @@ import app.motile.platform.Symbol
 import app.motile.settings.Detail
 import app.motile.settings.DetailRow
 import app.motile.settings.LocalBarBack
-import app.motile.settings.RowText
+import app.motile.settings.ROW_TEXT
 import app.motile.settings.SettingsBar
 import app.motile.settings.SettingsList
 import app.motile.settings.SettingsRow
 import app.motile.thread.effortLabel
 import app.motile.thread.effortSymbol
+import app.motile.ui.BalancedText
 
 /**
  * What a thread's Details open from its menu: what its card says beside its row where a pointer rests on it, its whole title,
@@ -32,7 +33,7 @@ fun ThreadDetailsSheet(thread: ThreadInfo) {
         CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Thread Details") }
         SettingsList(fits = true) {
             group {
-                row { SettingsRow { RowText(thread.title) } }
+                row { SettingsRow { BalancedText(thread.title, size = ROW_TEXT) } }
                 for (detail in store.details(thread)) row { DetailRow(detail) }
             }
         }

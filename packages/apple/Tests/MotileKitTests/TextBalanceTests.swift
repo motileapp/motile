@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 
 @testable import MotileKit
@@ -20,5 +21,27 @@ final class TextBalanceTests: XCTestCase {
     func testOneLineKeepsItsRoom() {
         let label = text("No change")
         XCTAssertEqual(label.balancedWidth(within: 400), 400)
+    }
+
+    func testALongWordStaysWhole() {
+        let word = "fixInternationalizationOfRightToLeftText"
+        let label = text("\(word) is ok now")
+        let room = ceil(label.bounds(width: .greatestFiniteMagnitude).width * 0.95)
+        XCTAssertGreaterThanOrEqual(label.balancedWidth(within: room), text(word).size().width)
+    }
+
+    func testAPathBreaksBetweenItsFolders() {
+        let path = "Update apps/android/InfoCard.kt"
+        XCTAssertEqual(path.unbreakableRanges.map { String(path[$0]) }, ["Update", "apps/", "android/", "InfoCard.kt"])
+    }
+
+    @MainActor
+    func testACardFitsItsBalancedTitle() {
+        func size(_ title: String) -> CGSize {
+            NSHostingController(rootView: InfoCard(title: title) { InfoSection { Text("api") } }).view.fittingSize
+        }
+        let (one, two) = (size("Add API Rate Limiting"), size("Bug 5: Keep right-to-left messages inside their bubble"))
+        XCTAssertLessThan(two.width, 230)
+        XCTAssertEqual(two.height, one.height + InfoCardSize.lineHeight, accuracy: 1)
     }
 }

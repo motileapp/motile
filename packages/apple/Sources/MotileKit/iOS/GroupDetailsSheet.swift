@@ -23,7 +23,7 @@ struct GroupDetailsSheet: View {
         NavigationStack {
             SettingsList {
                 Section {
-                    Text(group.title)
+                    BalancedText(group.title)
                     ForEach(group.faces) { face in
                         Label {
                             Text(face.name).lineLimit(1)

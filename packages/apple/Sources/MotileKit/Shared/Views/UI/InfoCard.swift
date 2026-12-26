@@ -4,6 +4,9 @@ import SwiftUI
 enum InfoCardSize {
     static let minWidth: CGFloat = 160
     static let maxWidth: CGFloat = 320
+    static let side: CGFloat = 12
+    /// What the title of the widest card wraps in.
+    static let titleRoom = maxWidth - 2 * side
     /// The title's line, which a section of one line is as tall as.
     static let lineHeight = ceil(PlatformFont.ui(.sm, weight: .medium).textLineHeight)
 }
@@ -42,21 +45,18 @@ struct InfoCard<Icon: View, Sections: View>: View {
             HStack(spacing: 10) {
                 icon
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
+                    BalancedText(title, room: InfoCardSize.titleRoom)
                         .font(.ui(.sm, weight: .medium))
                         .foregroundStyle(Color.themeForeground)
-                        .fixedSize(horizontal: false, vertical: true)
                     if let subtitle {
-                        Text(subtitle)
+                        BalancedText(subtitle, maxLines: 2, room: InfoCardSize.titleRoom)
                             .font(.ui(.xs))
                             .foregroundStyle(Color.themeMutedForeground)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             .frame(minHeight: InfoCardSize.lineHeight, alignment: .leading)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, InfoCardSize.side)
             .padding(.vertical, 10)
             sections
         }
@@ -90,7 +90,6 @@ extension InfoCard where Icon == EmptyView {
 /// One of an `InfoCard`'s sections: a line across the card, then its lines or its button. One that
 /// `scrolls` scrolls its lines where the window is too short, fading at the hidden ends.
 struct InfoSection<Content: View>: View {
-    private static var side: CGFloat { 12 }
     private static var end: CGFloat { 10 }
 
     var scrolls = false
@@ -100,9 +99,9 @@ struct InfoSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             ThemeDivider()
             if scrolls {
-                FadingScroll(maxHeight: .infinity, padding: Self.end) { lines.padding(.horizontal, Self.side - Self.end) }
+                FadingScroll(maxHeight: .infinity, padding: Self.end) { lines.padding(.horizontal, InfoCardSize.side - Self.end) }
             } else {
-                lines.padding(.horizontal, Self.side).padding(.vertical, Self.end)
+                lines.padding(.horizontal, InfoCardSize.side).padding(.vertical, Self.end)
             }
         }
     }
