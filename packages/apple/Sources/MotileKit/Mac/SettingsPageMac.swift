@@ -971,7 +971,7 @@ struct SettingsGroup<Content: View>: View {
                 VStack(spacing: 0) {
                     content
                 }
-                .card()
+                .card(coversCorners: true)
             } else {
                 VStack(spacing: 12) {
                     content
