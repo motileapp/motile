@@ -42,6 +42,9 @@ final class MacWindows {
         return data.flatMap { try? JSONDecoder().decode([Saved].self, from: $0) } ?? []
     }()
 
+    /// What the windows that open again beside the first one showed.
+    var reopeningSelections: [String] { saved.filter { !$0.main }.map(\.selection) }
+
     func start(_ primary: AppStore, openWindow: OpenWindowAction) {
         self.primary = primary
         self.openWindow = openWindow
@@ -87,7 +90,7 @@ final class MacWindows {
         let last = shown.values.allSatisfy { $0.store === store || $0.window == nil }
         shown[ObjectIdentifier(store)] = nil
         if store === primary { primaryClosed = true }
-        store.windowClosed()
+        store.windowClosed(opensAgain: last || quitting)
         // The app quits with its last window, which is kept as it was.
         if !last { save() }
         guard front === store else { return }
@@ -146,9 +149,7 @@ final class MacWindows {
         if !saved.contains(where: \.main) { saved[0].main = true }
         let defaults = UserDefaults.standard
         defaults.set(try? JSONEncoder().encode(saved), forKey: Self.savedKey)
-        if let main = saved.first(where: \.main), main.selection != primary.keptSelection {
-            defaults.set(main.selection, forKey: "selection")
-        }
+        if let main = saved.first(where: \.main) { defaults.set(main.selection, forKey: "selection") }
     }
 
     /// Opens the windows the app last had beside the first one, in their order.

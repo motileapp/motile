@@ -28,6 +28,10 @@ struct DraftTexts {
         return Dictionary(kept, uniquingKeysWith: { first, _ in first })
     }
 
+    func text(for key: String) -> String? {
+        texts.string(forKey: Self.prefix + key)
+    }
+
     func keep(_ text: String, for key: String) {
         guard !text.isEmpty else { return texts.removeObject(forKey: Self.prefix + key) }
         texts.set(text, forKey: Self.prefix + key)

@@ -43,7 +43,7 @@ private func adoptFormerSettings() {
 
 struct MotileApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var primary = AppStore()
+    @State private var primary = AppStore(reopening: MacWindows.shared.reopeningSelections)
     @State private var menuModel = MenuModel()
     @AppStorage("appearance") private var appearance = Appearance.system
     @AppStorage(MainView.sidebarHiddenKey) private var sidebarHidden = false
