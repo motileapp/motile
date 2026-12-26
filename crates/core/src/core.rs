@@ -51,6 +51,7 @@ use crate::bots::groups::{self, GroupView, MemberView};
 use crate::bots::{self, BotView, pages};
 use crate::browse;
 use crate::cache::{self, Cache, Held, Page};
+use crate::changes::Turn;
 use crate::connection::{MAX_FILE_BYTES, NOT_CONNECTED, ServerAddr, bind, leave_relays, offline};
 use crate::engaged::{self, Engagement};
 use crate::find::{self, Find};
@@ -1711,7 +1712,7 @@ impl Core {
                 self.emit_projects(&server_id, projects);
             }
             Input::DeleteFailed { server_id, thread_ids } => self.set_deleting(&server_id, &thread_ids, false),
-            Input::ThreadRefused { server_id, thread_id } => self.doubt(&server_id, &thread_id),
+            Input::ThreadRefused { server_id, thread_id } => self.tell_again(&server_id, &thread_id),
             Input::ServerDeleteFailed { server_id } => {
                 self.deleting_servers.remove(&server_id);
                 self.emit_servers();
@@ -3863,6 +3864,8 @@ impl Core {
         seen_at: Option<f64>,
         children: Option<Children>,
     ) -> ThreadView {
+        let changed = server.and_then(|server| server.link.as_ref()?.changes.applied(thread));
+        let thread = changed.as_ref().unwrap_or(thread);
         let moved = Moved::of(thread, |id| self.server_name(id));
         let out_of_reach = server.is_some_and(|server| server.out_of_reach);
         let view = view_of(server_id, thread, seen_at, children, moved, out_of_reach);
@@ -4038,6 +4041,43 @@ impl Core {
             return;
         }
         self.told.borrow_mut().doubt(server_id, thread_id);
+    }
+
+    /// Tells the clients the thread as it is without the change that failed: the one that made it put
+    /// back what it showed before, which may be older than what came since.
+    fn tell_again(&self, server_id: &str, thread_id: &str) {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        if let Some(thread) = server.and_then(|server| server.threads.get(thread_id)).filter(|thread| !is_chat(thread))
+        {
+            let view = self.thread_view(server_id, thread);
+            self.emit(Event::ThreadUpsert { thread: Box::new(view) });
+        }
+        self.doubt(server_id, thread_id);
+    }
+
+    /// The request's place among its thread's, for one that changes the thread or has to come after
+    /// the changes made before it.
+    fn turn(&self, server_id: &str, link: &Link, request: &Request) -> Option<Turn> {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id)?;
+        let thread_id = match request {
+            Request::Update { thread_id, .. }
+            | Request::MoveToProject { thread_id, .. }
+            | Request::TurnIntoProject { thread_id }
+            | Request::Send { thread_id: Some(thread_id), .. }
+            | Request::SendQueued { thread_id, .. }
+            | Request::Continue { thread_id, .. }
+            | Request::Delete { thread_id } => thread_id,
+            Request::UpdateBot { bot_id, .. }
+            | Request::SleepBot { bot_id }
+            | Request::WakeBot { bot_id, .. }
+            | Request::DeleteBot { bot_id } => &server.bots.get(bot_id)?.chat_id,
+            Request::UpdateGroup { group_id, .. }
+            | Request::SleepGroup { group_id }
+            | Request::WakeGroup { group_id, .. }
+            | Request::DeleteGroup { group_id } => &server.groups.get(group_id)?.chat_id,
+            _ => return None,
+        };
+        Some(link.changes.add(thread_id, request.clone(), now()))
     }
 
     /// Shows the thread and the threads its agent started as deleting, which its server deletes
@@ -4673,6 +4713,9 @@ impl Core {
                     };
                 let reach_changed = server.out_of_reach != out_of_reach;
                 server.out_of_reach = out_of_reach;
+                if let Some(link) = &server.link {
+                    link.dialing.send_replace(status.state == State::Connecting);
+                }
                 server.status = status;
                 if changed {
                     self.cache.keep(&seen_key(server_id), &now());
@@ -6123,8 +6166,12 @@ impl Core {
                 continue;
             }
             let Some(message) = self.outbox.start(&self.cache, &message.id) else { continue };
+            let turn = self.turn(&server_id, &link, &message.request());
             let inputs = self.inputs.clone();
             tokio::spawn(async move {
+                if let Some(turn) = turn {
+                    turn.come().await;
+                }
                 let sent = async {
                     if let Some(change) = message.change_first(protocol) {
                         link.request_within(&change, OUTBOX_ANSWER_WITHIN).await?;
@@ -6722,8 +6769,9 @@ impl Core {
                     _ => Vec::new(),
                 };
                 let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
+                let turn = self.turn(&server_id, &link, &request);
                 tokio::spawn(async move {
-                    let answer = link.request(&request).await.map_err(error_text);
+                    let answer = link.request_in_turn(&request, turn).await.map_err(error_text);
                     // The instructions read or written are kept, for the bot's settings to open with.
                     let instructions = match (&request, &answer) {
                         (
@@ -7180,7 +7228,9 @@ impl Core {
                 tokio::spawn(async move {
                     let moved = async {
                         linked.await?;
-                        match link.request(&Request::MoveThread { thread_id, to }).await.map_err(error_text)? {
+                        let request = Request::MoveThread { thread_id: thread_id.clone(), to };
+                        let turn = link.changes.add(&thread_id, request.clone(), now());
+                        match link.request_in_turn(&request, Some(turn)).await.map_err(error_text)? {
                             Message::Sent { thread_id } => Ok(json!({ "thread_id": thread_id })),
                             other => Err(unexpected(&other)),
                         }
@@ -8950,6 +9000,11 @@ impl Core {
         let (out_of_reach, seen_at) = (self.out_of_reach(server_id), |bot: &Bot| self.cache.seen_at(&bot.chat_id));
         let family = family_of(&server.threads);
         let view = |bot: &Bot| {
+            let mut bot = bot.clone();
+            if let Some(link) = &server.link {
+                link.changes.apply_rest(&bot.chat_id, &mut bot.asleep_at, &mut bot.position);
+            }
+            let bot = &bot;
             let view = bots::view(server_id, bot, seen_at(bot), out_of_reach, holder);
             let instructions = server.instructions.get(&bot.id).cloned();
             BotView { instructions, ..bots::with_children(view, children_in(&server.threads, &family, &bot.chat_id)) }
@@ -9070,7 +9125,11 @@ impl Core {
         };
         let out_of_reach = self.out_of_reach(server_id);
         let view = |group: &GroupChat| {
-            groups::view(server_id, group, &server.bots, self.cache.seen_at(&group.chat_id), out_of_reach)
+            let mut group = group.clone();
+            if let Some(link) = &server.link {
+                link.changes.apply_rest(&group.chat_id, &mut group.asleep_at, &mut group.position);
+            }
+            groups::view(server_id, &group, &server.bots, self.cache.seen_at(&group.chat_id), out_of_reach)
         };
         server.groups.values().map(view).collect()
     }
@@ -9875,6 +9934,10 @@ fn runs_no_programs(info: Option<&ServerInfo>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use motile_protocol::frame::{read_frame, write_frame};
+
     use super::*;
     use crate::connection::PathKind;
 
@@ -10673,6 +10736,28 @@ mod tests {
 
         /// Starts on what the last launch kept in the folder.
         fn open_again(folder: tempfile::TempDir, servers: &[(&str, &str)]) -> Self {
+            Self::open_at(folder, servers, HashMap::new())
+        }
+
+        /// Starts with a server that is away until it opens, and that the client knows from before.
+        async fn open_on(server: &HastyServer) -> Self {
+            let address = server.endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+            let addresses = HashMap::from([(server.key.clone(), format!("127.0.0.1:{address}"))]);
+            let mut stage = Self::open_at(tempfile::tempdir().unwrap(), &[(&server.key, "studio")], addresses);
+            let threads = server.threads.lock().unwrap().clone();
+            stage.welcome(&server.key, threads, None, vec![bot("scout", "chat")]);
+            // Until the core dials the server, what is asked of it fails at once.
+            loop {
+                stage.request(1, server, Request::Stop { thread_id: "none".into() });
+                let (told, _) = stage.settle().await;
+                if !told.iter().any(|event| matches!(event, Event::Reply { .. })) {
+                    return stage;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+
+        fn open_at(folder: tempfile::TempDir, servers: &[(&str, &str)], direct_addrs: HashMap<String, String>) -> Self {
             let config = Config {
                 data_dir: folder.path().into(),
                 auth_url: "http://127.0.0.1:9".into(),
@@ -10680,7 +10765,7 @@ mod tests {
                 platform: "linux".into(),
                 local_only: true,
                 direct_addr: None,
-                direct_addrs: HashMap::new(),
+                direct_addrs,
                 media_limit: None,
                 client: None,
             };
@@ -10708,6 +10793,40 @@ mod tests {
             self.list(server_id, welcome);
         }
 
+        fn change(&self, id: u64, server: &HastyServer, thread_id: &str, change: ThreadChange) {
+            self.request(id, server, Request::Update { thread_id: thread_id.into(), change });
+        }
+
+        fn request(&self, id: u64, server: &HastyServer, request: Request) {
+            self.handle.send(id, Command::Request { server_id: server.key.clone(), request });
+        }
+
+        /// What the core says until it has answered all of `ids`, that included.
+        async fn until_answered(&mut self, ids: &[u64]) -> Vec<Event> {
+            let mut waiting: HashSet<u64> = ids.iter().copied().collect();
+            let answered = |event: &Event| {
+                if let Event::Reply { id, .. } = event {
+                    waiting.remove(id);
+                }
+                waiting.is_empty()
+            };
+            self.until(answered).await
+        }
+
+        async fn until(&mut self, mut last: impl FnMut(&Event) -> bool) -> Vec<Event> {
+            let mut told = Vec::new();
+            let telling = async {
+                while let Some(event) = self.events.recv().await {
+                    told.push(event);
+                    if last(told.last().unwrap()) {
+                        return;
+                    }
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(60), telling).await.unwrap();
+            told
+        }
+
         /// Applies what the core has said until now, and gives it with the whole lists it would
         /// tell a client that starts now.
         async fn settle(&mut self) -> (Vec<Event>, Vec<Event>) {
@@ -10722,6 +10841,168 @@ mod tests {
                 told.push(event);
             }
         }
+    }
+
+    /// A server that takes the requests that reach it together from the last to the first, as a real
+    /// one may, and tells of each change. It refuses the title "Refused", never answers "Unanswered"
+    /// and hangs up at "Lost".
+    struct HastyServer {
+        endpoint: Endpoint,
+        key: String,
+        threads: Arc<Mutex<Vec<Thread>>>,
+        taken: Arc<Mutex<Vec<Request>>>,
+        /// How long its list takes to come, as it was when it was asked for.
+        list_takes: Duration,
+    }
+
+    impl HastyServer {
+        async fn away(threads: &[&str]) -> Self {
+            let builder = Endpoint::builder(iroh::endpoint::presets::Minimal);
+            let endpoint = builder.alpns(vec![motile_protocol::ALPN.to_vec()]).bind().await.unwrap();
+            let threads = threads.iter().map(|id| Thread { id: (*id).into(), ..thread(false, false, false) }).collect();
+            let key = endpoint.id().to_string();
+            Self {
+                endpoint,
+                key,
+                threads: Arc::new(Mutex::new(threads)),
+                taken: Arc::default(),
+                list_takes: Duration::ZERO,
+            }
+        }
+
+        fn come_back(&self) {
+            let (endpoint, threads, taken) = (self.endpoint.clone(), self.threads.clone(), self.taken.clone());
+            let list_takes = self.list_takes;
+            tokio::spawn(async move {
+                while let Some(incoming) = endpoint.accept().await {
+                    let Ok(connection) = incoming.await else { continue };
+                    tokio::spawn(Self::serve(connection, threads.clone(), taken.clone(), list_takes));
+                }
+            });
+        }
+
+        async fn serve(
+            connection: iroh::endpoint::Connection,
+            threads: Arc<Mutex<Vec<Thread>>>,
+            taken: Arc<Mutex<Vec<Request>>>,
+            list_takes: Duration,
+        ) {
+            let (tell, told) = tokio::sync::mpsc::unbounded_channel();
+            let (asked, asks) = tokio::sync::mpsc::unbounded_channel();
+            tokio::spawn(Self::take(connection.clone(), asks, threads.clone(), taken, tell));
+            let mut told = Some(told);
+            while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                let Ok(Some(request)) = read_frame::<_, Request>(&mut recv).await else { continue };
+                let answer = match request {
+                    Request::Update { .. }
+                    | Request::Send { .. }
+                    | Request::SleepBot { .. }
+                    | Request::WakeBot { .. } => {
+                        asked.send((request, send)).unwrap();
+                        continue;
+                    }
+                    Request::Subscribe | Request::SubscribeAfter { .. } => {
+                        let server = json!({
+                            "version": "1", "protocol": motile_protocol::PROTOCOL_VERSION, "hostname": "box",
+                            "home": "/", "agents": [], "models": [],
+                        });
+                        let welcome = Message::Welcome {
+                            server: serde_json::from_value(server).unwrap(),
+                            threads: threads.lock().unwrap().clone(),
+                            projects: Vec::new(),
+                            cursor: None,
+                            removed: None,
+                            bots: vec![bot("scout", "chat")],
+                            groups: Vec::new(),
+                        };
+                        let Some(mut told) = told.take() else { continue };
+                        tokio::spawn(async move {
+                            tokio::time::sleep(list_takes).await;
+                            write_frame(&mut send, &welcome).await.unwrap();
+                            while let Some(message) = told.recv().await {
+                                write_frame(&mut send, &message).await.unwrap();
+                            }
+                        });
+                        continue;
+                    }
+                    Request::Ping => Message::Pong,
+                    _ => Message::Ok,
+                };
+                let _ = write_frame(&mut send, &answer).await;
+                let _ = send.finish();
+            }
+        }
+
+        async fn take(
+            connection: iroh::endpoint::Connection,
+            mut asks: tokio::sync::mpsc::UnboundedReceiver<(Request, iroh::endpoint::SendStream)>,
+            threads: Arc<Mutex<Vec<Thread>>>,
+            taken: Arc<Mutex<Vec<Request>>>,
+            tell: tokio::sync::mpsc::UnboundedSender<Message>,
+        ) {
+            let mut unanswered = Vec::new();
+            while let Some(first) = asks.recv().await {
+                let mut together = vec![first];
+                while let Ok(Some(next)) = tokio::time::timeout(Duration::from_millis(500), asks.recv()).await {
+                    together.push(next);
+                }
+                for (request, mut send) in together.into_iter().rev() {
+                    taken.lock().unwrap().push(request.clone());
+                    let answer = match &request {
+                        Request::Update { change, .. } if change.title.as_deref() == Some("Unanswered") => {
+                            unanswered.push(send);
+                            continue;
+                        }
+                        Request::Update { change, .. } if change.title.as_deref() == Some("Lost") => {
+                            return connection.close(0u32.into(), b"");
+                        }
+                        Request::Update { change, .. } if change.title.as_deref() == Some("Refused") => {
+                            Message::Error { message: "Refused.".into() }
+                        }
+                        Request::Update { thread_id, change } => {
+                            let mut threads = threads.lock().unwrap();
+                            let thread = threads.iter_mut().find(|thread| thread.id == *thread_id).unwrap();
+                            thread.title = change.title.clone().unwrap_or_else(|| thread.title.clone());
+                            thread.archived_at = change.archived.map_or(thread.archived_at, |on| on.then(now));
+                            let _ = tell.send(Message::ThreadUpsert { thread: thread.clone() });
+                            Message::Ok
+                        }
+                        Request::Send { thread_id, .. } => Message::Sent { thread_id: thread_id.clone().unwrap() },
+                        _ => Message::Ok,
+                    };
+                    let _ = write_frame(&mut send, &answer).await;
+                    let _ = send.finish();
+                }
+            }
+        }
+
+        /// What it took of the thread, in the order it did.
+        fn took(&self, thread_id: &str) -> Vec<ThreadChange> {
+            let taken = self.taken.lock().unwrap();
+            let of_thread = taken.iter().filter_map(|request| match request {
+                Request::Update { thread_id: of, change } if of == thread_id => Some(change.clone()),
+                _ => None,
+            });
+            of_thread.collect()
+        }
+    }
+
+    /// How the thread was told, each time it was.
+    fn told_as<'a>(told: &'a [Event], thread_id: &'a str) -> impl Iterator<Item = &'a Thread> {
+        let views = told.iter().flat_map(|event| match event {
+            Event::Threads { threads, .. } | Event::ThreadsChanged { threads, .. } => threads.iter().collect(),
+            Event::ThreadUpsert { thread } => vec![&**thread],
+            _ => Vec::new(),
+        });
+        views.map(|view| &view.thread).filter(move |thread| thread.id == thread_id)
+    }
+
+    fn renamed(title: &str) -> ThreadChange {
+        ThreadChange { title: Some(title.into()), ..ThreadChange::default() }
+    }
+
+    fn archived(archived: bool) -> ThreadChange {
+        ThreadChange { archived: Some(archived), ..ThreadChange::default() }
     }
 
     fn account(servers: &[(&str, &str)]) -> Me {
@@ -10942,6 +11223,96 @@ mod tests {
         stage.welcome("a", Vec::new(), Some(Vec::new()), Vec::new());
         let (told, _) = stage.settle().await;
         assert_eq!(told_changes(&told).unwrap(), (vec!["deleted", "renamed"], vec!["never-there"]));
+        stage.handle.stop();
+    }
+
+    #[tokio::test]
+    async fn changes_made_while_the_server_is_away_reach_it_in_their_order_and_none_undone_shows() {
+        // Long enough for the server to answer two changes meanwhile.
+        let list_takes = Duration::from_millis(1500);
+        let server = HastyServer { list_takes, ..HastyServer::away(&["undone", "renamed"]).await };
+        let mut stage = Stage::open_on(&server).await;
+        stage.change(2, &server, "undone", archived(true));
+        stage.change(3, &server, "undone", archived(false));
+        stage.change(4, &server, "renamed", renamed("First"));
+        stage.change(5, &server, "renamed", renamed("Second"));
+        stage.request(6, &server, Request::SleepBot { bot_id: "scout".into() });
+        stage.request(7, &server, Request::WakeBot { bot_id: "scout".into(), keep_place: true });
+        server.come_back();
+
+        let mut told = stage.until_answered(&[2, 3, 4, 5, 6, 7]).await;
+        told.extend(stage.settle().await.0);
+        assert_eq!(server.took("undone"), [archived(true), archived(false)]);
+        assert_eq!(server.took("renamed"), [renamed("First"), renamed("Second")]);
+        let taken = server.taken.lock().unwrap().clone();
+        let place = |wanted: fn(&Request) -> bool| taken.iter().position(wanted).unwrap();
+        assert!(
+            place(|taken| matches!(taken, Request::SleepBot { .. }))
+                < place(|taken| matches!(taken, Request::WakeBot { .. }))
+        );
+        assert!(
+            told_as(&told, "undone").count() > 0 && told_as(&told, "undone").all(|thread| thread.archived_at.is_none())
+        );
+        assert!(told_as(&told, "renamed").all(|thread| thread.title == "Second"));
+        stage.handle.stop();
+    }
+
+    #[tokio::test]
+    async fn a_message_reaches_its_thread_after_the_changes_made_before_it() {
+        let server = HastyServer::away(&["t"]).await;
+        let mut stage = Stage::open_on(&server).await;
+        stage.change(2, &server, "t", renamed("First"));
+        stage.change(3, &server, "t", renamed("Second"));
+        let send = json!({ "id": 4, "type": "send", "server_id": server.key, "thread_id": "t", "text": "Hello" });
+        stage.handle.send(4, serde_json::from_value::<crate::api::Envelope>(send).unwrap().command);
+        server.come_back();
+        stage.until(|event| matches!(event, Event::Sent { .. })).await;
+        let taken = server.taken.lock().unwrap().clone();
+        assert!(
+            matches!(taken[..], [Request::Update { .. }, Request::Update { .. }, Request::Send { .. }]),
+            "{taken:?}"
+        );
+        stage.handle.stop();
+    }
+
+    #[tokio::test]
+    async fn a_change_that_fails_leaves_the_ones_after_it_and_never_shows_over_them() {
+        for failed in ["Refused", "Lost"] {
+            let server = HastyServer::away(&["t"]).await;
+            let mut stage = Stage::open_on(&server).await;
+            stage.change(2, &server, "t", renamed(failed));
+            stage.change(3, &server, "t", renamed("Wanted"));
+            server.come_back();
+            let told = stage.until_answered(&[2, 3]).await;
+            let answer = |wanted: u64| {
+                let mut answers = told.iter().enumerate().filter_map(|(at, event)| match event {
+                    Event::Reply { id, ok, .. } if *id == wanted => Some((at, *ok)),
+                    _ => None,
+                });
+                answers.next().unwrap()
+            };
+            let ((failed_at, first), (answered_at, second)) = (answer(2), answer(3));
+            assert_eq!((first, second), (false, true), "{failed}");
+            assert_eq!(server.took("t"), [renamed(failed), renamed("Wanted")]);
+            // The client that made the change that failed puts back what it showed before it.
+            let shown = told_as(&told[failed_at..answered_at], "t").next();
+            assert_eq!(shown.map(|thread| thread.title.as_str()), Some("Wanted"), "{failed}");
+            stage.handle.stop();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_the_server_never_answers_holds_up_no_other_thread_and_its_own_only_for_a_while() {
+        let server = HastyServer::away(&["stuck", "other"]).await;
+        let mut stage = Stage::open_on(&server).await;
+        stage.change(2, &server, "stuck", renamed("Unanswered"));
+        stage.change(3, &server, "stuck", renamed("After"));
+        stage.change(4, &server, "other", renamed("Other"));
+        server.come_back();
+        let told = stage.until_answered(&[4]).await;
+        assert!(!told.iter().any(|event| matches!(event, Event::Reply { id: 2 | 3, .. })));
+        stage.until_answered(&[3]).await;
+        assert_eq!(server.took("stuck"), [renamed("Unanswered"), renamed("After")]);
         stage.handle.stop();
     }
 }

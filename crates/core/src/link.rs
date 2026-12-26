@@ -21,10 +21,11 @@ use motile_protocol::wire::{
 };
 use motile_protocol::{ACTIVE_PROTOCOL, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::AbortHandle;
 
 use crate::away::Away;
+use crate::changes::{Changes, Turn};
 use crate::connection::{Closed, Connection, NOT_CONNECTED, PathKind, ServerAddr, lost, offline};
 use crate::releases::is_older;
 
@@ -161,6 +162,9 @@ pub struct Link {
     /// Tells the server whether the user is active, one after another, so that leaving the client
     /// never arrives before a press that came before it.
     activity: Mutex<Option<mpsc::UnboundedSender<(Connection, Activity)>>>,
+    pub changes: Changes,
+    /// Whether the list that comes with the next connection is still to be told to the clients.
+    pub dialing: watch::Sender<bool>,
 }
 
 enum Activity {
@@ -215,6 +219,8 @@ impl Link {
             sometimes_off: AtomicBool::new(sometimes_off),
             wanted: Notify::new(),
             activity: Mutex::new(None),
+            changes: Changes::default(),
+            dialing: watch::Sender::new(true),
         });
         if sometimes_off {
             link.lock().status.state = State::Off;
@@ -855,6 +861,22 @@ impl Link {
     }
 
     pub async fn request(&self, request: &Request) -> anyhow::Result<Message> {
+        self.ask(request, None).await
+    }
+
+    /// Asks as `request` does, once its turn has come.
+    pub async fn request_in_turn(&self, request: &Request, turn: Option<Turn>) -> anyhow::Result<Message> {
+        let Some(turn) = turn else { return self.request(request).await };
+        // While the server is away it is given up when it would be without the ones before it.
+        self.connection().await?;
+        // The list that comes with a connection may be from before the change, which has to be on its
+        // way still when it is told, or the thread would show as it was for a moment.
+        let mut dialing = self.dialing.subscribe();
+        let _ = tokio::time::timeout(RECONNECT_WAIT, dialing.wait_for(|dialing| !dialing)).await;
+        self.ask(request, turn.come().await).await
+    }
+
+    async fn ask(&self, request: &Request, turn: Option<Turn>) -> anyhow::Result<Message> {
         let connection = self.connection().await?;
         let asked = connection.request(request);
         tokio::pin!(asked);
@@ -862,7 +884,11 @@ impl Link {
             answer = &mut asked => answer,
             () = tokio::time::sleep(SUSPECT_AFTER) => match self.check(&connection).await {
                 Some(reason) => Err(lost(reason)),
-                None => asked.await,
+                None => {
+                    // The server has it and only takes long, so what comes after it can go.
+                    drop(turn);
+                    asked.await
+                }
             }
         };
         match answer {

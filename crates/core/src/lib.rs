@@ -12,6 +12,7 @@ pub mod bot_mentions;
 pub mod bots;
 pub mod browse;
 pub mod cache;
+pub mod changes;
 pub mod computer_use;
 pub mod connection;
 pub mod core;
