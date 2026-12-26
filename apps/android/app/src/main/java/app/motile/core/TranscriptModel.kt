@@ -67,6 +67,10 @@ class TranscriptModel {
     var place: TranscriptPlace? = null
     /** Where the view that shows the rows has them, null at the end. */
     var placeOfView: (() -> TranscriptPlace?)? = null
+    /** Whether the view is far enough above the end for the thread to open there again. */
+    var viewIsFarFromEnd: (() -> Boolean)? = null
+    /** Whether the view that last showed the rows was far from the end when it went. */
+    var wasFarFromEnd = false
     /** Where the core last kept the thread's place, so that a view settling there isn't kept again. */
     private var keptPlace: TranscriptPlace? = null
     private var placeKept = false
@@ -183,19 +187,29 @@ class TranscriptModel {
         if (keepsRows) showOpened()
     }
 
-    /** Tells `keep` where the view leaves the thread's rows, null at the end. It isn't told before they came. */
+    /** Tells `keep` where the thread opens again as the view leaves its rows, null at the end. It isn't told before they came. */
     fun leave(keep: (TranscriptPlace?) -> Unit) {
         if (threadID == null || awaitsRows) return
-        val view = placeOfView
-        keep(if (view != null) view() else place)
+        keep(placeToKeep())
     }
 
-    /** Tells `keep` where the view settled in the thread's rows, null at the end, when that changed. */
+    /**
+     * Where the thread opens again: null, its end, when the view isn't far from it. Where it opened
+     * stays, as how far the end is can only be told once the rows below have been laid out.
+     */
+    private fun placeToKeep(): TranscriptPlace? {
+        val view = placeOfView
+        val place = (if (view != null) view() else place) ?: return null
+        val opened = placeKept && keptPlace == place
+        val isFar = viewIsFarFromEnd?.invoke() ?: wasFarFromEnd
+        return place.takeIf { opened || isFar }
+    }
+
+    /** Tells `keep` where the thread opens again once the view settled, null at the end, when that changed. */
     fun settled(keep: (threadID: String, TranscriptPlace?) -> Unit) {
         val threadID = threadID ?: return
-        val view = placeOfView ?: return
-        if (awaitsRows || rows.isEmpty()) return
-        val place = view()
+        if (placeOfView == null || awaitsRows || rows.isEmpty()) return
+        val place = placeToKeep()
         if (placeKept && keptPlace == place) return
         keptPlace = place
         placeKept = true

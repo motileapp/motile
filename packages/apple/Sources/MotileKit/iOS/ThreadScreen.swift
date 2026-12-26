@@ -11,16 +11,9 @@ extension View {
     /// what changes with it changes in the keyboard's own animation.
     func readingKeyboard() -> some View {
         GeometryReader { proxy in
-            environment(\.keyboardShown, keyboardShown(under: proxy.frame(in: .global)))
+            environment(\.keyboardShown, Platform.keyboardHeight(under: proxy.frame(in: .global)) > 1)
         }
     }
-}
-
-/// Whether the keyboard takes the bottom of the window under `frame`.
-private func keyboardShown(under frame: CGRect) -> Bool {
-    let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-    guard let window else { return false }
-    return window.bounds.maxY - frame.maxY > window.safeAreaInsets.bottom + 1
 }
 
 /// The open thread with the composer over its end, or the start of a new one, under a top bar

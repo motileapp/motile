@@ -71,9 +71,8 @@ pub struct TranscriptView {
     /// The way back at the top of the list is in sight, so the one at the end leaves its room empty.
     top_in_sight: bool,
     trimming: bool,
-    /// Room left under the last row for what floats over the transcript's end, and the room
-    /// asked for, which waits while the rows of the thread open before are kept.
-    bottom_inset: f32,
+    /// The room asked for under the last row, for what floats over the transcript's end. It waits
+    /// while the rows of the thread open before are kept.
     wanted_bottom_inset: f32,
     /// Room above the first row for the find bar, so that it scrolls clear of the bar.
     find_cover: f32,
@@ -160,7 +159,6 @@ impl TranscriptView {
             loading_start: false,
             top_in_sight: false,
             trimming: false,
-            bottom_inset: 0.,
             wanted_bottom_inset: 0.,
             find_cover: 0.,
             measures_after_layout: false,
@@ -237,8 +235,7 @@ impl TranscriptView {
     }
 
     fn keep_settled_place(&mut self, cx: &mut Context<Self>) {
-        let at_end = self.distance_to_end(cx) < 1.;
-        let Some((thread_id, at)) = self.model.update(cx, |model, _| model.settled(at_end)) else { return };
+        let Some((thread_id, at)) = self.model.update(cx, |model, _| model.settled()) else { return };
         self.store.update(cx, |store, _| store.send(Command::KeepPlace { thread_id, agent_id: None, at }));
     }
 
@@ -286,10 +283,7 @@ impl TranscriptView {
 
     /// How far the viewport's top is below the top of the list, and how far it can go.
     fn scroll_offsets(&self, cx: &App) -> (f32, f32) {
-        let list = self.list(cx);
-        let top = -f32::from(list.scroll_px_offset_for_scrollbar().y);
-        let end = f32::from(list.max_offset_for_scrollbar().y);
-        (top, end)
+        self.model.read(cx).scroll_offsets()
     }
 
     /// How far the end is below the viewport.
@@ -307,7 +301,7 @@ impl TranscriptView {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub fn shown_area(&self, cx: &App) -> Bounds<Pixels> {
         let bounds = self.list(cx).viewport_bounds();
-        let height = (bounds.size.height - px(self.bottom_inset)).max(px(0.));
+        let height = (bounds.size.height - px(self.model.read(cx).bottom_inset)).max(px(0.));
         Bounds::new(bounds.origin, size(bounds.size.width, height))
     }
 
@@ -338,16 +332,16 @@ impl TranscriptView {
 
     fn show_bottom_inset(&mut self, cx: &mut Context<Self>) {
         let inset = self.wanted_bottom_inset;
-        if inset == self.bottom_inset || self.model.read(cx).keeps_rows {
+        let shown = self.model.read(cx).bottom_inset;
+        if inset == shown || self.model.read(cx).keeps_rows {
             return;
         }
         // Before the rows are laid out the end can't be told apart from a place they opened at.
         let near_end = self.viewport_height(cx) > 0. && self.distance_to_end(cx) < NEAR_END;
-        if inset > self.bottom_inset && near_end && !self.pinned(cx) {
+        if inset > shown && near_end && !self.pinned(cx) {
             self.list(cx).set_follow_mode(FollowMode::Tail);
         }
-        self.bottom_inset = inset;
-        self.model.read(cx).bottom_changed();
+        self.model.update(cx, |model, _| model.set_bottom_inset(inset));
         cx.notify();
     }
 
@@ -722,7 +716,7 @@ impl TranscriptView {
         let reach = if reply { OUTLINE_REACH } else { 0. };
         let covered = self.top_padding() + self.find_cover_now(cx) + reach;
         let shown_top = area.top() + px(covered);
-        let shown_bottom = area.bottom() - px(self.bottom_inset + reach);
+        let shown_bottom = area.bottom() - px(self.model.read(cx).bottom_inset + reach);
         let row = list.bounds_for_item(item);
         let row_in_sight = row.is_some_and(|row| row.bottom() > shown_top && row.top() < shown_bottom);
         if !reveal.placed {
@@ -731,7 +725,7 @@ impl TranscriptView {
             reveal.placed = true;
             if !row_in_sight {
                 list.scroll_to(ListOffset { item_ix: item, offset_in_item: px(0.) });
-                list.scroll_by(px(-(covered + (viewport - covered - self.bottom_inset - reach) * 0.4)));
+                list.scroll_by(px(-(covered + (viewport - covered - self.model.read(cx).bottom_inset - reach) * 0.4)));
                 // Rows above that were never measured count as no height, which lands past them.
                 if list.logical_scroll_top().item_ix > item {
                     list.scroll_to(ListOffset { item_ix: item, offset_in_item: px(0.) });
@@ -1067,13 +1061,14 @@ impl Render for TranscriptView {
             let (first, last) = model.reply_items(row_id)?;
             Some((first, last, row_id.clone(), *at))
         });
-        let faces = (rows::chat_face_room(&ctx, cx) > 0.)
-            .then(|| chat_faces(list_state.clone(), items.clone(), rows.clone(), ctx.width, self.bottom_inset));
+        let faces = (rows::chat_face_room(&ctx, cx) > 0.).then(|| {
+            chat_faces(list_state.clone(), items.clone(), rows.clone(), ctx.width, self.model.read(cx).bottom_inset)
+        });
         let needs_highlight = self.needs_highlight.clone();
         let drawn = self.drawn.clone();
         let requested = self.requested_highlight.clone();
         let entity = cx.entity().downgrade();
-        let bottom = self.bottom_inset;
+        let bottom = self.model.read(cx).bottom_inset;
         let top = self.top_padding() + self.find_cover;
         let padding = self.side_padding();
         let held = {

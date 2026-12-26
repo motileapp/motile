@@ -97,6 +97,9 @@ final class TranscriptView: FlippedView, RowOwner {
     }
     private var shownBottomInset: CGFloat = 0
 
+    /// How much of the bottom the keyboard takes, which `bottomInset` or the view's height counts.
+    var keyboardHeight: CGFloat = 0
+
     /// How far up from the view's bottom the rows fade out: nothing at the bottom, all there
     /// from this height on.
     var bottomFade: CGFloat = 0 {
@@ -234,6 +237,8 @@ final class TranscriptView: FlippedView, RowOwner {
     private static let pinDistance: CGFloat = 1
     /// How close to the end the viewport has to be to go to the end when the keyboard opens.
     private static let nearEnd: CGFloat = 80
+    /// How many pages above the end the viewport has to be for the thread to open there again.
+    private static let keepsPlaceAfterPages: CGFloat = 0.5
 
     /// How far the end has to be below the viewport for the jump button to show.
     private var jumpDistance: CGFloat { max(100, viewportHeight / 4) }
@@ -613,6 +618,13 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Where the viewport shows the rows, nil while it follows the end.
     var place: TranscriptPlace? {
         currentAnchor().map { TranscriptPlace(rowID: $0.id, delta: $0.delta) }
+    }
+
+    /// Whether the viewport is far enough above the end for the thread to open there again. A page
+    /// is what shows of the rows without the keyboard, which moves the end as far down as it covers.
+    var isFarFromEnd: Bool {
+        let page = viewportHeight - topInset - shownBottomInset + keyboardHeight
+        return endY - scroller.offsetY - keyboardHeight >= page * Self.keepsPlaceAfterPages
     }
 
     /// Where finding starts: the first row that shows below the top bar and a find bar that covers

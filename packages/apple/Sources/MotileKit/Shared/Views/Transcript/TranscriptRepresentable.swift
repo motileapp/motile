@@ -16,6 +16,7 @@ struct TranscriptRepresentable {
     let bottomInset: CGFloat
     /// How far up from its bottom the transcript fades out.
     var bottomFade: CGFloat = 0
+    var keyboardHeight: CGFloat = 0
 
     private var model: TranscriptModel { page?.transcript ?? sideChat?.transcript ?? (ofAgent ? store.agentTranscript : store.transcript) }
     /// The open thread's own transcript, not one shown beside it.
@@ -37,6 +38,7 @@ struct TranscriptRepresentable {
         view.topTaken = findCover > 0 || store.openToast != nil || store.showsFinding
         view.bottomInset = bottomInset
         view.bottomFade = bottomFade
+        view.keyboardHeight = keyboardHeight
         view.measuresAhead = ofThread
         view.onNeedHighlight = { rowIDs in
             guard let threadID = model.threadID else { return }
@@ -146,6 +148,7 @@ struct TranscriptRepresentable {
         let hooks = TranscriptModel.Hooks(
             reset: { [weak view] rows, place in view?.reset(rows: rows, at: place) },
             place: { [weak view] in view?.place },
+            isFarFromEnd: { [weak view] in view?.isFarFromEnd ?? false },
             keep: { [weak view] in view?.keepRows() },
             splice: { [weak view] start, remove, rows in view?.splice(start: start, remove: remove, rows: rows) },
             pending: { [weak view] rows in view?.setPending(rows) },
@@ -173,6 +176,7 @@ struct TranscriptRepresentable {
         view.topTaken = findCover > 0 || store.openToast != nil || store.showsFinding
         view.bottomInset = bottomInset
         view.bottomFade = bottomFade
+        view.keyboardHeight = keyboardHeight
     }
 
     private var findCover: CGFloat { ofThread && store.find.shown ? FindBar.cover : 0 }
@@ -208,7 +212,8 @@ extension View {
                                 bottomInset: place.room.map {
                                     proxy.size.height - proxy[$0].minY + TranscriptView.composerGap - TranscriptView.overlayGap
                                 } ?? 0,
-                                bottomFade: place.box.map { proxy.size.height - proxy[$0].midY } ?? 0
+                                bottomFade: place.box.map { proxy.size.height - proxy[$0].midY } ?? 0,
+                                keyboardHeight: Platform.keyboardHeight(under: safe.frame(in: .global))
                             )
                         }
                         // Each is a view of its own, joined to its own model.

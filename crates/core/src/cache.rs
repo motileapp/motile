@@ -53,8 +53,10 @@ CREATE TABLE IF NOT EXISTS held (
     end INTEGER NOT NULL,
     PRIMARY KEY (thread_id, start)
 );
--- Where the client last left each thread's transcript, which it opens at again.
-CREATE TABLE IF NOT EXISTS places (thread_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+-- Where the client last left each thread's transcript, which it opens at again. `places` held
+-- those from when a thread left right above its end was kept there too.
+DROP TABLE IF EXISTS places;
+CREATE TABLE IF NOT EXISTS kept_places (thread_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 -- What each server last listed of its projects' skills, which the composers offer at once.
 CREATE TABLE IF NOT EXISTS skills (
     server_id TEXT NOT NULL,
@@ -253,7 +255,7 @@ impl Cache {
     pub fn clear(&self) {
         let _ = self.connection().execute_batch(
             "DELETE FROM kv; DELETE FROM servers; DELETE FROM projects; DELETE FROM threads; DELETE FROM items;
-             DELETE FROM held; DELETE FROM places; DELETE FROM skills; DELETE FROM media_items; DELETE FROM media_totals;",
+             DELETE FROM held; DELETE FROM kept_places; DELETE FROM skills; DELETE FROM media_items; DELETE FROM media_totals;",
         );
     }
 
@@ -545,7 +547,9 @@ impl Cache {
     /// Where the client left each thread, by the thread's id.
     pub fn places<T: DeserializeOwned>(&self) -> Vec<(String, T)> {
         let connection = self.connection();
-        let Ok(mut statement) = connection.prepare("SELECT thread_id, payload FROM places") else { return Vec::new() };
+        let Ok(mut statement) = connection.prepare("SELECT thread_id, payload FROM kept_places") else {
+            return Vec::new();
+        };
         let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)));
         let Ok(rows) = rows else { return Vec::new() };
         rows.flatten().filter_map(|(thread_id, text)| Some((thread_id, serde_json::from_str(&text).ok()?))).collect()
@@ -556,11 +560,11 @@ impl Cache {
         let connection = self.connection();
         let _ = match place {
             Some(place) => connection.execute(
-                "INSERT INTO places (thread_id, payload) VALUES (?1, ?2)
+                "INSERT INTO kept_places (thread_id, payload) VALUES (?1, ?2)
                  ON CONFLICT(thread_id) DO UPDATE SET payload = excluded.payload",
                 params![thread_id, serde_json::to_string(place).unwrap_or_default()],
             ),
-            None => connection.execute("DELETE FROM places WHERE thread_id = ?1", [thread_id]),
+            None => connection.execute("DELETE FROM kept_places WHERE thread_id = ?1", [thread_id]),
         };
     }
 
@@ -841,7 +845,7 @@ pub fn sweep_media_once(path: &Path, sweep: impl FnOnce(&HashSet<String>)) -> ru
 fn drop_items<P: Params + Clone>(connection: &Connection, threads: &str, parameters: P) -> Vec<String> {
     let dropped = shown_media(connection, &format!("thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM held WHERE thread_id IN ({threads})"), parameters.clone());
-    let _ = connection.execute(&format!("DELETE FROM places WHERE thread_id IN ({threads})"), parameters.clone());
+    let _ = connection.execute(&format!("DELETE FROM kept_places WHERE thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM media_items WHERE thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM media_totals WHERE thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM items WHERE thread_id IN ({threads})"), parameters);
@@ -947,6 +951,26 @@ mod tests {
             [("t", Some(5.0))]
         );
         assert_eq!(cache.activity("t"), None);
+    }
+
+    #[test]
+    fn places_kept_right_above_a_threads_end_go_once_and_new_ones_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE places (thread_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+             INSERT INTO places VALUES ('t', '1');",
+        )
+        .unwrap();
+        drop(old);
+
+        let cache = Cache::open(&path).unwrap();
+        assert_eq!(cache.places::<u64>(), []);
+        cache.set_place("t", Some(&2));
+        drop(cache);
+
+        assert_eq!(Cache::open(&path).unwrap().places::<u64>(), [("t".to_string(), 2)]);
     }
 
     #[test]

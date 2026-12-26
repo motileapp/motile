@@ -30,11 +30,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -95,6 +97,7 @@ import app.motile.core.TranscriptPlace
 import app.motile.core.RevealLight
 import app.motile.core.revealed
 import app.motile.core.ViewedMedia
+import app.motile.layout.keyboard
 import app.motile.panel.DiffScope
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
@@ -360,6 +363,8 @@ object TranscriptView {
     val jumpButtonSide = 38.dp
     /** How close to the end the viewport has to be to go to the end when the keyboard opens. */
     val nearEnd = 80.dp
+    /** How many pages above the end the viewport has to be for the thread to open there again. */
+    const val keepsPlaceAfterPages = 0.5f
 
     /** Where the jump button stands above the bottom, over the composer's gap. */
     fun jumpButtonBottom(bottom: Dp, gap: Dp = jumpButtonGap): Dp = max(gap.value, (bottom - composerGap + gap).value).dp
@@ -435,6 +440,22 @@ fun TranscriptView(
         val pinned = if (follower.hold != null) follower.wasPinned else follower.pinned
         if (pinned) null else entries.placeAt(state, density)
     }
+    val heights = remember(model) { RowHeights() }
+    val hidden = remember(follower, state, entries) {
+        derivedStateOf {
+            if (model.rows.isEmpty()) return@derivedStateOf null
+            val info = state.layoutInfo
+            val first = info.visibleItemsInfo.firstOrNull() ?: return@derivedStateOf null
+            val last = info.visibleItemsInfo.last()
+            heights.note(info)
+            val keys = { index: Int -> entryKey(entries[index]) }
+            val viewport = info.viewportSize.height.toFloat()
+            // The layout is the last one's, of more entries than there are once earlier rows were trimmed.
+            val above = heights.between(keys, 0, min(first.index, entries.size)) - first.offset
+            val below = last.offset + last.size - info.viewportEndOffset + heights.between(keys, last.index + 1, entries.size)
+            Hidden(above, below, viewport)
+        }
+    }
     // The way back at the end only shows while the one at the top is out of sight; its room stays, so that nothing moves when it does.
     val topInSight by remember(state, entries) { derivedStateOf { entries.firstOrNull() is StartedBy && state.firstVisibleItemIndex == 0 } }
     val actions = remember(model, resets) { TranscriptActions(store, model, ofAgent) }
@@ -442,6 +463,15 @@ fun TranscriptView(
     val animates = model.activity.running && model.live && !Platform.reducesMotion
     val top = contentPadding.calculateTopPadding()
     val bottom = kept.bottom
+    // A page is what shows of the rows without the keyboard, which moves the end as far down as it covers.
+    val keyboard = WindowInsets.keyboard
+    val navigation = WindowInsets.navigationBars
+    val isFarFromEnd by rememberUpdatedState {
+        val (_, below, viewport) = hidden.value ?: return@rememberUpdatedState false
+        val covered = max(0, keyboard.getBottom(density) - navigation.getBottom(density))
+        val page = viewport - with(density) { (top + bottom).toPx() } + covered
+        below + state.layoutInfo.afterContentPadding - covered >= page * TranscriptView.keepsPlaceAfterPages
+    }
     val listTop = remember(state) { floatArrayOf(0f) }
     // The find bar's room above the first row, so that it scrolls clear of the bar. The rows in view stay where they are, unless they start at the top, where they make room for it.
     val coverPx = with(density) { findCover.roundToPx() }
@@ -459,11 +489,17 @@ fun TranscriptView(
     DisposableEffect(model) {
         val view = { place() }
         val finds = { cover: Dp -> findFrom(cover) }
+        val far = { isFarFromEnd() }
         model.placeOfView = view
+        model.viewIsFarFromEnd = far
         model.findFromOfView = finds
         onDispose {
-            if (!model.keepsRows) model.place = view()
+            if (!model.keepsRows) {
+                model.place = view()
+                model.wasFarFromEnd = far()
+            }
             if (model.placeOfView === view) model.placeOfView = null
+            if (model.viewIsFarFromEnd === far) model.viewIsFarFromEnd = null
             if (model.findFromOfView === finds) model.findFromOfView = null
         }
     }
@@ -816,22 +852,6 @@ fun TranscriptView(
                 if (follower.pinned || state.layoutInfo.totalItemsCount == 0) return@derivedStateOf false
                 val remaining = state.remaining() ?: return@derivedStateOf true
                 remaining >= max(with(density) { 100.dp.toPx() }, state.layoutInfo.viewportSize.height / 4f)
-            }
-        }
-        val heights = remember(model) { RowHeights() }
-        val hidden = remember(follower, state, entries) {
-            derivedStateOf {
-                if (model.rows.isEmpty()) return@derivedStateOf null
-                val info = state.layoutInfo
-                val first = info.visibleItemsInfo.firstOrNull() ?: return@derivedStateOf null
-                val last = info.visibleItemsInfo.last()
-                heights.note(info)
-                val keys = { index: Int -> entryKey(entries[index]) }
-                val viewport = info.viewportSize.height.toFloat()
-                // The layout is the last one's, of more entries than there are once earlier rows were trimmed.
-                val above = heights.between(keys, 0, min(first.index, entries.size)) - first.offset
-                val below = last.offset + last.size - info.viewportEndOffset + heights.between(keys, last.index + 1, entries.size)
-                Hidden(above, below, viewport)
             }
         }
         // Three screens up from the end, unless the view is at the thread's top already.

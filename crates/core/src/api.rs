@@ -977,7 +977,7 @@ pub enum Command {
         thread_id: String,
     },
     /// Where the client left the thread's transcript, or with `agent_id` the agent's: `at` a row,
-    /// or without it at the end. The transcript opens there again until the client quits.
+    /// or without it at or near the end. The transcript opens there again; an agent's until the client quits.
     KeepPlace {
         thread_id: String,
         #[serde(default)]
