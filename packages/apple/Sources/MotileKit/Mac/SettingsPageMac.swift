@@ -256,6 +256,7 @@ struct SettingsPage: View {
         accountSwitching
         computerUse
         answeringDialogs
+        autoApproving
         fullDiskAccess
         removedServers
     }
@@ -393,16 +394,7 @@ struct SettingsPage: View {
         let servers = store.servers.filter { $0.state == .connected && $0.autoUpdate != nil }
         if !servers.isEmpty {
             SettingsGroup("auto-update", "Update Automatically", caption: Server.autoUpdateCaption) {
-                allServersRow(\.autoUpdate)
-                ForEach(servers) { server in
-                    SettingsRow(control: Switch.height) {
-                        serverName(server)
-                    } trailing: {
-                        Switch(isOn: Binding { store.allServers.autoUpdate || server.autoUpdate == true } set: { store.setAutoUpdate($0, on: server) })
-                            .disabled(store.allServers.autoUpdate)
-                    }
-                    if server.id != servers.last?.id { ThemeDivider() }
-                }
+                ServerSwitches(\.autoUpdate, servers: servers) { $0.autoUpdate == true } set: { store.setAutoUpdate($0, on: $1) }
             }
         }
     }
@@ -413,32 +405,10 @@ struct SettingsPage: View {
         let servers = store.servers.filter { $0.state == .connected && store.canChooseRestart($0) }
         if !servers.isEmpty {
             SettingsGroup("continue-limits", "Continue After Usage Limits", caption: "A thread whose agent reached its usage limit goes on once the limit resets.") {
-                allServersRow(\.continueAfterLimits)
-                ForEach(servers) { server in
-                    SettingsRow(control: Switch.height) {
-                        serverName(server)
-                    } trailing: {
-                        Switch(isOn: Binding { store.allServers.continueAfterLimits || server.continueAfterLimits } set: {
-                            store.setContinueSettings(afterLimits: $0, afterRestarts: server.continueAfterRestarts, on: server)
-                        })
-                        .disabled(store.allServers.continueAfterLimits)
-                    }
-                    if server.id != servers.last?.id { ThemeDivider() }
-                }
+                ServerSwitches(\.continueAfterLimits, servers: servers) { $0.continueAfterLimits } set: { store.setContinueSettings(afterLimits: $0, afterRestarts: $1.continueAfterRestarts, on: $1) }
             }
             SettingsGroup("continue-restarts", "Continue After Restarts", caption: "When your server comes back from a restart, agents that were working carry on.") {
-                allServersRow(\.continueAfterRestarts)
-                ForEach(servers) { server in
-                    SettingsRow(control: Switch.height) {
-                        serverName(server)
-                    } trailing: {
-                        Switch(isOn: Binding { store.allServers.continueAfterRestarts || server.continueAfterRestarts } set: {
-                            store.setContinueSettings(afterLimits: server.continueAfterLimits, afterRestarts: $0, on: server)
-                        })
-                        .disabled(store.allServers.continueAfterRestarts)
-                    }
-                    if server.id != servers.last?.id { ThemeDivider() }
-                }
+                ServerSwitches(\.continueAfterRestarts, servers: servers) { $0.continueAfterRestarts } set: { store.setContinueSettings(afterLimits: $1.continueAfterLimits, afterRestarts: $0, on: $1) }
             }
         }
     }
@@ -449,32 +419,10 @@ struct SettingsPage: View {
         let servers = store.servers.filter { $0.state == .connected && $0.keepsAccountSwitching }
         if !servers.isEmpty {
             SettingsGroup("pick-account", "Pick the Account for New Threads", caption: "New threads start on the account with the most room.") {
-                allServersRow(\.pickAccountForNewThreads)
-                ForEach(servers) { server in
-                    SettingsRow(control: Switch.height) {
-                        serverName(server)
-                    } trailing: {
-                        Switch(isOn: Binding { store.allServers.pickAccountForNewThreads || server.picksAccountForNewThreads } set: {
-                            store.setAccountSwitching(newThreads: $0, atLimits: server.switchesAccountsAtLimits, on: server)
-                        })
-                        .disabled(store.allServers.pickAccountForNewThreads)
-                    }
-                    if server.id != servers.last?.id { ThemeDivider() }
-                }
+                ServerSwitches(\.pickAccountForNewThreads, servers: servers) { $0.picksAccountForNewThreads } set: { store.setAccountSwitching(newThreads: $0, atLimits: $1.switchesAccountsAtLimits, on: $1) }
             }
             SettingsGroup("switch-accounts", "Switch Accounts at Usage Limits", caption: "A thread whose account reaches its limit goes on with the account with the most room.") {
-                allServersRow(\.switchAccountsAtLimits)
-                ForEach(servers) { server in
-                    SettingsRow(control: Switch.height) {
-                        serverName(server)
-                    } trailing: {
-                        Switch(isOn: Binding { store.allServers.switchAccountsAtLimits || server.switchesAccountsAtLimits } set: {
-                            store.setAccountSwitching(newThreads: server.picksAccountForNewThreads, atLimits: $0, on: server)
-                        })
-                        .disabled(store.allServers.switchAccountsAtLimits)
-                    }
-                    if server.id != servers.last?.id { ThemeDivider() }
-                }
+                ServerSwitches(\.switchAccountsAtLimits, servers: servers) { $0.switchesAccountsAtLimits } set: { store.setAccountSwitching(newThreads: $1.picksAccountForNewThreads, atLimits: $0, on: $1) }
             }
         }
     }
@@ -484,13 +432,11 @@ struct SettingsPage: View {
         let servers = store.servers.filter { $0.state == .connected && $0.computerUse != nil }
         if !servers.isEmpty {
             SettingsGroup("computer-use", "Computer Use", caption: "Agents can see and use the apps on the server's screen.") {
-                allServersRow(\.computerUse)
-                ForEach(servers) { server in
+                ServerSwitches(all: \.computerUse, servers: servers, isOn: { $0.computerUse?.enabled == true }) { server in
                     let computerUse = server.computerUse
-                    let on = Switch(isOn: Binding { store.allServers.computerUse || computerUse?.enabled == true } set: {
+                    let on = Switch(isOn: Binding { computerUse?.enabled == true } set: {
                         store.setComputerUse($0, on: server)
                     })
-                    .disabled(store.allServers.computerUse)
                     if let opens = computerUse?.opens {
                         SettingsRow(control: Switch.height) {
                             SettingsLabel(server.name, description: computerUse?.problem, icon: .server)
@@ -507,7 +453,6 @@ struct SettingsPage: View {
                             on
                         }
                     }
-                    if server.id != servers.last?.id { ThemeDivider() }
                 }
             }
         }
@@ -518,16 +463,17 @@ struct SettingsPage: View {
         let servers = store.servers.filter { $0.state == .connected && $0.computerUse != nil && $0.answerDialogs != nil }
         if !servers.isEmpty {
             SettingsGroup("answer-dialogs", "Answer System Dialogs", caption: Server.answerDialogsCaption) {
-                allServersRow(\.answerDialogs)
-                ForEach(servers) { server in
-                    SettingsRow(control: Switch.height) {
-                        serverName(server)
-                    } trailing: {
-                        Switch(isOn: Binding { store.allServers.answerDialogs || server.answerDialogs == true } set: { store.setAnswerDialogs($0, on: server) })
-                            .disabled(store.allServers.answerDialogs)
-                    }
-                    if server.id != servers.last?.id { ThemeDivider() }
-                }
+                ServerSwitches(\.answerDialogs, servers: servers) { $0.answerDialogs == true } set: { store.setAnswerDialogs($0, on: $1) }
+            }
+        }
+    }
+
+    /// Whether each server allows what agents with full access still ask for.
+    @ViewBuilder private var autoApproving: some View {
+        let servers = store.servers.filter { $0.state == .connected && $0.autoApprove != nil }
+        if !servers.isEmpty {
+            SettingsGroup("auto-approve", "Dangerously Auto-Approve", caption: Server.autoApproveCaption) {
+                ServerSwitches(\.autoApprove, servers: servers) { $0.autoApprove == true } set: { store.setAutoApprove($0, on: $1) }
             }
         }
     }
@@ -551,22 +497,6 @@ struct SettingsPage: View {
                     if server.id != servers.last?.id { ThemeDivider() }
                 }
             }
-        }
-    }
-
-    /// Turns the setting on for every server, those linked later too.
-    @ViewBuilder private func allServersRow(_ setting: WritableKeyPath<AllServers, Bool>) -> some View {
-        if store.allServers.available {
-            SettingsRow(control: Switch.height) {
-                SettingsLabel("All servers")
-            } trailing: {
-                Switch(isOn: Binding { store.allServers[keyPath: setting] } set: {
-                    var settings = store.allServers
-                    settings[keyPath: setting] = $0
-                    store.setAllServers(settings)
-                })
-            }
-            ThemeDivider()
         }
     }
 
@@ -1041,7 +971,7 @@ struct SettingsGroup<Content: View>: View {
                 VStack(spacing: 0) {
                     content
                 }
-                .card()
+                .card(coversCorners: true)
             } else {
                 VStack(spacing: 12) {
                     content
@@ -1227,6 +1157,128 @@ struct SettingsRow<Leading: View, Trailing: View>: View {
         }
         .padding(.horizontal, settingsInset)
         .frame(minHeight: settingsRowHeight)
+    }
+}
+
+private let settingsFoldGap: CGFloat = 8
+/// How far the rows a `SettingsFoldRow` folds away stand in, so their names line up with its own
+/// past the chevron.
+let settingsFoldIndent = IconSize.sm.rawValue + settingsFoldGap
+
+/// A row that folds the rows under it away, with a control of its own.
+struct SettingsFoldRow<Trailing: View>: View {
+    let title: String
+    let description: String?
+    let icon: Symbol?
+    let value: String?
+    let control: CGFloat
+    let open: Bool
+    let toggle: () -> Void
+    let trailing: Trailing
+    @State private var hovered = false
+    /// The pointer is on its control, which the row's light would hide, so the row stays unlit.
+    @State private var onControl = false
+
+    init(
+        _ title: String, description: String? = nil, icon: Symbol? = nil, value: String? = nil,
+        control: CGFloat = ControlSize.large.height, open: Bool, toggle: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.title = title
+        self.description = description
+        self.icon = icon
+        self.value = value
+        self.control = control
+        self.open = open
+        self.toggle = toggle
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        SettingsRow(control: control) {
+            HStack(alignment: .top, spacing: settingsFoldGap) {
+                Chevron(open: open)
+                    .foregroundStyle(Color.themeMutedForeground)
+                    .frame(height: settingsTitleLine)
+                    .offset(y: settingsMarkDrop)
+                SettingsLabel(title, description: description, icon: icon)
+            }
+            .allowsHitTesting(false)
+        } trailing: {
+            HStack(spacing: settingsRowSpacing) {
+                if let value {
+                    Text(value)
+                        .font(.ui(.sm).monospacedDigit())
+                        .foregroundStyle(Color.themeMutedForeground)
+                        .allowsHitTesting(false)
+                }
+                trailing.onHover { onControl = $0 }
+            }
+        }
+        .background {
+            Button(action: toggle) { Color.clear }
+                .buttonStyle(.highlight(radius: 0, hovered: hovered && !onControl))
+                .accessibilityLabel(title)
+                .accessibilityValue(open ? "Expanded" : "Collapsed")
+        }
+        .onHover { hovered = $0 }
+    }
+}
+
+/// A setting each server has, under one switch for every server, those linked later too, which folds
+/// the servers' own away. While no server can keep that one, the servers' stand alone.
+private struct ServerSwitches<Row: View>: View {
+    @Environment(AppStore.self) private var store
+    let all: WritableKeyPath<AllServers, Bool>
+    let servers: [Server]
+    let isOn: (Server) -> Bool
+    @ViewBuilder let row: (Server) -> Row
+    @State private var open = false
+
+    var body: some View {
+        if store.allServers.available {
+            SettingsFoldRow(
+                "All servers", value: "\(servers.count(where: isOn)) of \(servers.count)",
+                control: Switch.height, open: open, toggle: { open.toggle() }
+            ) {
+                Switch(isOn: Binding { store.allServers[keyPath: all] } set: {
+                    var settings = store.allServers
+                    settings[keyPath: all] = $0
+                    store.setAllServers(settings)
+                })
+            }
+            if open {
+                ForEach(servers) { server in
+                    ThemeDivider()
+                    row(server).padding(.leading, settingsFoldIndent)
+                }
+            }
+        } else {
+            ForEach(servers) { server in
+                row(server)
+                if server.id != servers.last?.id { ThemeDivider() }
+            }
+        }
+    }
+}
+
+extension ServerSwitches where Row == ServerSwitchRow {
+    init(_ all: WritableKeyPath<AllServers, Bool>, servers: [Server], isOn: @escaping (Server) -> Bool, set: @escaping (Bool, Server) -> Void) {
+        self.init(all: all, servers: servers, isOn: isOn) { ServerSwitchRow(server: $0, isOn: isOn($0), set: set) }
+    }
+}
+
+/// A server's own switch.
+private struct ServerSwitchRow: View {
+    let server: Server
+    let isOn: Bool
+    let set: (Bool, Server) -> Void
+
+    var body: some View {
+        SettingsRow(control: Switch.height) {
+            SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: server.icon.symbol)
+        } trailing: {
+            Switch(isOn: Binding { isOn } set: { set($0, server) })
+        }
     }
 }
 

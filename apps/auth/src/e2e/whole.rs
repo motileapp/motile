@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use motile_core::all_servers::AllServersView;
 use motile_core::api::{AccountView, Command, Config, Event, ProjectView, ScrollAt, ServerView, ThreadView};
 use motile_core::bots::{BotSection, BotView};
 use motile_core::core::{Handle, start};
@@ -47,6 +48,7 @@ struct Client {
     next_id: u64,
     account: AccountView,
     servers: Vec<ServerView>,
+    all_servers: AllServersView,
     threads: HashMap<String, ThreadView>,
     bots: HashMap<String, BotView>,
     projects: Vec<ProjectView>,
@@ -99,6 +101,7 @@ impl Client {
             next_id: 0,
             account: AccountView::default(),
             servers: Vec::new(),
+            all_servers: AllServersView::default(),
             threads: HashMap::new(),
             bots: HashMap::new(),
             projects: Vec::new(),
@@ -117,6 +120,7 @@ impl Client {
         match event.clone() {
             Event::Account { account } => self.account = account,
             Event::Servers { servers } => self.servers = servers,
+            Event::AllServers { all_servers } => self.all_servers = all_servers,
             Event::ServerPath { server_id, path, rtt_ms } => {
                 if let Some(server) = self.servers.iter_mut().find(|server| server.id == server_id) {
                     (server.path, server.rtt_ms) = (path, rtt_ms);
@@ -198,7 +202,6 @@ impl Client {
             | Event::Found { .. }
             | Event::Reveal { .. }
             | Event::Gateway { .. }
-            | Event::AllServers { .. }
             | Event::Preferences { .. }
             | Event::ServerStats { .. }
             | Event::SkillsChanged { .. }
@@ -1439,6 +1442,7 @@ async fn a_server_linked_later_has_the_settings_every_server_has_on_at_once(db: 
                 switch_accounts_at_limits: true,
                 computer_use: false,
                 answer_dialogs: true,
+                auto_approve: true,
                 auto_update: true,
             };
             client.ask(all).await.unwrap();
@@ -1465,10 +1469,39 @@ async fn a_server_linked_later_has_the_settings_every_server_has_on_at_once(db: 
         store.setting("auto_update").as_deref() == Some("true")
             && store.setting("switch_accounts_at_limits").as_deref() == Some("true")
             && store.setting("answer_dialogs").as_deref() == Some("true")
+            && store.setting("auto_approve").as_deref() == Some("true")
             && store.setting("all_servers").is_some_and(|kept| kept.contains("\"auto_update\":true"))
     };
     while !caught_up() {
         assert!(Instant::now() < deadline, "the new server doesn't update itself");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+
+    // Turned off on one server, a setting stays on on the other; turned off for all, it goes off there too.
+    let stores: Vec<Store> = servers.iter().map(|(_, data, ..)| Store::open(&data.database()).unwrap()).collect();
+    let kept = |name: &str| -> Vec<bool> {
+        stores.iter().map(|store| store.setting(name).as_deref() == Some("true")).collect()
+    };
+    let first = servers[0].2.public();
+    client.ask(Command::SetAutoUpdate { server_id: first.clone(), enabled: false }).await.unwrap();
+    client.until("one server alone doesn't update itself", |client| !client.all_servers.auto_update).await;
+    assert_eq!(kept("auto_update"), [false, true]);
+    let all = Command::SetAllServers {
+        continue_after_limits: true,
+        continue_after_restarts: true,
+        pick_account_for_new_threads: true,
+        switch_accounts_at_limits: true,
+        computer_use: false,
+        answer_dialogs: true,
+        auto_approve: false,
+        auto_update: false,
+    };
+    client.ask(all).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while kept("auto_approve") != [false, false] {
+        assert!(Instant::now() < deadline, "a server still approves by itself");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(kept("auto_update"), [false, true], "only what was on for every server is turned off");
+    assert_eq!(kept("answer_dialogs"), [true, true]);
 }

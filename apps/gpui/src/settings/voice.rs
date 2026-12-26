@@ -12,10 +12,8 @@ use serde_json::json;
 use super::account_sheet::field;
 use super::agent_gateway::{large, outline};
 use super::layout::{
-    Cut, GROUP_GAP, INSET, MARK_DROP, ROW_HEIGHT, TITLE_LINE, footed_label, group, label, large_outset, more, note,
-    row, switch_row,
+    Cut, FOLD_INDENT, GROUP_GAP, INSET, fold_row, footed_label, group, label, large_outset, more, note, row, switch_row,
 };
-use super::mcp_gateway::TOOL_INDENT;
 use super::page::SettingsPage;
 use crate::composer::dictation::wave;
 use crate::dictation::MICROPHONES;
@@ -26,12 +24,11 @@ use crate::store::voice::{
     Compute, MicTest, Model, ModelStatus, ModelTest, Provider, ShortcutMode, Target, Word, provider_name,
     provider_symbol,
 };
-use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
+use crate::theme::{ControlSize, Surface, TextSize, colors};
 use crate::ui::menu::{Menu, MenuIcon};
 use crate::ui::modal::modal;
 use crate::ui::{
-    ActionButton, ActionMenu, Chip, Highlight, InputField, Segmented, Switch, card_default, divider_on, edges, icons,
-    tabular_numbers,
+    ActionButton, ActionMenu, Chip, InputField, Segmented, Switch, card_default, divider_on, tabular_numbers,
 };
 
 /// The languages the voice can be set to, by their BCP 47 tags, after Auto.
@@ -548,7 +545,6 @@ impl VoicePage {
 
     /// A provider offered by several servers, which unfolds them; its button sets the key on every one.
     fn provider_fold(&self, offer: &Offer, open: bool, cx: &mut Context<Self>) -> AnyElement {
-        let c = colors(cx);
         let store = self.store.read(cx);
         let keyed: Vec<String> = offer
             .servers
@@ -565,50 +561,11 @@ impl VoicePage {
         let servers = offer.servers.iter().map(|(server, _)| server.clone()).collect();
         let title = if every { "Change All Keys" } else { "Add Key to All" };
         let button = self.key_button(named("voice-provider-key", &offer.id), title, &offer.id, servers);
-        let name = SharedString::from(format!("voice-provider-{}", offer.id));
+        let name = format!("voice-provider-{}", offer.id);
         let icon = Some(provider_symbol(&offer.id));
         let leading = label(provider_name(&offer.id).to_string(), Some(description), icon, Cut::Wraps, cx);
         let (page, id) = (cx.weak_entity(), offer.id.clone());
-        div()
-            .id(ElementId::Name(name.clone()))
-            .group(name.clone())
-            .relative()
-            .pl(px(INSET))
-            .pr(px(INSET - large_outset()))
-            .min_h(px(ROW_HEIGHT))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .cursor_default()
-            .child(
-                Highlight::new()
-                    .surface(Surface::Card)
-                    .radius(Radius::MD)
-                    .inset(edges(3., 4., 3., 4.))
-                    .render(name, cx),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .py(px(10.))
-                    .flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .h(px(TITLE_LINE))
-                            .relative()
-                            .top(px(MARK_DROP))
-                            .flex()
-                            .items_center()
-                            .text_color(c.muted_foreground)
-                            .child(icons::symbol("chevron-right", IconSize::Md).rotate(if open { 90. } else { 0. })),
-                    )
-                    .child(leading),
-            )
-            .child(div().block_mouse_except_scroll().child(button))
+        fold_row(name, open, leading, None, button, large_outset(), cx)
             .on_click(move |_, _, cx| {
                 let _ = page.update(cx, |page, cx| {
                     page.folds.insert(id.clone(), !open);
@@ -663,7 +620,7 @@ impl VoicePage {
             self.key_button(named("voice-provider-server-key", &key), action, &provider.id, vec![server.to_string()]);
         trailing.push(button.into_any_element());
         let leading = label(title, Some(description), Some(icon), Cut::Wraps, cx);
-        row(vec![leading], trailing).when(indented, |row| row.pl(px(INSET + TOOL_INDENT))).into_any_element()
+        row(vec![leading], trailing).when(indented, |row| row.pl(px(INSET + FOLD_INDENT))).into_any_element()
     }
 
     /// The button that opens the key sheet of `provider` for `servers`.

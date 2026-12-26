@@ -750,6 +750,53 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(shown(newThread))
     }
 
+    /// The Servers page of the settings, scrolled to the setting `title`: the switch for all servers
+    /// under it, and the row that opens each server's own.
+    private func allServersRows(under title: String) -> (all: XCUIElement, servers: XCUIElement)? {
+        app.swipeRight()
+        XCTAssertTrue(shown(newThread))
+        app.buttons["Account"].tap()
+        XCTAssertTrue(shown(app.buttons["Settings"]))
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(shown(app.navigationBars["Settings"]))
+        app.buttons["Servers"].tap()
+        XCTAssertTrue(shown(app.navigationBars["Servers"]))
+        let heading = app.staticTexts[title]
+        for _ in 0..<12 where !heading.exists || heading.frame.maxY > app.frame.height * 0.45 {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -app.frame.height * 0.3)))
+        }
+        guard heading.exists else { return nil }
+        let under = { (rows: XCUIElementQuery, label: String) in
+            rows.matching(NSPredicate(format: "label MATCHES %@", label)).allElementsBoundByIndex
+                .first { $0.frame.minY > heading.frame.minY }
+        }
+        guard let all = under(app.switches, "All servers"), let servers = under(app.buttons, "Servers, \\d+ of \\d+") else { return nil }
+        return (all, servers)
+    }
+
+    func testTheSwitchForAllServersTurnsEachOnAndOffAndFollowsThem() {
+        let title = "Pick the Account for New Threads"
+        guard let (all, servers) = allServersRows(under: title) else { return XCTFail("the setting has its two rows") }
+        let press = { (toggle: XCUIElement) in toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap() }
+        let studio = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'studio'")).firstMatch
+
+        press(all)
+        XCTAssertTrue(eventually { all.value as? String == "1" && !servers.label.contains("0 of") })
+        press(all)
+        XCTAssertTrue(eventually { all.value as? String == "0" && servers.label.contains("0 of") }, "off, it is off on each")
+
+        servers.tap()
+        XCTAssertTrue(shown(app.navigationBars[title]))
+        XCTAssertEqual(studio.value as? String, "0")
+        press(studio)
+        XCTAssertTrue(eventually { studio.value as? String == "1" })
+        press(studio)
+        XCTAssertTrue(eventually { studio.value as? String == "0" })
+        app.navigationBars[title].buttons.firstMatch.tap()
+        XCTAssertTrue(eventually { all.exists && all.value as? String == "0" })
+    }
+
     func testTheKeyboardsReturnPutsInTheFirstSkillOfTheMenu() {
         let composer = app.textViews.firstMatch
         XCTAssertTrue(shown(composer))

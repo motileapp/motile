@@ -703,6 +703,11 @@ pub enum Command {
         server_id: String,
         enabled: bool,
     },
+    /// Has the server allow every tool call that agents with full access still ask for.
+    SetAutoApprove {
+        server_id: String,
+        enabled: bool,
+    },
     /// Has the server install each new release by itself, once no agent works there.
     SetAutoUpdate {
         server_id: String,
@@ -723,6 +728,8 @@ pub enum Command {
         computer_use: bool,
         #[serde(default)]
         answer_dialogs: bool,
+        #[serde(default)]
+        auto_approve: bool,
         #[serde(default)]
         auto_update: bool,
     },

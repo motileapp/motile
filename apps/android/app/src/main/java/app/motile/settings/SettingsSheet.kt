@@ -29,6 +29,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -65,6 +66,8 @@ sealed interface SettingsRoute {
     /** A server's page; a `removed` one's only deletes its copies. */
     data class ServerPage(val serverID: String, val removed: Boolean = false) : SettingsRoute
     data class ServerIcon(val serverID: String) : SettingsRoute
+    /** Each server's own switch for a setting. */
+    data class Servers(val setting: ServersSetting) : SettingsRoute
     data object AddServer : SettingsRoute
     data object Relay : SettingsRoute
     data object Backup : SettingsRoute
@@ -191,9 +194,18 @@ private fun Split(close: () -> Unit) {
     }
 }
 
-/** The top page of `routes`, slid in from the side it comes from. Without `root` an empty path shows the list, given as null. */
+private fun pageKey(path: List<SettingsRoute>) = "${path.size} ${path.lastOrNull()}"
+
+/** The top page of `routes`, slid in from the side it comes from, scrolled as it was left when the one over it goes. Without `root` an empty path shows the list, given as null. */
 @Composable
 private fun Pages(routes: List<SettingsRoute>, root: Boolean = false, page: @Composable (SettingsRoute?) -> Unit) {
+    val places = rememberSaveableStateHolder()
+    val path = routes.indices.map { pageKey(routes.take(it + 1)) }
+    var kept by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(path) {
+        (kept - path.toSet()).forEach(places::removeState)
+        kept = path
+    }
     AnimatedContent(
         targetState = routes,
         transitionSpec = {
@@ -204,7 +216,9 @@ private fun Pages(routes: List<SettingsRoute>, root: Boolean = false, page: @Com
         contentKey = { it.size to it.lastOrNull() },
         label = if (root) "settings detail" else "settings",
     ) { shown ->
-        Box(Modifier.fillMaxSize().background(LocalPalette.current.background)) { page(shown.lastOrNull()) }
+        Box(Modifier.fillMaxSize().background(LocalPalette.current.background)) {
+            places.SaveableStateProvider(pageKey(shown)) { page(shown.lastOrNull()) }
+        }
     }
 }
 
@@ -214,6 +228,7 @@ private fun RoutePage(route: SettingsRoute) {
         is SettingsRoute.Section -> SettingsScreen(route.section.title) { SettingsPage(route.section) }
         is SettingsRoute.ServerPage -> ServerSettingsPage(route.serverID, route.removed)
         is SettingsRoute.ServerIcon -> ServerIconPage(route.serverID)
+        is SettingsRoute.Servers -> ServersSettingPage(route.setting)
         SettingsRoute.AddServer -> AddServerPage()
         SettingsRoute.Relay -> RelayPage()
         SettingsRoute.Backup -> BackupPage()

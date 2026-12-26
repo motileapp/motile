@@ -413,34 +413,19 @@ struct SettingsPage: View {
         }
         let computerUse = store.servers.filter { $0.state == .connected && $0.computerUse != nil }
         if !computerUse.isEmpty {
+            let caption = "Agents can see and use the apps on the server's screen."
             Section {
-                let all = store.allServers.computerUse
                 if let everyServer = allServers(\.computerUse) {
-                    Toggle("All servers", isOn: everyServer)
-                }
-                ForEach(computerUse) { server in
-                    Toggle(isOn: Binding { all || server.computerUse?.enabled == true } set: { store.setComputerUse($0, on: server) }) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(server.name)
-                            if let problem = server.computerUse?.problem {
-                                Text(problem)
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.themeMutedForeground)
-                            }
-                        }
+                    AllServersRows("Computer Use", caption: caption, all: everyServer, servers: computerUse, isOn: { $0.computerUse?.enabled == true }) {
+                        ComputerUseRow(server: $0)
                     }
-                    .disabled(all)
-                    if let opens = server.computerUse?.opens {
-                        Button { store.openPrivacySettings(opens, on: server) } label: {
-                            SettingsActionLabel(opens.label, symbol: .settings)
-                        }
-                    }
+                } else {
+                    ForEach(computerUse) { ComputerUseRow(server: $0) }
                 }
             } header: {
                 SettingsHeader("Computer Use")
             } footer: {
-                Text("Agents can see and use the apps on the server's screen.")
-                    .foregroundStyle(Color.themeMutedForeground)
+                Text(caption).foregroundStyle(Color.themeMutedForeground)
             }
             .settingsTarget("computer-use")
         }
@@ -453,6 +438,16 @@ struct SettingsPage: View {
                 Binding { server.answerDialogs == true } set: { store.setAnswerDialogs($0, on: server) }
             }
             .settingsTarget("answer-dialogs")
+        }
+        let approving = store.servers.filter { $0.state == .connected && $0.autoApprove != nil }
+        if !approving.isEmpty {
+            SettingsToggles(
+                "Dangerously Auto-Approve", toggle: "Dangerously auto-approve", servers: approving, all: allServers(\.autoApprove),
+                caption: Server.autoApproveCaption
+            ) { server in
+                Binding { server.autoApprove == true } set: { store.setAutoApprove($0, on: server) }
+            }
+            .settingsTarget("auto-approve")
         }
         let lackingFullDiskAccess = store.servers.filter { $0.state == .connected && $0.fullDiskAccess != nil }
         if !lackingFullDiskAccess.isEmpty {
@@ -1475,10 +1470,8 @@ private struct SettingsToggles: View {
     var body: some View {
         Section {
             if let all {
-                Toggle("All servers", isOn: all)
-                ForEach(servers) { server in
-                    Toggle(server.name, isOn: all.wrappedValue ? .constant(true) : isOn(server))
-                        .disabled(all.wrappedValue)
+                AllServersRows(title, caption: caption, all: all, servers: servers, isOn: { isOn($0).wrappedValue }) { server in
+                    Toggle(server.name, isOn: isOn(server))
                 }
             } else if servers.count == 1, let server = servers.first {
                 Toggle(isOn: isOn(server)) { SettingsItemTitle(toggle, standsForGroup: true) }
@@ -1491,6 +1484,82 @@ private struct SettingsToggles: View {
             if servers.count > 1 || all != nil { SettingsHeader(title) }
         } footer: {
             if let caption { Text(caption).foregroundStyle(Color.themeMutedForeground) }
+        }
+    }
+}
+
+/// A setting's switch for every server, those linked later too, over the page with each server's own.
+private struct AllServersRows<Row: View>: View {
+    let title: String
+    let caption: String?
+    @Binding var all: Bool
+    let servers: [Server]
+    let isOn: (Server) -> Bool
+    @ViewBuilder let row: (Server) -> Row
+
+    init(
+        _ title: String, caption: String?, all: Binding<Bool>, servers: [Server], isOn: @escaping (Server) -> Bool,
+        @ViewBuilder row: @escaping (Server) -> Row
+    ) {
+        self.title = title
+        self.caption = caption
+        self._all = all
+        self.servers = servers
+        self.isOn = isOn
+        self.row = row
+    }
+
+    var body: some View {
+        Toggle("All servers", isOn: $all)
+        NavigationLink {
+            ServersSettingPage(title: title, caption: caption, serverIDs: servers.map(\.id), row: row).glassBackButton()
+        } label: {
+            LabeledContent("Servers", value: "\(servers.count(where: isOn)) of \(servers.count)")
+        }
+    }
+}
+
+/// Each server's own switch for a setting.
+private struct ServersSettingPage<Row: View>: View {
+    @Environment(AppStore.self) private var store
+    let title: String
+    let caption: String?
+    let serverIDs: [String]
+    @ViewBuilder let row: (Server) -> Row
+
+    var body: some View {
+        SettingsList(endsOnFooter: true) {
+            Section {
+                ForEach(store.servers.filter { serverIDs.contains($0.id) }) { row($0) }
+            } footer: {
+                if let caption { Text(caption).foregroundStyle(Color.themeMutedForeground) }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A server's own switch for computer use, with what it still needs.
+private struct ComputerUseRow: View {
+    @Environment(AppStore.self) private var store
+    let server: Server
+
+    var body: some View {
+        Toggle(isOn: Binding { server.computerUse?.enabled == true } set: { store.setComputerUse($0, on: server) }) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(server.name)
+                if let problem = server.computerUse?.problem {
+                    Text(problem)
+                        .font(.footnote)
+                        .foregroundStyle(Color.themeMutedForeground)
+                }
+            }
+        }
+        if let opens = server.computerUse?.opens {
+            Button { store.openPrivacySettings(opens, on: server) } label: {
+                SettingsActionLabel(opens.label, symbol: .settings)
+            }
         }
     }
 }

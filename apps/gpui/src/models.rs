@@ -115,6 +115,8 @@ pub struct Server {
     pub auto_update: Option<bool>,
     /// Its agents answer the system's dialogs themselves; None for a server too old to.
     pub answer_dialogs: Option<bool>,
+    /// It allows what agents with full access still ask for; None for a server too old to.
+    pub auto_approve: Option<bool>,
     /// The agents installed on the server, with their versions.
     pub agents: HashMap<Agent, String>,
     /// Every agent the server knows, installed or not, with its newest release and its update.
@@ -237,6 +239,7 @@ impl From<ServerView> for Server {
             account_switching: info.as_ref().map(|info| info.account_switching).unwrap_or_default(),
             auto_update: info.as_ref().and_then(|info| info.auto_update),
             answer_dialogs: info.as_ref().and_then(|info| info.answer_dialogs),
+            auto_approve: info.as_ref().and_then(|info| info.auto_approve),
             agents: agent_releases
                 .iter()
                 .filter_map(|release| Some((release.agent, release.version.clone()?)))

@@ -10,7 +10,7 @@ use crate::store::settings::{LIGHT_FADE, SettingsLight};
 use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
 use crate::ui::menu::Menu;
 use crate::ui::motion::mix;
-use crate::ui::{ActionMenu, Chip, Switch, card_default, ease_out, icons};
+use crate::ui::{ActionMenu, Chip, Highlight, Switch, card_default, ease_out, edges, icons, tabular_numbers};
 
 /// How far a group's rows stand from the card's sides.
 pub const INSET: f32 = 14.;
@@ -244,6 +244,67 @@ pub fn row_with(leading: Vec<AnyElement>, trailing: Vec<AnyElement>, outset: f32
                     .children(trailing),
             )
         })
+}
+
+/// How far the rows a `fold_row` folds away stand in, under its title past its chevron.
+pub const FOLD_INDENT: f32 = 24.;
+
+/// A row that folds the rows under it away once clicked, with a control of its own, `outset` past the
+/// row's inset, and `value` before it.
+pub fn fold_row(
+    name: impl Into<SharedString>,
+    open: bool,
+    leading: AnyElement,
+    value: Option<String>,
+    control: impl IntoElement,
+    outset: f32,
+    cx: &App,
+) -> Stateful<Div> {
+    let name = name.into();
+    div()
+        .id(ElementId::Name(name.clone()))
+        .group(name.clone())
+        .relative()
+        .pl(px(INSET))
+        .pr(px(INSET - outset))
+        .min_h(px(ROW_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .cursor_default()
+        .child(Highlight::new().surface(Surface::Card).radius(Radius::MD).inset(edges(3., 4., 3., 4.)).render(name, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .py(px(10.))
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .h(px(TITLE_LINE))
+                        .relative()
+                        .top(px(MARK_DROP))
+                        .flex()
+                        .items_center()
+                        .text_color(colors(cx).muted_foreground)
+                        .child(icons::symbol("chevron-right", IconSize::Md).rotate(if open { 90. } else { 0. })),
+                )
+                .child(leading),
+        )
+        .children(value.map(|value| {
+            div()
+                .flex_shrink_0()
+                .pr(px(ROW_GAP - 8.))
+                .text_size(TextSize::Sm)
+                .font_features(tabular_numbers())
+                .text_color(colors(cx).muted_foreground)
+                .whitespace_nowrap()
+                .child(value)
+        }))
+        .child(div().block_mouse_except_scroll().child(control))
 }
 
 /// How a description that doesn't fit its line is cut, where it isn't wrapped: a path at its

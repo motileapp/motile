@@ -136,7 +136,7 @@ struct VoiceSettingsPage: View {
                 ForEach(cloud.servers, id: \.server.id) { entry in
                     ThemeDivider()
                     providerRow(entry.server.name, entry.server.icon.symbol, entry.provider, on: entry.server)
-                        .padding(.leading, VoiceCloudRow.indent)
+                        .padding(.leading, settingsFoldIndent)
                 }
             }
         }
@@ -453,35 +453,12 @@ private struct VoiceCloudRow: View {
     let open: Bool
     let toggle: () -> Void
     let setKey: () -> Void
-    @State private var hovered = false
-    /// The pointer is on its button, which the row's light would hide, so the row stays unlit.
-    @State private var onButton = false
-
-    /// How far its servers stand in, so their names line up with its own past the chevron.
-    static let indent = IconSize.sm.rawValue + gap
-    private static let gap: CGFloat = 8
 
     var body: some View {
         let everyKeyed = cloud.keyed.count == cloud.servers.count
-        SettingsRow {
-            HStack(alignment: .top, spacing: Self.gap) {
-                Chevron(open: open)
-                    .foregroundStyle(Color.themeMutedForeground)
-                    .frame(height: settingsTitleLine)
-                    .offset(y: settingsMarkDrop)
-                SettingsLabel(cloud.name, description: VoiceText.keyed(cloud), icon: cloud.symbol)
-            }
-            .allowsHitTesting(false)
-        } trailing: {
+        SettingsFoldRow(cloud.name, description: VoiceText.keyed(cloud), icon: cloud.symbol, open: open, toggle: toggle) {
             ActionButton(everyKeyed ? "Change All Keys" : "Add Key to All", help: "On every server", variant: .outline, size: .large, action: setKey)
-                .onHover { onButton = $0 }
         }
-        .background {
-            Button(action: toggle) { Color.clear }
-                .buttonStyle(.highlight(radius: 0, hovered: hovered && !onButton))
-                .accessibilityLabel(cloud.name)
-        }
-        .onHover { hovered = $0 }
     }
 }
 

@@ -30,7 +30,6 @@ import app.motile.LocalStore
 import app.motile.core.Agent
 import app.motile.core.AgentAccount
 import app.motile.core.AgentRelease
-import app.motile.core.AllServers
 import app.motile.core.AppStore
 import app.motile.core.OpenSettings
 import app.motile.core.Appearance
@@ -201,11 +200,7 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
     links?.let { links(it) }
     backup(store, navigator, remove)
     relay(store, navigator, remove)
-    autoUpdating(store)
-    continuing(store)
-    accountSwitching(store)
-    computerUse(store)
-    answeringDialogs(store)
+    for (setting in ServersSetting.entries) serversSetting(setting, store, navigator)
     fullDiskAccess(store)
     group("removed-servers", header = "Unlinked") {
         for (server in store.removedServers) row {
@@ -214,104 +209,6 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
             }
         }
     }
-}
-
-/** Whether each server installs each new release by itself. */
-private fun SettingsGroups.autoUpdating(store: AppStore) {
-    val servers = store.servers.filter { it.state == Server.State.Connected && it.autoUpdate != null }
-    if (servers.isEmpty()) return
-    toggles(
-        "auto-update", "Update Automatically", servers, toggle = "Update automatically",
-        caption = "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there.",
-        all = allServers(store, AllServers::autoUpdate) { copy(autoUpdate = it) },
-        isOn = { it.autoUpdate == true },
-    ) { server, on -> store.setAutoUpdate(on, server) }
-}
-
-/** What each server goes on with by itself: threads whose usage limit reset, and threads a restart cut off. */
-private fun SettingsGroups.continuing(store: AppStore) {
-    val continuing = store.servers.filter { it.state == Server.State.Connected && store.canChooseRestart(it) }
-    if (continuing.isEmpty()) return
-    toggles(
-        "continue-limits", "Continue After Usage Limits", continuing, toggle = "Continue after usage limits",
-        caption = "A thread whose agent reached its usage limit goes on once the limit resets.",
-        all = allServers(store, AllServers::continueAfterLimits) { copy(continueAfterLimits = it) },
-        isOn = { it.continueAfterLimits },
-    ) { server, on -> store.setContinueSettings(afterLimits = on, afterRestarts = server.continueAfterRestarts, server = server) }
-    toggles(
-        "continue-restarts", "Continue After Restarts", continuing, toggle = "Continue after restarts",
-        caption = "When your server comes back from a restart, agents that were working carry on.",
-        all = allServers(store, AllServers::continueAfterRestarts) { copy(continueAfterRestarts = it) },
-        isOn = { it.continueAfterRestarts },
-    ) { server, on -> store.setContinueSettings(afterLimits = server.continueAfterLimits, afterRestarts = on, server = server) }
-}
-
-/** Which account of its agent each server's threads take by themselves: new threads, and threads whose account reached its usage limit. */
-private fun SettingsGroups.accountSwitching(store: AppStore) {
-    val servers = store.servers.filter { it.state == Server.State.Connected && it.keepsAccountSwitching }
-    if (servers.isEmpty()) return
-    toggles(
-        "pick-account", "Pick the Account for New Threads", servers, toggle = "Pick the account for new threads",
-        caption = "New threads start on the account with the most room.",
-        all = allServers(store, AllServers::pickAccountForNewThreads) { copy(pickAccountForNewThreads = it) },
-        isOn = { it.picksAccountForNewThreads },
-    ) { server, on -> store.setAccountSwitching(newThreads = on, atLimits = server.switchesAccountsAtLimits, server = server) }
-    toggles(
-        "switch-accounts", "Switch Accounts at Usage Limits", servers, toggle = "Switch accounts at usage limits",
-        caption = "A thread whose account reaches its limit goes on with the account with the most room.",
-        all = allServers(store, AllServers::switchAccountsAtLimits) { copy(switchAccountsAtLimits = it) },
-        isOn = { it.switchesAccountsAtLimits },
-    ) { server, on -> store.setAccountSwitching(newThreads = server.picksAccountForNewThreads, atLimits = on, server = server) }
-}
-
-/** A setting turned on for every server, those linked later too, and how to change it. */
-private class AllServersSetting(val on: Boolean, val set: (Boolean) -> Unit)
-
-/** Null while no server can keep the settings every server has on. */
-private fun allServers(store: AppStore, on: (AllServers) -> Boolean, with: AllServers.(Boolean) -> AllServers): AllServersSetting? {
-    val all = store.allServers
-    if (!all.available) return null
-    return AllServersSetting(on(all)) { store.saveAllServers(all.with(it)) }
-}
-
-/** Whether each server's agents can see and use the apps on its screen, and how that stands. */
-private fun SettingsGroups.computerUse(store: AppStore) {
-    val servers = store.servers.filter { it.state == Server.State.Connected && it.computerUse != null }
-    if (servers.isEmpty()) return
-    val caption = "Agents can see and use the apps on the server's screen."
-    val all = allServers(store, AllServers::computerUse) { copy(computerUse = it) }
-    val locked = all?.on == true
-    group("computer-use", header = "Computer Use", footer = caption) {
-        if (all != null) row { SettingsToggle("All servers", all.on) { all.set(it) } }
-        for (server in servers) {
-            val computerUse = server.computerUse ?: continue
-            val problem = computerUse.problem
-            val on = locked || computerUse.enabled
-            row {
-                if (problem == null) {
-                    SettingsToggle(server.name, on, enabled = !locked) { store.setComputerUse(it, server) }
-                } else {
-                    SettingsRow {
-                        SettingsItem(server.name, problem, lines = Int.MAX_VALUE)
-                        Switch(on, { store.setComputerUse(it, server) }, enabled = !locked)
-                    }
-                }
-            }
-            computerUse.opens?.let { opens -> row { OpenSettingsButton(opens, server, store) } }
-        }
-    }
-}
-
-/** Whether each server's agents answer the system's dialogs on its screen themselves. */
-private fun SettingsGroups.answeringDialogs(store: AppStore) {
-    val servers = store.servers.filter { it.state == Server.State.Connected && it.computerUse != null && it.answerDialogs != null }
-    if (servers.isEmpty()) return
-    toggles(
-        "answer-dialogs", "Answer System Dialogs", servers, toggle = "Answer system dialogs",
-        caption = "With computer use on, agents answer system dialogs themselves.",
-        all = allServers(store, AllServers::answerDialogs) { copy(answerDialogs = it) },
-        isOn = { it.answerDialogs == true },
-    ) { server, on -> store.setAnswerDialogs(on, server) }
 }
 
 /** The Mac servers whose agents can't read what other apps keep until their program has Full Disk Access, which macOS can't prompt for. */
@@ -329,7 +226,7 @@ private fun SettingsGroups.fullDiskAccess(store: AppStore) {
 
 /** Has the server open the page of System Settings that [opens] names, for whoever is at it. */
 @Composable
-private fun OpenSettingsButton(opens: OpenSettings, server: Server, store: AppStore) {
+internal fun OpenSettingsButton(opens: OpenSettings, server: Server, store: AppStore) {
     SettingsPressRow({ store.openPrivacySettings(opens, server) }) { SettingsActionLabel(opens.label, Symbol.Settings) }
 }
 
@@ -594,22 +491,16 @@ private fun IntegrationLogo(integration: Integration) {
 }
 
 /** A setting each server has: a switch alone when there is one server, a switch for each under the setting's name when there are more. */
-private fun SettingsGroups.toggles(
+internal fun SettingsGroups.toggles(
     id: String,
     title: String,
     servers: List<Server>,
     toggle: String = title,
     caption: String? = null,
-    all: AllServersSetting? = null,
     isOn: (Server) -> Boolean,
     set: (Server, Boolean) -> Unit,
 ) {
-    group(id, header = if (servers.size > 1 || all != null) title else null, footer = caption) {
-        if (all != null) {
-            row { SettingsToggle("All servers", all.on) { all.set(it) } }
-            for (server in servers) row { SettingsToggle(server.name, all.on || isOn(server), enabled = !all.on) { set(server, it) } }
-            return@group
-        }
+    group(id, header = if (servers.size > 1) title else null, footer = caption) {
         val only = servers.singleOrNull()
         if (only != null) {
             row { SettingsToggle(toggle, isOn(only)) { set(only, it) } }
