@@ -9,8 +9,8 @@ enum ComposerSettingsFit: Int, Comparable {
     static func < (one: Self, other: Self) -> Bool { one.rawValue < other.rawValue }
 }
 
-/// The model with its account, the effort with the context window, how full the context is, and
-/// the access: one button that opens the picker which chooses all of them.
+/// The model with its account, the effort, how full the context is, and the access: one button
+/// that opens the picker which chooses all of them.
 struct ComposerSettings: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
@@ -104,8 +104,8 @@ struct ModelPickerField: View {
     }
 }
 
-/// The model with its agent's logo, the effort with the context window and how full the context
-/// is, and the access, between dividers: what a model picker's button says.
+/// The model with its agent's logo, the effort and how full the context is, and the access, between
+/// dividers: what a model picker's button says.
 struct ModelPickerParts: View {
     let target: ModelPickerTarget
     var fit = ComposerSettingsFit.all
@@ -120,7 +120,6 @@ struct ModelPickerParts: View {
     var body: some View {
         let model = target.model
         let effort = target.effort
-        let context = target.context?.label
         let access = target.access
         let modelTitle: String? = switch fit {
         case _ where model == nil: target.modelLabel
@@ -128,15 +127,15 @@ struct ModelPickerParts: View {
         case .symbols: nil
         default: target.modelLabel
         }
-        // "Medium · 1M": the effort, and the context window where the model offers more than one.
-        let effortTitle = fit < .noEffort ? [effort.map(ComposerView.effortLabel), context].compactMap { $0 }.joined(separator: " · ") : context
         return HStack(spacing: 0) {
             part(modelTitle, icon: model.map { .picture(AnyView(AgentIcon(agent: $0.agent, size: size.symbol))) },
                  proxied: target.proxied, pinned: target.pinned)
-            if effort != nil || context != nil {
+            if effort != nil || target.fill?.usedPercent != nil {
                 divider
                 HStack(spacing: Self.ringGap) {
-                    part(effortTitle, icon: effort.map { .symbol(ComposerView.effortSymbol($0)) })
+                    if let effort {
+                        part(fit < .noEffort ? ComposerView.effortLabel(effort) : nil, icon: .symbol(ComposerView.effortSymbol(effort)))
+                    }
                     if let percent = target.fill?.usedPercent, let fill = target.fill {
                         ContextRing(usedPercent: percent, color: fill.tone.color, size: size.symbol)
                     }
