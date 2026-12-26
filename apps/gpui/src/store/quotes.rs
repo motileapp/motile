@@ -82,7 +82,7 @@ impl Store {
             return;
         }
         let key = self.draft_key();
-        let draft = with_link(self.drafts.get(&key).map_or("", String::as_str), &link);
+        let draft = with_link(&self.text(&key), &link);
         self.read_skill_spans(&ComposerScope::Main, draft.clone(), false, cx, move |store, spans, _, cx| {
             store.put_chipped_draft(draft, spans, &key, cx)
         });

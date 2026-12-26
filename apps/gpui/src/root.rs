@@ -84,7 +84,7 @@ impl Root {
         };
         cx.on_release(move |root, cx| {
             root.store.update(cx, |store, cx| store.leave_window(cx));
-            crate::windows::closed(handle, cx);
+            crate::windows::closed(handle, &root.store, cx);
         })
         .detach();
         root.apply_appearance(window, cx);

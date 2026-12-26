@@ -43,6 +43,8 @@ mod thread_lists;
 mod threads;
 pub mod usage;
 pub mod voice;
+#[cfg(test)]
+mod window_drafts;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -519,6 +521,8 @@ pub struct Store {
     /// A program's command the user is asked to allow before it runs.
     pub ui_confirm: Option<UiConfirm>,
     pub thread_drafts: Vec<ThreadDraft>,
+    /// The drafts this window keeps, open or gone by now. The others saved are other windows'.
+    own_drafts: HashSet<String>,
     /// What the open draft said when it was opened, if it said anything. Its row in the sidebar
     /// shows this, so the sidebar doesn't change while the draft is being written.
     pub opened_draft_preview: Option<String>,
@@ -536,7 +540,6 @@ pub struct Store {
     pub account_picture: Option<PathBuf>,
     /// Unknown until Settings asks for it.
     pub media_storage: Option<MediaStorage>,
-    drafts: HashMap<String, String>,
     attachments_by_key: HashMap<String, Vec<Attachment>>,
     /// The images and videos the viewer has open over the window.
     pub viewing: Option<Viewing>,
@@ -776,6 +779,7 @@ impl Store {
             stopping: None,
             ui_confirm: None,
             thread_drafts: Vec::new(),
+            own_drafts: HashSet::new(),
             opened_draft_preview: None,
             undo: None,
             undo_task: None,
@@ -785,7 +789,6 @@ impl Store {
             sending_deletions: HashSet::new(),
             account_picture: None,
             media_storage: None,
-            drafts: HashMap::new(),
             attachments_by_key: HashMap::new(),
             viewing: None,
             viewer_media: None,
@@ -1478,8 +1481,7 @@ impl Store {
     /// The first line of what was written in a draft, or what is attached to it. Nothing for a
     /// draft that is still empty.
     fn preview(&self, draft: &ThreadDraft) -> Option<String> {
-        let text = self.drafts.get(&draft.id).map(String::as_str).unwrap_or_default();
-        preview_of(text, self.attachments_by_key.get(&draft.id).map_or(0, Vec::len))
+        preview_of(&self.text(&draft.id), self.attachments_by_key.get(&draft.id).map_or(0, Vec::len))
     }
 
     pub fn is_sending(&self, draft_id: &str) -> bool {
@@ -1739,20 +1741,26 @@ impl Store {
         }
     }
 
+    /// What is written under the key, by whichever window wrote there last.
+    pub(super) fn text(&self, key: &str) -> String {
+        self.prefs.entry("drafts", key).unwrap_or_default()
+    }
+
     pub(super) fn set_text(&mut self, text: String, key: &str) {
-        if self.drafts.get(key).map_or("", String::as_str) != text {
+        if self.text(key) != text {
             self.typed_since_undo = true;
         }
         let mut kept: HashMap<String, String> = self.prefs.get("drafts").unwrap_or_default();
-        if text.is_empty() {
-            self.drafts.remove(key);
+        let emptied = text.is_empty();
+        if emptied {
             kept.remove(key);
-            self.drop_empty_follow_ups();
         } else {
-            self.drafts.insert(key.to_string(), text.clone());
             kept.insert(key.to_string(), text);
         }
         self.prefs.set("drafts", kept);
+        if emptied {
+            self.drop_empty_follow_ups();
+        }
     }
 
     // Preferences
@@ -1764,19 +1772,19 @@ impl Store {
         self.prefs.remove("sendingDrafts");
         for (draft_id, sending) in legacy {
             let Some(text) = sending.get("text").and_then(|text| text.as_str()) else { continue };
-            let written = self.drafts.get(&draft_id).map(|written| written.trim().to_string()).unwrap_or_default();
-            let text = if written.is_empty() { text.to_string() } else { format!("{text}\n\n{written}") };
-            self.set_text(text, &draft_id);
+            self.put_text_back(&draft_id, text);
         }
     }
 
     fn load_preferences(&mut self, restoring: Option<String>) {
-        self.drafts = self.prefs.get("drafts").unwrap_or_default();
         self.take_back_legacy_sending_drafts();
         self.last_selection = if self.primary { self.prefs.string("selection") } else { restoring };
-        let saved: Vec<ThreadDraft> =
-            if self.primary { self.prefs.get("threadDrafts").unwrap_or_default() } else { Vec::new() };
         let last = self.last_selection.clone();
+        // The windows that open again beside the first one take the drafts they showed.
+        let beside = if self.primary { crate::windows::reopening_beside(&self.prefs) } else { Vec::new() };
+        let mut saved: Vec<ThreadDraft> = self.prefs.get("threadDrafts").unwrap_or_default();
+        saved.retain(|draft| if self.primary { !beside.contains(&draft.id) } else { Some(&draft.id) == last.as_ref() });
+        self.own_drafts = saved.iter().map(|draft| draft.id.clone()).collect();
         self.thread_drafts = saved
             .into_iter()
             .filter(|draft| {
@@ -1786,7 +1794,7 @@ impl Store {
             })
             .collect();
         let restored = self.thread_drafts.iter().find(|draft| Some(&draft.id) == last.as_ref()).cloned();
-        let restored_preview = self.prefs.string("openedDraftPreview");
+        let restored_preview = self.prefs.string("openedDraftPreview").filter(|_| self.primary);
         let opened = match &restored {
             Some(draft) => draft.clone(),
             None => self.empty_draft(),
@@ -1838,12 +1846,33 @@ impl Store {
         self.opened_draft_preview = preview;
     }
 
+    /// Keeps this window's drafts, beside those of the others.
     fn save_thread_drafts(&mut self) {
-        if !self.primary {
-            return;
-        }
-        let drafts = self.thread_drafts.clone();
+        let mut drafts: Vec<ThreadDraft> = self.prefs.get("threadDrafts").unwrap_or_default();
+        drafts.retain(|draft| !self.own_drafts.contains(&draft.id));
+        drafts.extend(self.thread_drafts.iter().filter(|draft| self.own_drafts.contains(&draft.id)).cloned());
         self.prefs.set("threadDrafts", drafts);
+    }
+
+    /// Lets go of the drafts of a window that closes while others stay open: those with something
+    /// written in them, or on their way, are the first window's from now on.
+    pub fn give_drafts(&mut self) -> Vec<ThreadDraft> {
+        let mut drafts = std::mem::take(&mut self.thread_drafts);
+        self.save_thread_drafts();
+        drafts.retain(|draft| {
+            self.own_drafts.contains(&draft.id)
+                && (!self.text(&draft.id).trim().is_empty() || self.is_sending(&draft.id))
+        });
+        drafts
+    }
+
+    pub fn take_drafts(&mut self, drafts: Vec<ThreadDraft>) {
+        for draft in drafts {
+            self.own_drafts.insert(draft.id.clone());
+            self.thread_drafts.retain(|listed| listed.id != draft.id);
+            self.thread_drafts.push(draft);
+        }
+        self.save_thread_drafts();
     }
 
     /// A draft that starts with what the last one was set to.
@@ -1852,6 +1881,7 @@ impl Store {
         draft.project_id = self.preferences.string(preferences::NEW_PROJECT);
         draft.project_id = self.group_placement(draft.project_id.as_deref(), false).or(draft.project_id);
         self.apply_last_settings(&mut draft);
+        self.own_drafts.insert(draft.id.clone());
         self.thread_drafts.push(draft.clone());
         self.save_thread_drafts();
         draft
@@ -2020,7 +2050,9 @@ impl Store {
         }
         self.forget_tabs(&draft.id);
         self.attachments_by_key.remove(&draft.id);
-        self.set_text(String::new(), &draft.id);
+        if self.own_drafts.contains(&draft.id) {
+            self.set_text(String::new(), &draft.id);
+        }
     }
 
     /// Keeps the open draft pointing at a project that exists, once the projects are known.
