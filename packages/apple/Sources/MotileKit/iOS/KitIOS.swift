@@ -626,10 +626,6 @@ final class RowTextView: UITextView, UITextViewDelegate {
         system.height(forWidth: width)
     }
 
-    func lineTops(_ count: Int, forWidth width: CGFloat) -> [CGFloat] {
-        system.lineTops(count, forWidth: width)
-    }
-
     /// Where that part of the text is, in the view.
     func rect(of range: NSRange) -> CGRect? {
         system.rect(of: range)?.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)

@@ -666,10 +666,11 @@ final class TranscriptView: FlippedView, RowOwner {
         let stopped = OSAllocatedUnfairLock(initialState: false)
         measuringStopped = stopped
         Self.measuring.async { [weak self] in
-            var batch: [(RowModel, CGFloat)] = []
+            var batch: [(row: RowModel, height: CGFloat, message: MessageFit?)] = []
             for (count, row) in waiting.reversed().enumerated() {
                 guard !stopped.withLock({ $0 }) else { return }
-                batch.append((row, RowView.height(row, width: width)))
+                let measure = RowView.measure(row, width: width)
+                batch.append((row, measure.height, measure.message))
                 guard batch.count == 50 || count == waiting.count - 1 else { continue }
                 let measured = batch
                 batch = []
@@ -678,9 +679,12 @@ final class TranscriptView: FlippedView, RowOwner {
         }
     }
 
-    private func take(_ measured: [(RowModel, CGFloat)], width: CGFloat) {
+    private func take(_ measured: [(row: RowModel, height: CGFloat, message: MessageFit?)], width: CGFloat) {
         guard width == columnWidth else { return }
-        for (row, height) in measured { row.measured = (width, height) }
+        for (row, height, message) in measured {
+            row.measured = (width, height)
+            row.message = message
+        }
         let anchor = currentAnchor()
         var firstChanged: Int?
         // A row on screen has the height its view gave it.

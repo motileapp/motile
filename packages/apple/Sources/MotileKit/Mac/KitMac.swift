@@ -633,7 +633,7 @@ class PointerTextView: NSTextView, CursorOwner {
         let inContainer = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
         let glyph = layoutManager.glyphIndex(for: inContainer, in: textContainer)
         let drawn = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
-        guard glyph < layoutManager.numberOfGlyphs, drawn.contains(inContainer) else { return nil }
+        guard layoutManager.isValidGlyphIndex(glyph), drawn.contains(inContainer) else { return nil }
         return layoutManager.characterIndexForGlyph(at: glyph)
     }
 }
@@ -722,8 +722,8 @@ final class RowTextView: PointerTextView {
         system.height(forWidth: width)
     }
 
-    func lineTops(_ count: Int, forWidth width: CGFloat) -> [CGFloat] {
-        system.lineTops(count, forWidth: width)
+    func layOut(downTo height: CGFloat, forWidth width: CGFloat) {
+        system.layOut(downTo: height, forWidth: width)
     }
 
     /// Fades in the text under `oldHeight`, which was just added, and leaves the rest as it is.
@@ -746,7 +746,7 @@ final class RowTextView: PointerTextView {
     /// as the text goes on them.
     func lineRects(of range: NSRange) -> [CGRect] {
         guard let layoutManager, let textContainer, range.length > 0 else { return [] }
-        let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let glyphs = system.glyphs(of: range)
         let origin = textContainerOrigin
         var rects: [CGRect] = []
         layoutManager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: textContainer) { rect, _ in
