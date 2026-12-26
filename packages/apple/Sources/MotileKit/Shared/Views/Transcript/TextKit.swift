@@ -543,6 +543,8 @@ final class TextSystem {
         var ink: CGFloat = 0
         var advance: CGFloat = 0
         var before = CGFloat.greatestFiniteMagnitude
+        var wraps: CGFloat = 0
+        let levels = readingLevels()
         layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, _, _, glyphs, _ in
             var line = self.layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
             if let table = self.storage.attribute(.motileTable, at: line.location, effectiveRange: nil) as? TableContent {
@@ -554,13 +556,15 @@ final class TextSystem {
             while line.length > 0, Self.blank(string.character(at: NSMaxRange(line) - 1)) { line.length -= 1 }
             guard line.length > 0 else { return }
             let words = self.layout.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
-            let right = self.layout.boundingRect(forGlyphRange: words, in: self.container).maxX - self.container.lineFragmentPadding
+            let sides = levels.map { self.sides(of: words, $0) }
+            let right = sides?.end ?? self.layout.boundingRect(forGlyphRange: words, in: self.container).maxX - self.container.lineFragmentPadding
             advance = max(advance, right)
-            ink = max(ink, self.ink(ofGlyph: NSMaxRange(words) - 1, in: rect)?.upperBound ?? right)
-            before = min(before, max(0, self.ink(ofGlyph: words.location, in: rect)?.lowerBound ?? 0))
+            wraps = max(wraps, right + (sides?.indent ?? 0))
+            ink = max(ink, self.ink(ofGlyph: sides?.last ?? NSMaxRange(words) - 1, in: rect)?.upperBound ?? right)
+            before = min(before, max(0, self.ink(ofGlyph: sides?.first ?? words.location, in: rect)?.lowerBound ?? 0))
         }
         let fitted = ChatText.onPixels(advance - 0.001, .up)
-        return (min(ChatText.onPixels(ink + before), fitted), fitted)
+        return (min(ChatText.onPixels(ink + before), fitted), max(fitted, ChatText.onPixels(min(width, wraps) - 0.001, .up)))
     }
 
     /// Where the last line's words end when it wraps at `width`, or `width` when a code box or a
@@ -573,7 +577,48 @@ final class TextSystem {
         var last = string.length - 1
         while last > 0, Self.blank(string.character(at: last)) { last -= 1 }
         let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: last, length: 1), actualCharacterRange: nil)
+        if let levels = readingLevels() {
+            var line = NSRange()
+            layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: &line)
+            return sides(of: NSRange(location: line.location, length: NSMaxRange(glyphs) - line.location), levels).end
+        }
         return layout.boundingRect(forGlyphRange: glyphs, in: container).maxX - container.lineFragmentPadding
+    }
+
+    private static let rightToLeft = CharacterSet(charactersIn: "\u{590}"..."\u{8FF}")
+        .union(CharacterSet(charactersIn: "\u{FB1D}"..."\u{FDFF}")).union(CharacterSet(charactersIn: "\u{FE70}"..."\u{FEFC}"))
+        .union(CharacterSet(charactersIn: "\u{10800}"..."\u{10FFF}")).union(CharacterSet(charactersIn: "\u{1E800}"..."\u{1EFFF}"))
+        .union(CharacterSet(charactersIn: "\u{200F}\u{202B}\u{202E}\u{2067}"))
+
+    /// Which way each letter reads, when any of the text reads from right to left. Such letters stand
+    /// in another order than they are written in, and with any of them TextKit's bounding rects are
+    /// as wide as the widest letter of a line's font.
+    private func readingLevels() -> [UInt8]? {
+        guard (storage.string as NSString).rangeOfCharacter(from: Self.rightToLeft).location != NSNotFound else { return nil }
+        var levels = [UInt8](repeating: 0, count: layout.numberOfGlyphs)
+        layout.getGlyphs(in: NSRange(location: 0, length: levels.count), glyphs: nil, properties: nil, characterIndexes: nil, bidiLevels: &levels)
+        return levels
+    }
+
+    /// The letters at the left and the right end of a line's words, where the words end, and the
+    /// paragraph's indent when it lies after them, as in a paragraph that reads from right to left.
+    private func sides(of words: NSRange, _ levels: [UInt8]) -> (first: Int, last: Int, end: CGFloat, indent: CGFloat) {
+        let last = NSMaxRange(words) - 1
+        var (left, right) = (words.location, words.location)
+        var (leftX, rightX) = (CGFloat.greatestFiniteMagnitude, -CGFloat.greatestFiniteMagnitude)
+        // An end of the line is an end of a run of letters that read the same way.
+        for glyph in words.location...last where glyph == words.location || glyph == last || levels[glyph] != levels[glyph - 1] || levels[glyph] != levels[glyph + 1] {
+            let x = layout.location(forGlyphAt: glyph).x
+            if x < leftX { (left, leftX) = (glyph, x) }
+            if x >= rightX { (right, rightX) = (glyph, x) }
+        }
+        var end: CGFloat = 0
+        layout.enumerateEnclosingRects(forGlyphRange: words, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
+            end = max(end, rect.maxX)
+        }
+        let style = storage.attribute(.paragraphStyle, at: layout.characterIndexForGlyph(at: words.location), effectiveRange: nil) as? NSParagraphStyle
+        let indent = levels[words.location...last].contains(0) ? 0 : style?.headIndent ?? 0
+        return (left, right, end - container.lineFragmentPadding, indent)
     }
 
     /// Where a letter's ink lies on its line, unless it is a chip's or inline code's, whose box

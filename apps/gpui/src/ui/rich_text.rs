@@ -1481,6 +1481,37 @@ mod tests {
     }
 
     #[test]
+    fn right_to_left_lines_lie_in_the_width_they_are_fitted_to() {
+        let long = "שלום עולם זה טקסט ארוך server יותר שלום עולם זה טקסט ארוך יותר שלום עולם";
+        let several = "שלום\nשלום עולם זה טקסט ארוך\nthe server restarts";
+        for (words, least) in [("שלום עולם", 40.), (long, 230.), (several, 130.)] {
+            let layout = Rc::new(RefCell::new(None));
+            let shared = layout.clone();
+            let Some((mut cx, window)) = headless_window(move |_| Trailed { words, room: None, layout: shared }) else {
+                return;
+            };
+            draw(&mut cx, window);
+            let layout: TextLayout = layout.borrow().clone().expect("a layout");
+            let width = layout.bounds().size.width;
+            assert!(width >= px(least) && width <= px(300.), "{words}: {width:?}");
+            for line in layout.line_layouts() {
+                let shaped = &line.unwrapped_layout;
+                let wraps =
+                    line.wrap_boundaries.iter().map(|wrap| shaped.runs[wrap.run_ix].glyphs[wrap.glyph_ix].position.x);
+                let sides: Vec<_> = std::iter::once(px(0.)).chain(wraps).chain(std::iter::once(shaped.width)).collect();
+                let space = px(5.);
+                assert!(
+                    sides.windows(2).all(|line| line[1] - line[0] <= width + space),
+                    "{words}: {sides:?} in {width:?}"
+                );
+            }
+            let room = TrailingRoom { width: px(40.), gap: px(10.), below: px(15.) };
+            let timed = trailed_size(words, Some(room)).expect("a layout");
+            assert!(timed.width >= width.min(px(250.)), "{words}: {timed:?} with a time");
+        }
+    }
+
+    #[test]
     fn a_wrapped_line_starts_at_a_word() {
         let text = "aaaa bbbb cccc dddd";
         let Some((mut cx, window)) = headless_window(|_| Lined(text, 50.)) else { return };
