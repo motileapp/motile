@@ -12,7 +12,7 @@ import app.motile.ui.Icon
 import app.motile.ui.InfoCard
 import app.motile.ui.InfoSection
 
-/** What the avatar beside a message the user didn't write opens: who sent it, the lines of the sidebar's thread card, what it did and the way to another server's thread. `threadID` is the thread the message is in. */
+/** What the avatar beside a message the user didn't write opens: who sent it, the lines of the sidebar's thread card, what it did and the way to its thread. `threadID` is the thread the message is in. */
 @Composable
 fun SenderCard(avatar: MessageAvatar, sender: MessageSender, threadID: String, close: () -> Unit = {}) {
     val store = LocalStore.current
@@ -30,11 +30,11 @@ fun SenderCard(avatar: MessageAvatar, sender: MessageSender, threadID: String, c
         if (sender.note.isNotEmpty()) {
             InfoSection { CardLine(sender.note, wraps = true) { Icon(Symbol.MessageSquareText, ThreadCard.iconSize) } }
         }
-        if (sender.serverID.isEmpty()) return@InfoCard
+        if (sending == null && sender.serverID.isEmpty()) return@InfoCard
         InfoSection {
             ActionButton("Open Thread", Symbol.ArrowUpRight, fills = true) {
                 close()
-                store.openThreadOn(sender.serverID, sender.threadID)
+                if (sender.serverID.isEmpty()) store.openStartedThread(sender.threadID) else store.openThreadOn(sender.serverID, sender.threadID)
             }
         }
     }

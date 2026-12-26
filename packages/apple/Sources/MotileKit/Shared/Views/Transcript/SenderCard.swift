@@ -13,7 +13,7 @@ struct SenderCard: View {
         if let agent = avatar.agent { card(agent) }
     }
 
-    /// Who sent it, the lines of its thread, what it did and the way to another server's thread.
+    /// Who sent it, the lines of its thread, what it did and the way to its thread.
     private func card(_ agent: Agent) -> some View {
         let sending = store.anyThread(sender.threadID)
         return InfoCard(title: sending?.title ?? agent.name) {
@@ -31,10 +31,10 @@ struct SenderCard: View {
                     CardLine(text: sender.note, wraps: true) { Image(.messageSquareText, size: ThreadCard.iconSize) }
                 }
             }
-            if let serverID = sender.serverID {
+            if sending != nil || sender.serverID != nil {
                 InfoSection {
                     ActionButton("Open Thread", icon: .squareArrowOutUpRight, fills: true) {
-                        store.openThread(sender.threadID, on: serverID)
+                        store.openThread(sender.threadID, on: sender.serverID)
                     }
                 }
             }
