@@ -120,7 +120,7 @@ private struct PullRequestListRow: View {
                         Spacer(minLength: 4)
                         signals
                     }
-                    (Text(verbatim: "#\(row.number)") + Text(" · \(row.author) · \(row.head) → \(row.base) · \(Time.ago(row.updatedAt))"))
+                    (Text(verbatim: "#\(row.number)") + Text(" · \(row.author) · \(row.head) → \(row.base) · \(Time.ago(row.updatedAt).capitalizedFirst)"))
                         .font(.ui(.xs))
                         .foregroundStyle(Color.themeMutedStrongerForeground)
                         .lineLimit(1)

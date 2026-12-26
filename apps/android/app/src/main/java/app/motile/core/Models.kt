@@ -1519,8 +1519,8 @@ sealed interface Interruption {
     /** What a thread's status says of it. */
     val word: String
         get() = when (this) {
-            is Limit -> "limited"
-            Restart -> "interrupted"
+            is Limit -> "Limited"
+            Restart -> "Interrupted"
         }
 
     val title: String
@@ -2269,6 +2269,9 @@ private val integers = NumberFormat.getIntegerInstance()
 /** "4,262", with the thousands set apart as the user's region does. */
 val Int.grouped: String get() = integers.format(this)
 
+/** Its first letter a capital, as what follows a dot starts: "Just now". */
+val String.capitalizedFirst: String get() = replaceFirstChar { it.uppercase() }
+
 object Time {
     fun now(): Double = System.currentTimeMillis() / 1000.0
 
@@ -2427,7 +2430,7 @@ data class LimitResets(
         val id: String,
         /** "Weekly reset". */
         val title: String,
-        /** "Refills the weekly limit · 2 left · expires in 9 days". */
+        /** "Refills the weekly limit · 2 left · Expires in 9 days". */
         val detail: String,
         val usable: Boolean,
         /** It can only be used at a limit it refills. */

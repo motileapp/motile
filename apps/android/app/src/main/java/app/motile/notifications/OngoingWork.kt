@@ -20,10 +20,10 @@ object OngoingWork {
     /** Its lines: the first items still worth showing, what waits for the user first. */
     fun lines(work: AgentsWork, now: Double): List<String> = work.shown(now).take(SHOWN_ITEMS).map { item ->
         val state = when (item.state) {
-            WorkState.Waiting -> "needs you"
-            WorkState.Working -> "working"
-            WorkState.Failed -> "failed"
-            else -> "finished"
+            WorkState.Waiting -> "Needs you"
+            WorkState.Working -> "Working"
+            WorkState.Failed -> "Failed"
+            else -> "Finished"
         }
         "${item.title} · $state"
     }

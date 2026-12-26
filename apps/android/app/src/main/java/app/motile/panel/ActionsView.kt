@@ -360,7 +360,7 @@ private fun RunHeader(page: WorkflowRunPage, modifier: Modifier) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             BranchName(page.branch)
             Chip(page.sha, icon = Symbol.GitCommitHorizontal, monospaced = true)
-            val about = listOfNotNull(page.file, "on: ${page.event}", page.attempt).filter { it.isNotEmpty() }.joinToString(" · ")
+            val about = listOfNotNull(page.file, "On: ${page.event}", page.attempt).filter { it.isNotEmpty() }.joinToString(" · ")
             Text(about, size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
         }
     }

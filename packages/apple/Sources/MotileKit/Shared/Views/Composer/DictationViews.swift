@@ -164,10 +164,10 @@ struct DictationOfferContent {
     /// Where the audio goes, in a few words.
     static func place(_ target: VoiceTarget, _ dictation: DictationModel) -> String {
         switch target {
-        case .device where DictationModel.systemRecognizer: "Apple’s speech model · on this \(Platform.device)"
-        case .device: "Whisper · runs on this \(Platform.device)"
-        case .server(let server): "on \(dictation.serverName(server))"
-        case .cloud(let server, let provider): "\(VoiceProvider.name(provider)) · with the key on \(dictation.serverName(server))"
+        case .device where DictationModel.systemRecognizer: "Apple’s speech model · On this \(Platform.device)"
+        case .device: "Whisper · Runs on this \(Platform.device)"
+        case .server(let server): "On \(dictation.serverName(server))"
+        case .cloud(let server, let provider): "\(VoiceProvider.name(provider)) · With the key on \(dictation.serverName(server))"
         }
     }
 

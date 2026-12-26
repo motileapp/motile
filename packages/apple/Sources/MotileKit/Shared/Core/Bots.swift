@@ -66,7 +66,7 @@ struct RoutineInfo: Equatable, Identifiable {
     let builtIn: Bool
     let running: Bool
     let paused: Bool
-    /// "Every day at 2:00", "When git log changes · every 15 minutes".
+    /// "Every day at 2:00", "When git log changes · Every 15 minutes".
     let triggerText: String
     /// "Last: Monday · 1m 40s", "Checked 2m ago", "Check failed 2m ago", "Never run", "Off".
     let statusText: String
@@ -889,7 +889,7 @@ struct MemoryFile: Identifiable, Equatable {
         let count = kind == .journal
             ? (lines == 1 ? "1 entry" : "\(lines) entries")
             : (lines == 1 ? "1 line" : "\(lines) lines")
-        return ([count, ActionsTime.ago(changedAt)] + [by].compactMap { $0 }).joined(separator: " · ")
+        return ([count, ActionsTime.ago(changedAt).capitalizedFirst] + [by].compactMap { $0 }).joined(separator: " · ")
     }
 }
 
@@ -918,7 +918,7 @@ struct MemoryVersion: Identifiable, Equatable {
     /// "5m ago · memory/trips.md", as its row says it under who changed it, the file left out in
     /// that file's own history; the lines it changed are beside who did.
     func detail(showsPath: Bool) -> String {
-        var parts = [ActionsTime.ago(savedAt)]
+        var parts = [ActionsTime.ago(savedAt).capitalizedFirst]
         if showsPath, path != "MEMORY.md" { parts.append(path) }
         if deleted { parts.append("Deleted") }
         return parts.joined(separator: " · ")

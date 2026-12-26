@@ -319,7 +319,7 @@ fn card_action(
     }
 }
 
-/// The routine the bot runs soonest, and when: "Daily digest · tomorrow at 9:00".
+/// The routine the bot runs soonest, and when: "Daily digest · Tomorrow at 9:00".
 pub fn next_routine(bot: &motile_core::bots::BotView) -> Option<String> {
     bot.routines
         .iter()

@@ -58,6 +58,12 @@ pub fn percent(share: f64) -> String {
     system::percent(share).unwrap_or_else(|| plain_percent(share))
 }
 
+/// The word with its first letter a capital, as what follows a dot starts: "Just now".
+pub fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
 /// Names joined as a sentence lists them: "Codex", "Codex and Claude Code", "A, B, and C".
 pub fn list(names: &[&str]) -> String {
     match names {

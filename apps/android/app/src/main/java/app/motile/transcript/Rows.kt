@@ -769,7 +769,7 @@ data class AgentContent(
     val line: AnnotatedString
         get() = buildAnnotatedString {
             append(AnnotatedString(runsOn).proxied(gateway, pinned))
-            val parts = listOfNotNull(server?.let { "on $it" }, said.takeIf { it.isNotEmpty() }).joinToString(" · ")
+            val parts = listOfNotNull(server?.let { "On $it" }, said.takeIf { it.isNotEmpty() }).joinToString(" · ")
             if (parts.isNotEmpty()) append(if (runsOn.isEmpty() && !gateway) parts else " · $parts")
         }
 }
@@ -904,7 +904,7 @@ class RoutineRun(
     val open: Boolean,
 ) {
     /** "Check the deploys · 9:00 · 1m 40s": its name, when it started, and how it went. */
-    val label: String get() = listOf(name, Time.stamp(at), if (outcome == null) "running" else detail).filter { it.isNotEmpty() }.joinToString(" · ")
+    val label: String get() = listOf(name, Time.stamp(at), if (outcome == null) "Running" else detail).filter { it.isNotEmpty() }.joinToString(" · ")
 
     companion object {
         fun of(json: JSON) = RoutineRun(

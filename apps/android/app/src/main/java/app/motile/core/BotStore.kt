@@ -457,8 +457,8 @@ data class MemoryFile(
     }
 }
 
-/** "5m ago", or "just now". */
-private fun agoText(at: Double, now: Double): String = Time.ago(at, now).let { if (it == "now") "just now" else "$it ago" }
+/** "5m ago", or "Just now". */
+private fun agoText(at: Double, now: Double): String = Time.ago(at, now).let { if (it == "now") "Just now" else "$it ago" }
 
 /** A version of one of a bot's memory files, `MEMORY.md` or `memory/<topic>.md`, that its server keeps. */
 data class MemoryVersion(

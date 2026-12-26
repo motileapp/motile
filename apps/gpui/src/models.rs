@@ -1380,12 +1380,12 @@ impl Activity {
     }
 }
 
-/// What an agent runs on, then the other server it works on: "Opus 5.5 · on workshop".
+/// What an agent runs on, then the other server it works on: "Opus 5.5 · On workshop".
 pub fn on_server(runs_on: &str, server: Option<&str>) -> String {
     match (runs_on.is_empty(), server) {
         (_, None) => runs_on.to_string(),
-        (true, Some(server)) => format!("on {server}"),
-        (false, Some(server)) => format!("{runs_on} · on {server}"),
+        (true, Some(server)) => format!("On {server}"),
+        (false, Some(server)) => format!("{runs_on} · On {server}"),
     }
 }
 
@@ -1409,7 +1409,7 @@ impl AgentViewExt for AgentView {
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
-    /// "6.1-Sol · work", as far as either is known, and "on workshop" for an agent of another server.
+    /// "6.1-Sol · work", as far as either is known, and "On workshop" for an agent of another server.
     fn runs_on(&self) -> Option<String> {
         let parts: Vec<String> = [self.model.clone(), self.account.clone()].into_iter().flatten().collect();
         let runs_on = on_server(&parts.join(" · "), self.server.as_deref());
@@ -1732,7 +1732,7 @@ pub fn sync_line(sync: &SyncView) -> String {
     };
     match sync.state {
         SyncState::Synced => format!("{} {when}", sync.text),
-        _ => format!("{} · synced {when}", sync.text),
+        _ => format!("{} · Synced {when}", sync.text),
     }
 }
 

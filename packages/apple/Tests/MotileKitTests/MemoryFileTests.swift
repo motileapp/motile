@@ -18,9 +18,9 @@ final class MemoryFileTests: XCTestCase {
     }
 
     func testItsDetailCountsLinesOrEntriesAndSaysWhoChangedIt() {
-        XCTAssertEqual(file("MEMORY.md", kind: "index", lines: 14, by: "You").detail, "14 lines · just now · You")
-        XCTAssertEqual(file("memory/trips.md", kind: "topic", lines: 1).detail, "1 line · just now")
-        XCTAssertEqual(file("memory/journal/2026-12.md", kind: "journal", lines: 3).detail, "3 entries · just now")
+        XCTAssertEqual(file("MEMORY.md", kind: "index", lines: 14, by: "You").detail, "14 lines · Just now · You")
+        XCTAssertEqual(file("memory/trips.md", kind: "topic", lines: 1).detail, "1 line · Just now")
+        XCTAssertEqual(file("memory/journal/2026-12.md", kind: "journal", lines: 3).detail, "3 entries · Just now")
         XCTAssertEqual(file("MEMORY.md", kind: "index", bytes: 0, lines: 0).detail, "Empty")
     }
 

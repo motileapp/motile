@@ -1659,8 +1659,8 @@ enum Interruption: Equatable {
     /// What a thread's status says of it.
     var word: String {
         switch self {
-        case .limit: "limited"
-        case .restart: "interrupted"
+        case .limit: "Limited"
+        case .restart: "Interrupted"
         }
     }
 
@@ -2506,6 +2506,11 @@ extension Int {
     }
 }
 
+extension String {
+    /// Its first letter a capital, as what follows a dot starts: "Just now".
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
 enum Time {
     /// The next whole second, on which every clock that counts seconds ticks, so that they are all
     /// redrawn at once instead of each on its own.
@@ -2742,7 +2747,7 @@ struct LimitResets: Equatable {
         let id: String
         /// "Weekly Reset".
         let title: String
-        /// "Refills the weekly limit · 2 left · expires in 9 days".
+        /// "Refills the weekly limit · 2 left · Expires in 9 days".
         let detail: String
         let usable: Bool
         /// It can only be used at a limit it refills.

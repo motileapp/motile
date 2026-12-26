@@ -344,7 +344,7 @@ struct LinearIssueSurface: View {
                             HStack(spacing: 6) {
                                 LinearInitials(initials: comment.initials, name: comment.author)
                                 (Text(comment.author).fontWeight(.semibold).foregroundStyle(Color.themeForeground)
-                                    + Text(" · \(Time.ago(comment.at))").foregroundStyle(Color.themeMutedStrongerForeground))
+                                    + Text(" · \(Time.ago(comment.at).capitalizedFirst)").foregroundStyle(Color.themeMutedStrongerForeground))
                                     .font(.ui(.xs))
                             }
                             PullRequestTextView(blocks: comment.body)

@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import app.motile.core.AppStore
 import app.motile.core.Appearance
 import app.motile.core.BotInfo
+import app.motile.core.capitalizedFirst
 import app.motile.core.ChipFile
 import app.motile.core.ContentOptions
 import app.motile.core.CustomSnooze
@@ -717,10 +718,10 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     /** A bot, with what it said last. */
     private fun botItem(bot: BotInfo): PanelItem {
         val state = when {
-            bot.isAsleep -> "resting"
-            bot.needsYou -> "needs you"
-            bot.chat.working -> "working"
-            else -> bot.lastAt?.let { Time.ago(it) } ?: "new"
+            bot.isAsleep -> "Resting"
+            bot.needsYou -> "Needs you"
+            bot.chat.working -> "Working"
+            else -> bot.lastAt?.let { Time.ago(it).capitalizedFirst } ?: "New"
         }
         val said = bot.preview.ifEmpty { "Bot" }
         return PanelItem(bot.id, bot.name, "$said · $state", PanelIcon.Bot(bot)) { store.reveal(bot.chatID) }.apply { detailParts = listOf(said, state) }
@@ -729,10 +730,10 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     /** A group chat, with who said what last. */
     private fun groupItem(group: GroupInfo): PanelItem {
         val state = when {
-            group.isAsleep -> "resting"
-            group.needsYou -> "needs you"
-            group.chat.working -> "working"
-            else -> group.lastAt?.let { Time.ago(it) } ?: "new"
+            group.isAsleep -> "Resting"
+            group.needsYou -> "Needs you"
+            group.chat.working -> "Working"
+            else -> group.lastAt?.let { Time.ago(it).capitalizedFirst } ?: "New"
         }
         val said = group.preview.ifEmpty { group.subtitle }
         return PanelItem(group.id, group.title, "$said · $state", PanelIcon.Group(group)) { store.reveal(group.chatID) }.apply { detailParts = listOf(said, state) }
@@ -894,16 +895,16 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         val project = store.project(thread.projectID)
         val name = project?.name ?: ServerPath.name(thread.cwd)
         val parent = thread.parentID?.let { store.anyThread(it)?.title }
-        val from = parent?.let { if (thread.side) " · side chat of $it" else " · from $it" } ?: ""
+        val from = parent?.let { if (thread.side) " · Side chat of $it" else " · From $it" } ?: ""
         val waitsFor = thread.waitsFor
         val state = when {
-            thread.isArchived -> "archived"
-            thread.section == app.motile.core.ThreadSection.Snoozed -> "snoozed"
-            thread.outOfReach && thread.unfinished -> "off"
-            waitsFor != null -> waitsFor.phrase
-            thread.working -> "working"
-            thread.monitoring -> "monitoring"
-            else -> thread.interruption?.word ?: Time.ago(thread.updatedAt)
+            thread.isArchived -> "Archived"
+            thread.section == app.motile.core.ThreadSection.Snoozed -> "Snoozed"
+            thread.outOfReach && thread.unfinished -> "Off"
+            waitsFor != null -> waitsFor.phrase.capitalizedFirst
+            thread.working -> "Working"
+            thread.monitoring -> "Monitoring"
+            else -> thread.interruption?.word ?: Time.ago(thread.updatedAt).capitalizedFirst
         }
         return PanelItem(thread.id, thread.title, "$name$from · $state", PanelIcon.Project(project)) {
             if (thread.side) store.openSideChat(thread.id) else store.reveal(thread.id)

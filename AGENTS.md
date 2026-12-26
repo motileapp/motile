@@ -367,14 +367,16 @@ the repo's `build/patched`; run it before `cargo`. To change a patch, edit its c
 - A gap between things of a kind side by side (a grid's cells, a chart's bars, segments, rows) is
   only drawn. What each one hovers, clicks and taps on grows to meet its neighbours', so the pointer
   never falls through between them.
-- Every client capitalises alike. Title Case for what is pressed or names a place: menu items
-  (the menu bar's, a right click's, a hold's, a pull-down's), buttons, command panel items,
-  shortcut names, and sheet, page, tab, section and alert titles ("New Group Chat", "Search in
-  Thread", "Close the Terminal?"). Sentence case for what is read: descriptions, captions, placeholders, tooltips, an
-  alert's message, a toggle's or a checkbox's label, status, empty states and a heading that tells
-  the user what to do ("Run this on your server"). Title Case capitalises every word but articles,
-  coordinating conjunctions and prepositions of four letters or fewer that are not first or last
-  ("Turn into Project", "Move to Server"). No menu item or command panel item ends in "…".
+- Every client capitalises alike. Title Case for what is pressed or names a place: menu items (the
+  menu bar's, a right click's, a hold's, a pull-down's), buttons, command panel items, shortcut
+  names, and sheet, page, tab, section and alert titles ("New Group Chat", "Search in Thread",
+  "Close the Terminal?"). Sentence case for what is read: descriptions, captions, placeholders,
+  tooltips, an alert's message, a toggle's or a checkbox's label, status, empty states and a heading
+  that tells the user what to do ("Run this on your server"). A dot between parts (" · ") is a full
+  stop: what follows it starts with a capital ("Memory saved · New session"), unless it is a name or
+  a path. Title Case capitalises every word but articles, coordinating conjunctions and prepositions
+  of four letters or fewer that are not first or last ("Turn into Project", "Move to Server"). No
+  menu item or command panel item ends in "…".
 - What lights under the pointer lights the same under a finger, the moment the finger lands, in a
   list or a scroll view too, never only as it lifts. On Apple it comes with `lightsAtOnce` in a
   button style, on Android with `pressesAtOnce`. Never build a pressable thing that skips them.
