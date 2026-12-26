@@ -750,20 +750,30 @@ index cf6bb10..e36a57d 100644
              )
              .width
 diff --git a/src/text_system/line.rs b/src/text_system/line.rs
-index f521005..d974e88 100644
+index f521005..d032073 100644
 --- a/src/text_system/line.rs
 +++ b/src/text_system/line.rs
 @@ -1,6 +1,6 @@
  use crate::{
-     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
+-    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
 -    SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
++    App, Bounds, DevicePixels, FontId, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
 +    ShapedGlyph, SharedString, StrikethroughStyle, TextAlign, TextSystem, UnderlineStyle, Window, WrapBoundary,
      WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
  };
  use derive_more::{Deref, DerefMut};
-@@ -450,6 +450,62 @@ pub struct WrappedLine {
+@@ -449,7 +449,110 @@ pub struct WrappedLine {
+     pub(crate) decoration_runs: Vec<DecorationRun>,
  }
  
++/// A wrapped line's first and last glyph, and where they start and end.
++type LineEnds<'a> = ((FontId, &'a ShapedGlyph), (FontId, &'a ShapedGlyph), Pixels, Pixels);
++
++/// Whether a letter is Hebrew, Arabic or of another script written from right to left.
++fn reads_from_right_to_left(letter: char) -> bool {
++    matches!(letter, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}' | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
++}
++
  impl WrappedLine {
 +    /// The width of its ink once wrapped: its widest line to its last letter's ink, and the
 +    /// least room left of its lines' first letters, which it keeps right of them too. A letter
@@ -786,13 +796,18 @@ index f521005..d974e88 100644
 +        let starts = std::iter::once(0).chain(self.layout.wrap_boundaries.iter().map(index));
 +        let ends = self.layout.wrap_boundaries.iter().map(index).chain(std::iter::once(layout.len));
 +        let (mut widest, mut room, mut advances) = (Pixels::ZERO, Pixels::MAX, Pixels::ZERO);
-+        for (start, end) in starts.zip(ends) {
-+            let words = self.text.get(start..end).unwrap_or_default();
-+            let end = start + words.trim_end_matches([' ', '\t', '\n']).len();
-+            let mut inside = glyphs().filter(|(_, glyph)| glyph.index >= start && glyph.index < end);
-+            let Some(first) = inside.next() else { continue };
-+            let last = inside.last().unwrap_or(first);
-+            let (left, right) = (layout.x_for_index(start), layout.x_for_index(end));
++        let in_order = || {
++            starts.zip(ends).filter_map(|(start, end)| {
++                let words = self.text.get(start..end).unwrap_or_default();
++                let end = start + words.trim_end_matches([' ', '\t', '\n']).len();
++                let mut inside = glyphs().filter(|(_, glyph)| glyph.index >= start && glyph.index < end);
++                let first = inside.next()?;
++                let last = inside.last().unwrap_or(first);
++                Some((first, last, layout.x_for_index(start), layout.x_for_index(end)))
++            })
++        };
++        let lines = self.right_to_left_lines().unwrap_or_else(|| in_order().collect());
++        for (first, last, left, right) in lines {
 +            let ink_right = match ink(last.0, last.1) {
 +                Some((bounds, advance)) if right - last.1.position.x - advance < px(0.5) => {
 +                    last.1.position.x + bounds.right()
@@ -810,8 +825,42 @@ index f521005..d974e88 100644
 +        ((widest + room).round(), advances.ceil())
 +    }
 +
++    /// The first and the last glyph of each wrapped line, from the left and without the space it
++    /// ends in, and where they start and end, when any of the text reads from right to left: its
++    /// glyphs stand in another order than their letters are written in.
++    fn right_to_left_lines(&self) -> Option<Vec<LineEnds<'_>>> {
++        if !self.text.chars().any(reads_from_right_to_left) {
++            return None;
++        }
++        let layout = &self.layout.unwrapped_layout;
++        let mut lines: Vec<Vec<(FontId, &ShapedGlyph)>> = vec![Vec::new()];
++        let mut wraps = self.layout.wrap_boundaries.iter().peekable();
++        for (run_ix, run) in layout.runs.iter().enumerate() {
++            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
++                if wraps.next_if_eq(&&WrapBoundary { run_ix, glyph_ix }).is_some() {
++                    lines.push(Vec::new());
++                }
++                lines.last_mut()?.push((run.font_id, glyph));
++            }
++        }
++        let starts = lines.iter().skip(1).filter_map(|line| line.first()).map(|(_, glyph)| glyph.position.x);
++        let ends: Vec<_> = starts.chain(std::iter::once(layout.width)).collect();
++        let blank = |glyph: &ShapedGlyph| {
++            self.text.get(glyph.index..).is_some_and(|rest| rest.starts_with([' ', '\t', '\n']))
++        };
++        let words = lines.iter().zip(ends).filter_map(|(line, end)| {
++            let last = line.iter().rposition(|(_, glyph)| !blank(glyph))?;
++            let right = line.get(last + 1).map_or(end, |(_, glyph)| glyph.position.x);
++            Some((line[0], line[last], line[0].1.position.x, right))
++        });
++        Some(words.collect())
++    }
++
 +    /// How far its last line's words reach from that line's start, without the space it ends in.
 +    pub fn last_line_end(&self) -> Pixels {
++        if let Some(lines) = self.right_to_left_lines() {
++            return lines.last().map_or(Pixels::ZERO, |(_, _, left, right)| *right - *left);
++        }
 +        let layout = &self.layout.unwrapped_layout;
 +        let start = self.layout.wrap_boundaries.last().map_or(0, |boundary| {
 +            layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index
