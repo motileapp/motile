@@ -344,7 +344,7 @@ index d4da5aa..fd42945 100644
  use std::{any::Any, future::Future};
  pub use style::*;
 diff --git a/src/platform.rs b/src/platform.rs
-index c08d964..5eba90a 100644
+index c08d964..fc1b2d2 100644
 --- a/src/platform.rs
 +++ b/src/platform.rs
 @@ -1274,6 +1274,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
@@ -362,6 +362,37 @@ index c08d964..5eba90a 100644
      fn schedule_frame(&self) {}
      fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
      fn is_subpixel_rendering_supported(&self) -> bool;
+@@ -1770,6 +1778,7 @@ pub trait AtlasBackend {
+ #[doc(hidden)]
+ pub struct AtlasState<Backend> {
+     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
++    inserted: u32,
+     pub backend: Backend,
+ }
+ 
+@@ -1777,6 +1786,7 @@ impl<Backend> AtlasState<Backend> {
+     pub fn new(backend: Backend) -> Self {
+         Self {
+             tiles_by_key: FxHashMap::default(),
++            inserted: 0,
+             backend,
+         }
+     }
+@@ -1810,9 +1820,13 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
+                 let Some((size, bytes)) = build()? else {
+                     return Ok(None);
+                 };
+-                let tile = self
++                let mut tile = self
+                     .backend
+                     .insert(entry.key().texture_kind(), size, &bytes)?;
++                // No shader reads the padding. Numbered, a tile that takes a removed one's
++                // place differs from it, which [`crate::SceneDamage`] would miss otherwise.
++                self.inserted = self.inserted.wrapping_add(1);
++                tile.padding = self.inserted;
+                 entry.insert(tile);
+                 Ok(Some(tile))
+             }
 diff --git a/src/scene.rs b/src/scene.rs
 index be37813..7646a0c 100644
 --- a/src/scene.rs
