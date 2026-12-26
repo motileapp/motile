@@ -154,7 +154,7 @@ impl Store {
     /// What is written in the draft dictation writes into.
     fn dictated_draft(&self, scope: &ComposerScope) -> String {
         match &self.dictation.key {
-            Some(key) if *key != self.composer_key(scope) => self.drafts.get(key).cloned().unwrap_or_default(),
+            Some(key) if *key != self.composer_key(scope) => self.text(key),
             _ => self.draft(scope),
         }
     }
