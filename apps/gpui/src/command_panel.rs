@@ -21,6 +21,7 @@ use motile_core::search::Part;
 use motile_protocol::wire::{ContentOptions, GitHubState, Repo, RestartWhen, Speaker};
 
 use crate::format;
+use crate::format::capitalized;
 use crate::models::{
     FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, interruption_label, last_component, shortened,
     waiting_phrase,
@@ -2659,24 +2660,24 @@ fn thread_item(store: &Store, thread: &ThreadInfo) -> Item {
     let from = thread
         .started_from()
         .and_then(|id| store.threads.get(id))
-        .map(|parent| format!(" · from {}", parent.title))
+        .map(|parent| format!(" · From {}", parent.title))
         .unwrap_or_default();
     let state = if thread.is_archived() {
-        "archived".to_string()
+        "Archived".to_string()
     } else if thread.section == motile_core::api::Section::Snoozed {
-        "snoozed".to_string()
+        "Snoozed".to_string()
     } else if thread.out_of_reach && thread.unfinished() {
-        "off".to_string()
+        "Off".to_string()
     } else if let Some(waits) = thread.waits_for() {
-        waiting_phrase(waits).into()
+        capitalized(waiting_phrase(waits))
     } else if thread.working() {
-        "working".into()
+        "Working".into()
     } else if thread.monitoring {
-        "monitoring".into()
+        "Monitoring".into()
     } else if let Some(interruption) = thread.interruption {
-        interruption_label(interruption).0.to_lowercase()
+        interruption_label(interruption).0.to_string()
     } else {
-        ago(thread.updated_at)
+        capitalized(&ago(thread.updated_at))
     };
     let id = thread.id.clone();
     Item::new(
@@ -2790,15 +2791,15 @@ fn appearance_symbol(appearance: Appearance) -> &'static str {
 fn chat_state(store: &Store, chat_id: &str, needs_you: bool, last_at: Option<f64>) -> String {
     let chat = store.threads.get(chat_id);
     if chat.is_some_and(|chat| chat.asleep.is_some()) {
-        return "resting".into();
+        return "Resting".into();
     }
     if needs_you {
-        return "needs you".into();
+        return "Needs you".into();
     }
     if chat.is_some_and(ThreadInfo::working) {
-        return "working".into();
+        return "Working".into();
     }
-    last_at.map_or_else(|| "new".into(), ago)
+    last_at.map_or_else(|| "New".into(), |at| capitalized(&ago(at)))
 }
 
 fn divider(c: &Colors) -> Div {
@@ -2934,7 +2935,7 @@ mod tests {
                 .update(&mut self.cx, |panel, _, cx| {
                     let sections = panel.current(cx);
                     let rows = sections.iter().flat_map(|section| &section.items).map(|item| {
-                        if item.detail.ends_with("archived") { item.pick.to_uppercase() } else { item.pick.clone() }
+                        if item.detail.ends_with("Archived") { item.pick.to_uppercase() } else { item.pick.clone() }
                     });
                     (rows.collect(), panel.highlighted)
                 })

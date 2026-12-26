@@ -58,7 +58,7 @@ object BotFacts {
         else -> null
     }
 
-    /** "Check the deploys · today at 9:00": the routine that runs soonest. */
+    /** "Check the deploys · Today at 9:00": the routine that runs soonest. */
     fun nextRoutine(bot: BotInfo): String? {
         val next = bot.routines.filter { it.nextAt != null && it.nextText != null }.minByOrNull { it.nextAt ?: 0.0 } ?: return null
         val text = next.nextText ?: return null

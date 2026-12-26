@@ -330,7 +330,7 @@ pub enum RowKind {
         to: HandoffLabel,
     },
     /// A line across the transcript that says what happened: "Context compacted · 21k → 2.9k
-    /// tokens", "Memory saved · new session", or a bot's routine made, "Created routine · Check the deploys".
+    /// tokens", "Memory saved · New session", or a bot's routine made, "Created routine · Check the deploys".
     Compaction {
         label: String,
     },
@@ -1940,6 +1940,9 @@ fn present_turn<'a>(
         }
         _ => None,
     };
+    // A compaction isn't work, so outside a chat a fold needs more than that to hide.
+    let fold = fold.filter(|&(.., from)| part.chat || !items[work_start..from].iter().all(is_compaction));
+    let last_compaction = items.iter().rposition(is_compaction).filter(|_| !part.chat);
 
     // What the turn changed shows before the errors it ended on, so that they are the last thing in it.
     let changes_at = items.iter().rposition(|item| matches!(item.kind, ItemKind::TurnEnd { .. })).map(|end| {
@@ -1949,11 +1952,11 @@ fn present_turn<'a>(
 
     let mut index = work_start;
     let mut folded_at = None;
-    // What the user answered and what the agent sent them stay in view, and so do the agents it
-    // started, which the user goes on to. A chat's fold goes under its answer, so these stay above
-    // it whether the fold is open or not.
+    // What the user answered and what the agent sent them stay in view, and so do the last
+    // compaction and the agents it started, which the user goes on to. A chat's fold goes under its
+    // answer, so these stay above it whether the fold is open or not.
     let keep_in_view = |shown: &mut Vec<Cow<'a, Row>>, shown_from: usize| {
-        let kept = (work_start..shown_from).filter(|&at| stays_in_view(&items[at]));
+        let kept = (work_start..shown_from).filter(|&at| stays_in_view(&items[at]) || last_compaction == Some(at));
         shown.extend(kept.flat_map(|at| &rendered[at]).map(Cow::Borrowed));
         let started: Vec<usize> = (work_start..shown_from).filter(|&at| starts_agent(&items[at])).collect();
         present_agents(&started, rendered, opened, shown);
@@ -2241,6 +2244,10 @@ fn bot_event(call: &ToolCall) -> Option<String> {
 
 fn stays_in_view(item: &Item) -> bool {
     asks_user(item) || sends_to_user(item) || shows_page(item) || is_bot_event(item)
+}
+
+fn is_compaction(item: &Item) -> bool {
+    matches!(item.kind, ItemKind::Compaction { .. })
 }
 
 fn starts_agent(item: &Item) -> bool {
@@ -2692,7 +2699,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
 }
 
 /// Where a bot saved its memory as its context filled and went on in a new session.
-const MEMORY_SAVED: &str = "Memory saved · new session";
+const MEMORY_SAVED: &str = "Memory saved · New session";
 
 fn compaction_label(before: Option<u64>, after: Option<u64>) -> String {
     let count = crate::gateway::count;
@@ -5337,6 +5344,54 @@ mod tests {
                 "end"
             ]
         );
+    }
+
+    #[test]
+    fn a_threads_fold_leaves_its_last_compaction_in_view() {
+        let compaction = |id, seq, before| item(id, seq, ItemKind::Compaction { before: Some(before), after: None });
+        let read = |id, seq| call(id, seq, "Read", serde_json::json!({"file_path": "a.rs"}), ToolStatus::Succeeded);
+        let end = |seq| item("e", seq, ItemKind::TurnEnd { summary: summary() });
+        let worked = vec![
+            item("u", 0, said("Fix it")),
+            read("t1", 1),
+            compaction("c1", 2, 300_000),
+            read("t2", 3),
+            compaction("c2", 4, 400_000),
+            read("t3", 5),
+            assistant("a", 6, "Fixed."),
+            end(7),
+        ];
+        let (first, last) = ("Context compacted · 300k tokens before", "Context compacted · 400k tokens before");
+
+        let mut thread = Transcript::new("");
+        thread.load(worked.clone());
+        assert_eq!(outline(&thread), ["user", "fold", last, "Fixed.", "end folded"]);
+        thread.toggle("t1/fold");
+        assert_eq!(
+            outline(&thread),
+            [
+                "user",
+                "fold open",
+                "Read a.rs",
+                first,
+                "Read a.rs",
+                last,
+                "Read a.rs",
+                "fold end",
+                "Fixed.",
+                "end folded"
+            ],
+            "open, each shows where it happened"
+        );
+
+        let mut only = Transcript::new("");
+        only.load(vec![item("u", 0, said("Hi")), compaction("c", 1, 300_000), assistant("a", 2, "Hello."), end(3)]);
+        assert_eq!(outline(&only), ["user", first, "Hello.", "end"], "a compaction alone is no work to fold");
+
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(worked);
+        assert_eq!(outline(&chat), ["time", "user", "Fixed.", "fold"], "a chat folds them all");
     }
 
     #[test]

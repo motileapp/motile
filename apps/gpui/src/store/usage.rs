@@ -333,7 +333,7 @@ pub struct ResetOption {
     pub id: String,
     /// "Weekly reset".
     pub title: String,
-    /// "Refills the weekly limit · 2 left · expires in 9 days".
+    /// "Refills the weekly limit · 2 left · Expires in 9 days".
     pub detail: String,
     pub usable: bool,
     /// It can only be used at a limit it refills.

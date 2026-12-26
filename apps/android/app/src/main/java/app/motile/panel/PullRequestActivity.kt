@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import app.motile.core.capitalizedFirst
 import app.motile.core.Time
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
@@ -61,7 +62,7 @@ internal fun byline(author: String, said: String?, at: Double) = buildAnnotatedS
     val palette = LocalPalette.current
     withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = palette.foreground)) { append(author) }
     if (said != null) withStyle(SpanStyle(color = palette.mutedForeground)) { append(if (author.isEmpty()) said else " $said") }
-    withStyle(SpanStyle(color = palette.mutedStrongerForeground)) { append(" · ${Time.ago(at)}") }
+    withStyle(SpanStyle(color = palette.mutedStrongerForeground)) { append(" · ${Time.ago(at).capitalizedFirst}") }
 }
 
 /**

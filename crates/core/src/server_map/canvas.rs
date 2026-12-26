@@ -2985,7 +2985,7 @@ impl Canvas {
             parts.push(format!("{} now", text::agents(agents)));
         }
         if let Some(last) = last {
-            parts.push(format!("last used {}", text::ago(self.now - last)));
+            parts.push(format!("Last used {}", text::ago(self.now - last)));
         }
         parts.join(" · ")
     }

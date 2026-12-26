@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.motile.core.capitalizedFirst
 import app.motile.LocalStore
 import app.motile.core.Loaded
 import app.motile.core.Preferences
@@ -166,7 +167,7 @@ private fun PullRequestListRow(row: PullRequestRow, target: PanelTarget, linked:
                         Signals(row)
                     }
                     Text(
-                        "#${row.number} · ${row.author} · ${row.head} → ${row.base} · ${Time.ago(row.updatedAt)}",
+                        "#${row.number} · ${row.author} · ${row.head} → ${row.base} · ${Time.ago(row.updatedAt).capitalizedFirst}",
                         size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                     )
                 }

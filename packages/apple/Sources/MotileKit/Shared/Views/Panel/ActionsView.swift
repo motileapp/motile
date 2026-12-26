@@ -389,7 +389,7 @@ private struct ActionRunPageView: View {
                 BranchName(name: page.branch)
                 Chip(page.sha, icon: .gitCommitHorizontal, monospaced: true)
                     .textSelection(.enabled)
-                Text([page.file, "on: \(page.event)", page.attempt].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([page.file, "On: \(page.event)", page.attempt].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedStrongerForeground)
                     .lineLimit(1)

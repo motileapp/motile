@@ -608,7 +608,7 @@ fun ThreadStatus(thread: ThreadInfo, readOnly: Boolean = false) {
         }
         stage != null -> StatusLabel(stage.label, palette.process) { Spinner(statusSymbol) }
         thread.monitoring -> StatusLabel(Time.elapsed(thread.monitoringSince, everySecond()), palette.foreground) { Icon(Symbol.Eye, statusSymbol) }
-        interruption != null -> StatusLabel(capitalized(interruption.word), palette.warning, Modifier.semantics { contentDescription = interruption.detail() }) {
+        interruption != null -> StatusLabel(interruption.word, palette.warning, Modifier.semantics { contentDescription = interruption.detail() }) {
             Icon(interruption.symbol, statusSymbol)
         }
         thread.woke -> StatusLabel("Woke", palette.warning) { Icon(Symbol.AlarmClock, statusSymbol) }

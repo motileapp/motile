@@ -13,6 +13,7 @@ use super::pull_request::{
 };
 use super::state::{Loaded, PanelTab, PanelTarget};
 use super::{END_ROOM, ROW_MARGIN};
+use crate::format::capitalized;
 use crate::models::ago;
 use crate::store::Store;
 use crate::store::pull_requests::{Row, Tone};
@@ -280,7 +281,14 @@ fn list_row(row: &Row, place: &RowPlace, cx: &App) -> Stateful<Div> {
             )
         })
         .children(line_counts(row.additions, row.deletions, cx));
-    let subline = format!("#{} · {} · {} → {} · {}", row.number, row.author, row.head, row.base, ago(row.updated_at));
+    let subline = format!(
+        "#{} · {} · {} → {} · {}",
+        row.number,
+        row.author,
+        row.head,
+        row.base,
+        capitalized(&ago(row.updated_at))
+    );
     div()
         .id(group.clone())
         .group(group.clone())

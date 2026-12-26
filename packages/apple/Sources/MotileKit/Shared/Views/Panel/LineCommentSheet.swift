@@ -59,7 +59,7 @@ struct LineCommentSheet: View {
                             ForEach(thread.comments) { comment in
                                 VStack(alignment: .leading, spacing: 4) {
                                     (Text(comment.author).fontWeight(.semibold).foregroundStyle(Color.themeForeground)
-                                        + Text(" · \(Time.ago(comment.at))").foregroundStyle(Color.themeMutedStrongerForeground))
+                                        + Text(" · \(Time.ago(comment.at).capitalizedFirst)").foregroundStyle(Color.themeMutedStrongerForeground))
                                         .font(.ui(.xs))
                                     PullRequestTextView(blocks: comment.body)
                                 }

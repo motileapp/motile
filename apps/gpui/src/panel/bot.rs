@@ -14,6 +14,7 @@ use motile_protocol::wire::{MemoryFile, MemoryFileKind, MemoryVersion, Trigger};
 use super::ROW_MARGIN;
 use super::state::Loaded;
 use super::view::{BAR_GAP, RightPanelView};
+use crate::format::capitalized;
 use crate::store::pull_requests::{Text, read_blocks};
 use crate::store::{Selection, Store};
 use crate::theme::{IconSize, Radius, Surface, TextSize, colors};
@@ -321,7 +322,7 @@ fn memory_detail(file: &MemoryFile) -> String {
         (MemoryFileKind::Journal, lines) => format!("{lines} entries"),
         (_, lines) => counted(lines as usize, "line"),
     };
-    [Some(count), Some(super::actions::ago_said(file.changed_at)), file.by.clone()]
+    [Some(count), Some(capitalized(&super::actions::ago_said(file.changed_at))), file.by.clone()]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -1224,7 +1225,7 @@ fn markdown(id: &str, blocks: &[Text], above: Option<ActionButton>, on_link: Opt
 
 /// "5m ago · memory/trips.md · +2 −1", as a version's row says it under who changed it.
 fn version_detail(version: &MemoryVersion, shows_path: bool) -> String {
-    let mut parts = vec![super::actions::ago_said(version.saved_at)];
+    let mut parts = vec![capitalized(&super::actions::ago_said(version.saved_at))];
     if shows_path && version.path != "MEMORY.md" {
         parts.push(version.path.clone());
     }
@@ -1383,7 +1384,7 @@ mod tests {
         let topic = file("memory/trips.md", MemoryFileKind::Topic, 300, 14, 7200., Some("You"));
         assert_eq!(memory_detail(&topic), "14 lines · 2h ago · You");
         let journal = file("memory/journal/2026-12.md", MemoryFileKind::Journal, 40, 1, 5., None);
-        assert_eq!(memory_detail(&journal), "1 entry · just now");
+        assert_eq!(memory_detail(&journal), "1 entry · Just now");
         let empty = file("MEMORY.md", MemoryFileKind::Index, 0, 0, 5., Some("You"));
         assert_eq!(memory_detail(&empty), "Empty");
     }

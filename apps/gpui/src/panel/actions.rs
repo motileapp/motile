@@ -861,7 +861,7 @@ impl RunPlace {
     fn header(&self, cx: &App) -> Div {
         let c = colors(cx);
         let page = &self.page;
-        let detail: Vec<String> = [Some(page.file.clone()), Some(format!("on: {}", page.event)), page.attempt.clone()]
+        let detail: Vec<String> = [Some(page.file.clone()), Some(format!("On: {}", page.event)), page.attempt.clone()]
             .into_iter()
             .flatten()
             .filter(|part| !part.is_empty())

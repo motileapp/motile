@@ -140,7 +140,7 @@ struct RoutineRun: Equatable {
 
     /// "Check the deploys · 9:00 · 1m 40s": its name, when it started, and how it went.
     var label: String {
-        let how = outcome == nil ? "running" : detail
+        let how = outcome == nil ? "Running" : detail
         return [name, Time.stamp(at), how].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
@@ -842,7 +842,7 @@ struct AgentContent {
     /// through the gateway, then what it does or said.
     func line(font: PlatformFont, color: PlatformColor) -> NSAttributedString {
         let words = { (text: String) in NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color]) }
-        let parts = (runsOn.isEmpty ? [] : runsOn.components(separatedBy: " · ")) + (server.map { ["on \($0)"] } ?? [])
+        let parts = (runsOn.isEmpty ? [] : runsOn.components(separatedBy: " · ")) + (server.map { ["On \($0)"] } ?? [])
         let named = gateway ? Array(parts.prefix(1)) : parts
         let rest = (gateway ? Array(parts.dropFirst()) : []) + (said.isEmpty ? [] : [said])
         let line = NSMutableAttributedString(attributedString: words(named.joined(separator: " · ")))

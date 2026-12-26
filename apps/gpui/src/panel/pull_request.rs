@@ -16,6 +16,7 @@ use motile_protocol::wire::{
 
 use super::state::{Loaded, PanelTab, PanelTarget, file_symbol};
 use super::view::{BAR_BUTTON_INSET, BAR_GAP, BAR_HEIGHT, BAR_TEXT_INSET};
+use crate::format::capitalized;
 use crate::models::ago;
 use crate::store::Store;
 use crate::store::pull_requests::{
@@ -1646,7 +1647,7 @@ impl PullRequestView {
         let line = styled_line(vec![
             (entry.author.clone(), c.foreground, FontWeight::SEMIBOLD),
             (said, c.muted_foreground, FontWeight::NORMAL),
-            (format!(" · {}", ago(entry.at)), c.muted_stronger_foreground, FontWeight::NORMAL),
+            (format!(" · {}", capitalized(&ago(entry.at))), c.muted_stronger_foreground, FontWeight::NORMAL),
         ]);
         let url = entry.url.clone();
         let edits = entry.kind == EntryKind::Opened && actions.edits_description;
@@ -1885,7 +1886,11 @@ impl PullRequestView {
                     .items_center()
                     .child(div().flex_1().min_w_0().text_size(TextSize::Xs).child(styled_line(vec![
                         (comment.author.clone(), c.foreground, FontWeight::SEMIBOLD),
-                        (format!(" · {}", ago(comment.at)), c.muted_stronger_foreground, FontWeight::NORMAL),
+                        (
+                            format!(" · {}", capitalized(&ago(comment.at))),
+                            c.muted_stronger_foreground,
+                            FontWeight::NORMAL,
+                        ),
                     ])))
                     .child(div().w(px(4.)).flex_shrink_0())
                     .child(

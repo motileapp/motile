@@ -27,7 +27,7 @@ enum BotFacts {
     }
     #endif
 
-    /// "Check the deploys · today at 9:00": the routine that runs soonest.
+    /// "Check the deploys · Today at 9:00": the routine that runs soonest.
     static func nextRoutine(of bot: BotInfo) -> String? {
         let next = bot.routines.filter { $0.nextAt != nil && $0.nextText != nil }.min { $0.nextAt ?? 0 < $1.nextAt ?? 0 }
         guard let next, let text = next.nextText else { return nil }
