@@ -162,7 +162,8 @@ impl Store {
             context: None,
             opened: false,
             focus: 0,
-            version: 0,
+            // Not 0, which its composer counts while the panel shows none, so that it reads its text again.
+            version: 1,
             seen_turn: None,
         });
         self.side_transcript.update(cx, |transcript, cx| {
@@ -372,7 +373,7 @@ impl Store {
         let Some(thread) = self.threads.get(thread_id) else { return };
         let Some(parent) = thread.side_chat_of().map(str::to_string) else { return };
         let link = thread_links::link(Some(&thread.server_id), &thread.id, &thread.title);
-        let draft = with_link(self.drafts.get(&parent).map_or("", String::as_str), &link);
+        let draft = with_link(&self.text(&parent), &link);
         self.read_skill_spans(&ComposerScope::Main, draft.clone(), false, cx, move |store, spans, _, cx| {
             store.skills.chipped = Some((draft.clone(), spans));
             store.set_text(draft, &parent);

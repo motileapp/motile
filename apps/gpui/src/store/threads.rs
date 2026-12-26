@@ -584,6 +584,7 @@ impl Store {
         if existing.is_none() {
             self.ask(command, move |store, result, cx| {
                 let Err(error) = result else { return store.sent_from(&key, going_on, cx) };
+                store.put_text_back(&key, &text);
                 store.unsend(&key, cx);
                 store.fail(error);
             });
@@ -688,6 +689,10 @@ impl Store {
             };
             if !self.thread_drafts.iter().any(|draft| draft.id == message.thread_id) {
                 self.thread_drafts.push(ThreadDraft::of(&message.thread_id, new_thread));
+                let saved: Vec<ThreadDraft> = self.prefs.get("threadDrafts").unwrap_or_default();
+                if !saved.iter().any(|draft| draft.id == message.thread_id) {
+                    self.own_drafts.insert(message.thread_id.clone());
+                }
                 self.save_thread_drafts();
             }
             self.sending_drafts.entry(message.thread_id.clone()).or_insert_with(|| SendingDraft::of(message));
@@ -723,6 +728,10 @@ impl Store {
     /// A message the core won't send goes back to where it was written, and says why.
     pub(super) fn unsent(&mut self, message: Outgoing, error: String, cx: &mut Context<Self>) {
         self.error_message = Some(error);
+        // Every window hears of it, and one of them writes it back.
+        if crate::windows::first_to_put_back(&message.id, cx) {
+            self.put_text_back(&message.thread_id, &message.text);
+        }
         let side_chat = message.new_thread.as_ref().is_some_and(|new_thread| new_thread.side_chat_of.is_some());
         if side_chat || self.side_chat.as_ref().is_some_and(|side_chat| side_chat.thread_id == message.thread_id) {
             return self.unsent_side_chat(&message, cx);
@@ -757,11 +766,15 @@ impl Store {
         }
     }
 
-    /// Puts a message back in the composer of `key`, before what was written there since.
-    pub(super) fn put_back(&mut self, key: &str, message: &SendingDraft) {
-        let written = self.drafts.get(key).map(|text| text.trim().to_string()).unwrap_or_default();
-        let text = if written.is_empty() { message.text.clone() } else { format!("{}\n\n{written}", message.text) };
+    /// Puts a message's text back under `key`, before what was written there since.
+    pub(super) fn put_text_back(&mut self, key: &str, text: &str) {
+        let written = self.text(key).trim().to_string();
+        let text = if written.is_empty() { text.to_string() } else { format!("{text}\n\n{written}") };
         self.set_text(text, key);
+    }
+
+    /// Shows a message that is back in the composer of `key`, with its attachments.
+    pub(super) fn put_back(&mut self, key: &str, message: &SendingDraft) {
         self.draft_version += 1;
         let mut back: Vec<Attachment> = message
             .paths
@@ -775,7 +788,7 @@ impl Store {
         }
     }
 
-    /// Puts a draft's first message back in its composer, before what was written there since.
+    /// Shows a draft's first message back in its composer, with its attachments.
     fn unsend(&mut self, draft_id: &str, cx: &mut Context<Self>) {
         let Some(sending) = self.sending_drafts.remove(draft_id) else { return };
         self.put_back(draft_id, &sending);
@@ -820,9 +833,11 @@ impl Store {
         self.thread_drafts.retain(|draft| draft.id != draft_id);
         self.save_thread_drafts();
         if id != draft_id {
-            let written = self.drafts.get(&draft_id).cloned().unwrap_or_default();
-            self.set_text(written, &id);
-            self.set_text(String::new(), &draft_id);
+            let written = self.text(&draft_id);
+            if !written.is_empty() {
+                self.set_text(written, &id);
+                self.set_text(String::new(), &draft_id);
+            }
             if let Some(attachments) = self.attachments_by_key.remove(&draft_id) {
                 self.attachments_by_key.insert(id.clone(), attachments);
             }
@@ -913,10 +928,8 @@ impl Store {
                 store.fail(error);
                 return;
             }
-            let written: Vec<String> = [store.drafts.get(&key).cloned().unwrap_or_default(), message.text.clone()]
-                .into_iter()
-                .filter(|text| !text.is_empty())
-                .collect();
+            let written: Vec<String> =
+                [store.text(&key), message.text.clone()].into_iter().filter(|text| !text.is_empty()).collect();
             store.set_text(written.join("\n\n"), &key);
             let back: Vec<Attachment> = message
                 .attachments

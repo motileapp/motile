@@ -60,6 +60,11 @@ impl Prefs {
         serde_json::from_value(value).ok()
     }
 
+    /// What the object kept under `key` has for `name`, without reading the rest of it.
+    pub fn entry(&self, key: &str, name: &str) -> Option<String> {
+        self.values().get(key)?.get(name)?.as_str().map(String::from)
+    }
+
     pub fn all(&self) -> Map<String, Value> {
         self.values().clone()
     }

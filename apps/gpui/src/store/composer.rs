@@ -109,7 +109,7 @@ impl Store {
         if let Some(asking) = self.asking(scope) {
             return self.typed_answer(asking);
         }
-        self.drafts.get(&self.composer_key(scope)).cloned().unwrap_or_default()
+        self.text(&self.composer_key(scope))
     }
 
     /// What the composer says as it is typed in.
@@ -196,7 +196,7 @@ impl Store {
     }
 
     fn holds_message(&self, key: &str) -> bool {
-        self.drafts.get(key).is_some_and(|text| !text.trim().is_empty())
+        !self.text(key).trim().is_empty()
             || self.attachments_by_key.get(key).is_some_and(|attached| !attached.is_empty())
     }
 

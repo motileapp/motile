@@ -1,10 +1,13 @@
 //! The app's windows, each with a store of its own on the one core. The first store keeps the
 //! account's duties for as long as the app runs, its window closed or not.
 
+use std::collections::HashSet;
+
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
+use crate::prefs::Prefs;
 use crate::root::Root;
 use crate::store::Store;
 
@@ -17,6 +20,9 @@ const SAVED_KEY: &str = "windows";
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 struct Saved {
     selection: String,
+    /// What the draft it showed said when it was opened.
+    #[serde(default)]
+    preview: Option<String>,
     frame: [f32; 4],
     main: bool,
 }
@@ -28,6 +34,8 @@ struct Windows {
     /// The windows back to front, with where each is.
     stacked: Vec<(AnyWindowHandle, Bounds<Pixels>)>,
     saved: Vec<Saved>,
+    /// The messages the core gave back that a window has written back.
+    put_back: HashSet<String>,
     /// Nothing is kept while the last launch's windows open again, or once the app quits.
     held: bool,
 }
@@ -199,11 +207,26 @@ pub fn open(store: Entity<Store>, bounds: Option<WindowBounds>, cx: &mut App) {
     }
 }
 
+/// The windows the app last had, to open again.
+fn last_windows(prefs: &Prefs) -> Vec<Saved> {
+    let demo = std::env::var("MOTILE_DEMO").is_ok_and(|demo| demo == "1");
+    if demo { Vec::new() } else { prefs.get(SAVED_KEY).unwrap_or_default() }
+}
+
+/// What the windows that open again beside the first one showed.
+pub fn reopening_beside(prefs: &Prefs) -> Vec<String> {
+    last_windows(prefs).into_iter().filter(|window| !window.main).map(|window| window.selection).collect()
+}
+
+/// Whether no window has put the message the core gave back in its composer yet.
+pub fn first_to_put_back(message_id: &str, cx: &mut App) -> bool {
+    cx.default_global::<Windows>().put_back.insert(message_id.to_string())
+}
+
 /// Opens the first store's window, and the windows the app last had beside it, in their order,
 /// the one that was in front last.
 pub fn reopen(primary: Entity<Store>, cx: &mut App) {
-    let demo = std::env::var("MOTILE_DEMO").is_ok_and(|demo| demo == "1");
-    let saved: Vec<Saved> = if demo { Vec::new() } else { primary.read(cx).prefs.get(SAVED_KEY).unwrap_or_default() };
+    let saved = last_windows(&primary.read(cx).prefs);
     if saved.len() < 2 {
         return open(primary, None, cx);
     }
@@ -219,6 +242,7 @@ pub fn reopen(primary: Entity<Store>, cx: &mut App) {
         }
         let Some((bridge, events, prefs)) = primary.read(cx).open_port() else { continue };
         let store = cx.new(|cx| Store::beside(bridge, events, prefs, Some(window.selection), cx));
+        store.update(cx, |store, _| store.opened_draft_preview = window.preview);
         crate::app_menu::follow_store(&store, cx);
         open(store, bounds, cx);
     }
@@ -243,13 +267,22 @@ pub fn activated(window: AnyWindowHandle, cx: &mut App) {
     save(cx);
 }
 
-/// The window closed. The app quits with its last window, which is kept as it was.
-pub fn closed(window: AnyWindowHandle, cx: &mut App) {
-    let stacked = &mut cx.default_global::<Windows>().stacked;
-    stacked.retain(|(kept, _)| *kept != window);
-    if !stacked.is_empty() {
-        save(cx);
+/// The window closed. The app quits with its last window, which is kept as it was. Another's store
+/// is done, and the first one has the drafts written in it.
+pub fn closed(window: AnyWindowHandle, store: &Entity<Store>, cx: &mut App) {
+    let windows = cx.default_global::<Windows>();
+    windows.stacked.retain(|(kept, _)| *kept != window);
+    if windows.stacked.is_empty() || windows.held {
+        return;
     }
+    if let Some(primary) = primary(cx).filter(|primary| primary != store) {
+        let drafts = store.update(cx, |store, _| store.give_drafts());
+        primary.update(cx, |primary, cx| {
+            primary.take_drafts(drafts);
+            cx.notify();
+        });
+    }
+    save(cx);
 }
 
 /// The app quits: what the windows show is kept as it is now, before they close.
@@ -273,7 +306,9 @@ pub fn save(cx: &mut App) {
         .filter_map(|(window, frame)| {
             let store = &shown.iter().find(|(shown, _)| shown == window)?.1;
             let frame = [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height].map(f32::from);
-            Some(Saved { selection: store.read(cx).kept_selection(), frame, main: *store == primary })
+            let (main, store) = (*store == primary, store.read(cx));
+            let preview = store.opened_draft_preview.clone();
+            Some(Saved { selection: store.kept_selection(), preview, frame, main })
         })
         .collect();
     if saved.is_empty() {
@@ -291,6 +326,7 @@ pub fn save(cx: &mut App) {
         && main.selection != store.kept_selection()
     {
         prefs.set("selection", main.selection.clone());
+        prefs.set("openedDraftPreview", &main.preview);
     }
     prefs.set(SAVED_KEY, &saved);
     cx.default_global::<Windows>().saved = saved;
