@@ -554,7 +554,16 @@ impl Transcript {
         let old_end = self.keys.len() - suffix;
         let new_count = keys.len() - suffix - prefix;
         if old_end > prefix || new_count > 0 {
+            let top = self.list.logical_scroll_top();
             self.list.splice(prefix..old_end, new_count);
+            // The list goes to the start of a replaced item. One that is still there, as when its
+            // code gets its colours, stays where the viewport had it.
+            if (prefix..old_end).contains(&top.item_ix)
+                && !self.list.is_following_tail()
+                && let Some(item_ix) = keys.iter().position(|key| *key == self.keys[top.item_ix])
+            {
+                self.list.scroll_to(ListOffset { item_ix, ..top });
+            }
         }
         self.items = Rc::new(items);
         self.keys = keys;
@@ -1073,6 +1082,27 @@ mod tests {
         transcript.apply(true, 0, 0, vec![row], false, Some(ScrollAt { row_id: "gone".into(), delta: 0. }), None);
         assert_eq!(transcript.settled(), Some(("u".into(), None)), "back at the end, after opening above it");
         assert_eq!(transcript.settled(), None);
+    }
+
+    #[test]
+    fn a_row_replaced_at_the_viewports_top_stays_where_it_was_until_it_goes() {
+        let row = |id: &str| {
+            let mut row = RowModel::pending("Hi".into(), Vec::new(), None, Vec::new());
+            row.row.id = id.into();
+            Arc::new(row)
+        };
+        let mut transcript = Transcript::new();
+        transcript.begin(Some("t".into()), false, false);
+        let at = Some(ScrollAt { row_id: "b".into(), delta: 222. });
+        transcript.apply(true, 0, 0, vec![row("a"), row("b"), row("c")], false, at.clone(), None);
+        assert_eq!(transcript.place(), at);
+
+        transcript.apply(false, 1, 1, vec![row("b")], false, None, None);
+        assert_eq!(transcript.place(), at, "its code got its colours");
+        transcript.apply(false, 0, 2, vec![row("z"), row("a"), row("b")], false, None, None);
+        assert_eq!(transcript.place(), at, "it changed with a row above it");
+        transcript.apply(false, 2, 1, vec![row("d")], false, None, None);
+        assert_eq!(transcript.place(), Some(ScrollAt { row_id: "d".into(), delta: 0. }));
     }
 
     #[test]
