@@ -9,8 +9,8 @@ enum InfoCardSize {
 }
 
 /// A card that says what something is, hung from its chip, its avatar or its row in the sidebar:
-/// its name, with an icon before it and words under it where it has them, then its sections, each
-/// under a line across the card.
+/// its whole name, on as many lines as it takes, with an icon before it and words under it where it
+/// has them, then its sections, each under a line across the card.
 struct InfoCard<Icon: View, Sections: View>: View {
     let title: String
     let subtitle: String?
@@ -45,7 +45,7 @@ struct InfoCard<Icon: View, Sections: View>: View {
                     Text(title)
                         .font(.ui(.sm, weight: .medium))
                         .foregroundStyle(Color.themeForeground)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let subtitle {
                         Text(subtitle)
                             .font(.ui(.xs))

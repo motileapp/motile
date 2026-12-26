@@ -818,12 +818,7 @@ pub fn info_card(title: impl Into<SharedString>, subtitle: Option<String>, icon:
         .justify_center()
         .gap(px(2.))
         .child(
-            div()
-                .text_size(TextSize::Sm)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(c.foreground)
-                .truncate()
-                .child(title.into()),
+            div().text_size(TextSize::Sm).font_weight(FontWeight::MEDIUM).text_color(c.foreground).child(title.into()),
         )
         .when_some(subtitle, |names, subtitle| {
             names.child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).line_clamp(2).child(subtitle))

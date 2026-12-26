@@ -13,22 +13,26 @@ import app.motile.platform.Symbol
 import app.motile.settings.Detail
 import app.motile.settings.DetailRow
 import app.motile.settings.LocalBarBack
+import app.motile.settings.RowText
 import app.motile.settings.SettingsBar
 import app.motile.settings.SettingsList
+import app.motile.settings.SettingsRow
 import app.motile.thread.effortLabel
 import app.motile.thread.effortSymbol
 
 /**
- * What a thread's Details open from its menu: what its card says beside its row where a pointer rests on it, the project and the
- * branch or folder it works in, the model, effort and server it runs with and its pull request, in the settings' grouped list.
+ * What a thread's Details open from its menu: what its card says beside its row where a pointer rests on it, its whole title,
+ * the project and the branch or folder it works in, the model, effort and server it runs with and its pull request, in the settings'
+ * grouped list.
  */
 @Composable
 fun ThreadDetailsSheet(thread: ThreadInfo) {
     val store = LocalStore.current
     Column(Modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(thread.title) }
+        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Thread Details") }
         SettingsList(fits = true) {
             group {
+                row { SettingsRow { RowText(thread.title) } }
                 for (detail in store.details(thread)) row { DetailRow(detail) }
             }
         }

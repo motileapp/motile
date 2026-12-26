@@ -1,9 +1,9 @@
 #if os(iOS)
 import SwiftUI
 
-/// What a group chat's Details opens on iOS, as its card says beside its row on the Mac: its bots in
-/// the order they answer, whether it can only be read, and its server, in the system's grouped list,
-/// in a sheet titled with its name and as tall as the list.
+/// What a group chat's Details opens on iOS, as its card says beside its row on the Mac: its whole
+/// title, its bots in the order they answer, whether it can only be read, and its server, in the
+/// system's grouped list, in a sheet as tall as the list.
 struct GroupDetailsSheet: View {
     private static let listMargin: CGFloat = 24
     private static let sectionGap: CGFloat = 24
@@ -23,6 +23,7 @@ struct GroupDetailsSheet: View {
         NavigationStack {
             SettingsList {
                 Section {
+                    Text(group.title)
                     ForEach(group.faces) { face in
                         Label {
                             Text(face.name).lineLimit(1)
@@ -44,7 +45,7 @@ struct GroupDetailsSheet: View {
             .listSectionSpacing(Self.sectionGap)
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
             .measuresListHeight($listHeight)
-            .navigationTitle(group.title)
+            .navigationTitle("Group Chat Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
@@ -59,7 +60,7 @@ struct GroupDetailsSheet: View {
     /// As tall as its list is likely to be, before the list is laid out.
     private func height(hasServer: Bool) -> CGFloat {
         let row = max(Self.rowMinimum, bodyLine + Self.rowPadding)
-        let rows = group.faces.count + (group.closed ? 1 : 0)
+        let rows = 1 + group.faces.count + (group.closed ? 1 : 0)
         let server = hasServer ? Self.sectionGap + row : 0
         return Self.barHeight + 2 * Self.listMargin + CGFloat(rows) * row + server
     }
