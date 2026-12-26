@@ -2,6 +2,7 @@ pub mod agents;
 pub mod clock;
 pub mod computer_use;
 pub mod diff;
+pub mod diff_colours;
 pub mod file_links;
 pub mod highlight;
 pub mod markdown;

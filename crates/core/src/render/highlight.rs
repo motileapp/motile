@@ -14,7 +14,7 @@ use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 pub type Spans = Arc<Vec<u32>>;
 
 /// Lines longer than this are left plain; they are minified data, and colouring them is slow.
-const MAX_LINE_BYTES: usize = 4000;
+pub const MAX_LINE_BYTES: usize = 4000;
 const CACHE_ENTRIES: usize = 400;
 
 #[derive(Clone, Copy)]
@@ -105,6 +105,10 @@ fn syntax_for(language: &str) -> Option<&'static SyntaxReference> {
         other => other,
     };
     SYNTAXES.find_syntax_by_token(token)
+}
+
+pub fn is_known(language: &str) -> bool {
+    syntax_for(language).is_some()
 }
 
 fn hash(text: &str) -> u64 {
