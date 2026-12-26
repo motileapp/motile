@@ -3864,7 +3864,7 @@ impl Core {
         seen_at: Option<f64>,
         children: Option<Children>,
     ) -> ThreadView {
-        let changed = server.and_then(|server| server.link.as_ref()?.changes.applied(thread));
+        let changed = server.and_then(|server| server.link.as_ref()?.changes.applied(thread, now()));
         let thread = changed.as_ref().unwrap_or(thread);
         let moved = Moved::of(thread, |id| self.server_name(id));
         let out_of_reach = server.is_some_and(|server| server.out_of_reach);
@@ -10960,11 +10960,10 @@ mod tests {
                             Message::Error { message: "Refused.".into() }
                         }
                         Request::Update { thread_id, change } => {
-                            let mut threads = threads.lock().unwrap();
-                            let thread = threads.iter_mut().find(|thread| thread.id == *thread_id).unwrap();
-                            thread.title = change.title.clone().unwrap_or_else(|| thread.title.clone());
-                            thread.archived_at = change.archived.map_or(thread.archived_at, |on| on.then(now));
-                            let _ = tell.send(Message::ThreadUpsert { thread: thread.clone() });
+                            let _ =
+                                tell.send(Message::ThreadUpsert { thread: Self::change(&threads, thread_id, change) });
+                            // The client hears of the thread before the answer, as from a real server.
+                            tokio::time::sleep(Duration::from_millis(100)).await;
                             Message::Ok
                         }
                         Request::Send { thread_id, .. } => Message::Sent { thread_id: thread_id.clone().unwrap() },
@@ -10974,6 +10973,31 @@ mod tests {
                     let _ = send.finish();
                 }
             }
+        }
+
+        /// Changes the thread as a server does whose clock is an hour behind the client's.
+        fn change(threads: &Mutex<Vec<Thread>>, thread_id: &str, change: &ThreadChange) -> Thread {
+            let at = now() - 3600.0;
+            let mut threads = threads.lock().unwrap();
+            let thread = threads.iter_mut().find(|thread| thread.id == *thread_id).unwrap();
+            if let Some(title) = &change.title {
+                thread.title = title.trim().into();
+            }
+            match change.archived {
+                Some(true) => thread.archived_at = Some(at),
+                Some(false) => (thread.archived_at, thread.position) = (None, at),
+                None => {}
+            }
+            match change.snoozed_until {
+                Some(until) if until > at => thread.snoozed_until = Some(until),
+                Some(_) => (thread.snoozed_until, thread.position) = (None, at),
+                None => {}
+            }
+            thread.clone()
+        }
+
+        fn thread(&self, thread_id: &str) -> Thread {
+            self.threads.lock().unwrap().iter().find(|thread| thread.id == thread_id).unwrap().clone()
         }
 
         /// What it took of the thread, in the order it did.
@@ -10995,6 +11019,15 @@ mod tests {
             _ => Vec::new(),
         });
         views.map(|view| &view.thread).filter(move |thread| thread.id == thread_id)
+    }
+
+    /// What a change may set by the server's clock or in its own way.
+    fn set_by_server(thread: &Thread) -> (&str, Option<f64>, Option<f64>, f64) {
+        (&thread.title, thread.archived_at, thread.snoozed_until, thread.position)
+    }
+
+    fn snoozed(until: f64) -> ThreadChange {
+        ThreadChange { snoozed_until: Some(until), ..ThreadChange::default() }
     }
 
     fn renamed(title: &str) -> ThreadChange {
@@ -11254,6 +11287,28 @@ mod tests {
             told_as(&told, "undone").count() > 0 && told_as(&told, "undone").all(|thread| thread.archived_at.is_none())
         );
         assert!(told_as(&told, "renamed").all(|thread| thread.title == "Second"));
+        let last = told_as(&told, "undone").last().unwrap();
+        assert_eq!(set_by_server(last), set_by_server(&server.thread("undone")));
+        stage.handle.stop();
+    }
+
+    #[tokio::test]
+    async fn a_change_the_server_took_shows_as_the_server_has_it() {
+        let server = HastyServer::away(&["archived", "woken", "renamed"]).await;
+        server.threads.lock().unwrap()[1].snoozed_until = Some(now() + 3600.0);
+        let mut stage = Stage::open_on(&server).await;
+        stage.change(2, &server, "archived", archived(true));
+        stage.change(3, &server, "woken", snoozed(0.0));
+        stage.change(4, &server, "renamed", renamed(" Title "));
+        server.come_back();
+        let mut told = stage.until_answered(&[2, 3, 4]).await;
+        told.extend(stage.settle().await.0);
+        assert!(told_as(&told, "archived").all(|thread| thread.archived_at.is_some()));
+        assert!(told_as(&told, "woken").all(|thread| thread.snoozed_until.is_none()));
+        for id in ["archived", "woken", "renamed"] {
+            let last = told_as(&told, id).last().unwrap();
+            assert_eq!(set_by_server(last), set_by_server(&server.thread(id)), "{id}");
+        }
         stage.handle.stop();
     }
 

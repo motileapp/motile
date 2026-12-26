@@ -35,7 +35,7 @@ impl Changes {
 
     /// The thread as its changes on their way leave it, which is how the client that made them
     /// shows it already. Nothing when it has none.
-    pub fn applied(&self, thread: &Thread) -> Option<Thread> {
+    pub fn applied(&self, thread: &Thread, now: f64) -> Option<Thread> {
         let changes = self.of(&thread.id);
         if changes.is_empty() {
             return None;
@@ -43,7 +43,7 @@ impl Changes {
         let mut thread = thread.clone();
         for change in changes {
             let Request::Update { change: update, .. } = &change.request else { continue };
-            apply(update, change.made_at, &mut thread);
+            apply(update, change.made_at, now, &mut thread);
         }
         Some(thread)
     }
@@ -52,8 +52,10 @@ impl Changes {
     pub fn apply_rest(&self, chat_id: &str, asleep_at: &mut Option<f64>, position: &mut f64) {
         for change in self.of(chat_id) {
             match &change.request {
-                Request::SleepBot { .. } | Request::SleepGroup { .. } => *asleep_at = Some(change.made_at),
-                Request::WakeBot { keep_place, .. } | Request::WakeGroup { keep_place, .. } => {
+                Request::SleepBot { .. } | Request::SleepGroup { .. } => {
+                    *asleep_at = asleep_at.or(Some(change.made_at));
+                }
+                Request::WakeBot { keep_place, .. } | Request::WakeGroup { keep_place, .. } if asleep_at.is_some() => {
                     *asleep_at = None;
                     if !keep_place {
                         *position = position.max(change.made_at);
@@ -92,25 +94,30 @@ impl Drop for Turn {
     }
 }
 
-fn apply(change: &ThreadChange, made_at: f64, thread: &mut Thread) {
+/// Changes the thread as its server will. What the server has already is left as it has it, as it
+/// goes by its own clock.
+fn apply(change: &ThreadChange, made_at: f64, now: f64, thread: &mut Thread) {
     if let Some(title) = &change.title {
-        thread.title = title.clone();
+        thread.title = title.trim().to_string();
     }
     if let Some(access) = change.access {
         thread.access = access;
     }
-    if let Some(archived) = change.archived {
-        thread.archived_at = archived.then_some(made_at);
-        thread.snoozed_until = None;
-    }
-    if let Some(until) = change.snoozed_until {
-        let snoozes = until > made_at;
-        thread.snoozed_until = snoozes.then_some(until);
-        if snoozes {
-            thread.archived_at = None;
-        } else {
-            thread.position = made_at;
+    match change.archived {
+        Some(true) => {
+            thread.archived_at = thread.archived_at.or(Some(made_at));
+            thread.snoozed_until = None;
         }
+        Some(false) => thread.archived_at = None,
+        None => {}
+    }
+    match change.snoozed_until {
+        Some(until) if until > now => {
+            thread.snoozed_until = Some(until);
+            thread.archived_at = None;
+        }
+        Some(_) if thread.snoozed_until.take().is_some() => thread.position = made_at,
+        _ => {}
     }
     if let Some(position) = change.position {
         thread.position = position;
@@ -118,8 +125,9 @@ fn apply(change: &ThreadChange, made_at: f64, thread: &mut Thread) {
     if let Some(position) = change.working_position {
         thread.working_position = position;
     }
-    if let (Some(on), Some(Interruption::Limit { continues, .. })) = (change.continues, &mut thread.interruption) {
-        *continues = on;
+    if let (Some(on), Some(Interruption::Limit { resets_at, continues })) = (change.continues, &mut thread.interruption)
+    {
+        *continues = on && resets_at.is_some_and(|at| at > now);
     }
     if let Some(dismissed) = &change.dismissed_dialog {
         thread.dialogs.retain(|dialog| dialog.id != *dismissed);
@@ -145,41 +153,66 @@ mod tests {
         Request::Update { thread_id: "t".into(), change }
     }
 
+    fn snooze(until: f64) -> Request {
+        update(ThreadChange { snoozed_until: Some(until), ..ThreadChange::default() })
+    }
+
+    fn archive(archived: bool) -> Request {
+        update(ThreadChange { archived: Some(archived), ..ThreadChange::default() })
+    }
+
     #[test]
     fn a_thread_shows_as_its_changes_on_their_way_leave_it() {
         let changes = Changes::default();
-        let snooze = |until| update(ThreadChange { snoozed_until: Some(until), ..ThreadChange::default() });
-        let archive = |archived| update(ThreadChange { archived: Some(archived), ..ThreadChange::default() });
+        let shown = || changes.applied(&thread(), 20.0).unwrap();
         let _snoozed = changes.add("t", snooze(100.0), 10.0);
-        let shown = changes.applied(&thread()).unwrap();
-        assert_eq!((shown.snoozed_until, shown.archived_at, shown.position), (Some(100.0), None, 1.0));
+        assert_eq!((shown().snoozed_until, shown().archived_at, shown().position), (Some(100.0), None, 1.0));
         let woken = changes.add("t", snooze(0.0), 11.0);
-        let shown = changes.applied(&thread()).unwrap();
-        assert_eq!((shown.snoozed_until, shown.position), (None, 11.0));
+        assert_eq!((shown().snoozed_until, shown().position), (None, 11.0));
         drop(woken);
         let _archived = changes.add("t", archive(true), 12.0);
-        let shown = changes.applied(&thread()).unwrap();
-        assert_eq!((shown.snoozed_until, shown.archived_at), (None, Some(12.0)));
+        assert_eq!((shown().snoozed_until, shown().archived_at), (None, Some(12.0)));
         let _unarchived = changes.add("t", archive(false), 13.0);
-        assert_eq!(changes.applied(&thread()).unwrap().archived_at, None);
-        assert!(changes.applied(&Thread { id: "other".into(), ..thread() }).is_none());
+        assert_eq!((shown().archived_at, shown().position), (None, 1.0));
+        assert!(changes.applied(&Thread { id: "other".into(), ..thread() }, 20.0).is_none());
+    }
+
+    #[test]
+    fn what_the_server_has_already_stays_as_it_has_it() {
+        let limit = |resets_at, continues| Some(Interruption::Limit { resets_at: Some(resets_at), continues });
+        let go_on = || update(ThreadChange { continues: Some(true), ..ThreadChange::default() });
+        let taken = [
+            (archive(true), Thread { archived_at: Some(5.0), ..thread() }),
+            (archive(false), Thread { position: 5.0, snoozed_until: Some(100.0), ..thread() }),
+            (snooze(100.0), Thread { snoozed_until: Some(100.0), ..thread() }),
+            (snooze(0.0), Thread { position: 5.0, ..thread() }),
+            (snooze(15.0), Thread { position: 5.0, ..thread() }),
+            (go_on(), Thread { interruption: limit(100.0, true), ..thread() }),
+            (go_on(), Thread { interruption: limit(15.0, false), ..thread() }),
+        ];
+        for (request, thread) in taken {
+            let changes = Changes::default();
+            let _turn = changes.add("t", request.clone(), 10.0);
+            let shown = changes.applied(&thread, 20.0).unwrap();
+            assert_eq!(serde_json::to_value(shown).unwrap(), serde_json::to_value(thread).unwrap(), "{request:?}");
+        }
     }
 
     #[test]
     fn a_bots_rest_shows_as_its_changes_on_their_way_leave_it() {
-        let changes = Changes::default();
-        let shown = || {
-            let (mut asleep_at, mut position) = (None, 1.0);
+        let rest = || Request::SleepBot { bot_id: "b".into() };
+        let wake = |keep_place| Request::WakeBot { bot_id: "b".into(), keep_place };
+        let shown = |requests: Vec<Request>, mut asleep_at, mut position| {
+            let changes = Changes::default();
+            let _turns: Vec<_> = requests.into_iter().map(|request| changes.add("chat", request, 10.0)).collect();
             changes.apply_rest("chat", &mut asleep_at, &mut position);
             (asleep_at, position)
         };
-        let _rested = changes.add("chat", Request::SleepBot { bot_id: "b".into() }, 10.0);
-        assert_eq!(shown(), (Some(10.0), 1.0));
-        let undone = changes.add("chat", Request::WakeBot { bot_id: "b".into(), keep_place: true }, 11.0);
-        assert_eq!(shown(), (None, 1.0));
-        drop(undone);
-        let _woken = changes.add("chat", Request::WakeBot { bot_id: "b".into(), keep_place: false }, 12.0);
-        assert_eq!(shown(), (None, 12.0));
+        assert_eq!(shown(vec![rest()], None, 1.0), (Some(10.0), 1.0));
+        assert_eq!(shown(vec![rest(), wake(true)], None, 1.0), (None, 1.0));
+        assert_eq!(shown(vec![rest(), wake(false)], None, 1.0), (None, 10.0));
+        assert_eq!(shown(vec![rest()], Some(5.0), 1.0), (Some(5.0), 1.0), "the server has it already");
+        assert_eq!(shown(vec![wake(false)], None, 5.0), (None, 5.0), "the server has it already");
     }
 
     #[tokio::test]
