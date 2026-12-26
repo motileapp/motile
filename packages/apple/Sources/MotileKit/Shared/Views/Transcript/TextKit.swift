@@ -422,6 +422,31 @@ final class TextSystem {
         layout.allowsNonContiguousLayout = false
     }
 
+    /// Whether a line is laid out only once it is asked for, after all those before it.
+    private var inOrder = false {
+        didSet {
+            guard inOrder != oldValue else { return }
+            layout.allowsNonContiguousLayout = !inOrder
+            #if os(macOS)
+            layout.backgroundLayoutEnabled = !inOrder
+            #endif
+        }
+    }
+
+    /// Lays out only the lines down to `height` at `width`, for a text that shows cut there. Whatever
+    /// asks for a line further down has all the lines before it laid out first, so none is misplaced.
+    func layOut(downTo height: CGFloat, forWidth width: CGFloat) {
+        guard storage.length > 0 else { return }
+        inOrder = true
+        setWidth(width)
+        layout.ensureLayout(forBoundingRect: CGRect(x: 0, y: 0, width: container.size.width, height: height), in: container)
+    }
+
+    private func setWidth(_ width: CGFloat) {
+        let size = CGSize(width: width + 2 * container.lineFragmentPadding, height: CGFloat.greatestFiniteMagnitude)
+        if container.size != size { container.size = size }
+    }
+
     /// Replaces the text, touching only what follows the part that stayed the same. Streamed
     /// text only ever grows at its end, so most of the layout is kept.
     func update(to new: NSAttributedString) {
@@ -448,8 +473,7 @@ final class TextSystem {
     /// Where each of its first `count` lines starts, from its top, laid out `width` wide.
     func lineTops(_ count: Int, forWidth width: CGFloat) -> [CGFloat] {
         guard storage.length > 0 else { return [] }
-        let size = CGSize(width: width + 2 * container.lineFragmentPadding, height: CGFloat.greatestFiniteMagnitude)
-        if container.size != size { container.size = size }
+        setWidth(width)
         var tops: [CGFloat] = []
         layout.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: layout.numberOfGlyphs)) { rect, _, _, _, stop in
             tops.append(rect.minY)
@@ -466,15 +490,23 @@ final class TextSystem {
         var line = NSRange()
         let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &line)
         let first = rect.minY >= y ? line.location : NSMaxRange(line)
-        guard first < layout.numberOfGlyphs else { return storage.length }
+        guard layout.isValidGlyphIndex(first) else { return storage.length }
         return layout.characterIndexForGlyph(at: first)
     }
 
     /// Where that part of the text is laid out, from the container's corner.
     func rect(of range: NSRange) -> CGRect? {
         guard range.length > 0, NSMaxRange(range) <= storage.length else { return nil }
-        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-        return layout.boundingRect(forGlyphRange: glyphs, in: container)
+        return layout.boundingRect(forGlyphRange: glyphs(of: range), in: container)
+    }
+
+    /// Which glyphs a part of the text is. Laying out right to left text reorders them, so a part
+    /// that a cut text hides has all of it laid out first.
+    func glyphs(of range: NSRange) -> NSRange {
+        if inOrder, NSMaxRange(range) > layout.firstUnlaidCharacterIndex() {
+            layout.ensureLayout(for: container)
+        }
+        return layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
     }
 
     /// The box the chip is drawn on, from the container's corner: on the line of the character at
@@ -487,8 +519,8 @@ final class TextSystem {
 
     func height(forWidth width: CGFloat) -> CGFloat {
         guard storage.length > 0 else { return 0 }
-        let size = CGSize(width: width + 2 * container.lineFragmentPadding, height: CGFloat.greatestFiniteMagnitude)
-        if container.size != size { container.size = size }
+        inOrder = false
+        setWidth(width)
         layout.ensureLayout(for: container)
         var height = layout.usedRect(for: container).height
         // A code box that ends the text reaches below its last line, with nothing after it to
@@ -657,36 +689,33 @@ enum TextMeasure {
         return system
     }()
 
-    static func height(of text: NSAttributedString, width: CGFloat) -> CGFloat {
-        guard text.length > 0 else { return 0 }
+    /// Works out several things of one text, which is set once for them all. `work` runs under the
+    /// lock, so it must measure no other text.
+    static func read<Result>(_ text: NSAttributedString, _ work: (TextSystem) -> Result) -> Result {
         lock.lock()
         defer { lock.unlock() }
         system.storage.setAttributedString(text)
-        return system.height(forWidth: width)
+        return work(system)
+    }
+
+    static func height(of text: NSAttributedString, width: CGFloat) -> CGFloat {
+        guard text.length > 0 else { return 0 }
+        return read(text) { $0.height(forWidth: width) }
     }
 
     static func widths(of text: NSAttributedString, wrappingAt width: CGFloat) -> (ink: CGFloat, advance: CGFloat) {
         guard text.length > 0 else { return (0, 0) }
-        lock.lock()
-        defer { lock.unlock() }
-        system.storage.setAttributedString(text)
-        return system.usedWidths(forWidth: width)
+        return read(text) { $0.usedWidths(forWidth: width) }
     }
 
     static func lastLineEnd(of text: NSAttributedString, wrappingAt width: CGFloat) -> CGFloat {
         guard text.length > 0 else { return 0 }
-        lock.lock()
-        defer { lock.unlock() }
-        system.storage.setAttributedString(text)
-        return system.lastLineEnd(forWidth: width)
+        return read(text) { $0.lastLineEnd(forWidth: width) }
     }
 
     static func lineTops(of text: NSAttributedString, count: Int, width: CGFloat) -> [CGFloat] {
         guard text.length > 0 else { return [] }
-        lock.lock()
-        defer { lock.unlock() }
-        system.storage.setAttributedString(text)
-        return system.lineTops(count, forWidth: width)
+        return read(text) { $0.lineTops(count, forWidth: width) }
     }
 }
 
@@ -718,7 +747,7 @@ extension RowTextView {
 /// A row's text with what finding in the thread found drawn over it.
 struct FoundText {
     private var base = NSAttributedString()
-    private var marks: FoundMarks?
+    private(set) var marks: FoundMarks?
 
     /// Shows the row's text, without the marks of the row the view showed before.
     mutating func show(_ text: NSAttributedString, in view: RowTextView) {

@@ -230,6 +230,9 @@ final class RowModel {
     /// How tall the row is in a column of that width. It is set while the row is decoded, and
     /// after that only on the main thread.
     var measured: (width: CGFloat, height: CGFloat)?
+    /// How a message the user sent fits its bubble, for the last width it was worked out for. It is
+    /// set as `measured` is.
+    var message: MessageFit?
 
     init(id: String, itemID: String, kind: Kind, underLine: Bool = false, above: CGFloat = 0) {
         self.id = id
@@ -352,7 +355,9 @@ final class RowModel {
         }
         let width = TranscriptColumn.width
         guard width > 0 else { return }
-        measured = (width, RowView.height(self, width: width))
+        let measure = RowView.measure(self, width: width)
+        measured = (width, measure.height)
+        message = measure.message
     }
 
     /// A message on its way to the server, shown as it will be once the server has it: waiting
@@ -948,12 +953,20 @@ enum ChatText {
 
     /// Whether `text` laid out `width` wide is one line. A table's line never is.
     static func isOneLine(_ text: NSAttributedString, width: CGFloat) -> Bool {
+        !hasTable(text) && TextMeasure.lineTops(of: text, count: 2, width: width).count == 1
+    }
+
+    static func isOneLine(_ text: TextSystem, width: CGFloat) -> Bool {
+        !hasTable(text.storage) && text.lineTops(2, forWidth: width).count == 1
+    }
+
+    private static func hasTable(_ text: NSAttributedString) -> Bool {
         var table = false
         text.enumerateAttribute(.motileTable, in: NSRange(location: 0, length: text.length)) { value, _, stop in
             table = value != nil
             stop.pointee = ObjCBool(table)
         }
-        return !table && TextMeasure.lineTops(of: text, count: 2, width: width).count == 1
+        return table
     }
 }
 

@@ -270,7 +270,14 @@ class RowView: FlippedView {
     /// How tall the row is in a column `width` wide, as its view lays it out closed. It runs off
     /// the main thread. A queued message is only estimated: it is always among the last rows.
     class func height(_ row: RowModel, width: CGFloat) -> CGFloat {
-        heightInColumn(row, width: width - foldInset(row.inFold))
+        measure(row, width: width).height
+    }
+
+    /// The row's `height`, with how a message the user sent fits its bubble, for its view to lay it out by.
+    class func measure(_ row: RowModel, width: CGFloat) -> (height: CGFloat, message: MessageFit?) {
+        let column = width - foldInset(row.inFold)
+        guard row.bubble == nil, case .user = row.kind else { return (heightInColumn(row, width: column), nil) }
+        return UserRowView.measureMessage(row, width: column)
     }
 
     /// What the row would be without measuring its text, until it has been measured.
@@ -281,11 +288,8 @@ class RowView: FlippedView {
     private class func heightInColumn(_ row: RowModel, width: CGFloat) -> CGFloat {
         if let bubble = row.bubble { return bubbleHeight(row, bubble: bubble, width: width) }
         switch row.kind {
-        case .user(let text, let attachments, _, let collapsible, _, _):
-            let fit = BubbleFit(text: text, attachments: attachments, width: width, collapsible: collapsible)
-            let textHeight = fit.hasText ? TextMeasure.height(of: text, width: fit.textWidth) : 0
-            let tops = collapsible ? TextMeasure.lineTops(of: text, count: UserRowView.linesCounted, width: fit.textWidth) : []
-            return UserRowView.height(fit, shown: UserRowView.Shown(textHeight: textHeight, lineTops: tops, open: false)) + row.below
+        case .user:
+            return UserRowView.measureMessage(row, width: width).height
         case .prose(let text, _):
             return TextMeasure.height(of: text, width: width) + ProseRowView.room(gapBelow: row.gapBelow) + row.above
         case .error(let text, let signIn):
@@ -484,22 +488,33 @@ struct BubbleFit {
         max(0, min(Theme.contentWidth * 0.8, width - UserRowView.avatarSide - UserRowView.avatarGap))
     }
 
-    /// A `collapsible` message is at least as wide as the button that shows the rest of it, and
-    /// one with a `stamp` shows it at its bottom end.
-    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, least: CGFloat = 12, collapsible: Bool = false, stamp: BubbleStamp? = nil, footed: Bool = false) {
+    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, least: CGFloat, footed: Bool) {
         let widest = Self.widest(width) - Self.padding * 2
-        let natural = TextMeasure.widths(of: text, wrappingAt: widest)
-        hasText = text.length > 0
-        files = AttachedFilesView.size(attachments, width: widest)
-        let buttonWidth = collapsible ? UserRowView.moreWidth : 0
-        let inner = min(widest, max(hasText ? natural.ink : 0, files.width, buttonWidth, least))
+        let files = AttachedFilesView.size(attachments, width: widest)
+        self = Self.read(text) { system in
+            BubbleFit(text: system, natural: system?.usedWidths(forWidth: widest), files: files, widest: widest, least: least, stamp: nil, footed: footed)
+        }
+    }
+
+    /// Hands over `text` to be measured, or nothing when there is none.
+    fileprivate static func read<Result>(_ text: NSAttributedString, _ work: (TextSystem?) -> Result) -> Result {
+        text.length > 0 ? TextMeasure.read(text, work) : work(nil)
+    }
+
+    /// `natural` is how wide the text is when it wraps at `widest`, the most the bubble's inside may
+    /// be. A message with a `stamp` shows it at its bottom end.
+    fileprivate init(text: TextSystem?, natural: (ink: CGFloat, advance: CGFloat)?, files: CGSize, widest: CGFloat, least: CGFloat, stamp: BubbleStamp?, footed: Bool) {
+        let natural = natural ?? (0, 0)
+        hasText = text != nil
+        self.files = files
+        let inner = min(widest, max(natural.ink, files.width, least))
         between = files.height > 0 && hasText ? 8 : 0
-        if let stamp, !hasText {
+        if let stamp, text == nil {
             innerWidth = min(widest, max(inner, stamp.width))
             textWidth = innerWidth
             stampBelow = BubbleStamp.belowBox
-        } else if let stamp {
-            let lastLineEnd = TextMeasure.lastLineEnd(of: text, wrappingAt: max(inner, natural.advance))
+        } else if let stamp, let text {
+            let lastLineEnd = text.lastLineEnd(forWidth: max(inner, natural.advance))
             let fit = stamp.fit(lastLineEnd: lastLineEnd, inner: inner, widest: widest, grows: true)
             innerWidth = fit.inner
             textWidth = max(fit.inner, natural.advance)
@@ -509,12 +524,59 @@ struct BubbleFit {
             textWidth = max(inner, natural.advance)
             stampBelow = 0
         }
-        oneLine = hasText && !footed && files.height == 0 && stampBelow == 0 && ChatText.isOneLine(text, width: textWidth)
+        let alone = !footed && files.height == 0 && stampBelow == 0
+        oneLine = if alone, let text { ChatText.isOneLine(text, width: textWidth) } else { false }
         top = files.height > 0 ? Self.verticalPadding : ChatText.top(oneLine: oneLine)
     }
 
     /// From the text's last line to the bubble's bottom.
     var textBottom: CGFloat { ChatText.bottom(oneLine: oneLine) }
+}
+
+/// How a message the user sent fits its bubble and where it is cut. It is worked out when its row is
+/// measured and kept on the row, so that its view needn't lay out all of the text again.
+struct MessageFit {
+    let bubble: BubbleFit
+    /// Where the text is cut and how tall all of it is, when it is long enough to be cut.
+    let cut: (height: CGFloat, whole: CGFloat)?
+    /// What it was worked out for, beside the row's own text and files.
+    private let widest: CGFloat
+    private let stamp: String?
+
+    func fits(width: CGFloat, stamp: BubbleStamp?) -> Bool {
+        widest == BubbleFit.widest(width) && self.stamp == stamp?.words
+    }
+
+    /// A `collapsible` message is at least as wide as the button that shows the rest of it.
+    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, collapsible: Bool, stamp: BubbleStamp?) {
+        self = Self.measure(text: text, attachments: attachments, width: width, collapsible: collapsible, stamps: [stamp]) { fits, _ in fits[0] }
+    }
+
+    /// Works out a fit for each of `stamps` from one layout of the text, which it hands over with them.
+    static func measure<Result>(
+        text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, collapsible: Bool, stamps: [BubbleStamp?], _ work: ([MessageFit], TextSystem?) -> Result
+    ) -> Result {
+        let widest = BubbleFit.widest(width)
+        let inside = widest - BubbleFit.padding * 2
+        let files = AttachedFilesView.size(attachments, width: inside)
+        let least = max(12, collapsible ? UserRowView.moreWidth : 0)
+        return BubbleFit.read(text) { text in
+            let natural = text?.usedWidths(forWidth: inside)
+            let fits = stamps.map { stamp in
+                let bubble = BubbleFit(text: text, natural: natural, files: files, widest: inside, least: least, stamp: stamp, footed: false)
+                let cut = collapsible ? text.flatMap { UserRowView.cut($0, width: bubble.textWidth) } : nil
+                return MessageFit(bubble: bubble, cut: cut, widest: widest, stamp: stamp?.words)
+            }
+            return work(fits, text)
+        }
+    }
+
+    private init(bubble: BubbleFit, cut: (height: CGFloat, whole: CGFloat)?, widest: CGFloat, stamp: String?) {
+        self.bubble = bubble
+        self.cut = cut
+        self.widest = widest
+        self.stamp = stamp
+    }
 }
 
 final class UserRowView: RowView {
@@ -523,6 +585,8 @@ final class UserRowView: RowView {
     private let fade = EdgeFade()
     private let text = RowTextView.make()
     private var found = FoundText()
+    /// The row it shows, which keeps how its message fits its bubble.
+    private weak var row: RowModel?
     private var more: ExpandButton!
     private let attachments = AttachedFilesView(surface: .bubble)
     private let meta = MessageMeta(trailing: true, tooltip: "Copy message")
@@ -611,6 +675,7 @@ final class UserRowView: RowView {
     override func configure(_ row: RowModel) {
         super.configure(row)
         guard case .user(let content, let files, let at, let collapsible, let avatar, let sender) = row.kind else { return }
+        self.row = row
         above = row.above
         below = row.below
         meta.show(Time.stamp(at))
@@ -695,17 +760,33 @@ final class UserRowView: RowView {
         let textHeight: CGFloat
         let more: Bool
 
-        /// `lineTops` are where the message's first lines start, as many as `linesCounted`.
-        init(textHeight: CGFloat, lineTops: [CGFloat], open: Bool) {
-            more = lineTops.count == UserRowView.linesCounted
-            self.textHeight = more && !open ? lineTops[UserRowView.cutLines] : textHeight
+        init(textHeight: CGFloat, cutHeight: CGFloat?, open: Bool) {
+            more = cutHeight != nil
+            self.textHeight = open ? textHeight : cutHeight ?? textHeight
         }
+    }
+
+    /// Where a text `width` wide is cut, and how tall all of it is, if it has the lines to be cut.
+    fileprivate static func cut(_ text: TextSystem, width: CGFloat) -> (height: CGFloat, whole: CGFloat)? {
+        let tops = text.lineTops(cutLines + 2, forWidth: width)
+        guard tops.count == cutLines + 2 else { return nil }
+        return (tops[cutLines], text.height(forWidth: width))
+    }
+
+    /// How tall the row is in a thread, and how its message fits its bubble, in a chat with its time.
+    static func measureMessage(_ row: RowModel, width: CGFloat) -> (height: CGFloat, message: MessageFit?) {
+        guard case .user(let text, let attachments, let at, let collapsible, _, _) = row.kind else { return (0, nil) }
+        let stamps = row.chat ? [nil, BubbleStamp(at)] : [nil]
+        let (fits, textHeight) = MessageFit.measure(text: text, attachments: attachments, width: width, collapsible: collapsible, stamps: stamps) { fits, text in
+            (fits, fits[0].cut?.whole ?? text?.height(forWidth: fits[0].bubble.textWidth) ?? 0)
+        }
+        let shown = Shown(textHeight: textHeight, cutHeight: fits[0].cut?.height, open: false)
+        return (height(fits[0].bubble, shown: shown) + row.below, fits.last)
     }
 
     /// A cut message shows nine lines, cut where the next one starts, and is only cut when that
     /// hides more than one.
     private static let cutLines = 9
-    static let linesCounted = cutLines + 2
     /// How tall a cut message is when its lines are all one paragraph.
     static let cutHeight = linesHeight(cutLines + 1) - linesHeight(1)
     /// The cut text fades out over its last two and a half lines, so that it plainly goes on.
@@ -729,11 +810,11 @@ final class UserRowView: RowView {
         let padding = BubbleFit.padding
         let chat = owner?.chat == true
         let sent = chat ? BubbleStamp(sentAt) : nil
-        let fit = BubbleFit(text: text.content, attachments: files, width: width, collapsible: collapsible, stamp: sent)
-        let textHeight = fit.hasText ? text.height(forWidth: fit.textWidth) : 0
+        let message = messageFit(width: width, stamp: sent)
+        let fit = message.bubble
         let open = owner?.isExpanded(id: rowID) ?? false
-        let tops = collapsible && fit.hasText ? text.lineTops(Self.linesCounted, forWidth: fit.textWidth) : []
-        let shown = Shown(textHeight: textHeight, lineTops: tops, open: open)
+        let textHeight = layOutText(message, open: open)
+        let shown = Shown(textHeight: textHeight, cutHeight: message.cut?.height, open: open)
         let bubbleSize = CGSize(width: fit.innerWidth + padding * 2, height: Self.bubbleHeight(fit, shown: shown))
         let chatAbove = chat ? (underLine ? 0 : above) : nil
         let top = chatAbove ?? Self.margin
@@ -749,6 +830,29 @@ final class UserRowView: RowView {
         layoutStamp(sent, shown: shown, oneLine: fit.oneLine)
         meta.frame = CGRect(x: 0, y: bubble.frame.maxY + Self.metaGap, width: width, height: MessageMeta.height)
         return Self.height(fit, shown: shown, chatAbove: chatAbove) + below
+    }
+
+    /// How the message fits its bubble, as kept on its row for this width and time. With what
+    /// finding found drawn over it, the text is not the row's own.
+    private func messageFit(width: CGFloat, stamp: BubbleStamp?) -> MessageFit {
+        let own = found.marks == nil
+        if own, let kept = row?.message, kept.fits(width: width, stamp: stamp) { return kept }
+        let fit = MessageFit(text: text.content, attachments: files, width: width, collapsible: collapsible, stamp: stamp)
+        if own { row?.message = fit }
+        return fit
+    }
+
+    /// Lays out as much of the text as shows, and says how tall all of it is. UIKit lays out all of
+    /// a text view's text whatever it is asked for.
+    private func layOutText(_ message: MessageFit, open: Bool) -> CGFloat {
+        let width = message.bubble.textWidth
+        #if os(macOS)
+        if let cut = message.cut, !open {
+            text.layOut(downTo: cut.height, forWidth: width)
+            return cut.whole
+        }
+        #endif
+        return message.bubble.hasText ? text.height(forWidth: width) : 0
     }
 
     /// The time at the bubble's bottom end, on the line of a cut message's button when it has one.
