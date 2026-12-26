@@ -38,7 +38,12 @@ final class TextBalanceTests: XCTestCase {
     @MainActor
     func testACardFitsItsBalancedTitle() {
         func size(_ title: String) -> CGSize {
-            NSHostingController(rootView: InfoCard(title: title) { InfoSection { Text("api") } }).view.fittingSize
+            let card = InfoCard(title: title) { InfoSection { Text("api") } }
+            #if os(macOS)
+            return NSHostingController(rootView: card).view.fittingSize
+            #else
+            return UIHostingController(rootView: card).sizeThatFits(in: UIView.layoutFittingExpandedSize)
+            #endif
         }
         let (one, two) = (size("Add API Rate Limiting"), size("Bug 5: Keep right-to-left messages inside their bubble"))
         XCTAssertLessThan(two.width, 230)
