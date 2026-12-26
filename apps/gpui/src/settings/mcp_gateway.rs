@@ -17,8 +17,8 @@ use serde_json::{Map, Value};
 
 use super::agent_gateway::{GatewayHeader, MCP_CAPTION, large};
 use super::layout::{
-    Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, ROW_HEIGHT, column, group, label, more, row, row_outset,
-    row_with,
+    Cut, END_ROOM, FOLD_INDENT, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, ROW_HEIGHT, column, group, label, more, row,
+    row_outset, row_with,
 };
 use crate::panel::code_view::{CodeActions, CodeSnapshot, CodeView};
 use crate::panel::state::{CodeDocument, CodeMarks, Loaded};
@@ -291,9 +291,6 @@ fn group_row(
     .into_any_element()
 }
 
-/// How far a group's tools stand in, under its title past its chevron.
-pub(super) const TOOL_INDENT: f32 = 24.;
-
 /// A tool's row, with the three things agents may do with it to pick from.
 fn tool_row(store: &Entity<Store>, mcp_server: &str, tool: &ToolRow, cx: &App) -> AnyElement {
     let options =
@@ -312,7 +309,7 @@ fn tool_row(store: &Entity<Store>, mcp_server: &str, tool: &ToolRow, cx: &App) -
         vec![picker.into_any_element()],
         row_outset(Segmented::height(ControlSize::Small)),
     )
-    .pl(px(INSET + TOOL_INDENT))
+    .pl(px(INSET + FOLD_INDENT))
     .into_any_element()
 }
 

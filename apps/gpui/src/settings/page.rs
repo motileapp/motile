@@ -1,6 +1,6 @@
 //! One section of the settings: its groups of rows, and the way to the group a search picked.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -22,8 +22,8 @@ use super::agent_gateway::AgentGatewayPage;
 use super::backup_sheet::BackupSheet;
 use super::keybindings::KeybindingsPage;
 use super::layout::{
-    Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, Lit, PAGE_PADDING, ROW_GAP, Targets, chipped_label, column,
-    footed_label, found_label, group, item_group, label, large_outset, more, note, row, row_outset, row_with,
+    Cut, END_ROOM, FOLD_INDENT, GROUP_GAP, HALF_GAP, INSET, Lit, PAGE_PADDING, ROW_GAP, Targets, chipped_label, column,
+    fold_row, footed_label, found_label, group, item_group, label, large_outset, more, note, row, row_outset, row_with,
     switch_row, target,
 };
 use super::links::{LinksCanvas, server_target};
@@ -54,6 +54,9 @@ use crate::ui::{
     card_default, divider_on, icons, logos, stacked_card, tabular_numbers, text_area_state, tooltip,
 };
 use crate::updater::UpdateState;
+
+/// A setting turned on for every server, those linked later too: whether it is, and how to change it.
+type EveryServer = (fn(&AllServersView) -> bool, fn(&mut AllServersView, bool));
 
 /// What a row's menu runs, kept for each time the menu is built again.
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -188,6 +191,8 @@ pub struct SettingsPage {
     agent_gateway: Option<Entity<AgentGatewayPage>>,
     mcp_gateway: Option<Entity<McpGatewayPage>>,
     voice: Option<Entity<VoicePage>>,
+    /// The settings whose servers' own switches are shown.
+    unfolded: HashSet<&'static str>,
     project_query: Entity<InputState>,
     scroll: ScrollHandle,
     /// Where the page scrolls on its way to what a search picked.
@@ -222,6 +227,7 @@ impl SettingsPage {
             agent_gateway: None,
             mcp_gateway: None,
             voice: None,
+            unfolded: HashSet::new(),
             project_query,
             scroll: ScrollHandle::new(),
             scrolling: None,
@@ -643,6 +649,7 @@ impl SettingsPage {
         groups.extend(self.account_switching(cx));
         groups.extend(self.computer_use(cx));
         groups.extend(self.answering_dialogs(cx));
+        groups.extend(self.auto_approving(cx));
         groups.extend(self.full_disk_access(cx));
         groups.extend(self.removed_servers(&removed, cx));
         groups
@@ -813,16 +820,14 @@ impl SettingsPage {
         if servers.is_empty() {
             return None;
         }
-        let mut rows =
-            self.all_servers_row("auto-update-all", |all| all.auto_update, |all, on| all.auto_update = on, cx);
-        rows.extend(self.switch_rows(
+        let rows = self.server_switches(
             "auto-update",
             &servers,
-            self.store.read(cx).all_servers.auto_update,
+            (|all| all.auto_update, |all, on| all.auto_update = on),
             |server| server.auto_update == Some(true),
             |store, server, on| store.set_auto_update(on, server),
             cx,
-        ));
+        );
         let caption = "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there.";
         Some(group("auto-update", "Update Automatically", Some(caption), true, rows, cx))
     }
@@ -841,40 +846,28 @@ impl SettingsPage {
         if servers.is_empty() {
             return Vec::new();
         }
-        let mut limits = self.all_servers_row(
-            "continue-limits-all",
-            |all| all.continue_after_limits,
-            |all, on| all.continue_after_limits = on,
-            cx,
-        );
-        limits.extend(self.switch_rows(
+        let limits = self.server_switches(
             "continue-limits",
             &servers,
-            self.store.read(cx).all_servers.continue_after_limits,
+            (|all| all.continue_after_limits, |all, on| all.continue_after_limits = on),
             |server| server.continue_settings.after_limits,
             |store, server, on| {
                 let settings = ContinueSettings { after_limits: on, ..server.continue_settings };
                 store.set_continue_settings(settings, server)
             },
             cx,
-        ));
-        let mut restarts = self.all_servers_row(
-            "continue-restarts-all",
-            |all| all.continue_after_restarts,
-            |all, on| all.continue_after_restarts = on,
-            cx,
         );
-        restarts.extend(self.switch_rows(
+        let restarts = self.server_switches(
             "continue-restarts",
             &servers,
-            self.store.read(cx).all_servers.continue_after_restarts,
+            (|all| all.continue_after_restarts, |all, on| all.continue_after_restarts = on),
             |server| server.continue_settings.after_restarts,
             |store, server, on| {
                 let settings = ContinueSettings { after_restarts: on, ..server.continue_settings };
                 store.set_continue_settings(settings, server)
             },
             cx,
-        ));
+        );
         vec![
             group(
                 "continue-limits",
@@ -909,40 +902,28 @@ impl SettingsPage {
         if servers.is_empty() {
             return Vec::new();
         }
-        let mut new_threads = self.all_servers_row(
-            "pick-account-all",
-            |all| all.pick_account_for_new_threads,
-            |all, on| all.pick_account_for_new_threads = on,
-            cx,
-        );
-        new_threads.extend(self.switch_rows(
+        let new_threads = self.server_switches(
             "pick-account",
             &servers,
-            self.store.read(cx).all_servers.pick_account_for_new_threads,
+            (|all| all.pick_account_for_new_threads, |all, on| all.pick_account_for_new_threads = on),
             |server| server.account_switching.new_threads,
             |store, server, on| {
                 let settings = AccountSwitching { new_threads: on, ..server.account_switching };
                 store.set_account_switching(settings, server)
             },
             cx,
-        ));
-        let mut at_limits = self.all_servers_row(
-            "switch-accounts-all",
-            |all| all.switch_accounts_at_limits,
-            |all, on| all.switch_accounts_at_limits = on,
-            cx,
         );
-        at_limits.extend(self.switch_rows(
+        let at_limits = self.server_switches(
             "switch-accounts",
             &servers,
-            self.store.read(cx).all_servers.switch_accounts_at_limits,
+            (|all| all.switch_accounts_at_limits, |all, on| all.switch_accounts_at_limits = on),
             |server| server.account_switching.at_limits,
             |store, server, on| {
                 let settings = AccountSwitching { at_limits: on, ..server.account_switching };
                 store.set_account_switching(settings, server)
             },
             cx,
-        ));
+        );
         vec![
             group(
                 "pick-account",
@@ -976,20 +957,16 @@ impl SettingsPage {
         if servers.is_empty() {
             return None;
         }
-        let all = self.store.read(cx).all_servers.computer_use;
-        let mut rows =
-            self.all_servers_row("computer-use-all", |all| all.computer_use, |all, on| all.computer_use = on, cx);
+        let mut rows = Vec::new();
         for (index, server) in servers.iter().enumerate() {
             let Some(computer_use) = &server.computer_use else { continue };
             let (store, changed) = (self.store.clone(), server.clone());
-            let switch = Switch::new(("computer-use", index), all || computer_use.enabled).disabled(all).on_change(
-                move |on, _, cx| {
-                    store.update(cx, |store, cx| {
-                        store.set_computer_use(on, &changed);
-                        cx.notify();
-                    })
-                },
-            );
+            let switch = Switch::new(("computer-use", index), computer_use.enabled).on_change(move |on, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.set_computer_use(on, &changed);
+                    cx.notify();
+                })
+            });
             let name = label(server.name.clone(), computer_use.problem.clone(), Some("server"), Cut::Wraps, cx);
             let row = match &computer_use.opens {
                 Some(opens) => {
@@ -1000,10 +977,10 @@ impl SettingsPage {
                 None => switch_row(vec![name], switch),
             };
             rows.push(row.into_any_element());
-            if index + 1 < servers.len() {
-                rows.push(divider_on(Surface::Card, cx).into_any_element());
-            }
         }
+        let on = servers.iter().filter(|server| server.computer_use.as_ref().is_some_and(|it| it.enabled)).count();
+        let every: EveryServer = (|all| all.computer_use, |all, on| all.computer_use = on);
+        let rows = self.fold_servers("computer-use", every, on, rows, cx);
         let caption = "Agents can see and use the apps on the server's screen.";
         Some(group("computer-use", "Computer Use", Some(caption), true, rows, cx))
     }
@@ -1021,18 +998,36 @@ impl SettingsPage {
         if servers.is_empty() {
             return None;
         }
-        let mut rows =
-            self.all_servers_row("answer-dialogs-all", |all| all.answer_dialogs, |all, on| all.answer_dialogs = on, cx);
-        rows.extend(self.switch_rows(
+        let rows = self.server_switches(
             "answer-dialogs",
             &servers,
-            self.store.read(cx).all_servers.answer_dialogs,
+            (|all| all.answer_dialogs, |all, on| all.answer_dialogs = on),
             |server| server.answer_dialogs == Some(true),
             |store, server, on| store.set_answer_dialogs(on, server),
             cx,
-        ));
+        );
         let caption = "With computer use on, agents answer system dialogs themselves.";
         Some(group("answer-dialogs", "Answer System Dialogs", Some(caption), true, rows, cx))
+    }
+
+    /// Whether each server allows what agents with full access still ask for.
+    fn auto_approving(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let servers = self.store.read(cx).servers.iter();
+        let servers: Vec<Server> =
+            servers.filter(|server| server.connected() && server.auto_approve.is_some()).cloned().collect();
+        if servers.is_empty() {
+            return None;
+        }
+        let rows = self.server_switches(
+            "auto-approve",
+            &servers,
+            (|all| all.auto_approve, |all, on| all.auto_approve = on),
+            |server| server.auto_approve == Some(true),
+            |store, server, on| store.set_auto_approve(on, server),
+            cx,
+        );
+        let caption = "Agents with full access never wait for an approval: your server allows whatever they still ask for. Questions and plans still wait for you.";
+        Some(group("auto-approve", "Dangerously Auto-Approve", Some(caption), true, rows, cx))
     }
 
     /// The Mac servers whose agents can't read what other apps keep until their program has Full
@@ -1070,58 +1065,83 @@ impl SettingsPage {
         })
     }
 
-    /// The row that turns a setting on for every server, those linked later too, and its divider.
-    /// None while no server can keep it.
-    fn all_servers_row(
+    /// The switch that turns a setting on for every server, those linked later too, which folds away
+    /// `rows`, each server's own, of which `count` have it on. While no server can keep that one, the
+    /// servers' stand alone.
+    fn fold_servers(
         &self,
         id: &'static str,
-        on: fn(&AllServersView) -> bool,
-        set: fn(&mut AllServersView, bool),
+        (on, set): EveryServer,
+        count: usize,
+        rows: Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let all = self.store.read(cx).all_servers;
         if !all.available {
-            return Vec::new();
+            return divided(rows, cx);
         }
         let store = self.store.clone();
-        let switch = Switch::new(id, on(&all)).on_change(move |on, _, cx| {
+        let switch = Switch::new((id, usize::MAX), on(&all)).on_change(move |on, _, cx| {
             store.update(cx, |store, cx| {
                 let mut settings = store.all_servers;
                 set(&mut settings, on);
                 store.set_all_servers(settings);
                 cx.notify();
-            })
+            });
         });
+        let open = self.unfolded.contains(id);
+        let value = Some(format!("{count} of {}", rows.len()));
         let name = label("All servers", None, None, Cut::Wraps, cx);
-        vec![switch_row(vec![name], switch).into_any_element(), divider_on(Surface::Card, cx).into_any_element()]
+        let header = fold_row(format!("{id}-servers"), open, name, value, switch, row_outset(Switch::HEIGHT), cx)
+            .on_click(cx.listener(move |page, _, _, cx| {
+                if !page.unfolded.remove(id) {
+                    page.unfolded.insert(id);
+                }
+                cx.notify();
+            }));
+        let mut shown = vec![header.into_any_element()];
+        for row in rows.into_iter().filter(|_| open) {
+            shown.push(divider_on(Surface::Card, cx).into_any_element());
+            shown.push(div().pl(px(FOLD_INDENT)).child(row).into_any_element());
+        }
+        shown
     }
 
-    /// A row with a switch for each server, divided. While `all` is on, every switch is on and
-    /// can't be turned off.
-    fn switch_rows(
+    /// A setting each server has, a switch for each under the one for every server.
+    fn server_switches(
         &self,
         id: &'static str,
         servers: &[Server],
-        all: bool,
+        every: EveryServer,
         on: fn(&Server) -> bool,
         change: fn(&mut Store, &Server, bool),
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut rows = Vec::new();
-        for (index, server) in servers.iter().enumerate() {
+        let count = servers.iter().filter(|server| on(server)).count();
+        let rows = self.switch_rows(id, servers, on, change, cx);
+        self.fold_servers(id, every, count, rows, cx)
+    }
+
+    /// A row with a switch for each server.
+    fn switch_rows(
+        &self,
+        id: &'static str,
+        servers: &[Server],
+        on: fn(&Server) -> bool,
+        change: fn(&mut Store, &Server, bool),
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        let row = |(index, server): (usize, &Server)| {
             let (store, changed) = (self.store.clone(), server.clone());
-            let switch = Switch::new((id, index), all || on(server)).disabled(all).on_change(move |on, _, cx| {
+            let switch = Switch::new((id, index), on(server)).on_change(move |on, _, cx| {
                 store.update(cx, |store, cx| {
                     change(store, &changed, on);
                     cx.notify();
                 })
             });
-            rows.push(switch_row(vec![server_label(server, cx)], switch).into_any_element());
-            if index + 1 < servers.len() {
-                rows.push(divider_on(Surface::Card, cx).into_any_element());
-            }
-        }
-        rows
+            switch_row(vec![server_label(server, cx)], switch).into_any_element()
+        };
+        servers.iter().enumerate().map(row).collect()
     }
 
     /// Each server's agents under its name, a card for each agent: its version and update, and
@@ -1535,7 +1555,6 @@ impl SettingsPage {
         let merged = self.switch_rows(
             "done-on-merge",
             &servers,
-            false,
             |server| server.pull_request_settings.done_on_merge,
             |store, server, on| {
                 let settings = PullRequestSettings { done_on_merge: on, ..server.pull_request_settings };
@@ -1564,7 +1583,7 @@ impl SettingsPage {
             }
         }
         let mut groups = vec![
-            group("merged", "Archive the Thread After Merge or Close", None, true, merged, cx),
+            group("merged", "Archive the Thread After Merge or Close", None, true, divided(merged, cx), cx),
             group("worktrees", "Clean Up Worktree After Merge", None, true, worktrees, cx),
         ];
         let pulling: Vec<Server> = servers.into_iter().filter(Server::pulls_default_branch).collect();
@@ -1572,7 +1591,6 @@ impl SettingsPage {
             let rows = self.switch_rows(
                 "pull-default-branch",
                 &pulling,
-                false,
                 |server| server.pull_request_settings.pull_default_branch,
                 |store, server, on| {
                     let settings = PullRequestSettings { pull_default_branch: on, ..server.pull_request_settings };
@@ -1580,7 +1598,14 @@ impl SettingsPage {
                 },
                 cx,
             );
-            groups.push(group("pull", "Automatically Pull", Some(PULL_DEFAULT_BRANCH_CAPTION), true, rows, cx));
+            groups.push(group(
+                "pull",
+                "Automatically Pull",
+                Some(PULL_DEFAULT_BRANCH_CAPTION),
+                true,
+                divided(rows, cx),
+                cx,
+            ));
         }
         groups
     }
@@ -2141,6 +2166,18 @@ fn accounts_unavailable(server: &Server) -> Option<String> {
         return Some(description(server));
     }
     (!server.switches_accounts()).then(|| "Update it to give its agents more accounts".into())
+}
+
+/// `rows` with a line between each and the next.
+fn divided(rows: Vec<AnyElement>, cx: &App) -> Vec<AnyElement> {
+    let mut shown = Vec::new();
+    for row in rows {
+        if !shown.is_empty() {
+            shown.push(divider_on(Surface::Card, cx).into_any_element());
+        }
+        shown.push(row);
+    }
+    shown
 }
 
 fn server_label(server: &Server, cx: &App) -> AnyElement {

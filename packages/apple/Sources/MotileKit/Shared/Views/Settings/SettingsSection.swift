@@ -117,6 +117,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "switch-accounts", title: "Switch Accounts at Usage Limits", section: .servers, keywords: "provider limits usage accounts move continue quota rate room"),
         SettingsEntry(id: "computer-use", title: "Computer Use", section: .servers, keywords: "screen apps desktop click type screenshot accessibility cua"),
         SettingsEntry(id: "answer-dialogs", title: "Answer System Dialogs", section: .servers, keywords: "dialogs prompts popups alerts permission security keychain password firewall allow click through computer use"),
+        SettingsEntry(id: "auto-approve", title: "Dangerously Auto-Approve", section: .servers, keywords: "approve approvals approval permission permissions allow ask prompts yolo bypass full access commands cd dangerous dangerously automatically"),
         SettingsEntry(id: "gateway", title: "Gateway", section: .agentGateway, keywords: "add remove replace enroll docker unbind image volume code connected"),
         SettingsEntry(id: "gateway-accounts", title: "Accounts", section: .agentGateway, keywords: "claude codex sign in priority accounts pool limits next"),
         SettingsEntry(id: "gateway-log", title: "Log", section: .agentGateway, keywords: "requests errors capture captured headers body"),

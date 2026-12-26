@@ -717,6 +717,7 @@ impl Server {
             }
             Request::SetComputerUse { enabled } => hub.set_computer_use(enabled).map(|_| Message::Ok),
             Request::SetAnswerDialogs { enabled } => hub.set_answer_dialogs(enabled).map(|_| Message::Ok),
+            Request::SetAutoApprove { enabled } => hub.set_auto_approve(enabled).await.map(|_| Message::Ok),
             Request::OpenPrivacySettings { pane } => {
                 crate::computer_use::open_privacy_settings(pane).await.map(|_| Message::Ok)
             }
@@ -729,7 +730,7 @@ impl Server {
                 hub.release_found();
                 Ok(Message::Ok)
             }
-            Request::SetAllServers { settings } => hub.set_all_servers(settings).map(|_| Message::Ok),
+            Request::SetAllServers { settings } => hub.set_all_servers(settings).await.map(|_| Message::Ok),
             Request::SetServerMap { map } => hub.set_server_map(map).map(|_| Message::Ok),
             Request::SetPreferences { preferences } => hub.set_preferences(preferences).map(|_| Message::Ok),
             Request::QueueUpdate { server, version } => hub.queue_update(&server, &version).map(|_| Message::Ok),

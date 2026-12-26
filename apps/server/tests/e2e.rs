@@ -27,9 +27,9 @@ use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
     BotColor, BotFace, BotFile, BotShape, CONTINUE_PROMPT, Change, CheckStatus, ClientForm, ClientInfo, ClientKind,
     ComputerUse, ComputerUseState, ContextUsed, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind,
-    FileKind, GitAction, GitHubState, GitStage, GitStatus, GroupChat, Interruption, Item, ItemKind, LimitWindow,
-    LineComment, MemoryVersion, MergeMethod, Mergeable, Message, MissedRuns, NewBot, NewGroup, NewRoutine, NewThread,
-    NewWorktree, Preference, Preferences, Project, ProviderSignIn, PullRequestAction, PullRequestDetail,
+    EveryServerSetting, FileKind, GitAction, GitHubState, GitStage, GitStatus, GroupChat, Interruption, Item, ItemKind,
+    LimitWindow, LineComment, MemoryVersion, MergeMethod, Mergeable, Message, MissedRuns, NewBot, NewGroup, NewRoutine,
+    NewThread, NewWorktree, Preference, Preferences, Project, ProviderSignIn, PullRequestAction, PullRequestDetail,
     PullRequestEdit, PullRequestState, Queued, ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter,
     RunOutcome, RunSettings, RunState, ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention,
     SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter,
@@ -2041,6 +2041,56 @@ async fn an_agent_that_may_answer_dialogs_is_told_to_and_the_user_isnt_alerted_o
         "no alert of the dialog"
     );
     assert!(thread_now(&connection, &thread_id).await.dialogs.is_empty(), "nor does the thread show it");
+}
+
+#[tokio::test]
+async fn a_server_that_auto_approves_allows_what_agents_with_full_access_still_ask_for() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    server_until(&mut list, "it starts off", |server| server.auto_approve == Some(false)).await;
+    let with = async |access| {
+        harness.new_thread(&connection, Agent::Claude).await.map(|thread| NewThread { access, ..thread })
+    };
+    let deciders = |transcript: &Transcript| -> Vec<Actor> {
+        let tools = transcript.items.iter().filter_map(|item| match &item.kind {
+            ItemKind::Tool { call } => Some(call.decided_by.clone()),
+            _ => None,
+        });
+        tools.collect()
+    };
+    let by_itself = Actor::Server { reason: ServerReason::Unknown };
+
+    let full = with(AgentAccess::Full).await;
+    let waits = send(&connection, None, full.clone(), "Change the settings").await;
+    thread_where(&mut list, |thread| thread.id == waits && thread.needs_approval).await;
+    let supervised = with(AgentAccess::Supervised).await;
+    let watched = send(&connection, None, supervised, "Use an f-string and run greet.py").await;
+    thread_where(&mut list, |thread| thread.id == watched && thread.needs_approval).await;
+
+    assert_eq!(connection.request(&Request::SetAutoApprove { enabled: true }).await.unwrap(), Message::Ok);
+    let transcript = finished_transcript(&connection, &waits).await;
+    assert_eq!(transcript.texts().last().unwrap(), &"The settings allow pushes now.", "what waited goes on");
+    assert_eq!(deciders(&transcript), std::slice::from_ref(&by_itself));
+    assert!(thread_now(&connection, &watched).await.needs_approval, "a supervised agent still waits for the user");
+
+    let mut alerts = connection.follow(&Request::WatchAlerts).await.unwrap();
+    let thread_id = send(&connection, None, full.clone(), "Change the settings").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.texts().last().unwrap(), &"The settings allow pushes now.");
+    assert_eq!(deciders(&transcript), std::slice::from_ref(&by_itself));
+    let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
+    assert_eq!((alert.thread_id, alert.kind), (thread_id, AlertKind::Finished), "the user is never asked");
+
+    let change = ThreadChange { access: Some(AgentAccess::Full), ..ThreadChange::default() };
+    let update = Request::Update { thread_id: watched.clone(), change };
+    assert_eq!(connection.request(&update).await.unwrap(), Message::Ok);
+    let transcript = finished_transcript(&connection, &watched).await;
+    assert_eq!(deciders(&transcript), [by_itself.clone(), by_itself], "given full access, it goes on");
+
+    let asks = send(&connection, None, full, "Which color?").await;
+    let asking = thread_where(&mut list, |thread| thread.id == asks && thread.needs_approval).await;
+    assert_eq!(asking.asking, Some(Ask::Question), "a question still waits for the user");
 }
 
 #[tokio::test]
@@ -8181,8 +8231,10 @@ async fn a_server_keeps_the_newest_copy_of_what_every_server_has_on() {
         switch_accounts_at_limits: false,
         computer_use: true,
         answer_dialogs: true,
+        auto_approve: true,
         auto_update: true,
         changed_at,
+        ..AllServers::default()
     };
     assert_eq!(all_servers_kept(&mut list).await, AllServers::default());
 
@@ -8194,6 +8246,32 @@ async fn a_server_keeps_the_newest_copy_of_what_every_server_has_on() {
     drop(list);
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     assert_eq!(all_servers_kept(&mut list).await, all(9.0), "an older copy is ignored");
+}
+
+#[tokio::test]
+async fn a_server_turns_off_what_was_turned_off_for_every_server() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let ask = async |request: Request| assert_eq!(connection.request(&request).await.unwrap(), Message::Ok);
+    ask(Request::SetAutoApprove { enabled: true }).await;
+    ask(Request::SetAutoUpdate { enabled: true }).await;
+    let on = async || {
+        let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+        let Message::Welcome { server, .. } = next(&mut list).await else { panic!("a server welcomes first") };
+        (server.auto_approve, server.auto_update)
+    };
+
+    let mut settings = AllServers { changed_at: 5.0, ..AllServers::default() };
+    ask(Request::SetAllServers { settings }).await;
+    assert_eq!(on().await, (Some(true), Some(true)), "each keeps its own while none was turned off for all");
+    settings.turn_off_everywhere(EveryServerSetting::AutoApprove, 9.0);
+    settings.changed_at = 9.0;
+    ask(Request::SetAllServers { settings }).await;
+    assert_eq!(on().await, (Some(false), Some(true)));
+
+    ask(Request::SetAutoApprove { enabled: true }).await;
+    ask(Request::SetAllServers { settings: AllServers { changed_at: 12.0, ..settings } }).await;
+    assert_eq!(on().await, (Some(true), Some(true)), "it goes off once, not with every copy");
 }
 
 async fn preferences_kept(list: &mut Follow) -> Preferences {

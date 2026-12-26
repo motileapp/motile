@@ -206,7 +206,7 @@ impl Hub {
 
     /// Changes a thread's title, model, account, access, archive or snooze: the caller's own, or one
     /// it may drive.
-    pub async fn update_thread(&self, caller: &Caller, update: UpdateThread) -> anyhow::Result<Value> {
+    pub async fn update_thread(self: &Arc<Self>, caller: &Caller, update: UpdateThread) -> anyhow::Result<Value> {
         let thread_id = self.own_or_reached(caller, update.thread_id).await?;
         let own = self.own_thread(caller).await?;
         let thread = self.thread(&thread_id).await.context("That thread is no longer on your server.")?;

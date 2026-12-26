@@ -2467,6 +2467,11 @@ pub enum Request {
     SetAnswerDialogs {
         enabled: bool,
     },
+    /// Has the server allow every tool call that agents with full access still ask for, those that
+    /// wait now too. Their questions and plans still wait for the user.
+    SetAutoApprove {
+        enabled: bool,
+    },
     /// Opens a page of System Settings → Privacy & Security on a Mac server, for whoever is at it.
     /// Only sent to a server that says which permissions it lacks.
     OpenPrivacySettings {
@@ -4038,8 +4043,97 @@ pub struct AllServers {
     #[serde(default)]
     pub answer_dialogs: bool,
     #[serde(default)]
+    pub auto_approve: bool,
+    #[serde(default)]
     pub auto_update: bool,
+    /// When each was last turned off for every server, which each server then does for itself.
+    #[serde(default)]
+    pub off_at: OffAt,
     pub changed_at: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct OffAt {
+    pub continue_after_limits: f64,
+    pub continue_after_restarts: f64,
+    pub pick_account_for_new_threads: f64,
+    pub switch_accounts_at_limits: f64,
+    pub computer_use: f64,
+    pub answer_dialogs: f64,
+    pub auto_approve: f64,
+    pub auto_update: f64,
+}
+
+/// One of the settings in `AllServers`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum EveryServerSetting {
+    ContinueAfterLimits,
+    ContinueAfterRestarts,
+    PickAccountForNewThreads,
+    SwitchAccountsAtLimits,
+    AnswerDialogs,
+    ComputerUse,
+    AutoApprove,
+    AutoUpdate,
+}
+
+impl EveryServerSetting {
+    /// Answering dialogs comes before computer use, so that its driver starts once, as it does.
+    pub const ALL: [Self; 8] = [
+        Self::ContinueAfterLimits,
+        Self::ContinueAfterRestarts,
+        Self::PickAccountForNewThreads,
+        Self::SwitchAccountsAtLimits,
+        Self::AnswerDialogs,
+        Self::ComputerUse,
+        Self::AutoApprove,
+        Self::AutoUpdate,
+    ];
+}
+
+impl AllServers {
+    fn entry(&mut self, setting: EveryServerSetting) -> (&mut bool, &mut f64) {
+        let off_at = &mut self.off_at;
+        match setting {
+            EveryServerSetting::ContinueAfterLimits => {
+                (&mut self.continue_after_limits, &mut off_at.continue_after_limits)
+            }
+            EveryServerSetting::ContinueAfterRestarts => {
+                (&mut self.continue_after_restarts, &mut off_at.continue_after_restarts)
+            }
+            EveryServerSetting::PickAccountForNewThreads => {
+                (&mut self.pick_account_for_new_threads, &mut off_at.pick_account_for_new_threads)
+            }
+            EveryServerSetting::SwitchAccountsAtLimits => {
+                (&mut self.switch_accounts_at_limits, &mut off_at.switch_accounts_at_limits)
+            }
+            EveryServerSetting::AnswerDialogs => (&mut self.answer_dialogs, &mut off_at.answer_dialogs),
+            EveryServerSetting::ComputerUse => (&mut self.computer_use, &mut off_at.computer_use),
+            EveryServerSetting::AutoApprove => (&mut self.auto_approve, &mut off_at.auto_approve),
+            EveryServerSetting::AutoUpdate => (&mut self.auto_update, &mut off_at.auto_update),
+        }
+    }
+
+    pub fn has_on(mut self, setting: EveryServerSetting) -> bool {
+        *self.entry(setting).0
+    }
+
+    pub fn set(&mut self, setting: EveryServerSetting, on: bool) {
+        *self.entry(setting).0 = on;
+    }
+
+    pub fn turn_off_everywhere(&mut self, setting: EveryServerSetting, at: f64) {
+        let (on, off_at) = self.entry(setting);
+        (*on, *off_at) = (false, at);
+    }
+
+    /// What was turned off for every server between this copy and a `newer` one.
+    pub fn turned_off_by(mut self, mut newer: AllServers) -> Vec<EveryServerSetting> {
+        let mut settings = EveryServerSetting::ALL.to_vec();
+        settings.retain(|setting| *self.entry(*setting).1 < *newer.entry(*setting).1);
+        settings
+    }
 }
 
 /// Whether the agents can see and use the apps on the server's screen, and how that stands.
@@ -4804,6 +4898,9 @@ pub struct ServerInfo {
     /// Whether its agents answer the system's dialogs themselves. None from a server too old to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_dialogs: Option<bool>,
+    /// Whether it allows what agents with full access still ask for. None from a server too old to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_approve: Option<bool>,
     /// Whether it installs each new release by itself. None from a server too old to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,

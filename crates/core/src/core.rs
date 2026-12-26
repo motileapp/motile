@@ -28,10 +28,10 @@ use motile_protocol::terminal::TerminalInput;
 use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
     Access, AccountSkills, AccountSwitching, Activity, Actor, Agent, AgentLimits, AllServers, Bot, BotFile, Bucket,
-    ComputerUse, ComputerUseState, ContinueSettings, CopiedBot, FileKind, GroupChat, Item, ItemKind, MachineStats,
-    Media, Message, NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings, Request, RunSettings,
-    ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick,
-    WriterPurpose, bot_of_project, bot_project_id, group_of_project,
+    ComputerUse, ComputerUseState, ContinueSettings, CopiedBot, EveryServerSetting, FileKind, GroupChat, Item,
+    ItemKind, MachineStats, Media, Message, NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings,
+    Request, RunSettings, ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree,
+    WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, bot_project_id, group_of_project,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -288,6 +288,10 @@ enum Input {
         enabled: bool,
     },
     AnswerDialogsSet {
+        server_id: String,
+        enabled: bool,
+    },
+    AutoApproveSet {
         server_id: String,
         enabled: bool,
     },
@@ -1681,6 +1685,11 @@ impl Core {
                 info.answer_dialogs = Some(enabled);
                 self.emit_servers();
             }
+            Input::AutoApproveSet { server_id, enabled } => {
+                let Some(info) = self.server_mut(&server_id).and_then(|server| server.info.as_mut()) else { return };
+                info.auto_approve = Some(enabled);
+                self.emit_servers();
+            }
             Input::AutoUpdateSet { server_id, enabled } => {
                 let Some(info) = self.server_mut(&server_id).and_then(|server| server.info.as_mut()) else { return };
                 info.auto_update = Some(enabled);
@@ -2963,13 +2972,14 @@ impl Core {
             },
             copied_bots: restorable(server),
         };
-        let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
+        let infos = self.infos();
+        let all = all_servers::newest(infos.clone());
         let mut servers: Vec<ServerView> = self.servers.iter().map(view).collect();
         preferences::arrange(&mut servers, account, |server| &server.id);
         ShownServers {
             servers,
             backup: backup::view(self.backup.saved.bucket.as_ref(), infos.clone()),
-            all_servers: all_servers::view(infos),
+            all_servers: all_servers::view(all.map(|all| all_servers::shown(all, self.connected_infos()))),
             links: self.links_view(groups),
         }
     }
@@ -3161,11 +3171,36 @@ impl Core {
     /// Turns the settings every server has on wherever a connected server has them off, and gives
     /// it the newest copy.
     fn keep_all_servers(&mut self) {
-        let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
-        let Some(all) = all_servers::newest(infos) else { return };
-        if self.catch_up_servers("what every server has on", |info| all_servers::catch_up(info, &all)) {
+        let Some(all) = all_servers::newest(self.infos()) else { return };
+        if self.give_all_servers(&all) {
             self.emit_servers();
         }
+    }
+
+    fn give_all_servers(&mut self, all: &AllServers) -> bool {
+        self.catch_up_servers("what every server has on", |info| all_servers::catch_up(info, all))
+    }
+
+    /// Has the settings a server alone turns `off` no longer be on for every server, which would turn
+    /// them on again. What the server is to be told before it turns them off.
+    fn leave_all_servers(&mut self, server_id: &str, off: &[EveryServerSetting]) -> Option<Request> {
+        let all = all_servers::without(all_servers::newest(self.infos())?, off, now())?;
+        let kept = self.server_mut(server_id)?.info.as_mut()?.all_servers.as_mut();
+        let told = kept.map(|kept| {
+            *kept = all;
+            Request::SetAllServers { settings: all }
+        });
+        self.give_all_servers(&all);
+        told
+    }
+
+    fn infos(&self) -> impl Iterator<Item = &ServerInfo> + Clone {
+        self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref())
+    }
+
+    fn connected_infos(&self) -> impl Iterator<Item = &ServerInfo> + Clone {
+        let connected = |server: &&Server| !server.removed && server.status.state == State::Connected;
+        self.servers.iter().filter(connected).filter_map(|server| server.info.as_ref())
     }
 
     /// Sends each connected server the requests `catch_up` makes of what it last said of itself,
@@ -7015,13 +7050,17 @@ impl Core {
                     Ok(link) => link,
                     Err(error) => return self.reply(id, Err(error)),
                 };
+                let limits = (!settings.after_limits).then_some(EveryServerSetting::ContinueAfterLimits);
+                let restarts = (!settings.after_restarts).then_some(EveryServerSetting::ContinueAfterRestarts);
+                let off: Vec<EveryServerSetting> = limits.into_iter().chain(restarts).collect();
+                let first = self.leave_all_servers(&server_id, &off);
                 let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
                 tokio::spawn(async move {
                     let request = Request::SetContinueSettings {
                         after_limits: Some(settings.after_limits),
                         after_restarts: Some(settings.after_restarts),
                     };
-                    let set = link.request(&request).await;
+                    let set = link.request_after(first, &request).await;
                     if set.is_ok() {
                         let _ = inputs.send(Input::ContinueSettingsSet { server_id, settings });
                     }
@@ -7033,13 +7072,17 @@ impl Core {
                     Ok(link) => link,
                     Err(error) => return self.reply(id, Err(error)),
                 };
+                let threads = (!settings.new_threads).then_some(EveryServerSetting::PickAccountForNewThreads);
+                let limits = (!settings.at_limits).then_some(EveryServerSetting::SwitchAccountsAtLimits);
+                let off: Vec<EveryServerSetting> = threads.into_iter().chain(limits).collect();
+                let first = self.leave_all_servers(&server_id, &off);
                 let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
                 tokio::spawn(async move {
                     let request = Request::SetAccountSwitching {
                         new_threads: Some(settings.new_threads),
                         at_limits: Some(settings.at_limits),
                     };
-                    let set = link.request(&request).await;
+                    let set = link.request_after(first, &request).await;
                     if set.is_ok() {
                         let _ = inputs.send(Input::AccountSwitchingSet { server_id, settings });
                     }
@@ -7053,44 +7096,29 @@ impl Core {
                 switch_accounts_at_limits,
                 computer_use,
                 answer_dialogs,
+                auto_approve,
                 auto_update,
             } => {
-                let settings = AllServers {
+                let wanted = AllServers {
                     continue_after_limits,
                     continue_after_restarts,
                     pick_account_for_new_threads,
                     switch_accounts_at_limits,
                     computer_use,
                     answer_dialogs,
+                    auto_approve,
                     auto_update,
-                    changed_at: now(),
+                    ..AllServers::default()
                 };
-                let keeps = |server: &Server| {
-                    let connected = !server.removed && server.status.state == State::Connected;
-                    let link = server.link.clone().filter(|_| connected);
-                    link.filter(|_| server.info.as_ref().is_some_and(|info| info.all_servers.is_some()))
-                };
-                let links: Vec<Arc<Link>> = self.servers.iter().filter_map(keeps).collect();
-                if links.is_empty() {
+                let connected = self.connected_infos();
+                if !connected.clone().any(|info| info.all_servers.is_some()) {
                     return self.reply(id, Err(NOT_CONNECTED.to_string()));
                 }
-                let sink = self.sink.clone();
-                tokio::spawn(async move {
-                    let request = Request::SetAllServers { settings };
-                    let mut kept = Err(NOT_CONNECTED.to_string());
-                    for link in links {
-                        let set = link.request(&request).await.map(|_| json!({})).map_err(error_text);
-                        kept = kept.or(set);
-                    }
-                    reply(&sink, id, kept);
-                });
-                for server in self.servers.iter_mut().filter(|server| server.status.state == State::Connected) {
-                    if let Some(kept) = server.info.as_mut().and_then(|info| info.all_servers.as_mut()) {
-                        *kept = settings;
-                    }
-                }
-                self.keep_all_servers();
+                let all = all_servers::newest(self.infos()).unwrap_or_default();
+                let all = all_servers::changed(all, all_servers::shown(all, connected), wanted, now());
+                self.give_all_servers(&all);
                 self.emit_servers();
+                self.reply(id, Ok(json!({})));
             }
             Command::SetServerLinks { links } => {
                 let set = self.put_links(links);
@@ -7203,9 +7231,11 @@ impl Core {
                     Ok(link) => link,
                     Err(error) => return self.reply(id, Err(error)),
                 };
+                let off = (!enabled).then_some(EveryServerSetting::ComputerUse);
+                let first = self.leave_all_servers(&server_id, off.as_slice());
                 let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
                 tokio::spawn(async move {
-                    let set = link.request(&Request::SetComputerUse { enabled }).await;
+                    let set = link.request_after(first, &Request::SetComputerUse { enabled }).await;
                     if set.is_ok() {
                         let _ = inputs.send(Input::ComputerUseSet { server_id, enabled });
                     }
@@ -7228,11 +7258,29 @@ impl Core {
                     Ok(link) => link,
                     Err(error) => return self.reply(id, Err(error)),
                 };
+                let off = (!enabled).then_some(EveryServerSetting::AnswerDialogs);
+                let first = self.leave_all_servers(&server_id, off.as_slice());
                 let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
                 tokio::spawn(async move {
-                    let set = link.request(&Request::SetAnswerDialogs { enabled }).await;
+                    let set = link.request_after(first, &Request::SetAnswerDialogs { enabled }).await;
                     if set.is_ok() {
                         let _ = inputs.send(Input::AnswerDialogsSet { server_id, enabled });
+                    }
+                    reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
+                });
+            }
+            Command::SetAutoApprove { server_id, enabled } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let off = (!enabled).then_some(EveryServerSetting::AutoApprove);
+                let first = self.leave_all_servers(&server_id, off.as_slice());
+                let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
+                tokio::spawn(async move {
+                    let set = link.request_after(first, &Request::SetAutoApprove { enabled }).await;
+                    if set.is_ok() {
+                        let _ = inputs.send(Input::AutoApproveSet { server_id, enabled });
                     }
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
                 });
@@ -7242,9 +7290,11 @@ impl Core {
                     Ok(link) => link,
                     Err(error) => return self.reply(id, Err(error)),
                 };
+                let off = (!enabled).then_some(EveryServerSetting::AutoUpdate);
+                let first = self.leave_all_servers(&server_id, off.as_slice());
                 let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
                 tokio::spawn(async move {
-                    let set = link.request(&Request::SetAutoUpdate { enabled }).await;
+                    let set = link.request_after(first, &Request::SetAutoUpdate { enabled }).await;
                     if set.is_ok() {
                         let _ = inputs.send(Input::AutoUpdateSet { server_id, enabled });
                     }

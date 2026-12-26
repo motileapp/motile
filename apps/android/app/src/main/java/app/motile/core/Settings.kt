@@ -117,6 +117,7 @@ data class SettingsEntry(
             SettingsEntry("switch-accounts", "Switch Accounts at Usage Limits", SettingsSection.Servers, "provider limits usage accounts move continue quota rate room"),
             SettingsEntry("computer-use", "Computer Use", SettingsSection.Servers, "screen apps desktop click type screenshot accessibility cua"),
             SettingsEntry("answer-dialogs", "Answer System Dialogs", SettingsSection.Servers, "dialogs prompts popups alerts permission security keychain password firewall allow click through computer use"),
+            SettingsEntry("auto-approve", "Dangerously Auto-Approve", SettingsSection.Servers, "approve approvals approval permission permissions allow ask prompts yolo bypass full access commands cd dangerous dangerously automatically"),
             SettingsEntry("gateway", "Gateway", SettingsSection.AgentGateway, "add remove replace enroll docker unbind image volume code connected"),
             SettingsEntry("gateway-accounts", "Accounts", SettingsSection.AgentGateway, "claude codex sign in priority accounts pool limits next"),
             SettingsEntry("gateway-log", "Log", SettingsSection.AgentGateway, "requests errors capture captured headers body"),

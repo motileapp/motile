@@ -24,14 +24,14 @@ use motile_protocol::models::is_named;
 use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
     AccountSkills, AccountSwitching, ActionRecord, Activity, Actor, ActorKind, Agent, AgentAccount, AgentInfo,
-    AgentLimits, AgentNotice, AgentUpdate, AllServers, Approval, BackupState, BranchInstructions, CONTINUE_PROMPT,
-    ChangedFile, ContextUsed, ContinueSettings, CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage,
-    GitStatus, HandoffEnd, Interruption, Item, ItemKind, Media, MediaAt, MergeMethod, Message, ModelInfo, NewThread,
-    NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL, PageAt, PointedFile, Preferences, Project, ProviderSignIn,
-    PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate, Request, RunSettings, RunsOn, ServerInfo,
-    ServerMap, ServerReason, ServerUpdate, Skill, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall,
-    ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, bot_of_project, bot_project_id,
-    keep_newer,
+    AgentLimits, AgentNotice, AgentUpdate, AllServers, Approval, Ask, BackupState, BranchInstructions, CONTINUE_PROMPT,
+    ChangedFile, ContextUsed, ContinueSettings, CopiedThread, DiffScope, EveryServerSetting, FileKind, GitAction,
+    GitHubState, GitStage, GitStatus, HandoffEnd, Interruption, Item, ItemKind, Media, MediaAt, MergeMethod, Message,
+    ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL, PageAt, PointedFile, Preferences,
+    Project, ProviderSignIn, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate, Request, RunSettings,
+    RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, Skill, SkillMention, Subagent, Thread, ThreadChange,
+    ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, bot_of_project,
+    bot_project_id, keep_newer,
 };
 use motile_protocol::{error_text, now, select};
 use serde_json::Value;
@@ -145,6 +145,9 @@ const PICK_ACCOUNT_FOR_NEW_THREADS: &str = "pick_account_for_new_threads";
 const SWITCH_ACCOUNTS_AT_LIMITS: &str = "switch_accounts_at_limits";
 const COMPUTER_USE: &str = "computer_use";
 const ANSWER_DIALOGS: &str = "answer_dialogs";
+const AUTO_APPROVE: &str = "auto_approve";
+/// Who allowed what the server allowed by itself.
+const AUTO_APPROVED: Actor = Actor::Server { reason: ServerReason::Unknown };
 const ALL_SERVERS: &str = "all_servers";
 const PREFERENCES: &str = "preferences";
 const AUTO_UPDATE: &str = "auto_update";
@@ -346,6 +349,8 @@ pub struct Hub {
     /// Wakes the task that looks for the agents' newest releases.
     agent_check_due: tokio::sync::Notify,
     auto_update: AtomicBool,
+    /// It allows what agents with full access still ask for.
+    auto_approve: AtomicBool,
     all_servers: std::sync::Mutex<AllServers>,
     server_map: std::sync::Mutex<ServerMap>,
     queued_updates: std::sync::Mutex<Vec<QueuedUpdate>>,
@@ -813,6 +818,7 @@ impl Hub {
             agent_updates: Default::default(),
             agent_check_due: tokio::sync::Notify::new(),
             auto_update: AtomicBool::new(store.setting(AUTO_UPDATE).is_some_and(|value| value == "true")),
+            auto_approve: AtomicBool::new(store.setting(AUTO_APPROVE).is_some_and(|value| value == "true")),
             all_servers: std::sync::Mutex::new(
                 store.setting(ALL_SERVERS).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default(),
             ),
@@ -1307,6 +1313,7 @@ impl Hub {
             backup: self.backup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
             computer_use: Some(self.computer_use.info()),
             answer_dialogs: Some(self.computer_use.answers_dialogs()),
+            auto_approve: Some(self.auto_approve.load(Ordering::Relaxed)),
             full_disk_access: self.computer_use.full_disk_access(),
             auto_update: Some(self.auto_updates()),
             screen: self.screen.info(),
@@ -2097,6 +2104,58 @@ impl Hub {
         Ok(())
     }
 
+    /// Has the server allow what agents with full access still ask for, starting with what waits now.
+    pub async fn set_auto_approve(self: &Arc<Self>, enabled: bool) -> anyhow::Result<()> {
+        self.store.set_setting(AUTO_APPROVE, Some(if enabled { "true" } else { "false" }))?;
+        self.auto_approve.store(enabled, Ordering::Relaxed);
+        self.announce_server();
+        let asking = self.each_thread(|live| live.stored.thread.needs_approval.then(|| live.stored.thread.id.clone()));
+        for thread_id in asking.await {
+            self.approve_waiting(&thread_id).await;
+        }
+        Ok(())
+    }
+
+    /// Whether the server allows `approval` in the user's place. What the server asks for itself, as
+    /// a tool the gateway has set to ask, is the user's to allow.
+    fn auto_approves(&self, live: &Live, approval: &Approval) -> bool {
+        self.auto_approve.load(Ordering::Relaxed)
+            && live.stored.thread.access == motile_protocol::wire::Access::Full
+            && approval.ask() == Ask::Approval
+            && !live.server_asks.contains_key(&approval.id)
+    }
+
+    /// Allows `approval` as the agent asks for it, so that it never waits. False when it has to.
+    fn approve_at_once(&self, live: &mut Live, approval: &Approval) -> anyhow::Result<bool> {
+        if !self.auto_approves(live, approval) {
+            return Ok(false);
+        }
+        let thread = &live.stored.thread;
+        let line = agents::answer(thread.agent, approval, true, &HashMap::new(), thread.access);
+        if !line.is_some_and(|line| live.write(line)) {
+            return Ok(false);
+        }
+        live.keep_decision(&self.store, approval, AUTO_APPROVED)?;
+        Ok(true)
+    }
+
+    /// Allows what already waits in the thread and no longer has to.
+    async fn approve_waiting(self: &Arc<Self>, thread_id: &str) {
+        let waiting: Vec<String> = {
+            let Some(live) = self.live(thread_id).await else { return };
+            let approvals = live.activity.approvals.iter();
+            approvals
+                .filter(|approval| self.auto_approves(&live, approval))
+                .map(|approval| approval.id.clone())
+                .collect()
+        };
+        for id in waiting {
+            if let Err(error) = self.answer(thread_id, &id, true, HashMap::new(), AUTO_APPROVED).await {
+                tracing::warn!(thread_id, "couldn't approve what waited: {error:#}");
+            }
+        }
+    }
+
     fn auto_updates(&self) -> bool {
         self.auto_update.load(Ordering::Relaxed)
     }
@@ -2149,13 +2208,27 @@ impl Hub {
         *self.all_servers.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Keeps the settings every server has on, unless the server already has a newer copy.
-    pub fn set_all_servers(&self, settings: AllServers) -> anyhow::Result<()> {
-        if settings.changed_at <= self.all_servers().changed_at {
+    /// Keeps the settings every server has on, unless the server already has a newer copy, and turns
+    /// off here what was turned off for every server since.
+    pub async fn set_all_servers(self: &Arc<Self>, settings: AllServers) -> anyhow::Result<()> {
+        let before = self.all_servers();
+        if settings.changed_at <= before.changed_at {
             return Ok(());
         }
         self.store.set_setting(ALL_SERVERS, Some(&serde_json::to_string(&settings)?))?;
         *self.all_servers.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+        for setting in before.turned_off_by(settings) {
+            match setting {
+                EveryServerSetting::ContinueAfterLimits => self.set_continue_settings(Some(false), None)?,
+                EveryServerSetting::ContinueAfterRestarts => self.set_continue_settings(None, Some(false))?,
+                EveryServerSetting::PickAccountForNewThreads => self.set_account_switching(Some(false), None)?,
+                EveryServerSetting::SwitchAccountsAtLimits => self.set_account_switching(None, Some(false))?,
+                EveryServerSetting::AnswerDialogs => self.set_answer_dialogs(false)?,
+                EveryServerSetting::ComputerUse => self.set_computer_use(false)?,
+                EveryServerSetting::AutoApprove => self.set_auto_approve(false).await?,
+                EveryServerSetting::AutoUpdate => self.set_auto_update(false)?,
+            }
+        }
         self.announce_server();
         Ok(())
     }
@@ -3465,7 +3538,7 @@ impl Hub {
         });
     }
 
-    pub async fn update(&self, thread_id: &str, change: ThreadChange, by: Actor) -> anyhow::Result<()> {
+    pub async fn update(self: &Arc<Self>, thread_id: &str, change: ThreadChange, by: Actor) -> anyhow::Result<()> {
         if self.slot(thread_id).is_some_and(|slot| slot.group.is_some()) {
             bail!("Each member of a group chat answers as itself; change the group chat with update_group.");
         }
@@ -3474,7 +3547,11 @@ impl Hub {
             self.refuse_bot_chat(thread_id)?;
         }
         let archives = change.archived.is_some();
+        let changes_access = change.access.is_some();
         let (was_archived, archived) = self.update_one(thread_id, change, by).await?;
+        if changes_access {
+            self.approve_waiting(thread_id).await;
+        }
         if archives && was_archived != archived {
             self.archive_side_chats(thread_id, was_archived, archived).await;
         }
@@ -6925,6 +7002,9 @@ impl Hub {
                 self.note_seen(live)?;
             }
             AgentEvent::Approval(approval) => {
+                if self.approve_at_once(live, &approval)? {
+                    return Ok(());
+                }
                 live.set_thinking(false);
                 live.activity.approvals.push(approval);
                 if let Some(tally) = &mut live.tally {

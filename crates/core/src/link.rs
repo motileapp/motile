@@ -846,6 +846,14 @@ impl Link {
 
     /// Asks the server and waits for its answer. One that takes long has the connection checked,
     /// which ends the wait with an error if the connection no longer carries anything.
+    /// `request` once the server has answered `first`.
+    pub async fn request_after(&self, first: Option<Request>, request: &Request) -> anyhow::Result<Message> {
+        if let Some(first) = first {
+            self.request(&first).await?;
+        }
+        self.request(request).await
+    }
+
     pub async fn request(&self, request: &Request) -> anyhow::Result<Message> {
         let connection = self.connection().await?;
         let asked = connection.request(request);
