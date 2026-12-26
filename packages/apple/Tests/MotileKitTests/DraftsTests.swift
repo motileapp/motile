@@ -68,6 +68,20 @@ final class DraftsTests: XCTestCase {
         tell(store, ["type": "restored"])
     }
 
+    /// The drafts that are kept, as the client would launch with them.
+    private func kept() -> [ThreadDraft] {
+        defaults.data(forKey: "threadDrafts").flatMap { try? JSONDecoder().decode([ThreadDraft].self, from: $0) } ?? []
+    }
+
+    /// The first window's store and another's beside it, once the core has told both what it has.
+    private func openTwo() -> (AppStore, AppStore) {
+        let first = launch()
+        connect(first)
+        let second = AppStore(beside: first)
+        connect(second)
+        return (first, second)
+    }
+
     private func thread(_ id: String) -> JSON {
         ["id": id, "server_id": "studio", "project_id": "api", "title": "Greet", "section": "active", "created_at": 1.0]
     }
@@ -149,6 +163,173 @@ final class DraftsTests: XCTestCase {
         second.setText("", for: theirs.id)
         first.draft = "Mine again"
         XCTAssertEqual(texts.all, [mine.id: "Mine again"], "what the other window sent stays gone")
+    }
+
+    func testAnotherWindowOpensOnAnEmptyDraftOfItsOwn() {
+        let (first, second) = openTwo()
+        let mine = first.selectedDraft!
+        XCTAssertNotEqual(second.draftKey, mine.id)
+        XCTAssertEqual(second.selectedDraft?.projectID, mine.projectID)
+        first.draft = "Mine"
+        second.openEmptyDraft()
+        let theirs = write("Theirs", in: second)
+        second.openEmptyDraft()
+        XCTAssertEqual(texts.all[mine.id], "Mine")
+        XCTAssertEqual(texts.all[theirs.id], "Theirs")
+
+        second.windowClosed()
+        let next = launch()
+        XCTAssertEqual(next.selection, .draft(mine.id))
+        XCTAssertEqual(next.draft, "Mine")
+        next.openEmptyDraft()
+        XCTAssertEqual(Set(previews(next)), ["Mine", "Theirs"])
+    }
+
+    func testLeavingAnEmptyDraftNeverTakesWhatAnotherWindowHasInIt() {
+        let first = launch()
+        let empty = first.selectedDraft!
+        first.setAccess(.supervised)
+        // What two windows share after a launch of the version before.
+        let second = AppStore(beside: first, restoring: empty.id)
+        XCTAssertNotEqual(second.draftKey, empty.id)
+        connect(second)
+        XCTAssertEqual(kept().first { $0.id == empty.id }?.access, .supervised, "one the other window shows isn't dropped")
+
+        second.openEmptyDraft()
+        first.draft = "Typed since"
+        write("Elsewhere", in: second)
+        XCTAssertEqual(texts.all[empty.id], "Typed since")
+        XCTAssertEqual(launch().draft, "Typed since")
+    }
+
+    func testNewThreadsAndWindowsPileUpNoEmptyDrafts() {
+        let (first, second) = openTwo()
+        for _ in 0..<5 {
+            for store in [first, second] {
+                store.openEmptyDraft()
+                write("Written", in: store)
+                store.openEmptyDraft()
+                store.discard(store.threadDrafts.first { store.drafts[$0.id] != nil }!)
+                store.endUndo()
+            }
+        }
+        XCTAssertEqual(Set(kept().map(\.id)), [first.draftKey, second.draftKey])
+        for _ in 0..<5 {
+            let another = AppStore(beside: first)
+            connect(another)
+            another.windowClosed()
+        }
+        XCTAssertEqual(Set(kept().map(\.id)), [first.draftKey, second.draftKey], "a closed window leaves none")
+        XCTAssertEqual(previews(first) + previews(second), [])
+        let next = launch()
+        connect(next)
+        XCTAssertEqual(kept().map(\.id), [next.draftKey])
+    }
+
+    func testAWindowKeepsTheSettingsAnotherGaveADraft() {
+        let first = launch()
+        let draft = write("Mine", in: first)
+        let second = AppStore(beside: first)
+        first.setAccess(.supervised)
+        first.setDraftWorktree(true)
+        second.setAccess(.full)
+        write("Theirs", in: second)
+        let saved = kept().first { $0.id == draft.id }
+        XCTAssertEqual(saved?.access, .supervised)
+        XCTAssertEqual(saved?.worktree, true)
+
+        second.select(.draft(draft.id))
+        second.setDraftBase("main")
+        XCTAssertEqual(second.selectedDraft?.access, .supervised)
+        XCTAssertEqual(kept().first { $0.id == draft.id }?.worktree, true)
+    }
+
+    func testAWindowOpensADraftAndAThreadAsAnotherLeftThem() {
+        let (first, second) = openTwo()
+        for store in [first, second] { tell(store, ["type": "threads", "server_id": "studio", "threads": [thread("t")]]) }
+        let draft = write("Written", in: first)
+        let third = AppStore(beside: first)
+        first.draft = "Written on"
+        first.openEmptyDraft()
+        third.select(.draft(draft.id))
+        XCTAssertEqual(third.draft, "Written on")
+
+        first.setText("A follow-up", for: "t")
+        second.select(.thread("t"))
+        XCTAssertEqual(second.draft, "A follow-up")
+        first.setText("Beside", for: "side")
+        second.showSideChat("side")
+        XCTAssertEqual(second.drafts["side"], "Beside")
+        second.draft = ""
+        second.openEmptyDraft()
+        first.select(.thread("t"))
+        XCTAssertEqual(first.draft, "", "what the other window sent doesn't come back")
+    }
+
+    func testDiscardingADraftLeavesItToTheWindowThatShowsIt() {
+        let first = launch()
+        let draft = write("Shown", in: first)
+        let second = AppStore(beside: first)
+        second.discard(draft)
+        second.performUndo()
+        XCTAssertEqual(texts.all[draft.id], "Shown")
+        XCTAssertEqual(kept().filter { $0.id == draft.id }.count, 1)
+
+        second.discard(draft)
+        second.endUndo()
+        XCTAssertEqual(launch().draft, "Shown")
+
+        first.openEmptyDraft()
+        let third = AppStore(beside: first)
+        third.discard(draft)
+        third.endUndo()
+        XCTAssertNil(texts.all[draft.id])
+        XCTAssertNil(kept().first { $0.id == draft.id })
+        first.select(.draft(draft.id))
+        XCTAssertEqual(first.draft, "Shown", "a window that still lists it can open it")
+        XCTAssertEqual(launch().draft, "Shown")
+    }
+
+    func testAMessageGivenBackGoesBeforeWhatWasWrittenSinceInAnyWindow() {
+        let first = launch()
+        connect(first)
+        tell(first, ["type": "threads", "server_id": "studio", "threads": [thread("t")]])
+        first.setText("Greet", for: "t")
+        let second = AppStore(beside: first)
+        first.setText("And wave", for: "t")
+        let message: JSON = ["id": "m", "server_id": "studio", "thread_id": "t", "text": "Greet"]
+        for store in [first, second] {
+            store.core.decode = { [weak store] in store?.decode($0) }
+            tell(store, ["type": "unsent", "message": message, "error": "Refused"])
+        }
+        XCTAssertEqual(texts.all["t"], "Greet\n\nAnd wave")
+        XCTAssertEqual(second.drafts["t"], "Greet\n\nAnd wave")
+    }
+
+    func testEachWindowComesBackWithItsDraft() {
+        let (first, second) = openTwo()
+        second.setAccess(.supervised)
+        first.setAccess(.full)
+        second.windowClosed(opensAgain: true)
+        let (main, beside) = (first.draftKey, second.draftKey)
+        let next = AppStore(
+            defaults: defaults, draftTexts: DraftTexts(settings: defaults, suite: Self.suites[1]), reopening: [beside])
+        connect(next)
+        XCTAssertEqual(next.selection, .draft(main))
+        let another = AppStore(beside: next, restoring: beside)
+        connect(another)
+        XCTAssertEqual(another.selection, .draft(beside))
+        XCTAssertEqual(another.composerAccess, .supervised)
+    }
+
+    func testAWindowKeepsThePanelTabsAnotherOpenedInItsDraft() {
+        let tabs = UserDefaults.standard.data(forKey: "panel.tabs")
+        defer { UserDefaults.standard.set(tabs, forKey: "panel.tabs") }
+        let (first, second) = openTwo()
+        write("Mine", in: first)
+        first.rightPanel.open(.terminal("shell"))
+        second.rightPanel.open(.files)
+        XCTAssertEqual(launch().rightPanel.terminals(of: first.draftKey), ["shell"])
     }
 
     // MARK: What the sidebar lists

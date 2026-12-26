@@ -82,6 +82,7 @@ extension AppStore {
         guard sideChat?.threadID != threadID else { return }
         leaveSideChat()
         guard let parent = selectedThread else { return }
+        takeLatest(threadID)
         let sideChat = SideChat(threadID: threadID, parent: parent)
         sideChat.transcript.begin(threadID: threadID)
         if sideChatToFocus == threadID {

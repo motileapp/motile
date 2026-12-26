@@ -703,7 +703,7 @@ final class DictationModel {
     /// What is written in the draft it writes into.
     private func written(in scope: ComposerScope) -> String {
         guard let store, let key, key != store.composerKey(scope) else { return store?.draft(scope) ?? "" }
-        return store.drafts[key] ?? ""
+        return store.draftTexts.text(for: key) ?? ""
     }
 
     private func insert(_ text: String, in scope: ComposerScope) {

@@ -32,6 +32,18 @@ struct ThreadDraft: Identifiable, Equatable, Codable {
     var from: ContinuedThread?
 }
 
+/// The stores of the windows, each with a copy of the drafts of its own.
+final class WindowStores {
+    /// Those of the open windows, and the first one's while its window is closed.
+    let open = NSHashTable<AppStore>.weakObjects()
+    /// What the windows of the last launch that haven't opened again yet showed.
+    var reopening: Set<String>
+
+    init(reopening: Set<String>) {
+        self.reopening = reopening
+    }
+}
+
 /// A thread of a server removed from the account, which a new thread goes on from on another
 /// server, with all that happened in it.
 struct ContinuedThread: Equatable, Codable {
@@ -754,8 +766,10 @@ final class AppStore {
     @ObservationIgnored var opensWindow: (() -> Void)?
     /// What the window shows to open again at the next launch changed.
     @ObservationIgnored var selectionKept: (() -> Void)?
-    /// The drafts this store has had, whose absence from `threadDrafts` means it dropped them.
-    @ObservationIgnored private var ownDraftIDs: Set<String> = []
+    @ObservationIgnored private let windows: WindowStores
+    /// The drafts as this store last read or saved them. Of one it hasn't changed since, what
+    /// another window's store saved is newer.
+    @ObservationIgnored private var knownDrafts: [String: ThreadDraft] = [:]
     @ObservationIgnored private var becameActive: NSObjectProtocol?
     @ObservationIgnored let transcript = TranscriptModel()
     let find = FindState()
@@ -808,9 +822,11 @@ final class AppStore {
     /// The draft whose server wasn't known yet when it was given its server's last choices.
     @ObservationIgnored private var draftAwaitingServer: String?
 
-    init(defaults: UserDefaults = .standard, draftTexts: DraftTexts = DraftTexts()) {
+    /// With `reopening`, the windows of the last launch that open again beside this one show those.
+    init(defaults: UserDefaults = .standard, draftTexts: DraftTexts = DraftTexts(), reopening: [String] = []) {
         self.defaults = defaults
         self.draftTexts = draftTexts
+        windows = WindowStores(reopening: Set(reopening))
         preferences = Preferences(defaults: defaults)
         core = CoreBridge()
         isPrimary = true
@@ -827,6 +843,7 @@ final class AppStore {
     init(beside primary: AppStore, restoring: String? = nil) {
         defaults = primary.defaults
         draftTexts = primary.draftTexts
+        windows = primary.windows
         preferences = Preferences(defaults: defaults)
         core = CoreBridge(beside: primary.core)
         isPrimary = false
@@ -838,6 +855,7 @@ final class AppStore {
     private func setUp(restoring: String? = nil) {
         preferences.store = self
         loadPreferences(restoring: restoring)
+        windows.open.add(self)
         rightPanel.store = self
         SkillChip.threadIcon = { [weak self] in self?.chipIcon(ofThread: $0) }
         SkillChip.memberFace = { [weak self] in self?.bots[$0].map { ($0.drawing, $0.color) } }
@@ -910,18 +928,23 @@ final class AppStore {
     }
 
     /// The window is closed: the threads it had open are left for the other windows to open. The
-    /// first window's store keeps what it shows, for its window opening again; another's is done.
-    func windowClosed() {
+    /// first window's store keeps what it shows, for its window opening again; another's is done,
+    /// and with it a draft it leaves empty, unless the next launch opens the window again.
+    func windowClosed(opensAgain: Bool = false) {
         leaveSideChat()
         leaveOpenThread()
         guard !isPrimary else { return }
         if let becameActive { NotificationCenter.default.removeObserver(becameActive) }
         core.detach()
+        windows.open.remove(self)
+        guard !opensAgain, let draft = selectedDraft, isLeftEmpty(draft), !usedElsewhere(draft) else { return }
+        save(savedThreadDrafts().filter { $0.id != draft.id })
     }
 
     /// The first window opened again: it shows its thread again, or a new draft where another
     /// window has that thread open now.
     func windowReopened() {
+        takeLatest(draftKey)
         guard case .thread(let id) = selection else { return }
         guard !core.elsewhere(id) else { return openEmptyDraft() }
         select(selection)
@@ -2170,6 +2193,25 @@ final class AppStore {
         if selection != .draft(key), threadDrafts.contains(where: { $0.id == key }) { refreshDraftPreviews() }
     }
 
+    /// Takes what another window's store last kept under the key, before this window shows it.
+    func takeLatest(_ key: String) {
+        let text = draftTexts.text(for: key)
+        let index = threadDrafts.firstIndex { $0.id == key }
+        if text == nil, index != nil, sendingDrafts[key] == nil {
+            // Discarded in another window, it is still listed in this one with what was written.
+            draftTexts.keep(drafts[key] ?? "", for: key)
+        } else if drafts[key] != text {
+            drafts[key] = text
+            dropEmptyFollowUps()
+        }
+        guard let index else { return }
+        rightPanel.takeLatest(key)
+        guard let saved = savedThreadDrafts().first(where: { $0.id == key }) else { return saveThreadDrafts() }
+        guard saved != threadDrafts[index] else { return }
+        threadDrafts[index] = saved
+        knownDrafts[key] = saved
+    }
+
     private func holdsMessage(_ key: String) -> Bool {
         !(drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachmentsByKey[key] != nil
     }
@@ -2196,14 +2238,15 @@ final class AppStore {
         lastSelection = isPrimary ? defaults.string(forKey: "selection") : restoring
         // Drafts whose first message the core still sends are kept until it says which.
         threadDrafts = savedThreadDrafts()
-        ownDraftIDs = Set(threadDrafts.map(\.id))
+        knownDrafts = Dictionary(threadDrafts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         if isPrimary { takeBackLegacySendingDrafts() }
-        let restored = threadDrafts.first { $0.id == lastSelection }
+        if let restoring { windows.reopening.remove(restoring) }
+        let restored = threadDrafts.first { $0.id == lastSelection && (preview(of: $0) != nil || !shownElsewhere($0.id)) }
         let restoredPreview = defaults.string(forKey: "openedDraftPreview")
         let opened = restored ?? emptyDraft()
         if opened.model == nil, opened.agentAccount == nil, opened.effort == nil { draftAwaitingServer = opened.id }
         selection = .draft(opened.id)
-        if restored != nil { lastSelection = nil }
+        if threadDrafts.contains(where: { $0.id == lastSelection }) { lastSelection = nil }
         openedDraftPreview = restored == nil ? nil : restoredPreview
         showSendingMessage()
         deletions = defaults.dictionary(forKey: "deletions") as? [String: String] ?? [:]
@@ -2212,11 +2255,38 @@ final class AppStore {
         resumeDeletionOffer()
     }
 
-    /// Keeps the drafts, beside those of the other windows' stores.
-    private func saveThreadDrafts() {
-        let others = savedThreadDrafts().filter { !ownDraftIDs.contains($0.id) }
-        ownDraftIDs.formUnion(threadDrafts.map(\.id))
-        defaults.set(try? JSONEncoder().encode(others + threadDrafts), forKey: "threadDrafts")
+    /// Keeps the drafts without those that are gone, beside those of the other windows' stores.
+    private func saveThreadDrafts(without gone: Set<String> = []) {
+        let saved = savedThreadDrafts()
+        let own = threadDrafts.map { draft in
+            knownDrafts[draft.id] == draft ? saved.first { $0.id == draft.id } ?? draft : draft
+        }
+        let others = saved.filter { draft in !gone.contains(draft.id) && !own.contains { $0.id == draft.id } }
+        threadDrafts.forEach { knownDrafts[$0.id] = $0 }
+        save(others + own)
+    }
+
+    private func save(_ drafts: [ThreadDraft]) {
+        defaults.set(try? JSONEncoder().encode(drafts), forKey: "threadDrafts")
+    }
+
+    /// Whether the draft goes once it isn't open. One that only has a terminal open keeps it, for
+    /// the next new thread to take up.
+    private func isLeftEmpty(_ draft: ThreadDraft) -> Bool {
+        preview(of: draft) == nil && !isSending(draft) && rightPanel.terminals(of: draft.id).isEmpty
+    }
+
+    /// Whether another window shows the draft.
+    private func shownElsewhere(_ id: String) -> Bool {
+        windows.open.allObjects.contains { $0 !== self && $0.selection == .draft(id) }
+    }
+
+    /// Whether a draft with nothing in it here is another window's: it shows it, will once it opens
+    /// again, or has something in it.
+    private func usedElsewhere(_ draft: ThreadDraft) -> Bool {
+        shownElsewhere(draft.id) || windows.reopening.contains(draft.id)
+            || Self.preview(text: draftTexts.text(for: draft.id) ?? "", attachments: 0) != nil
+            || windows.open.allObjects.contains { $0 !== self && ($0.preview(of: draft) != nil || $0.isSending(draft)) }
     }
 
     private func savedThreadDrafts() -> [ThreadDraft] {
@@ -2240,11 +2310,10 @@ final class AppStore {
 
     /// Forgets the drafts left with nothing in them, once the outbox has said which are on their way.
     private func dropEmptyDrafts() {
-        let before = threadDrafts.count
-        threadDrafts.removeAll { draft in
-            preview(of: draft) == nil && !isSending(draft) && selection != .draft(draft.id) && rightPanel.terminals(of: draft.id).isEmpty
-        }
-        if threadDrafts.count != before { saveThreadDrafts() }
+        let empty = threadDrafts.filter { selection != .draft($0.id) && isLeftEmpty($0) }
+        guard !empty.isEmpty else { return }
+        threadDrafts.removeAll(where: empty.contains)
+        saveThreadDrafts(without: Set(empty.filter { !usedElsewhere($0) }.map(\.id)))
     }
 
     /// A draft that starts with what the last one was set to.
@@ -2297,9 +2366,17 @@ final class AppStore {
         if draft.effort != before.effort { preferences.set("new.effort-\(server.id)", draft.effort) }
     }
 
-    /// A draft with nothing in it: the one that is already there, or a new one.
+    /// A draft with nothing in it: the one that is already there, or a new one, like the one there
+    /// where that is another window's.
     private func emptyDraft() -> ThreadDraft {
-        if let index = threadDrafts.lastIndex(where: { preview(of: $0) == nil && !isSending($0) }) {
+        let empty = threadDrafts.filter { preview(of: $0) == nil && !isSending($0) }
+        var free = empty.last { !usedElsewhere($0) }?.id
+        if free == nil, var another = empty.last {
+            another.id = UUID().uuidString
+            threadDrafts.append(another)
+            free = another.id
+        }
+        if let index = threadDrafts.lastIndex(where: { $0.id == free }) {
             var empty = threadDrafts[index]
             empty.from = nil
             empty.projectID = groupPlacement(of: empty.projectID, staying: true) ?? empty.projectID
@@ -2323,12 +2400,14 @@ final class AppStore {
     private func removeDraft(_ id: String) {
         guard let draft = threadDrafts.first(where: { $0.id == id }) else { return }
         threadDrafts.removeAll { $0.id == id }
-        saveThreadDrafts()
+        guard !usedElsewhere(draft) else { return }
+        saveThreadDrafts(without: [id])
         forget(draft)
     }
 
     /// Closes what a draft that is gone had open, and forgets what was written in it.
     private func forget(_ draft: ThreadDraft) {
+        guard !shownElsewhere(draft.id) else { return }
         if let serverID = project(draft.projectID)?.serverID {
             terminals.closeAll(of: draft.id, on: serverID)
         }
@@ -2457,7 +2536,9 @@ final class AppStore {
         drafts = [:]
         attachmentsByKey = [:]
         memories = [:]
+        let gone = Set(threadDrafts.map(\.id))
         threadDrafts = []
+        saveThreadDrafts(without: gone)
         draftTexts.clear()
         closePage()
         leftPages = [:]
@@ -3540,10 +3621,10 @@ final class AppStore {
         closeFind()
         leaveOpenThread()
         let left = selectedDraft
+        switch new { case .draft(let id), .thread(let id): takeLatest(id) }
         selection = new
         if new != revealedThreadID.map(Selection.thread) { revealedThreadID = nil }
-        // A draft that only has a terminal open keeps it, for the next new thread to take up.
-        if let left, preview(of: left) == nil, !isSending(left), rightPanel.terminals(of: left.id).isEmpty { removeDraft(left.id) }
+        if let left, isLeftEmpty(left) { removeDraft(left.id) }
         openedDraftPreview = selectedDraft.flatMap { preview(of: $0) }
         activity = Activity()
         transcriptIsEmpty = true
@@ -3751,7 +3832,7 @@ final class AppStore {
         guard !isSending(draft), let index = threadDrafts.firstIndex(where: { $0.id == draft.id }) else { return }
         let wasOpen = selection == .draft(draft.id)
         let draft = threadDrafts.remove(at: index)
-        saveThreadDrafts()
+        saveThreadDrafts(without: shownElsewhere(draft.id) ? [] : [draft.id])
         showUndo(UndoNotice(kind: .discard(draft, at: index, wasOpen: wasOpen), threadIDs: [], text: "Discarded"))
         guard wasOpen else { return }
         if let next = threadDrafts.last(where: { !isSending($0) }) { return select(.draft(next.id)) }
@@ -3983,10 +4064,14 @@ final class AppStore {
     /// written there since.
     private func putBack(_ message: OutgoingMessage, attachments: [Attachment]? = nil) {
         let key = message.threadID
+        takeLatest(key)
         if message.startsThread { sendingDrafts[key] = nil }
         if restoredPendingID == message.id { restoredPendingID = nil }
-        let written = (drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        setText(written.isEmpty ? message.text : "\(message.text)\n\n\(written)", for: key)
+        // Every window's store hears that the core gave it back, the first one's before the others.
+        if isPrimary || attachments != nil {
+            let written = (drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            setText(written.isEmpty ? message.text : "\(message.text)\n\n\(written)", for: key)
+        }
         let back = attachments
             ?? zip(message.paths, message.attachments).map { Attachment(path: $0, shown: $1, serverID: message.serverID) }
         attachmentsByKey[key] = back + (attachmentsByKey[key] ?? [])
@@ -4020,10 +4105,13 @@ final class AppStore {
         let wasOpen = selection == .draft(draftID)
         sendingDrafts[draftID] = nil
         threadDrafts.removeAll { $0.id == draftID }
-        saveThreadDrafts()
+        saveThreadDrafts(without: [draftID])
         if thread.id != draftID {
-            setText(drafts[draftID] ?? "", for: thread.id)
-            setText("", for: draftID)
+            if let text = draftTexts.text(for: draftID) {
+                setText(text, for: thread.id)
+                setText("", for: draftID)
+            }
+            takeLatest(thread.id)
             attachmentsByKey[thread.id] = attachmentsByKey.removeValue(forKey: draftID)
             rightPanel.move(from: draftID, to: thread.id)
         }

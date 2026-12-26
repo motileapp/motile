@@ -416,7 +416,7 @@ final class RightPanel {
     }
     /// An open panel lies over the thread, even unmaximized, as on a phone. The layout says.
     @ObservationIgnored var coversThread = false
-    private(set) var tabsByKey: [String: PanelTabs]
+    private(set) var tabsByKey: [String: PanelTabs] = [:]
     /// The order of what a blank tab offers to open.
     var launcher: [PanelTab] { PanelOrder.launcher.loaded(store?.preferences.strings("panel.launcher") ?? []) }
     /// A bot's tabs, in the order they were dragged into, alike for every bot.
@@ -478,8 +478,25 @@ final class RightPanel {
 
     init() {
         isOpen = defaults.bool(forKey: "panel.open")
-        let saved = defaults.data(forKey: "panel.tabs").flatMap { try? JSONDecoder().decode([String: PanelTabs].self, from: $0) }
-        tabsByKey = saved ?? [:]
+        tabsByKey = savedTabs
+    }
+
+    private var savedTabs: [String: PanelTabs] {
+        defaults.data(forKey: "panel.tabs").flatMap { try? JSONDecoder().decode([String: PanelTabs].self, from: $0) } ?? [:]
+    }
+
+    /// Keeps the key's tabs, beside those the other windows' panels kept.
+    private func saveTabs(of key: String) {
+        var tabs = savedTabs
+        tabs[key] = tabsByKey[key]
+        defaults.set(try? JSONEncoder().encode(tabs), forKey: "panel.tabs")
+    }
+
+    /// Takes the tabs a draft has from the window that changed them last.
+    func takeLatest(_ key: String) {
+        let saved = savedTabs[key]
+        guard tabsByKey[key] != saved else { return }
+        tabsByKey[key] = saved
     }
 
     // MARK: Tabs
@@ -522,7 +539,7 @@ final class RightPanel {
         if !tabs.tabs.contains(.agents) { tabs.visitedAgent = nil }
         let untouched = tabs.isBlank && tabs.scope == nil && tabs.maximized == nil
         tabsByKey[key] = untouched ? nil : tabs
-        defaults.set(try? JSONEncoder().encode(tabsByKey), forKey: "panel.tabs")
+        saveTabs(of: key)
     }
 
     /// Shows the tab, opening it and the panel when they aren't. It takes the place of the blank
@@ -743,11 +760,14 @@ final class RightPanel {
     func move(from draftKey: String, to threadKey: String) {
         guard let tabs = tabsByKey.removeValue(forKey: draftKey) else { return }
         tabsByKey[threadKey] = tabs
+        saveTabs(of: draftKey)
+        saveTabs(of: threadKey)
         if shown?.key == draftKey { shown = nil }
     }
 
     func forget(_ key: String) {
-        tabsByKey[key] = nil
+        guard tabsByKey.removeValue(forKey: key) != nil else { return }
+        saveTabs(of: key)
     }
 
     /// The terminals open in the tabs kept under the key.
