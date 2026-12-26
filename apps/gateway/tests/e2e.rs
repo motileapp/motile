@@ -91,6 +91,8 @@ struct Fake {
     mcp_page_size: AtomicUsize,
     /// They list their tools as events.
     mcp_lists_as_events: AtomicBool,
+    /// The body they answer `tools/list` with instead of their tools.
+    mcp_list_body: Mutex<Option<String>>,
     /// How every page after the first fails.
     mcp_later_pages: Mutex<Option<Broken>>,
     /// Every account's one reset was used.
@@ -418,6 +420,9 @@ fn mcp_list(fake: &Fake, message: &Value) -> Response {
         true => ("text/event-stream", format!("event: message\ndata: {answer}\n\n")),
         false => ("application/json", answer.to_string()),
     };
+    if let Some(other) = fake.mcp_list_body.lock().unwrap().clone() {
+        body = other;
+    }
     let headers = [("content-type", kind), ("mcp-session-id", "session-1")];
     if matches!(broken, Some(Broken::Midway)) {
         body.truncate(body.len() / 2);
@@ -1327,6 +1332,19 @@ async fn mcp_call(
     message: Value,
     extra: &[(&str, &str)],
 ) -> (u16, Vec<(String, String)>, Value) {
+    let (status, headers, body) = mcp_body(connection, slug, message, extra).await;
+    let data = body.lines().filter_map(|line| line.strip_prefix("data: ")).collect::<Vec<_>>().join("\n");
+    let answer = serde_json::from_str(if data.is_empty() { &body } else { &data }).unwrap_or(Value::String(body));
+    (status, headers, answer)
+}
+
+/// The answer's body as it came.
+async fn mcp_body(
+    connection: &Connection,
+    slug: &str,
+    message: Value,
+    extra: &[(&str, &str)],
+) -> (u16, Vec<(String, String)>, String) {
     let (mut send, mut recv) = connection.open_bi().await.unwrap();
     let mut headers = vec![
         ("authorization".to_string(), "Bearer thread-token".to_string()),
@@ -1341,10 +1359,7 @@ async fn mcp_call(
     let head: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
     let GatewayReply::HttpHead { status, headers, .. } = head else { panic!("an answer, not {head:?}") };
     let body = tokio::time::timeout(TIMEOUT, recv.read_to_end(1 << 24)).await.unwrap().unwrap_or_default();
-    let body = String::from_utf8_lossy(&body).into_owned();
-    let data = body.lines().filter_map(|line| line.strip_prefix("data: ")).collect::<Vec<_>>().join("\n");
-    let answer = serde_json::from_str(if data.is_empty() { &body } else { &data }).unwrap_or(Value::String(body));
-    (status, headers, answer)
+    (status, headers, String::from_utf8_lossy(&body).into_owned())
 }
 
 fn call(id: u64, tool: &str) -> Value {
@@ -1806,6 +1821,70 @@ async fn pages_that_dont_make_a_whole_list_never_replace_it() {
     page(&server, "older", Some("2")).await;
     let names: Vec<String> = shown(&harness).await.into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["find_issues", "create_issue", "comment"], "of two lists read at once, the newer one stays");
+}
+
+/// What an agent is given for `tools/list` when the MCP server answers it with `body`.
+async fn listed_as(harness: &Harness, connection: &Connection, body: &str) -> String {
+    *harness.fake.mcp_list_body.lock().unwrap() = Some(body.to_string());
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let (status, _, given) = mcp_body(connection, "Tracker", list, &[]).await;
+    assert_eq!(status, 200);
+    given
+}
+
+fn as_events(messages: &[&str]) -> String {
+    messages.iter().map(|message| format!("event: message\ndata: {message}\n\n")).collect()
+}
+
+const PROGRESS: &str =
+    r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":1,"progress":1}}"#;
+
+#[tokio::test]
+async fn an_answer_without_a_list_of_tools_goes_on_as_it_came() {
+    let harness = Harness::start().await;
+    add_guarded_mcp_server(&harness).await;
+    let server = harness.server().await;
+    let before = harness.state().await.mcp_servers;
+    let answers = [
+        r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"The tools are away"}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"result":{}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"result":{"tools":"none"}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"result":"none"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"result":["none"]}"#,
+        r#"[{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"The tools are away"}}]"#,
+        r#""none""#,
+        "7",
+    ];
+    for answer in answers {
+        assert_eq!(listed_as(&harness, &server, answer).await, answer);
+    }
+    harness.fake.mcp_lists_as_events.store(true, Ordering::SeqCst);
+    for answer in answers {
+        let events = as_events(&[PROGRESS, answer]);
+        assert_eq!(listed_as(&harness, &server, &events).await, events);
+    }
+    assert_eq!(harness.state().await.mcp_servers, before);
+}
+
+#[tokio::test]
+async fn a_list_among_other_messages_loses_its_blocked_tools_and_they_stay_as_they_came() {
+    let harness = Harness::start().await;
+    add_guarded_mcp_server(&harness).await;
+    let server = harness.server().await;
+    harness.fake.mcp_lists_as_events.store(true, Ordering::SeqCst);
+    let ping = r#"{"jsonrpc":"2.0","id":"s1","method":"ping"}"#;
+    let list = |tools: Value| json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}}).to_string();
+    let tools = a_tool_of_each_kind();
+    let (whole, allowed) = (list(tools.clone()), list(json!([tools[0], tools[2]])));
+
+    let given = listed_as(&harness, &server, &as_events(&[PROGRESS, ping, &whole])).await;
+    assert_eq!(given, as_events(&[PROGRESS, ping, &allowed]));
+
+    let given = listed_as(&harness, &server, &as_events(&[&format!("[{PROGRESS},{whole}]")])).await;
+    let batch: Value = serde_json::from_str(given.trim().strip_prefix("event: message\ndata: ").unwrap()).unwrap();
+    assert_eq!(batch[0], serde_json::from_str::<Value>(PROGRESS).unwrap());
+    assert_eq!(tool_names(&batch[1]), ["list_issues", "comment"], "in a batch too");
+    assert_eq!(shown(&harness).await, guarded());
 }
 
 #[tokio::test]

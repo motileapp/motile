@@ -276,7 +276,8 @@ async fn read_all(response: reqwest::Response, limit: usize) -> Vec<u8> {
     kept
 }
 
-/// The answer with the blocked tools left out, as JSON or as the events it came in.
+/// The answer with the blocked tools left out, as JSON or as the events it came in. A message without
+/// a list of tools stays as it came.
 fn filtered_list(
     gateway: &Gateway,
     incoming: &McpIncoming,
@@ -285,9 +286,9 @@ fn filtered_list(
     body: &[u8],
     streams: bool,
 ) -> Vec<u8> {
-    let filter = |message: &mut Value| {
+    let filter = |message: &mut Value| -> bool {
         let next = message["result"]["nextCursor"].as_str().filter(|next| !next.is_empty()).map(String::from);
-        let Some(tools) = message["result"]["tools"].as_array_mut() else { return };
+        let Some(Value::Array(tools)) = message.pointer_mut("/result/tools") else { return false };
         let read = tools.iter().filter_map(tool_of).collect();
         let reader = reader(incoming, mcp_server);
         match gateway.mcp_servers.listings.read(reader, asked.cursor.as_deref(), read, next.as_deref()) {
@@ -297,24 +298,26 @@ fn filtered_list(
         tools.retain(|tool| {
             tool_of(tool).is_none_or(|tool| mcp_server.permissions.of(&tool.name, tool.kind()) != ToolPermission::Block)
         });
+        true
+    };
+    let filtered = |text: &[u8]| -> Option<String> {
+        let mut message: Value = serde_json::from_slice(text).ok()?;
+        let messages = match &mut message {
+            Value::Array(batch) => batch.as_mut_slice(),
+            message => std::slice::from_mut(message),
+        };
+        let listed = messages.iter_mut().map(filter).fold(false, |listed, lists| listed | lists);
+        listed.then(|| message.to_string())
     };
     if !streams {
-        let Ok(mut message) = serde_json::from_slice::<Value>(body) else { return body.to_vec() };
-        filter(&mut message);
-        return message.to_string().into_bytes();
+        return filtered(body).map_or_else(|| body.to_vec(), String::into_bytes);
     }
     let mut events = Events::default();
     let mut data = events.feed(body);
     data.extend(events.finish());
     let mut out = String::new();
     for data in data {
-        let data = match serde_json::from_str::<Value>(&data) {
-            Ok(mut message) => {
-                filter(&mut message);
-                message.to_string()
-            }
-            Err(_) => data,
-        };
+        let data = filtered(data.as_bytes()).unwrap_or(data);
         out.push_str("event: message\n");
         for line in data.lines() {
             out.push_str("data: ");
