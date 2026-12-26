@@ -5544,6 +5544,7 @@ dependencies = [
  "iroh",
  "jiff",
  "kurbo 0.13.1",
+ "libc",
  "linkify",
  "motile-openui",
  "motile-protocol",
@@ -5557,6 +5558,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "svgtypes 0.16.2",
  "syntect",
  "tiny-skia 0.12.0",
@@ -5568,6 +5570,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

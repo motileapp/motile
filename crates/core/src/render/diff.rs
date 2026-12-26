@@ -4,7 +4,7 @@
 use motile_protocol::wire::{Change, FileKind};
 use serde::Serialize;
 
-use super::highlight::ByLine;
+use super::highlight::{ByLine, MAX_LINE_BYTES, is_known};
 use super::rows::language_of;
 
 /// What a line of a file's diff is.
@@ -206,10 +206,18 @@ fn unquoted(path: &str) -> String {
 /// The highlighting of each line of the file's diff. The lines that were removed are read as
 /// the file was, the others as it is, and every hunk starts anew.
 pub fn highlight(file: &FileDiff) -> Vec<Vec<u32>> {
+    highlight_while(file, |_| true).unwrap_or_default()
+}
+
+/// The same, unless `goes_on`, asked before each line with its index, gives it up.
+pub fn highlight_while(file: &FileDiff, mut goes_on: impl FnMut(usize) -> bool) -> Option<Vec<Vec<u32>>> {
     let language = language_of(&file.path);
     let (mut was, mut is) = (ByLine::new(&language), ByLine::new(&language));
     let mut spans = Vec::with_capacity(file.lines.len());
-    for (line, kind) in file.lines.iter().zip(&file.kinds) {
+    for (index, (line, kind)) in file.lines.iter().zip(&file.kinds).enumerate() {
+        if !goes_on(index) {
+            return None;
+        }
         spans.push(match *kind {
             HUNK => {
                 (was, is) = (ByLine::new(&language), ByLine::new(&language));
@@ -223,7 +231,19 @@ pub fn highlight(file: &FileDiff) -> Vec<Vec<u32>> {
             }
         });
     }
-    spans
+    Some(spans)
+}
+
+/// About how much work highlighting each line takes, in bytes read.
+pub fn work(file: &FileDiff) -> Vec<usize> {
+    let known = is_known(&language_of(&file.path));
+    let bytes = |(line, kind): (&String, &u8)| match *kind {
+        _ if !known || line.len() >= MAX_LINE_BYTES => 0,
+        HUNK => 0,
+        REMOVED | ADDED => line.len() + 1,
+        _ => 2 * (line.len() + 1),
+    };
+    file.lines.iter().zip(&file.kinds).map(bytes).collect()
 }
 
 /// The lines of a file's text. Of a text that was cut, the last line is only a part and is left out.

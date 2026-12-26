@@ -72,12 +72,12 @@ use crate::pull_request;
 use crate::read_ahead::{self, ReadAhead};
 use crate::releases;
 use crate::render::agents::{self, AgentView, ThreadState};
-use crate::render::diff;
 use crate::render::highlight::{self, Spans};
 use crate::render::openui::host::{Out, Programs, TimerKey};
 use crate::render::rows::{
     HandoffLabel, OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, short_model_names, with_mentions,
 };
+use crate::render::{diff, diff_colours};
 use crate::ricrac;
 use crate::screen::{ScreenStatus, ScreenView};
 use crate::search;
@@ -599,6 +599,8 @@ struct OpenThread {
     find: Option<Find>,
     /// Its images and videos, once the Media tab or the viewer asked for them.
     media: ThreadMedia,
+    /// The colours of its last diffs, while the client shows it.
+    diff_colours: Arc<diff_colours::Kept>,
     /// When its agents were last sent, and whether a change waits to be.
     agents_sent: Option<Instant>,
     agents_due: bool,
@@ -7301,6 +7303,8 @@ impl Core {
                     Err(error) => return self.reply(id, Err(error)),
                 };
                 let sink = self.sink.clone();
+                let open = thread_id.as_ref().and_then(|thread_id| self.open.get(thread_id));
+                let kept = open.filter(|open| open.left.is_none()).map(|open| open.diff_colours.clone());
                 tokio::spawn(async move {
                     let (patch, truncated) = match link.request(&Request::Diff { project_id, thread_id, scope }).await {
                         Ok(Message::Diff { patch, truncated }) => (patch, truncated),
@@ -7308,20 +7312,15 @@ impl Core {
                         Err(error) => return reply(&sink, id, Err(error_text(error))),
                     };
                     // Reading and highlighting a long patch takes a while.
-                    let _ = tokio::task::spawn_blocking(move || {
+                    diff_colours::behind(move || {
                         let mut files = diff::parse(&patch);
                         if let Some(path) = path {
                             files.retain(|file| file.path == path);
                         }
                         reply(&sink, id, Ok(json!({ "files": files, "truncated": truncated })));
-                        for (file, changed) in files.iter().enumerate() {
-                            let lines = diff::highlight(changed);
-                            if lines.iter().any(|spans| !spans.is_empty()) {
-                                sink(Event::CodeSpans { id, file, lines });
-                            }
-                        }
-                    })
-                    .await;
+                        let tell = |file, lines| sink(Event::CodeSpans { id, file, lines });
+                        diff_colours::colour(files, kept.unwrap_or_default(), diff_colours::threads(), tell);
+                    });
                 });
             }
             Command::PullRequest { server_id, project_id, thread_id, number, method } => {
@@ -8780,6 +8779,7 @@ impl Core {
             left: None,
             find: None,
             media: ThreadMedia::default(),
+            diff_colours: Arc::default(),
             agents_sent: None,
             agents_due: false,
         };
@@ -8842,6 +8842,7 @@ impl Core {
         save_streamed(&self.cache, thread_id, open);
         open.left = Some(Instant::now());
         open.media = ThreadMedia { retrying: open.media.retrying, ..Default::default() };
+        open.diff_colours = Arc::default();
         let left: Vec<(Instant, &String)> =
             self.open.iter().filter_map(|(id, open)| open.left.map(|at| (at, id))).collect();
         if left.len() <= LEFT_OPEN {
@@ -10567,6 +10568,21 @@ mod tests {
         let lead = children_in(&threads, &family, "lead").unwrap();
         assert_eq!((lead.running, lead.waiting.len(), lead.side_chats_work), (3, 1, true));
         assert_eq!(children_in(&threads, &family, "loop").unwrap().running, 1);
+    }
+
+    #[tokio::test]
+    async fn a_thread_the_client_leaves_forgets_the_colours_of_its_diffs() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = offline_config(folder.path().into());
+        Cache::open(&folder.path().join("cache.sqlite")).unwrap().set_account(&account(&[("s", "box")]));
+        let ((inputs, _inputs), (events, _events)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
+        let mut core = load(config, Arc::new(|_| {}), inputs, events).unwrap();
+        core.sync_servers();
+        core.open_thread("s", "t").unwrap();
+        let kept = Arc::downgrade(&core.open["t"].diff_colours);
+        assert!(kept.upgrade().is_some());
+        core.close_thread("t");
+        assert!(core.open.contains_key("t") && kept.upgrade().is_none());
     }
 
     /// A client's list of threads, as every client applies the events.
