@@ -152,13 +152,14 @@ jobs:
           path: build/canvas/apple
           if-no-files-found: ignore
 
-      - name: Lay the corpus out on iOS
+      - name: Test the Apple kit on iOS
         working-directory: packages/apple
         env:
           MOTILE_CORE_LIB_DIR: ${{ github.workspace }}/target/aarch64-apple-ios-sim/quick
         run: >-
           xcodebuild test -quiet -scheme MotileKit-Package -destination 'platform=iOS Simulator,name=iPhone 17'
           -only-testing:MotileKitTests/ProgramFramesTests -only-testing:MotileKitTests/ProgramPicturesTests
+          -only-testing:MotileKitTests/IconButtonTests
 
       - name: Compare the frames with the references
         run: |
