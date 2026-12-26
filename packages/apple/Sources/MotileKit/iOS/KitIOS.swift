@@ -533,7 +533,10 @@ final class IconButton: UIButton {
     }
 
     func set(symbol: Symbol, title: String = "") {
-        setImage(.symbol(symbol, size: symbolSize), for: .normal)
+        let image = PlatformImage.symbol(symbol, size: symbolSize)
+        setImage(image, for: .normal)
+        // Without one of its own, UIKit would dim the symbol while it is pressed.
+        setImage(image, for: .highlighted)
         setTitle(title.isEmpty ? nil : title, for: .normal)
     }
 
