@@ -1394,8 +1394,9 @@ pub struct ReadThread {
     /// leaves it empty for its own chat.
     #[serde(default)]
     pub thread_id: String,
-    /// `messages` for what the user and the agents said and the plans they made, `activity` for
-    /// everything, the agents' tool calls and the agents they started included.
+    /// `messages` for what the user and the agents said, the plans they made and the errors that
+    /// stopped them, `activity` for everything, the agents' tool calls and the agents they started
+    /// included.
     #[serde(default)]
     pub view: View,
     /// Only items before this position, the latest of them first. With neither position, the
@@ -1539,7 +1540,7 @@ fn shown(item: &Item, view: View) -> bool {
         return true;
     }
     let message = match &item.kind {
-        ItemKind::User { .. } | ItemKind::Assistant { .. } | ItemKind::Notice { .. } => true,
+        ItemKind::User { .. } | ItemKind::Assistant { .. } | ItemKind::Notice { .. } | ItemKind::Error { .. } => true,
         ItemKind::Tool { call } => call.name == PLAN_TOOL || call.sent_to_user().is_some(),
         _ => false,
     };
@@ -1777,6 +1778,18 @@ mod tests {
         let last = read(&store, request(4));
         assert_eq!(last["items"][0]["text"], "Turn ended");
         assert_eq!(last["next"], Value::Null);
+    }
+
+    #[test]
+    fn the_messages_say_the_error_a_turn_failed_with() {
+        let (_folder, store) = store_with_thread();
+        let mut item = store.item("t", "i5").unwrap().unwrap();
+        (item.id, item.seq) = ("i6".into(), 6);
+        item.kind = serde_json::from_value(json!({"type": "error", "message": "This content was flagged."})).unwrap();
+        store.save_item("t", &item).unwrap();
+        let messages = read(&store, ReadThread { thread_id: "t".into(), ..Default::default() });
+        let last = messages["items"].as_array().unwrap().last().unwrap();
+        assert_eq!((&last["type"], &last["text"]), (&json!("error"), &json!("This content was flagged.")));
     }
 
     /// The positions of a page of the thread's activity, and its `next`.
