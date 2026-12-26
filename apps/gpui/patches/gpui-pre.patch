@@ -68,7 +68,7 @@ index fa21d10..2edbdd5 100644
          cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
          for (ix, item) in cursor.by_ref().enumerate() {
 diff --git a/src/elements/text.rs b/src/elements/text.rs
-index d1896ad..ce52b92 100644
+index d1896ad..20c0ab0 100644
 --- a/src/elements/text.rs
 +++ b/src/elements/text.rs
 @@ -2,8 +2,8 @@ use crate::{
@@ -180,38 +180,45 @@ index d1896ad..ce52b92 100644
          (layout_id, ())
      }
  
-@@ -630,11 +680,48 @@ struct TextLayoutInner {
+@@ -630,11 +680,55 @@ struct TextLayoutInner {
      bounds: Option<Bounds<Pixels>>,
  }
  
 +/// The narrowest whole width up to `width` that wraps the text in no more lines than `width`
-+/// does, so that its lines come out about as long as each other.
++/// does, so that its lines come out about as long as each other, without breaking words that
++/// `width` keeps whole. Text cut at `line_clamp` keeps `width`.
 +fn balanced_width(
 +    text: &SharedString,
 +    font_size: Pixels,
 +    runs: &[TextRun],
 +    spacing: &[(usize, Pixels)],
 +    kept: &[Range<usize>],
++    line_clamp: Option<usize>,
 +    width: Pixels,
 +    window: &Window,
 +) -> Pixels {
-+    let breaks = |width: Pixels| {
-+        window
++    let wraps = |width: Pixels| {
++        let lines = window
 +            .text_system()
 +            .shape_text_spaced(text.clone(), font_size, runs, spacing, kept, Some(width), None)
-+            .map_or(usize::MAX, |lines| lines.iter().map(|line| line.wrap_boundaries.len()).sum())
++            .ok()?;
++        let breaks: usize = lines.iter().map(|line| line.wrap_boundaries.len()).sum();
++        let broken_words: usize = lines.iter().map(WrappedLine::broken_words).sum();
++        Some((breaks, broken_words))
 +    };
-+    let most = breaks(width);
-+    if most == 0 || most == usize::MAX {
++    let Some((most, broken)) = wraps(width) else {
++        return width;
++    };
++    if most == 0 || line_clamp.is_some_and(|clamp| most >= clamp) {
 +        return width;
 +    }
 +    let (mut narrow, mut wide) = (px(0.), width);
 +    while wide - narrow > px(1.) {
 +        let middle = ((narrow + wide) / 2.).round();
-+        if breaks(middle) > most {
-+            narrow = middle;
-+        } else {
++        if wraps(middle).is_some_and(|(breaks, words)| breaks <= most && words <= broken) {
 +            wide = middle;
++        } else {
++            narrow = middle;
 +        }
 +    }
 +    wide
@@ -229,7 +236,7 @@ index d1896ad..ce52b92 100644
          window: &mut Window,
          _: &mut App,
      ) -> LayoutId {
-@@ -653,6 +740,8 @@ impl TextLayout {
+@@ -653,6 +747,8 @@ impl TextLayout {
          };
          window.request_measured_layout(Default::default(), {
              let element_state = self.clone();
@@ -238,7 +245,7 @@ index d1896ad..ce52b92 100644
  
              move |known_dimensions, available_space, window, cx| {
                  let wrap_width = if text_style.white_space == WhiteSpace::Normal {
-@@ -663,6 +752,14 @@ impl TextLayout {
+@@ -663,6 +759,14 @@ impl TextLayout {
                  } else {
                      None
                  };
@@ -253,7 +260,7 @@ index d1896ad..ce52b92 100644
  
                  let (truncate_width, truncation_affix, truncate_from) =
                      if let Some(text_overflow) = text_style.text_overflow.clone() {
-@@ -741,14 +838,25 @@ impl TextLayout {
+@@ -741,14 +845,34 @@ impl TextLayout {
                      (text.clone(), Cow::Borrowed(&*runs))
                  };
                  let len = text.len();
@@ -262,7 +269,16 @@ index d1896ad..ce52b92 100644
 +                let kept: &[Range<usize>] = if truncate_width.is_none() { &kept } else { &[] };
 +                let shaped_width = match wrap_width {
 +                    Some(width) if text_style.text_wrap == TextWrap::Balance && truncate_width.is_none() => {
-+                        Some(balanced_width(&text, font_size, &runs, spacing, kept, width, window))
++                        Some(balanced_width(
++                            &text,
++                            font_size,
++                            &runs,
++                            spacing,
++                            kept,
++                            text_style.line_clamp,
++                            width,
++                            window,
++                        ))
 +                    }
 +                    _ => wrap_width,
 +                };
@@ -281,7 +297,7 @@ index d1896ad..ce52b92 100644
                          text_style.line_clamp, // Limit the number of lines if line_clamp is set.
                      )
                      .log_err()
-@@ -766,10 +874,30 @@ impl TextLayout {
+@@ -766,10 +890,30 @@ impl TextLayout {
                  };
  
                  let mut size: Size<Pixels> = Size::default();
@@ -313,7 +329,7 @@ index d1896ad..ce52b92 100644
                  }
  
                  element_state.0.borrow_mut().replace(TextLayoutInner {
-@@ -781,6 +909,9 @@ impl TextLayout {
+@@ -781,6 +925,9 @@ impl TextLayout {
                      size: Some(size),
                      bounds: None,
                  });
@@ -750,21 +766,32 @@ index cf6bb10..e36a57d 100644
              )
              .width
 diff --git a/src/text_system/line.rs b/src/text_system/line.rs
-index f521005..d974e88 100644
+index f521005..66e9e78 100644
 --- a/src/text_system/line.rs
 +++ b/src/text_system/line.rs
 @@ -1,6 +1,6 @@
  use crate::{
-     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
+-    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
 -    SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
++    App, Bounds, DevicePixels, Half, Hsla, LineLayout, LineWrapper, Pixels, Point, RenderGlyphParams, Result,
 +    ShapedGlyph, SharedString, StrikethroughStyle, TextAlign, TextSystem, UnderlineStyle, Window, WrapBoundary,
      WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
  };
  use derive_more::{Deref, DerefMut};
-@@ -450,6 +450,62 @@ pub struct WrappedLine {
+@@ -450,6 +450,72 @@ pub struct WrappedLine {
  }
  
  impl WrappedLine {
++    /// How many of its wraps come inside a word, which was too long for a line.
++    pub(crate) fn broken_words(&self) -> usize {
++        let breaks_word = |wrap: &&WrapBoundary| {
++            let index = self.unwrapped_layout.runs[wrap.run_ix].glyphs[wrap.glyph_ix].index;
++            let (before, after) = self.text.split_at(index);
++            !before.ends_with(' ') && after.chars().next().is_some_and(LineWrapper::is_word_char)
++        };
++        self.wrap_boundaries.iter().filter(breaks_word).count()
++    }
++
 +    /// The width of its ink once wrapped: its widest line to its last letter's ink, and the
 +    /// least room left of its lines' first letters, which it keeps right of them too. A letter
 +    /// with room after it, as a chip's, ends at its room. Then the width of its widest line to its

@@ -818,10 +818,22 @@ pub fn info_card(title: impl Into<SharedString>, subtitle: Option<String>, icon:
         .justify_center()
         .gap(px(2.))
         .child(
-            div().text_size(TextSize::Sm).font_weight(FontWeight::MEDIUM).text_color(c.foreground).child(title.into()),
+            div()
+                .text_size(TextSize::Sm)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.foreground)
+                .text_balance()
+                .child(title.into()),
         )
         .when_some(subtitle, |names, subtitle| {
-            names.child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).line_clamp(2).child(subtitle))
+            names.child(
+                div()
+                    .text_size(TextSize::Xs)
+                    .text_color(c.muted_foreground)
+                    .text_balance()
+                    .line_clamp(2)
+                    .child(subtitle),
+            )
         });
     let header = div()
         .flex_none()
@@ -1222,5 +1234,46 @@ impl RenderOnce for GlassButton {
                     on_click(event, window, cx)
                 })
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::ui::rich_text::tests::{draw, headless_window};
+
+    /// A card hung over the window, as beside a sidebar's row.
+    struct Hung {
+        title: &'static str,
+        width: Rc<Cell<f32>>,
+    }
+
+    impl Render for Hung {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let width = self.width.clone();
+            let frame = canvas(move |frame, _, _| width.set(frame.size.width.into()), |_, _, _, _| {});
+            let card = info_card(self.title, None, None, cx)
+                .max_w(px(INFO_CARD_MAX_WIDTH))
+                .child(info_section([div().child("api")], cx))
+                .child(frame.absolute().inset_0());
+            div().size_full().font_family(crate::theme::UI_FONT).child(deferred(anchored().child(card)))
+        }
+    }
+
+    fn card_width(title: &'static str) -> Option<f32> {
+        let width = Rc::new(Cell::new(0.));
+        let shown = width.clone();
+        let (mut cx, window) = headless_window(|_| Hung { title, width: shown })?;
+        draw(&mut cx, window);
+        Some(width.get())
+    }
+
+    #[test]
+    fn a_card_fits_its_balanced_title() {
+        let Some(width) = card_width("Bug 5: Keep right-to-left messages inside their bubble") else { return };
+        assert!((190. ..230.).contains(&width), "{width}");
     }
 }
