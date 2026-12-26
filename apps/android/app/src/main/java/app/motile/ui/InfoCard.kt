@@ -17,8 +17,9 @@ import app.motile.theme.TextSize
 import app.motile.theme.Theme
 
 /**
- * A card that says what something is, hung from its avatar or its row in the sidebar: its [title], with an [icon] before it and a
- * [subtitle] under it where it has them, then its [sections], each an [InfoSection] under a line across the card.
+ * A card that says what something is, hung from its avatar or its row in the sidebar: its whole [title], on as many lines as
+ * it takes, with an [icon] before it and a [subtitle] under it where it has them, then its [sections], each an [InfoSection] under a
+ * line across the card.
  */
 /** How wide an [InfoCard] is, never more than the room it is given, and how tall its rows of one line are. */
 object InfoCardSize {
@@ -45,7 +46,7 @@ fun InfoCard(
         ) {
             icon?.invoke()
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
+                Text(title, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground)
                 subtitle?.let { Text(it, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 2) }
             }
         }

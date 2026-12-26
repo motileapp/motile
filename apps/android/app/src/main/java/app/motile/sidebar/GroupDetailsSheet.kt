@@ -28,17 +28,18 @@ import app.motile.ui.Icon
 const val GROUP_CLOSED_NOTE = "Fewer than two bots are left, so it can only be read."
 
 /**
- * What a group chat's Details open from its menu: what its card says beside its row where a pointer rests on it, its bots in the
- * order they answer, whether it can only be read, and its server, in the settings' grouped list.
+ * What a group chat's Details open from its menu: what its card says beside its row where a pointer rests on it, its whole title,
+ * its bots in the order they answer, whether it can only be read, and its server, in the settings' grouped list.
  */
 @Composable
 fun GroupDetailsSheet(group: GroupInfo) {
     val store = LocalStore.current
     val palette = LocalPalette.current
     Column(Modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(group.title) }
+        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Group Chat Details") }
         SettingsList(fits = true) {
             group {
+                row { SettingsRow { RowText(group.title) } }
                 for (face in group.faces) row {
                     SettingsRow {
                         Box(Modifier.size(SettingsTile.size.dp), contentAlignment = Alignment.Center) { BotFace(face.drawing, face.color, SettingsTile.symbolSize) }

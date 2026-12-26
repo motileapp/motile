@@ -98,7 +98,7 @@ function ThreadCard({
         className
       )}
     >
-      <p className="truncate px-3 py-2.5 text-(length:--type-sm) leading-4 font-medium text-foreground">
+      <p className="px-3 py-2.5 text-(length:--type-sm) leading-4 font-medium break-words text-foreground">
         {thread.title}
       </p>
       <div className="flex flex-col gap-2.5 border-t border-border-popover px-3 py-2.5">

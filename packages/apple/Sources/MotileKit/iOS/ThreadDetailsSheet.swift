@@ -1,9 +1,9 @@
 #if os(iOS)
 import SwiftUI
 
-/// What a thread's Details opens on iOS, as its card says beside its row on the Mac: where it works,
-/// the model, effort and server it runs with, and its pull request, in the system's grouped list,
-/// in a sheet titled with the thread's title and as tall as the list.
+/// What a thread's Details opens on iOS, as its card says beside its row on the Mac: its whole title,
+/// where it works, the model, effort and server it runs with, and its pull request, in the system's
+/// grouped list, in a sheet as tall as the list.
 struct ThreadDetailsSheet: View {
     private static let listMargin: CGFloat = 24
     /// The sheet's bar, with its title and close button.
@@ -23,16 +23,17 @@ struct ThreadDetailsSheet: View {
         NavigationStack {
             SettingsList {
                 Section {
+                    Text(thread.title)
                     ForEach(details) { DetailRow(detail: $0) }
                 }
             }
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
             .measuresListHeight($listHeight)
-            .navigationTitle(thread.title)
+            .navigationTitle("Thread Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
-        .presentationDetents([.height(listHeight ?? height(rows: details.count))])
+        .presentationDetents([.height(listHeight ?? height(rows: details.count + 1))])
         .presentationDragIndicator(.visible)
     }
 
