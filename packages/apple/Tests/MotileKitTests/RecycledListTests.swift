@@ -124,17 +124,109 @@ final class RecycledListTests: XCTestCase {
         XCTAssertNotIdentical(after[4], before[4])
         XCTAssertGreaterThan(before.keys.filter { after[$0] === before[$0] }.count, 5)
     }
+
+    func testOnlyTheRowUnderThePointerIsLitOnceAChangeTookALiftedRow() throws {
+        let items = (0..<40).map { Item(id: $0, height: 30, text: "row \($0)", moves: true) }
+        let mouse = try Mouse(), shown = Shown(items, keepsRows: true), table = try XCTUnwrap(shown.table)
+        defer {
+            mouse.release()
+            shown.window.orderOut(nil)
+        }
+        mouse.isPressed = true
+        shown.window.pointer = shown.place(ofRow: 4)
+        NSApp.postEvent(try shown.event(.leftMouseDragged, at: shown.place(ofRow: 5)), atStart: false)
+        // Runs while the table follows the drag, after which the button is let go.
+        DispatchQueue.main.async {
+            shown.window.pointer = shown.place(ofRow: 6)
+            shown.show(Array(items.dropFirst()))
+            shown.layOut()
+            for event in [NSEvent.EventType.leftMouseDragged, .leftMouseUp] {
+                if let event = try? shown.event(event, at: shown.window.pointer) { NSApp.postEvent(event, atStart: false) }
+            }
+        }
+        table.mouseDown(with: try shown.event(.leftMouseDown, at: shown.window.pointer))
+        XCTAssertEqual(shown.lit, [7])
+        for (row, id) in [(8, 9), (2, 3)] {
+            shown.window.pointer = shown.place(ofRow: row)
+            NSApp.sendEvent(try shown.event(.leftMouseDragged, at: shown.window.pointer))
+            XCTAssertEqual(shown.lit, [id])
+        }
+        mouse.isPressed = false
+        shown.window.pointer = CGPoint(x: 500, y: 200)
+        NSApp.sendEvent(try shown.event(.mouseMoved, at: shown.window.pointer))
+        XCTAssertEqual(shown.lit, [])
+    }
+
+    func testARowLitByAChangeDuringAnotherDragGoesOutOnceThePointerLeaves() throws {
+        let items = (0..<40).map { Item(id: $0, height: 30, text: "row \($0)") }
+        let mouse = try Mouse(), shown = Shown(items, keepsRows: true)
+        defer {
+            mouse.release()
+            shown.window.orderOut(nil)
+        }
+        mouse.isPressed = true
+        shown.window.pointer = shown.place(ofRow: 4)
+        shown.show(Array(items.dropFirst()))
+        shown.layOut()
+        XCTAssertEqual(shown.lit, [5])
+        shown.window.pointer = shown.place(ofRow: 6)
+        NSApp.sendEvent(try shown.event(.leftMouseDragged, at: shown.window.pointer))
+        XCTAssertEqual(shown.lit, [])
+    }
+}
+
+/// Says whether a mouse button is held, whatever the machine's own does.
+@MainActor
+private final class Mouse {
+    private static var held = 0
+    private let own: Method, stand: Method
+
+    init() throws {
+        own = try XCTUnwrap(class_getClassMethod(NSEvent.self, #selector(getter: NSEvent.pressedMouseButtons)))
+        stand = try XCTUnwrap(class_getClassMethod(Mouse.self, #selector(Mouse.buttons)))
+        method_exchangeImplementations(own, stand)
+    }
+
+    var isPressed = false {
+        didSet { Self.held = isPressed ? 1 : 0 }
+    }
+
+    func release() {
+        isPressed = false
+        method_exchangeImplementations(own, stand)
+    }
+
+    @objc private static func buttons() -> Int { held }
+}
+
+/// A window whose pointer is where the test puts it.
+private final class PointedWindow: NSWindow {
+    var pointer = CGPoint(x: -1, y: -1)
+    override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
 }
 
 private struct Item: Identifiable, Equatable {
     let id: Int
     var height: CGFloat
     var text: String
+    var moves = false
 }
 
 private struct ItemRow: View {
     let item: Item
-    var body: some View { Text(item.text) }
+    let lights: Lights
+
+    var body: some View {
+        Text(item.text)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { lights.lit[item.id] = $0 }
+            .onDisappear { lights.lit[item.id] = nil }
+    }
+}
+
+private final class Lights {
+    var lit: [Int: Bool] = [:]
 }
 
 /// A list in a window of its own, off the screen, where the machine's pointer never is.
@@ -145,21 +237,23 @@ private final class Shown {
         let target: Int?
         let keepsRows: Bool
         let store: AppStore
+        let lights: Lights
 
         var body: some View {
-            RecycledList(items: items, height: \.height, bottomInset: 5, scrollTarget: target, scrollsTargetToTop: true, keepsRows: keepsRows) { ItemRow(item: $0) }
+            RecycledList(items: items, height: \.height, bottomInset: 5, scrollTarget: target, scrollsTargetToTop: true, movable: { $0.moves ? AnyHashable(0) : nil }, keepsRows: keepsRows) { ItemRow(item: $0, lights: lights) }
                 .environment(store)
         }
     }
 
-    let window = NSWindow(contentRect: NSRect(x: -20000, y: 0, width: 240, height: 400), styleMask: [], backing: .buffered, defer: false)
+    let window = PointedWindow(contentRect: NSRect(x: -20000, y: 0, width: 240, height: 400), styleMask: [], backing: .buffered, defer: false)
     private let host: NSHostingView<Screen>
     private let keepsRows: Bool
+    private let lights = Lights()
     private let store = AppStore(defaults: UserDefaults(suiteName: "RecycledListTests")!)
 
     init(_ items: [Item], keepsRows: Bool) {
         self.keepsRows = keepsRows
-        host = NSHostingView(rootView: Screen(items: items, target: nil, keepsRows: keepsRows, store: store))
+        host = NSHostingView(rootView: Screen(items: items, target: nil, keepsRows: keepsRows, store: store, lights: lights))
         host.sizingOptions = []
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -168,7 +262,7 @@ private final class Shown {
     }
 
     func show(_ items: [Item], target: Int? = nil) {
-        host.rootView = Screen(items: items, target: target, keepsRows: keepsRows, store: store)
+        host.rootView = Screen(items: items, target: target, keepsRows: keepsRows, store: store, lights: lights)
         // SwiftUI hands the list its rows, which the table doesn't draw yet.
         host.layout()
     }
@@ -176,6 +270,26 @@ private final class Shown {
     func layOut() {
         host.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+    }
+
+    /// The rows that show the pointer on them, by their ids.
+    var lit: [Int] {
+        let shown = Set(cells.map(\.1))
+        return lights.lit.filter { $0.value && shown.contains($0.key) }.keys.sorted()
+    }
+
+    /// The middle of the row, in the window.
+    func place(ofRow row: Int) -> CGPoint {
+        guard let table else { return .zero }
+        let rect = table.rect(ofRow: row)
+        return table.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+    }
+
+    func event(_ type: NSEvent.EventType, at place: CGPoint) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
     }
 
     var table: NSTableView? { find(in: host) }
