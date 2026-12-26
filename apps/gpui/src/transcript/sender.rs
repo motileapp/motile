@@ -181,12 +181,13 @@ pub fn agent_of(avatar: MessageAvatar) -> Option<Agent> {
     }
 }
 
-/// Who sent it, the lines of its thread, what it did and the way to another server's thread, each
-/// apart from the next.
+/// Who sent it, the lines of its thread, what it did and the way to its thread, each apart from the
+/// next.
 fn sender_card(agent: Agent, sender: &MessageSender, thread_id: Option<&str>, store: &Entity<Store>, cx: &App) -> Div {
-    let open = open_thread(sender, store);
+    let entity = store;
     let store = store.read(cx);
     let sending = store.threads.get(&sender.thread_id);
+    let open = (sending.is_some() || !sender.server_id.is_empty()).then(|| open_thread(sender, entity));
     let server_id = match sender.server_id.as_str() {
         "" => {
             thread_id.and_then(|id| store.threads.get(id)).map(|thread| thread.server_id.as_str()).unwrap_or_default()
@@ -216,21 +217,18 @@ fn sender_card(agent: Agent, sender: &MessageSender, thread_id: Option<&str>, st
         .children(open.map(|open| info_section([open], cx)))
 }
 
-/// Opens the sending agent's thread on its server, below what the card says of it.
-fn open_thread(sender: &MessageSender, store: &Entity<Store>) -> Option<ActionButton> {
-    if sender.server_id.is_empty() {
-        return None;
-    }
+/// Opens the sending agent's thread, below what the card says of it.
+fn open_thread(sender: &MessageSender, store: &Entity<Store>) -> ActionButton {
     let (store, server_id, thread_id) = (store.clone(), sender.server_id.clone(), sender.thread_id.clone());
-    Some(
-        ActionButton::new("sender-open-thread", "Open Thread")
-            .symbol("square-arrow-out-up-right")
-            .fills(true)
-            .on_click(move |_, _, cx| {
-                store.update(cx, |store, cx| {
-                    store.open_thread_on(&server_id, &thread_id, cx);
-                    cx.notify();
-                })
-            }),
+    ActionButton::new("sender-open-thread", "Open Thread").symbol("square-arrow-out-up-right").fills(true).on_click(
+        move |_, _, cx| {
+            store.update(cx, |store, cx| {
+                match server_id.is_empty() {
+                    true => store.open_started_thread(&thread_id, cx),
+                    false => store.open_thread_on(&server_id, &thread_id, cx),
+                }
+                cx.notify();
+            })
+        },
     )
 }
