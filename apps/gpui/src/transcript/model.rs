@@ -157,6 +157,14 @@ impl RowModel {
         matches!(self.row.kind, RowKind::Queued { .. })
     }
 
+    /// What a message says, as it was written.
+    fn message_text(&self) -> Option<&str> {
+        match &self.row.kind {
+            RowKind::User { text, .. } | RowKind::Queued { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
     /// The row is a message the server has: one in the transcript, or one that waits for the agent.
     pub fn is_sent_message(&self) -> bool {
         self.is_user() || self.is_queued()
@@ -308,6 +316,8 @@ pub struct Transcript {
     /// The rows of the message on its way, shown after the core's: the message, with the time
     /// above it when it starts a chat's run of messages anew.
     pub pending: Vec<Arc<RowModel>>,
+    /// The long messages and the tool calls the user opened.
+    pub expanded: HashSet<String>,
     /// In a chat, when a message sent from then on gets the time above it, as the core says.
     time_after: Option<f64>,
     pub activity: Activity,
@@ -370,6 +380,7 @@ impl Transcript {
             thread_id: None,
             rows: Rc::default(),
             pending: Vec::new(),
+            expanded: HashSet::new(),
             time_after: None,
             activity: Activity::default(),
             earlier: false,
@@ -579,6 +590,7 @@ impl Transcript {
         self.revealed = None;
         self.lit_words = None;
         self.pending.clear();
+        self.expanded.remove(RowModel::PENDING_ID);
         self.time_after = None;
         self.earlier = false;
         self.live = live;
@@ -605,6 +617,7 @@ impl Transcript {
 
     fn clear(&mut self) {
         self.rows = Rc::default();
+        self.expanded.clear();
         self.activity = Activity::default();
         self.end_of_running_turn = None;
         self.fresh.clear();
@@ -800,11 +813,25 @@ impl Transcript {
         // front are earlier turns.
         let in_front = !reset && start == 0 && remove == 0 && !self.rows.is_empty();
         let sent = !self.pending.is_empty() && !in_front && rows.iter().any(|row| row.is_sent_message());
+        // The rows of a new thread come around its first message, which stays where the user reads it.
+        let comes_around =
+            reset && !self.keeps_rows && self.rows.is_empty() && self.expanded.contains(RowModel::PENDING_ID);
+        let mut kept_open = false;
         if sent {
+            kept_open = self.keep_pending_open(&rows);
             self.pending.clear();
         }
         let changed: HashSet<String> = rows.iter().map(|row| row.row.id.clone()).collect();
-        if reset {
+        if comes_around {
+            self.kept_place = Some(at);
+        } else if reset {
+            if rows.is_empty() {
+                let shown: HashSet<&str> = match self.keeps_rows {
+                    true => HashSet::new(),
+                    false => self.rows.iter().chain(&self.pending).map(|row| row.row.id.as_str()).collect(),
+                };
+                self.expanded.retain(|id| shown.contains(id.as_str()));
+            }
             if std::mem::take(&mut self.keeps_rows) {
                 self.activity = std::mem::take(&mut self.opened_activity);
             }
@@ -846,11 +873,32 @@ impl Transcript {
             self.end_of_running_turn = Some(last.row.id.clone());
         }
         self.sync(&changed);
+        if kept_open && self.list.is_following_tail() {
+            self.list.scroll_to_end();
+        }
         if let Some((id, top)) = held
             && let Some(item) = self.item_of(&id)
         {
             self.list.scroll_to_item_at(item, top);
         }
+    }
+
+    /// The message on its way that the user opened is open, and in the same place, as the row the
+    /// server has it as. Whether there was one.
+    fn keep_pending_open(&mut self, rows: &[Arc<RowModel>]) -> bool {
+        if !self.expanded.remove(RowModel::PENDING_ID) {
+            return false;
+        }
+        let text = self.pending.last().and_then(|row| row.message_text());
+        let Some(sent) = rows.iter().rfind(|row| row.is_sent_message() && row.message_text() == text) else {
+            return false;
+        };
+        self.expanded.insert(sent.row.id.clone());
+        let pending = Key::Pending(self.pending.len() - 1);
+        if let Some(key) = self.keys.iter_mut().find(|key| **key == pending) {
+            *key = Key::Row(sent.row.id.clone());
+        }
+        true
     }
 
     /// Notes the rows that streamed in and the prose that grew, which fade in. A member's bubbles
@@ -889,6 +937,10 @@ impl Transcript {
     /// it will once the server has it, so that the time doesn't push it up then. A queued message
     /// waits under the work, without one.
     pub fn set_pending(&mut self, pending: Option<RowModel>) {
+        let text = |row: Option<&RowModel>| row.and_then(RowModel::message_text).map(str::to_string);
+        if text(pending.as_ref()) != text(self.pending.last().map(Arc::as_ref)) {
+            self.expanded.remove(RowModel::PENDING_ID);
+        }
         self.pending.clear();
         if let Some(mut message) = pending {
             let now = crate::models::now();
@@ -1103,6 +1155,65 @@ mod tests {
         assert_eq!(transcript.place(), at, "it changed with a row above it");
         transcript.apply(false, 2, 1, vec![row("d")], false, None, None);
         assert_eq!(transcript.place(), Some(ScrollAt { row_id: "d".into(), delta: 0. }));
+    }
+
+    #[test]
+    fn a_message_opened_on_its_way_stays_open_where_it_is_once_the_server_has_it() {
+        let said = |id: &str, text: &str| {
+            let mut row = RowModel::pending(text.into(), Vec::new(), None, Vec::new());
+            row.row.id = id.into();
+            Arc::new(row)
+        };
+        let long = "A long message. ".repeat(60);
+        // A new thread's rows come after it opens, a new thread opens with its rows, the thread is open already.
+        for landing in [[true, false].as_slice(), &[true], &[false]] {
+            for at_end in [true, false] {
+                let mut transcript = Transcript::new();
+                transcript.begin(None, false, false);
+                transcript.set_pending(Some(RowModel::pending(long.clone(), Vec::new(), None, Vec::new())));
+                transcript.expanded.insert(RowModel::PENDING_ID.into());
+                if !at_end {
+                    transcript.list.scroll_to(ListOffset { item_ix: 1, offset_in_item: px(222.) });
+                }
+                transcript.adopt("t".into());
+                for (step, reset) in landing.iter().enumerate() {
+                    let rows = if step + 1 == landing.len() { vec![said("sent/0", &long)] } else { Vec::new() };
+                    transcript.apply(*reset, 0, 0, rows, false, None, None);
+                }
+                assert_eq!(transcript.expanded, HashSet::from(["sent/0".to_string()]));
+                let place = (!at_end).then(|| ScrollAt { row_id: "sent/0".into(), delta: 222. });
+                assert_eq!(transcript.place(), place);
+                if at_end {
+                    assert_eq!(transcript.list.logical_scroll_top().item_ix, transcript.items.len());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_what_the_user_opened_in_the_thread_is_open() {
+        let row = |id: &str| {
+            let mut row = RowModel::pending("Hi".into(), Vec::new(), None, Vec::new());
+            row.row.id = id.into();
+            Arc::new(row)
+        };
+        let mut transcript = Transcript::new();
+        transcript.begin(Some("t".into()), false, false);
+        transcript.set_pending(message(false));
+        transcript.expanded.insert(RowModel::PENDING_ID.into());
+        transcript.set_pending(Some(RowModel::pending("Yo".into(), Vec::new(), None, Vec::new())));
+        assert!(transcript.expanded.is_empty(), "another message is on its way");
+        transcript.expanded.insert(RowModel::PENDING_ID.into());
+        transcript.apply(true, 0, 0, vec![row("a")], false, None, None);
+        assert!(transcript.expanded.is_empty(), "another message came");
+
+        transcript.expanded.insert("a".into());
+        transcript.apply(true, 0, 0, Vec::new(), false, None, None);
+        transcript.apply(false, 0, 0, vec![row("a")], false, None, None);
+        assert!(transcript.expanded.contains("a"), "the server sent the thread anew");
+        transcript.begin(Some("u".into()), false, true);
+        transcript.apply(true, 0, 0, Vec::new(), false, None, None);
+        assert!(transcript.expanded.is_empty(), "another thread opened");
     }
 
     #[test]

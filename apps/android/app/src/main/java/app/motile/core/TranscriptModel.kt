@@ -52,6 +52,8 @@ class TranscriptModel {
     /** The rows of the message on its way to the server, drawn after the rows: it, with the time above it when it starts a chat's run of messages anew. */
     var pending by mutableStateOf<List<RowModel>>(emptyList())
         private set
+    /** The long messages and the tool calls the user opened, by the rows' ids. */
+    val expanded = mutableStateMapOf<String, Unit>()
     var activity by mutableStateOf(Activity())
         private set
     /** The thread has turns before the first row. */
@@ -149,6 +151,7 @@ class TranscriptModel {
         placeKept = false
         pending = emptyList()
         pendingText = null
+        expanded.remove(RowModel.pendingID)
         timeAfter = null
         found.clear()
         revealing = null
@@ -173,6 +176,7 @@ class TranscriptModel {
 
     private fun clear() {
         rows.clear()
+        expanded.clear()
         endOfRunningTurn = null
         resets += 1
         version += 1
@@ -236,8 +240,14 @@ class TranscriptModel {
         val sent = pending.isNotEmpty() && !inFront && new.any { it.isSentMessage }
         // The time that takes the place of the one shown above it shows at once, as that one did.
         val time = if (sent && pending.size > 1) timeAboveSent(new) else null
-        if (reset) {
-            if (sent) pending = emptyList()
+        if (reset && !keepsRows && rows.isEmpty() && RowModel.pendingID in expanded) {
+            // The rows of a new thread come around its first message, which stays where the user reads it.
+            place = at
+            keptPlace = at
+            placeKept = true
+        } else if (reset) {
+            if (keepsRows) expanded.clear() else expanded.keys.retainAll((rows + pending).mapTo(HashSet()) { it.id })
+            if (sent) sentPending(new)
             if (keepsRows) {
                 keepsRows = false
                 activity = keptActivity
@@ -256,7 +266,7 @@ class TranscriptModel {
             return
         }
         if (start < 0 || remove < 0 || start + remove > rows.size) return
-        if (sent) pending = emptyList()
+        if (sent) sentPending(new)
         time?.let(showsAtOnce::add)
         // A member's bubbles that take the place of its line show at once, as the line did.
         val kept = new.mapTo(HashSet()) { it.id }
@@ -269,6 +279,14 @@ class TranscriptModel {
         version += 1
     }
 
+    /** The message on its way goes; one the user opened is open as the row of `new` the server has it as. */
+    private fun sentPending(new: List<RowModel>) {
+        val text = pending.last().messageText
+        pending = emptyList()
+        if (expanded.remove(RowModel.pendingID) == null) return
+        new.lastOrNull { it.isSentMessage && it.messageText == text }?.let { expanded[it.id] = Unit }
+    }
+
     /** Shows the message on its way, cut from the start when `collapsible` (see `collapsesOnItsWay`). */
     fun setPending(
         text: String?,
@@ -278,6 +296,7 @@ class TranscriptModel {
         collapsible: Boolean = false,
         switchesTo: HandoffEnd? = null,
     ) {
+        if (text != pendingText) expanded.remove(RowModel.pendingID)
         pendingText = text
         pendingCollapsible = collapsible
         pending = text?.let { text ->

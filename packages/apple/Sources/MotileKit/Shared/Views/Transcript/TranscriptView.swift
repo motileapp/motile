@@ -378,6 +378,8 @@ final class TranscriptView: FlippedView, RowOwner {
         let id: String
         /// How far the viewport's top is below the top of the row.
         let delta: CGFloat
+
+        func moved(from old: String, to new: String) -> Anchor { id == old ? Anchor(id: new, delta: delta) : self }
     }
 
     override init(frame: CGRect) {
@@ -726,7 +728,7 @@ final class TranscriptView: FlippedView, RowOwner {
         keepsRows = true
     }
 
-    func reset(rows new: [RowModel], at place: TranscriptPlace? = nil) {
+    func reset(rows new: [RowModel], at place: TranscriptPlace? = nil, sameThread: Bool = false) {
         if keepsRows {
             showKept()
             opening = true
@@ -736,9 +738,9 @@ final class TranscriptView: FlippedView, RowOwner {
         lightingRow?.forgetLighting()
         lightingRow = nil
         for id in Array(views.keys) { recycle(id) }
+        if sameThread { expanded.formIntersection(rows.map(\.id)) } else { expanded.removeAll() }
         rows = new
         pendingCount = 0
-        expanded.removeAll()
         heights = new.map(height(of:))
         measured = [Bool](repeating: false, count: new.count)
         offsets = []
@@ -779,14 +781,20 @@ final class TranscriptView: FlippedView, RowOwner {
         guard start >= 0, remove >= 0, start + remove <= coreCount else { return }
         // The rows around the clicked one can change with it, as a reply above a fold does.
         let opening = toggled.flatMap { toggled in new.contains { $0.id == toggled.id } ? toggled : nil }
-        let anchor = opening ?? currentAnchor()
+        var anchor = opening ?? currentAnchor()
         let range = start..<(start + remove)
         // The server has the message now: its row takes the place of the copy shown while it
         // travelled, and as a first guess its height.
         let inFront = start == 0 && remove == 0 && coreCount > 0
         let sentHeight = hasPending && !inFront && new.contains(where: \.isSentMessage) ? heights.last : nil
         let timeHeight = sentHeight != nil && pendingCount > 1 ? heights[heights.count - 2] : nil
-        if sentHeight != nil { removePending() }
+        if sentHeight != nil {
+            if let sent = keepPendingOpen(as: new) {
+                anchor = anchor?.moved(from: RowModel.pendingID, to: sent)
+                spliced = spliced.map { ($0.anchor?.moved(from: RowModel.pendingID, to: sent), $0.start) }
+            }
+            removePending()
+        }
 
         // A row that is replaced by one with the same id keeps its view and, as a first guess,
         // its height: it is usually the same row with more text.
@@ -916,6 +924,7 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Shows a message at the end before the server has confirmed it, with the time above it in a
     /// chat, or takes it away again.
     func setPending(_ new: [RowModel]) {
+        if hasPending, new.last?.messageText != rows.last?.messageText { expanded.remove(RowModel.pendingID) }
         removePending()
         if !new.isEmpty {
             rows.append(contentsOf: new)
@@ -927,6 +936,16 @@ final class TranscriptView: FlippedView, RowOwner {
         offsets = []
         recomputeOffsets(from: 0)
         updateVisible()
+    }
+
+    /// The message on its way that the user opened is open, in the same view, as the row the server
+    /// has it as, whose id this is.
+    private func keepPendingOpen(as new: [RowModel]) -> String? {
+        guard expanded.remove(RowModel.pendingID) != nil, let text = rows.last?.messageText,
+              let sent = new.last(where: { $0.messageText == text })?.id else { return nil }
+        expanded.insert(sent)
+        views[sent] = views.removeValue(forKey: RowModel.pendingID)
+        return sent
     }
 
     private func removePending() {

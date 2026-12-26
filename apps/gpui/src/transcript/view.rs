@@ -47,10 +47,10 @@ pub struct TranscriptView {
     side_chat: bool,
     /// It shows in the right panel: a side chat, or a bot's chat beside its page.
     in_panel: bool,
-    /// The tool calls opened here, to show their input and output.
-    expanded: HashSet<String>,
     /// The gap rows and cut tool calls asked for, each once.
     fetched: HashSet<String>,
+    /// The rows went: the cut tool calls open among those that come are asked for again.
+    fetches_open: bool,
     requested_highlight: HashSet<String>,
     /// The rows that came into view needing highlighting, to ask for after the frame.
     needs_highlight: Rc<RefCell<Vec<String>>>,
@@ -115,8 +115,8 @@ impl TranscriptView {
             this.fetched.retain(|id| !id.starts_with("gap/") || shown.row_index(id).is_some());
             if shown.rows.is_empty() {
                 this.lit_media = None;
-                this.expanded.clear();
                 this.fetched.clear();
+                this.fetches_open = true;
                 this.hovered = None;
                 this.meta_fades.clear();
                 this.requested_highlight.clear();
@@ -124,11 +124,16 @@ impl TranscriptView {
                 this.loading_start = false;
                 this.trimming = false;
                 this.set_glide(None, cx);
+            } else if std::mem::take(&mut this.fetches_open) {
+                for row_id in shown.expanded.clone() {
+                    this.load_whole(&row_id, cx);
+                }
             }
             this.follow_stream(cx);
             this.measures_after_layout = true;
             cx.notify();
         })];
+        model.update(cx, |model, _| model.expanded.clear());
         // The times of what runs go on, once a second.
         let ticks = cx.spawn(async move |this, cx| {
             loop {
@@ -145,8 +150,8 @@ impl TranscriptView {
             agent,
             side_chat: false,
             in_panel: false,
-            expanded: HashSet::new(),
             fetched: HashSet::new(),
+            fetches_open: false,
             requested_highlight: HashSet::new(),
             needs_highlight: Rc::default(),
             drawn: Rc::default(),
@@ -532,8 +537,9 @@ impl TranscriptView {
     /// Opens or closes a tool call's detail, keeping the row where it is.
     pub fn toggle_expanded(&mut self, row_id: &str, cx: &mut Context<Self>) {
         self.let_revealed_go(cx);
-        if !self.expanded.remove(row_id) {
-            self.expanded.insert(row_id.to_string());
+        let closed = self.model.update(cx, |model, _| model.expanded.remove(row_id));
+        if !closed {
+            self.model.update(cx, |model, _| model.expanded.insert(row_id.to_string()));
             self.load_whole(row_id, cx);
         }
         self.hold_still(cx);
@@ -755,7 +761,7 @@ impl TranscriptView {
         }
         if let Some(painted) = painted
             && collapsible
-            && !self.expanded.contains(&reveal.row_id)
+            && !self.model.read(cx).expanded.contains(&reveal.row_id)
             && painted.bottom() > row.bottom() - px(CUT_ROOM)
         {
             self.toggle_expanded(&reveal.row_id.clone(), cx);
@@ -1040,7 +1046,7 @@ impl Render for TranscriptView {
         let ctx = RowContext {
             view: cx.entity().downgrade(),
             store: self.store.clone(),
-            expanded: Rc::new(self.expanded.clone()),
+            expanded: Rc::new(self.model.read(cx).expanded.clone()),
             copied: self.copied.clone(),
             meta_row: self.meta_row(cx),
             meta_fades: self.meta_fades(),

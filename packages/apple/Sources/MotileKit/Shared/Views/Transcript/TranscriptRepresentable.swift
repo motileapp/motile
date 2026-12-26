@@ -146,7 +146,8 @@ struct TranscriptRepresentable {
             }
         }
         let hooks = TranscriptModel.Hooks(
-            reset: { [weak view] rows, place in view?.reset(rows: rows, at: place) },
+            reset: { [weak view] rows, place, sameThread in view?.reset(rows: rows, at: place, sameThread: sameThread) },
+            pendingIsOpen: { [weak view] in view?.isExpanded(id: RowModel.pendingID) ?? false },
             place: { [weak view] in view?.place },
             isFarFromEnd: { [weak view] in view?.isFarFromEnd ?? false },
             keep: { [weak view] in view?.keepRows() },

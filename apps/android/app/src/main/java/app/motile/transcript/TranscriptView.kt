@@ -51,7 +51,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -136,8 +135,6 @@ val LocalTranscriptMoves = staticCompositionLocalOf<() -> Boolean> { { false } }
 
 /** What the rows of one transcript do: open and close, copy, and open what they stand for. */
 class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofAgent: Boolean) {
-    private val expanded = mutableStateMapOf<String, Unit>()
-
     /** The row the transcript scrolls to for finding, whose long message opens when it hides the current match. */
     var revealing by mutableStateOf<String?>(null)
 
@@ -155,11 +152,11 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Called as a row opens or closes, which mustn't drag the view to the end; `keeping` the row that stays where it is when its rows come from the core. */
     var holding: (keeping: String?) -> Unit = {}
 
-    fun isExpanded(id: String): Boolean = id in expanded
+    fun isExpanded(id: String): Boolean = id in model.expanded
 
     fun toggleExpansion(id: String) {
         holding(null)
-        if (expanded.remove(id) == null) expanded[id] = Unit
+        if (model.expanded.remove(id) == null) model.expanded[id] = Unit
     }
 
     /** Opens or closes a group or a fold, whose rows the core adds and removes; the row `keeping` stays where it is. */
@@ -501,6 +498,7 @@ fun TranscriptView(
             if (model.placeOfView === view) model.placeOfView = null
             if (model.viewIsFarFromEnd === far) model.viewIsFarFromEnd = null
             if (model.findFromOfView === finds) model.findFromOfView = null
+            model.expanded.clear()
         }
     }
 
