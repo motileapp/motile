@@ -17,7 +17,8 @@ final class TranscriptModelTests: XCTestCase {
         let view = view
         transcript.attach(
             TranscriptModel.Hooks(
-                reset: { rows, _ in (view.shown, view.keeps) = (rows.map(\.id), false) }, place: { view.place }, isFarFromEnd: { view.isFarFromEnd },
+                reset: { rows, _, _ in (view.shown, view.keeps) = (rows.map(\.id), false) }, pendingIsOpen: { false },
+                place: { view.place }, isFarFromEnd: { view.isFarFromEnd },
                 keep: { view.keeps = true },
                 splice: { start, remove, rows in view.shown.replaceSubrange(start..<(start + remove), with: rows.map(\.id)) },
                 pending: { _ in }, activity: { _ in }, recolor: { _, _ in }, earlier: { _ in }, live: { _ in }, findFrom: { _ in nil },

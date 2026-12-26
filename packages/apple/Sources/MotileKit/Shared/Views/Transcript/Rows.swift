@@ -412,6 +412,15 @@ final class RowModel {
         return avatar == .none && sender.threadID.isEmpty && sender.bot == nil
     }
 
+    /// What a message says, as it was written.
+    var messageText: String? {
+        switch kind {
+        case .user(let text, _, _, _, _, _): text.withSkillNames
+        case .queued(let content): content.text.withSkillNames
+        default: nil
+        }
+    }
+
     var isQueued: Bool {
         if case .queued = kind { return true }
         return false

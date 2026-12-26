@@ -37,8 +37,11 @@ enum ShownThreads {
 /// them. The view registers itself with `attach`; until it has, the rows wait here.
 final class TranscriptModel {
     struct Hooks {
-        /// The view shows the rows at the place, or at the end without one.
-        let reset: ([RowModel], TranscriptPlace?) -> Void
+        /// The view shows the rows at the place, or at the end without one. What the user opened in
+        /// them stays open in the `sameThread`.
+        let reset: (_ rows: [RowModel], _ at: TranscriptPlace?, _ sameThread: Bool) -> Void
+        /// Whether the user opened the message on its way.
+        let pendingIsOpen: () -> Bool
         /// Where the view shows the rows, or nil at the end.
         let place: () -> TranscriptPlace?
         /// Whether the view is far enough above the end for the thread to open there again.
@@ -114,7 +117,7 @@ final class TranscriptModel {
         self.hooks = hooks
         self.owner = ObjectIdentifier(owner)
         hooks.live(live)
-        hooks.reset(rows, place)
+        hooks.reset(rows, place, false)
         hooks.pending(pending)
         hooks.activity(activity)
         hooks.earlier(hasEarlier)
@@ -191,7 +194,7 @@ final class TranscriptModel {
     }
 
     private func showState() {
-        hooks?.reset(rows, nil)
+        hooks?.reset(rows, nil, false)
         hooks?.activity(activity)
     }
 
@@ -217,11 +220,17 @@ final class TranscriptModel {
         let inFront = !reset && start == 0 && remove == 0 && !rows.isEmpty
         let sent = !pending.isEmpty && !inFront && new.contains(where: \.isSentMessage)
         if reset {
+            // The rows of a new thread come around its first message, which stays where the user reads it.
+            let comesAround = !keepsRows && rows.isEmpty && hooks?.pendingIsOpen() == true
             if sent { pending = [] }
             rows = new
             place = at
             keptPlace = .some(at)
-            hooks?.reset(new, at)
+            guard !comesAround else {
+                hooks?.splice(0, 0, new)
+                return
+            }
+            hooks?.reset(new, at, !keepsRows)
             if !pending.isEmpty { hooks?.pending(pending) }
             guard keepsRows else { return }
             keepsRows = false

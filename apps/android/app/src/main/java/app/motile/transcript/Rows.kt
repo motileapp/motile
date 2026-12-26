@@ -146,6 +146,15 @@ class RowModel(
     }
 
     val isUser: Boolean get() = kind is Kind.User
+
+    /** What a message says, as it was written. */
+    val messageText: String?
+        get() = when (val kind = kind) {
+            is Kind.User -> kind.text.text
+            is Kind.Queued -> kind.content.text.text
+            else -> null
+        }
+
     val isQueued: Boolean get() = kind is Kind.Queued
 
     /** The row is a message the server has: one in the transcript, or one that waits for the agent. */
