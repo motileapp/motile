@@ -10975,9 +10975,10 @@ mod tests {
             }
         }
 
-        /// Changes the thread as a server does whose clock is an hour behind the client's.
+        /// Changes the thread as a server does whose clock is an hour behind the client's. It goes by
+        /// whole seconds, which come through JSON to the last digit.
         fn change(threads: &Mutex<Vec<Thread>>, thread_id: &str, change: &ThreadChange) -> Thread {
-            let at = now() - 3600.0;
+            let at = (now() - 3600.0).floor();
             let mut threads = threads.lock().unwrap();
             let thread = threads.iter_mut().find(|thread| thread.id == *thread_id).unwrap();
             if let Some(title) = &change.title {
