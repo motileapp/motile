@@ -15,6 +15,7 @@ use motile_protocol::wire::{NewRicracIssue, RicracChange, RicracState, RicracSta
 use super::pull_request::text_blocks;
 use super::state::{Loaded, PanelTarget};
 use super::view::{BAR_BUTTON_INSET, BAR_GAP, BAR_HEIGHT, BAR_TEXT_INSET};
+use crate::format::capitalized;
 use crate::models::ago;
 use crate::sidebar::{DONE_ROW_HEIGHT, ROW_INSET, ROW_PADDING};
 use crate::store::Store;
@@ -766,7 +767,7 @@ impl RicracView {
                                 .child(
                                     div()
                                         .text_color(c.muted_stronger_foreground)
-                                        .child(format!(" · {}", ago(comment.at))),
+                                        .child(format!(" · {}", capitalized(&ago(comment.at)))),
                                 ),
                         ),
                 )

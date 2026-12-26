@@ -3,9 +3,11 @@ package app.motile.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,6 +27,9 @@ import app.motile.theme.Theme
 object InfoCardSize {
     val minWidth = 160.dp
     val maxWidth = 320.dp
+    val side = 12.dp
+    /** What the title of the widest card wraps in. */
+    val titleRoom = maxWidth - side * 2
     /** The title's line, which a section of one line is as tall as. */
     val lineHeight get() = scaled(16f).dp
 }
@@ -38,16 +43,16 @@ fun InfoCard(
     sections: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = Theme.colors
-    DropdownCard(modifier.widthIn(min = InfoCardSize.minWidth, max = InfoCardSize.maxWidth)) {
+    DropdownCard(modifier.widthIn(min = InfoCardSize.minWidth, max = InfoCardSize.maxWidth).width(IntrinsicSize.Max)) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp).heightIn(min = InfoCardSize.lineHeight),
+            Modifier.padding(horizontal = InfoCardSize.side, vertical = 10.dp).heightIn(min = InfoCardSize.lineHeight),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             icon?.invoke()
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground)
-                subtitle?.let { Text(it, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 2) }
+                BalancedText(title, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, room = InfoCardSize.titleRoom)
+                subtitle?.let { BalancedText(it, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 2, room = InfoCardSize.titleRoom) }
             }
         }
         sections()
@@ -59,7 +64,7 @@ fun InfoCard(
 fun InfoSection(content: @Composable ColumnScope.() -> Unit) {
     ThemeDivider()
     Column(
-        Modifier.padding(horizontal = 12.dp, vertical = 10.dp).heightIn(min = InfoCardSize.lineHeight),
+        Modifier.padding(horizontal = InfoCardSize.side, vertical = 10.dp).heightIn(min = InfoCardSize.lineHeight),
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
         content = content,
     )

@@ -1172,7 +1172,7 @@ fn limit_pills(account: &str, windows: &[limits::Row], cx: &App) -> Div {
         let said = [
             Some(window.label.clone()),
             Some(format!("{} used", window.used)),
-            window.resets_in.as_ref().map(|resets| format!("resets in {resets}")),
+            window.resets_in.as_ref().map(|resets| format!("Resets in {resets}")),
         ]
         .into_iter()
         .flatten()

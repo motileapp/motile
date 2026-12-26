@@ -39,7 +39,7 @@ struct ActivityRow: View {
         HStack(alignment: .top, spacing: 0) {
             (Text(entry.author).fontWeight(.semibold).foregroundStyle(Color.themeForeground)
                 + Text(entry.author.isEmpty ? entry.said : " \(entry.said)").foregroundStyle(Color.themeMutedForeground)
-                + Text(" · \(Time.ago(entry.at))").foregroundStyle(Color.themeMutedStrongerForeground))
+                + Text(" · \(Time.ago(entry.at).capitalizedFirst)").foregroundStyle(Color.themeMutedStrongerForeground))
                 .font(.ui(.xs))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
@@ -248,7 +248,7 @@ private struct CommentView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 0) {
                 (Text(comment.author).fontWeight(.semibold).foregroundStyle(Color.themeForeground)
-                    + Text(" · \(Time.ago(comment.at))").foregroundStyle(Color.themeMutedStrongerForeground))
+                    + Text(" · \(Time.ago(comment.at).capitalizedFirst)").foregroundStyle(Color.themeMutedStrongerForeground))
                     .font(.ui(.xs))
                 Spacer(minLength: 4)
                 HStack(spacing: 0) {

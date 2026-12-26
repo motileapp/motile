@@ -34,10 +34,10 @@ class NoticesTest {
             WorkItem("e1", "Old", "motile", WorkState.Finished, 0.0),
         )
         val work = AgentsWork.of(listOf(ServerWork("s", "studio", items, 2, 1, 10.0)))
-        assertEquals(listOf("Login · needs you", "Build · working", "Tests · working"), OngoingWork.lines(work, 10.0))
-        assertEquals(listOf("Login · needs you", "Build · working", "Tests · working"), OngoingWork.lines(work, 10_000.0))
+        assertEquals(listOf("Login · Needs you", "Build · Working", "Tests · Working"), OngoingWork.lines(work, 10.0))
+        assertEquals(listOf("Login · Needs you", "Build · Working", "Tests · Working"), OngoingWork.lines(work, 10_000.0))
         val ended = AgentsWork.of(listOf(ServerWork("s", "studio", items.filter { !it.state.isActive }, 0, 0, 10.0)))
-        assertEquals(listOf("Docs · failed", "Old · finished"), OngoingWork.lines(ended, 10.0))
+        assertEquals(listOf("Docs · Failed", "Old · Finished"), OngoingWork.lines(ended, 10.0))
         assertEquals(emptyList<String>(), OngoingWork.lines(ended, 10_000.0))
     }
 }

@@ -797,7 +797,7 @@ struct CommandPanel: View {
     }
 
     private func botItem(_ bot: BotInfo) -> PanelItem {
-        let state = bot.isAsleep ? "resting" : bot.needsYou ? "needs you" : bot.chat.working ? "working" : bot.lastAt.map { Time.ago($0) } ?? "new"
+        let state = bot.isAsleep ? "Resting" : bot.needsYou ? "Needs you" : bot.chat.working ? "Working" : bot.lastAt.map { Time.ago($0).capitalizedFirst } ?? "New"
         let said = bot.preview.isEmpty ? "Bot" : bot.preview
         var item = PanelItem(id: "bot-\(bot.id)", title: bot.name, detail: "\(said) · \(state)", icon: .bot(bot)) {
             store.reveal(bot.chatID)
@@ -812,7 +812,7 @@ struct CommandPanel: View {
     }
 
     private func groupItem(_ group: GroupInfo) -> PanelItem {
-        let state = group.isAsleep ? "resting" : group.needsYou ? "needs you" : group.chat.working ? "working" : group.lastAt.map { Time.ago($0) } ?? "new"
+        let state = group.isAsleep ? "Resting" : group.needsYou ? "Needs you" : group.chat.working ? "Working" : group.lastAt.map { Time.ago($0).capitalizedFirst } ?? "New"
         let said = group.preview.isEmpty ? group.subtitle : group.preview
         var item = PanelItem(id: "group-\(group.id)", title: group.title, detail: "\(said) · \(state)", icon: .group(group)) {
             store.reveal(group.chatID)
@@ -831,8 +831,8 @@ struct CommandPanel: View {
     private func threadItem(_ thread: ThreadInfo) -> PanelItem {
         let project = store.project(thread.projectID)
         let name = project?.name ?? CoreBridge.pathName(thread.cwd)
-        let from = thread.parentID.flatMap { store.anyThread($0)?.title }.map { " · from \($0)" } ?? ""
-        let state = thread.isArchived ? "archived" : thread.section == .snoozed ? "snoozed" : thread.outOfReach && thread.unfinished ? "off" : thread.waitsFor?.phrase ?? (thread.working ? "working" : thread.monitoring ? "monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt))
+        let from = thread.parentID.flatMap { store.anyThread($0)?.title }.map { " · From \($0)" } ?? ""
+        let state = thread.isArchived ? "Archived" : thread.section == .snoozed ? "Snoozed" : thread.outOfReach && thread.unfinished ? "Off" : thread.waitsFor?.phrase.capitalizedFirst ?? (thread.working ? "Working" : thread.monitoring ? "Monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt).capitalizedFirst)
         return PanelItem(id: "thread-\(thread.id)", title: thread.title, detail: "\(name)\(from) · \(state)", icon: .project(project)) {
             store.reveal(thread.id)
         }

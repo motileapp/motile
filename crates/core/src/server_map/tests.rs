@@ -819,7 +819,7 @@ fn a_line_in_use_says_so_on_hover_and_its_pair_row_too() {
     let (mut board, _) = Board::open(servers(), json!([{ "from": "s", "to": "w" }]), json!({ "activity": activity }));
     let middle = board.line("s", "w").point(0.5);
     let frame = board.pointer("hover", middle, json!({}));
-    assert_eq!(frame["tip"]["text"], "studio controls workshop · 2 agents now · last used 4 min ago");
+    assert_eq!(frame["tip"]["text"], "studio controls workshop · 2 agents now · Last used 4 min ago");
     assert_eq!(frame["pairs"][0]["in_use"], true);
 }
 

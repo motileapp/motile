@@ -66,7 +66,7 @@ fun ServerSync.line(now: Double): String {
     val syncedAt = syncedAt?.takeIf { state != ServerSync.State.Copying } ?: return text
     val ago = Time.ago(syncedAt, now)
     val whenSynced = if (ago == "now") "just now" else "$ago ago"
-    return if (state == ServerSync.State.Synced) "$text $whenSynced" else "$text · synced $whenSynced"
+    return if (state == ServerSync.State.Synced) "$text $whenSynced" else "$text · Synced $whenSynced"
 }
 
 val Server.installedAgents: String

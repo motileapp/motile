@@ -238,7 +238,7 @@ class ModelsTest {
         assertEquals("trips.md", file("memory/trips.md", "topic").name)
         assertEquals("2026-13.md", file("memory/journal/2026-13.md", "journal").name)
         assertEquals("14 lines · 2h ago · You", file("MEMORY.md", "index", lines = 14, by = "You").detail(now = 2 * 3600.0))
-        assertEquals("1 line · just now", file("memory/trips.md", "topic").detail(now = 30.0))
+        assertEquals("1 line · Just now", file("memory/trips.md", "topic").detail(now = 30.0))
         assertEquals("3 entries · 5m ago", file("memory/journal/2026-12.md", "journal", lines = 3).detail(now = 300.0))
         assertEquals("1 entry · 2d ago", file("memory/journal/2026-11.md", "journal").detail(now = 2 * 86400.0))
         assertEquals("Empty", file("memory/trips.md", "topic", bytes = 0, lines = 0, by = "You").detail(now = 300.0))

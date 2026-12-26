@@ -741,15 +741,7 @@ extension NSAttributedString {
     func balancedWidth(within width: CGFloat) -> CGFloat {
         let height = bounds(width: width).height
         guard bounds(width: .greatestFiniteMagnitude).height < height else { return width }
-        var (narrow, wide) = (CGFloat(0), width)
-        while wide - narrow > 1 {
-            let middle = ((narrow + wide) / 2).rounded()
-            if bounds(width: middle).height > height {
-                narrow = middle
-            } else {
-                wide = middle
-            }
-        }
-        return wide
+        let longest = string.unbreakableRanges.map { attributedSubstring(from: NSRange($0, in: string)).size().width }.max() ?? 0
+        return TextBalance.narrowest(from: longest, to: width) { bounds(width: $0).height <= height }
     }
 }

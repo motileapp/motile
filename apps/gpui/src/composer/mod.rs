@@ -73,12 +73,12 @@ const DIVIDER_ROOM: f32 = 12.;
 /// fits, as the Mac's `ComposerSettingsFit`: their words go one part at a time as room runs out.
 #[derive(Clone, Copy, PartialEq, PartialOrd, Debug, Default)]
 enum SettingsFit {
-    /// The model with its account, the effort with the context window, and the access.
+    /// The model with its account, the effort, and the access.
     #[default]
     All,
     /// The access is its symbol.
     NoAccess,
-    /// The effort is its symbol, by the context window.
+    /// The effort is its symbol.
     NoEffort,
     /// The model is its short name, without its account.
     ShortModel,
@@ -86,8 +86,8 @@ enum SettingsFit {
     Symbols,
 }
 
-/// How wide the words the settings give up are: the access's, the effort's beside the context
-/// window, what the model's label has past its short name, and the short name's.
+/// How wide the words the settings give up are: the access's, the effort's, what the model's label
+/// has past its short name, and the short name's.
 #[derive(Clone, Copy, Debug, Default)]
 struct SettingsWords {
     access: f32,
@@ -578,11 +578,8 @@ impl Composer {
         };
         let mut widths =
             SettingsWords { access: words(access_label(store.composer_access(scope)), window), ..Default::default() };
-        let effort = store.composer_effort(scope);
-        let context = store.composer_context(scope).map(|context| context.label);
-        if effort.is_some() {
-            widths.effort = words(&effort_words(effort.as_deref(), context.as_deref()), window)
-                - context.map_or(0., |context| words(&context, window));
+        if let Some(effort) = store.composer_effort(scope) {
+            widths.effort = words(&effort_label(&effort), window);
         }
         if store.composer_model(scope).is_some() {
             let mark = crate::ui::gateway_mark_width_as(
@@ -737,8 +734,8 @@ impl Composer {
             .into_any_element()
     }
 
-    /// The model with its account, the effort with the context window, how full the context is,
-    /// and the access: one button that opens the picker which chooses all of them.
+    /// The model with its account, the effort, how full the context is, and the access: one button
+    /// that opens the picker which chooses all of them.
     fn settings_button(&self, fit: SettingsFit, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = ElementId::from(format!("composer-settings-{}", self.store.read(cx).composer_key(&self.scope)));
         let hovered = crate::ui::hover_state(&id, window, cx);
@@ -747,7 +744,6 @@ impl Composer {
         let store = self.store.read(cx);
         let model = store.composer_model(&self.scope);
         let effort = store.composer_effort(&self.scope);
-        let context = store.composer_context(&self.scope).map(|context| context.label);
         let access = store.composer_access(&self.scope);
         let fill = store.composer_context_fill(&self.scope);
         let open = store.composer_picker.is_some() && store.composer_picker_scope == self.scope;
@@ -759,10 +755,6 @@ impl Composer {
             SettingsFit::ShortModel => store.composer_model_short_name(&self.scope),
             SettingsFit::Symbols => None,
             _ => store.composer_model_label(&self.scope),
-        };
-        let effort_title = match fit < SettingsFit::NoEffort {
-            true => Some(effort_words(effort.as_deref(), context.as_deref())),
-            false => context.clone(),
         };
         let mut look = Look::new(Variant::Ghost, ControlSize::Regular);
         look.surface = Surface::Composer;
@@ -807,14 +799,19 @@ impl Composer {
                     })
                     .child(self.settings_anchor.track())
                     .child(settings_part(logo, model_title, gateway_mark, c))
-                    .when(effort.is_some() || context.is_some(), |face| {
-                        let mark = effort
-                            .as_deref()
-                            .map(|effort| icons::symbol(effort_symbol(effort), symbol).into_any_element());
+                    .when(effort.is_some() || fill.used_percent.is_some(), |face| {
+                        let ring_gap = if effort.is_some() { RING_GAP } else { 0. };
                         face.child(divider())
-                            .child(settings_part(mark, effort_title, GatewayMark::Hidden, c))
+                            .when_some(effort, |face, effort| {
+                                face.child(settings_part(
+                                    Some(icons::symbol(effort_symbol(&effort), symbol).into_any_element()),
+                                    (fit < SettingsFit::NoEffort).then(|| effort_label(&effort)),
+                                    GatewayMark::Hidden,
+                                    c,
+                                ))
+                            })
                             .when_some(fill.used_percent, |face, percent| {
-                                face.child(div().flex_shrink_0().ml(px(RING_GAP)).child(context_ring(
+                                face.child(div().flex_shrink_0().ml(px(ring_gap)).child(context_ring(
                                     percent,
                                     crate::ui::tone_color(fill.tone, c),
                                     symbol,
@@ -1313,12 +1310,6 @@ fn paint_ring_arc(
     if let Ok(path) = arc.build() {
         window.paint_path(path, color);
     }
-}
-
-/// "Medium · 1M": the effort, and the context window where the model offers more than one.
-fn effort_words(effort: Option<&str>, context: Option<&str>) -> String {
-    let effort = effort.map(effort_label);
-    [effort.as_deref(), context].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// The room around a control of the row under the text.

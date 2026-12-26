@@ -24,7 +24,7 @@ struct McpServerRow: Equatable, Identifiable {
     let enabled: Bool
     let auth: Auth
     let state: State
-    /// "Signed in · mcp.linear.app", "Off · agents don't get it", what went wrong.
+    /// "Signed in · mcp.linear.app", "Off · Agents don't get it", what went wrong.
     let statusText: String
     /// "30 of 32 tools on".
     let toolsText: String
@@ -435,7 +435,7 @@ final class McpServerAdder {
         let skipped: Set = ["mcp", "api", "www", "server", "app"]
         let labels = host.split(separator: ".").map(String.init)
         let named = labels.dropLast().first { !skipped.contains($0) } ?? labels.first ?? host
-        return named.prefix(1).uppercased() + named.dropFirst()
+        return named.capitalizedFirst
     }
 }
 

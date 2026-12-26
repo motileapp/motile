@@ -23,7 +23,7 @@ struct ThreadDetailsSheet: View {
         NavigationStack {
             SettingsList {
                 Section {
-                    Text(thread.title)
+                    BalancedText(thread.title)
                     ForEach(details) { DetailRow(detail: $0) }
                 }
             }

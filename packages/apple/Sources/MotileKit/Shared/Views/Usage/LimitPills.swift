@@ -15,9 +15,9 @@ struct LimitPills: View {
         }
     }
 
-    /// "Session · 34% used · resets in 3h 30m".
+    /// "Session · 34% used · Resets in 3h 30m".
     private static func description(of window: LimitsReport.Window) -> String {
-        [window.label, "\(window.used) used", window.resetsIn.map { "resets in \($0)" }]
+        [window.label, "\(window.used) used", window.resetsIn.map { "Resets in \($0)" }]
             .compactMap { $0 }
             .joined(separator: " · ")
     }

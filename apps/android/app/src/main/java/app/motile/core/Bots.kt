@@ -112,7 +112,7 @@ data class RoutineInfo(
     val builtIn: Boolean,
     val running: Boolean,
     val paused: Boolean,
-    /** "Every day at 2:00", "When git log changes · every 15 minutes". */
+    /** "Every day at 2:00", "When git log changes · Every 15 minutes". */
     val triggerText: String,
     /** "Last: Monday · 1m 40s", "Checked 2m ago", "Check failed 2m ago", "Never run", "Off". */
     val statusText: String,

@@ -31,7 +31,7 @@ const MEMBER_FACE: f32 = AVATAR_FACE.side();
 
 /// "Check the deploys · 9:00 · 1m 40s": its name, when it started, and how it went.
 pub fn routine_label(name: &str, at: f64, outcome: Option<RunOutcome>, detail: &str) -> String {
-    let how = if outcome.is_none() { "running" } else { detail };
+    let how = if outcome.is_none() { "Running" } else { detail };
     let time = chrono::Local.timestamp_opt(at as i64, 0).single();
     let time = time.map(|time| motile_core::render::clock::time_of_day(&time)).unwrap_or_default();
     [name, &time, how].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")

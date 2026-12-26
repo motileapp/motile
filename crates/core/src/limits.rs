@@ -61,7 +61,7 @@ pub struct ResetOption {
     pub id: String,
     /// "Weekly Reset".
     pub title: String,
-    /// "Refills the weekly limit · 2 left · expires in 9 days".
+    /// "Refills the weekly limit · 2 left · Expires in 9 days".
     pub detail: String,
     pub usable: bool,
     /// It can only be used at a limit it refills.
@@ -289,7 +289,7 @@ pub(crate) fn resets(held: &[LimitReset], target: ResetTarget, now: f64) -> Opti
             };
             let consequence = format!("{refills} now. {spends}, and can't be undone.");
             let mut detail = vec![refills, format!("{left} left")];
-            detail.extend(first.expires_at.map(|at| format!("expires in {}", expires_in(at - now))));
+            detail.extend(first.expires_at.map(|at| format!("Expires in {}", expires_in(at - now))));
             let at_limit = !first.usable && first.needs_limit;
             ResetOption {
                 id: first.id.clone(),
@@ -585,7 +585,7 @@ mod tests {
             .map(|option| (option.id.as_str(), option.title.as_str(), option.usable))
             .collect();
         assert_eq!(options, [("week-soon", "Weekly Reset", true), ("five", "Session Reset", false)]);
-        assert_eq!(held_resets.options[0].detail, "Refills the weekly limit · 2 left · expires in 9 days");
+        assert_eq!(held_resets.options[0].detail, "Refills the weekly limit · 2 left · Expires in 9 days");
         assert_eq!(
             (held_resets.options[0].question.as_str(), held_resets.options[0].consequence.as_str()),
             ("Use a Weekly Reset?", "Refills the weekly limit now. It spends 1 of the 2 left, and can't be undone.")

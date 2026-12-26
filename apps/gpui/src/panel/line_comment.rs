@@ -9,6 +9,7 @@ use motile_protocol::wire::{PullRequestEdit, Side};
 
 use super::pull_request::{label, styled_line, text_blocks};
 use super::state::file_symbol;
+use crate::format::capitalized;
 use crate::models::ago;
 use crate::store::Store;
 pub use crate::store::pull_requests::CommentedLine;
@@ -147,7 +148,11 @@ impl Render for LineCommentSheet {
                             .gap(px(4.))
                             .child(div().text_size(TextSize::Xs).child(styled_line(vec![
                                 (comment.author.clone(), c.foreground, FontWeight::SEMIBOLD),
-                                (format!(" · {}", ago(comment.at)), c.muted_stronger_foreground, FontWeight::NORMAL),
+                                (
+                                    format!(" · {}", capitalized(&ago(comment.at))),
+                                    c.muted_stronger_foreground,
+                                    FontWeight::NORMAL,
+                                ),
                             ])))
                             .child(text_blocks(&format!("line-comment-{index}"), &comment.body, Surface::Secondary, cx))
                     }),

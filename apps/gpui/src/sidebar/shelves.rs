@@ -15,6 +15,7 @@ use super::rows::row_light;
 use super::stats;
 use super::updates::ServerUpdateStatus;
 use super::{BUTTON_OUTSET, DONE_ROW_HEIGHT, ROW_GAP, ROW_PADDING, SIDEBAR_EDGE, Shelf, Sidebar, row_margin};
+use crate::format::capitalized;
 use crate::models::{Server, ThreadInfo, section_label};
 use crate::prefs::Prefs;
 use crate::store::{BOTS_EXPANDED, SidebarList, Store, THREADS_EXPANDED, UndoNotice};
@@ -279,11 +280,6 @@ pub(super) fn toggle_stats(store: &mut Store, id: &str) {
     } else {
         store.open_stats(id, false);
     }
-}
-
-fn capitalized(word: &str) -> String {
-    let mut letters = word.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 /// How the connected servers are reached, "Mixed" if not all alike, and their slowest round trip.

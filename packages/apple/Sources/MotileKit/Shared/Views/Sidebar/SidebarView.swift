@@ -1302,7 +1302,7 @@ struct ThreadStatus: View {
                 }
             }
         } else if let interruption = thread.interruption {
-            label(interruption.word.capitalized, Color.themeWarning) {
+            label(interruption.word, Color.themeWarning) {
                 symbol(interruption.symbol)
             }
             .tooltip(interruption.detail())

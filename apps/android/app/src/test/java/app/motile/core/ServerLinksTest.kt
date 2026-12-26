@@ -193,7 +193,7 @@ class ServerLinksTest {
         fun agent(server: String?) = AgentContent(
             json("title" to "Look over", "state" to "working", "label" to "Working", "detail" to "Reading greet.py", "runs_on" to "Opus 5.5", "started_at" to 1.0, "server" to server),
         )
-        assertEquals("Opus 5.5 · on workshop · Reading greet.py", agent("workshop").line.text)
+        assertEquals("Opus 5.5 · On workshop · Reading greet.py", agent("workshop").line.text)
         assertEquals("Opus 5.5 · Reading greet.py", agent(null).line.text)
         val info = AgentInfo(json("id" to "c", "title" to "Look over", "status" to "running", "state" to "working", "started_at" to 1.0, "server_id" to "b", "server" to "workshop"))
         assertEquals("b" to "workshop", info.serverID to info.server)

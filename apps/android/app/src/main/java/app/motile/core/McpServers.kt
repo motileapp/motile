@@ -21,7 +21,7 @@ data class McpServerRow(
     val enabled: Boolean,
     val auth: Auth,
     val state: State,
-    /** "Signed in · 30 of 32 tools", "Off · agents don't get it", what went wrong. */
+    /** "Signed in · 30 of 32 tools", "Off · Agents don't get it", what went wrong. */
     val statusText: String,
     /** "30 of 32 tools on". */
     val toolsText: String,
@@ -494,7 +494,7 @@ class McpServerAdder(private val mcpServers: McpServers) {
             if (host.none { it.isLetter() } || host == "localhost") return host
             val labels = host.split('.')
             val named = labels.dropLast(1).firstOrNull { it !in skipped } ?: labels.firstOrNull() ?: host
-            return named.replaceFirstChar { it.uppercase() }
+            return named.capitalizedFirst
         }
     }
 }

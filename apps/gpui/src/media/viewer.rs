@@ -1042,7 +1042,7 @@ impl MediaViewer {
             Swatch::new(
                 ("markup-ink", index),
                 ink_color(ink, c),
-                self.help(&capitalized(ink), &format!("{INK_COMMAND}{ink}"), cx),
+                self.help(&crate::format::capitalized(ink), &format!("{INK_COMMAND}{ink}"), cx),
             )
             .size(BAR_SIZE)
             .selected(session.ink == *ink)
@@ -1146,11 +1146,6 @@ fn fitted(frame: Size<f32>, viewport: Size<Pixels>) -> Size<Pixels> {
 
 fn bar_divider(cx: &App) -> Div {
     div().flex_none().mx(px(4.)).w(px(1.)).h(px(BAR_SIZE.height() * 0.6)).bg(colors(cx).border_popover)
-}
-
-fn capitalized(word: &str) -> String {
-    let mut letters = word.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 fn copy_title(video: bool) -> &'static str {

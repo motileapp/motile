@@ -247,7 +247,7 @@ private struct AgentRow: View, Equatable {
     /// "6.1-Sol · work · 21K context · $4.2", as far as each is known, with the gateway's symbol
     /// after the model of one that runs through the gateway.
     @ViewBuilder private var facts: some View {
-        let runsOn = [agent.model, agent.account, agent.server.map { "on \($0)" }].compactMap { $0 }
+        let runsOn = [agent.model, agent.account, agent.server.map { "On \($0)" }].compactMap { $0 }
         let usage = agent.usage?.components(separatedBy: " · ") ?? []
         if !(runsOn + usage).isEmpty {
             ProxiedLine(parts: runsOn + usage, proxied: agent.gateway && !runsOn.isEmpty, pinned: agent.pinned, fontSize: .xs)

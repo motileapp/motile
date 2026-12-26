@@ -15,12 +15,14 @@ import app.motile.platform.Symbol
 import app.motile.settings.Detail
 import app.motile.settings.DetailRow
 import app.motile.settings.LocalBarBack
+import app.motile.settings.ROW_TEXT
 import app.motile.settings.RowText
 import app.motile.settings.SettingsBar
 import app.motile.settings.SettingsList
 import app.motile.settings.SettingsRow
 import app.motile.settings.SettingsTile
 import app.motile.theme.LocalPalette
+import app.motile.ui.BalancedText
 import app.motile.ui.BotFace
 import app.motile.ui.Icon
 
@@ -39,7 +41,7 @@ fun GroupDetailsSheet(group: GroupInfo) {
         CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Group Chat Details") }
         SettingsList(fits = true) {
             group {
-                row { SettingsRow { RowText(group.title) } }
+                row { SettingsRow { BalancedText(group.title, size = ROW_TEXT) } }
                 for (face in group.faces) row {
                     SettingsRow {
                         Box(Modifier.size(SettingsTile.size.dp), contentAlignment = Alignment.Center) { BotFace(face.drawing, face.color, SettingsTile.symbolSize) }

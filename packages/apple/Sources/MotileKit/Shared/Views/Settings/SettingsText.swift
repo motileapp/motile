@@ -149,7 +149,7 @@ extension ServerSync {
         guard state != .copying, let syncedAt else { return text }
         let ago = Time.ago(syncedAt, now: now)
         let when = ago == "now" ? "just now" : "\(ago) ago"
-        return state == .synced ? "\(text) \(when)" : "\(text) · synced \(when)"
+        return state == .synced ? "\(text) \(when)" : "\(text) · Synced \(when)"
     }
 }
 

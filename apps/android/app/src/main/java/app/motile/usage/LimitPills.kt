@@ -41,9 +41,9 @@ fun LimitBar(usedPercent: Double, tone: LimitsReport.Window.Tone, modifier: Modi
     }
 }
 
-/** "Session · 34% used · resets in 3h 30m". */
+/** "Session · 34% used · Resets in 3h 30m". */
 private fun description(window: LimitsReport.Window): String =
-    listOfNotNull(window.label, "${window.used} used", window.resetsIn?.let { "resets in $it" }).joinToString(" · ")
+    listOfNotNull(window.label, "${window.used} used", window.resetsIn?.let { "Resets in $it" }).joinToString(" · ")
 
 val LimitsReport.Window.color: Color
     @Composable @ReadOnlyComposable get() = tone.color

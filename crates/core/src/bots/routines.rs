@@ -15,7 +15,7 @@ pub struct RoutineView {
     pub routine: Routine,
     /// Its trigger with its times on the device's clock, as the form to change it shows them.
     pub shown_trigger: Trigger,
-    /// "Every day at 2:00", "Mondays at 9:00", "Every 15 minutes", "When curl … changes · every 15 minutes".
+    /// "Every day at 2:00", "Mondays at 9:00", "Every 15 minutes", "When curl … changes · Every 15 minutes".
     pub trigger_text: String,
     /// "Running now", "Paused after 3 failures", "Last: Monday · 1m 40s", "Last: 2h ago · No change",
     /// "Checked 2m ago", "Check failed just now".
@@ -64,7 +64,7 @@ pub fn trigger_text(trigger: &Trigger, hour12: bool) -> String {
         Trigger::Weekly { days, at } => format!("{} at {}", days_text(days), clock(at, hour12)),
         Trigger::Every { minutes } => format!("Every {}", interval(*minutes)),
         Trigger::Watch { check, every_minutes } => {
-            format!("When {} changes · every {}", check_text(check), interval(*every_minutes))
+            format!("When {} changes · Every {}", check_text(check), interval(*every_minutes))
         }
         Trigger::Unknown => "On a schedule of a newer server".to_string(),
     }
@@ -288,13 +288,13 @@ mod tests {
         assert_eq!(trigger_text(&Trigger::Every { minutes: 4320 }, false), "Every 3 days");
         assert_eq!(trigger_text(&Trigger::Every { minutes: 10_080 }, false), "Every week");
         let watch = |check| trigger_text(&Trigger::Watch { check, every_minutes: 15 }, false);
-        assert_eq!(watch(WatchCheck::Command("git log -1".into())), "When git log -1 changes · every 15 minutes");
+        assert_eq!(watch(WatchCheck::Command("git log -1".into())), "When git log -1 changes · Every 15 minutes");
         assert_eq!(
             watch(WatchCheck::Url("https://example.com/status/".into())),
-            "When example.com/status changes · every 15 minutes"
+            "When example.com/status changes · Every 15 minutes"
         );
         let long = watch(WatchCheck::Command("curl -s https://example.com/a/very/long/path/to/check".into()));
-        assert_eq!(long, "When curl -s https://example.com/a/very/long/… changes · every 15 minutes");
+        assert_eq!(long, "When curl -s https://example.com/a/very/long/… changes · Every 15 minutes");
     }
 
     #[test]

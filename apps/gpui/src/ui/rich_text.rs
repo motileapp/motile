@@ -1169,7 +1169,7 @@ impl RenderOnce for ProseTable {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use core::prelude::v1::test;
     use std::cell::RefCell;
 
@@ -1180,7 +1180,7 @@ mod tests {
         assert_eq!(super::search_url("café  au\nlait?"), "https://www.google.com/search?q=caf%C3%A9+au+lait%3F");
     }
 
-    fn headless_window<V: Render>(
+    pub(crate) fn headless_window<V: Render>(
         build: impl FnOnce(&mut Context<V>) -> V,
     ) -> Option<(HeadlessAppContext, WindowHandle<V>)> {
         let Some(text) = crate::transcript::canvas::tests::platform_text() else {
@@ -1204,7 +1204,7 @@ mod tests {
         Some((cx, window))
     }
 
-    fn draw<V: 'static>(cx: &mut HeadlessAppContext, window: WindowHandle<V>) {
+    pub(crate) fn draw<V: 'static>(cx: &mut HeadlessAppContext, window: WindowHandle<V>) {
         cx.update_window(window.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
@@ -1237,6 +1237,55 @@ mod tests {
                 ..Default::default()
             }),
         ]
+    }
+
+    /// Balanced text in a card's width, cut at `clamp` lines.
+    struct Balanced {
+        text: &'static str,
+        clamp: usize,
+        layout: Rc<RefCell<Option<TextLayout>>>,
+    }
+
+    impl Render for Balanced {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let words = StyledText::new(self.text);
+            *self.layout.borrow_mut() = Some(words.layout().clone());
+            div()
+                .w(px(296.))
+                .font_family(crate::theme::UI_FONT)
+                .text_size(TextSize::Sm)
+                .text_balance()
+                .line_clamp(self.clamp)
+                .child(words)
+        }
+    }
+
+    fn balanced_lines(text: &'static str, clamp: usize) -> Option<Vec<String>> {
+        let layout = Rc::new(RefCell::new(None));
+        let shown = layout.clone();
+        let (mut cx, window) = headless_window(|_| Balanced { text, clamp, layout: shown })?;
+        draw(&mut cx, window);
+        let wrapped = layout.borrow().as_ref().expect("the text").wrapped_text();
+        Some(wrapped.lines().map(|line| line.trim_end().to_string()).collect())
+    }
+
+    #[test]
+    fn balanced_lines_come_out_alike_in_length() {
+        let Some(lines) = balanced_lines("Bug 5: Keep right-to-left messages inside their bubble", 2) else { return };
+        assert_eq!(lines, ["Bug 5: Keep right-to-left", "messages inside their bubble"]);
+    }
+
+    #[test]
+    fn a_long_word_stays_whole_in_balanced_text() {
+        let Some(lines) = balanced_lines("Rename fixInternationalizationOfRightToLeftText now", 2) else { return };
+        assert!(lines.iter().any(|line| line.contains("fixInternationalizationOfRightToLeftText")), "{lines:?}");
+    }
+
+    #[test]
+    fn balanced_text_that_is_cut_fills_its_lines() {
+        let text = "Looks after the deploys and says what went out, what failed and what is still waiting for someone to look at it";
+        let (Some(cut), Some(whole)) = (balanced_lines(text, 2), balanced_lines(text, 3)) else { return };
+        assert!(cut[0].len() > whole[0].len(), "{cut:?} {whole:?}");
     }
 
     /// Text above a button that keeps its click to itself, as the app's buttons do, under the

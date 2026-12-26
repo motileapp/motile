@@ -72,7 +72,7 @@ pub struct McpServerRow {
     pub enabled: bool,
     pub auth: McpAuth,
     pub state: McpServerState,
-    /// "Signed in · mcp.linear.app", "Off · agents don't get it", what went wrong.
+    /// "Signed in · mcp.linear.app", "Off · Agents don't get it", what went wrong.
     pub status_text: String,
     /// "30 of 32 tools on", "No tools".
     pub tools_text: String,
@@ -126,7 +126,7 @@ fn row(mcp_server: &McpServer) -> McpServerRow {
         _ => format!("{on} of {total} tools on"),
     };
     let (state, status_text) = match &mcp_server.status {
-        _ if !mcp_server.enabled => (McpServerState::Off, "Off · agents don't get it".to_string()),
+        _ if !mcp_server.enabled => (McpServerState::Off, "Off · Agents don't get it".to_string()),
         McpStatus::SignInAgain => (McpServerState::SignInAgain, "Its login stopped working".to_string()),
         McpStatus::Failing { error } => (McpServerState::Failing, error.clone()),
         McpStatus::Ready => {
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(ready.tools[0].summary.as_deref(), Some("Lists the issues."));
 
         let off = row(&mcp_server(tools.clone(), McpStatus::Ready, false));
-        assert_eq!((off.state, off.status_text.as_str()), (McpServerState::Off, "Off · agents don't get it"));
+        assert_eq!((off.state, off.status_text.as_str()), (McpServerState::Off, "Off · Agents don't get it"));
         let again = row(&mcp_server(tools, McpStatus::SignInAgain, true));
         assert_eq!(again.state, McpServerState::SignInAgain);
         let all_read = row(&mcp_server(vec![tool("a", ToolKind::Read, ToolPermission::Allow)], McpStatus::Ready, true));
