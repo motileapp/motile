@@ -37,6 +37,8 @@ pub mod rules;
 pub mod runtime;
 pub mod schema;
 pub mod serialize;
+#[cfg(test)]
+mod shared_tests;
 pub mod source;
 pub mod store;
 pub mod value;

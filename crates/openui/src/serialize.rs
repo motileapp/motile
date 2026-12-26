@@ -125,6 +125,7 @@ impl Writer<'_> {
 
     fn node(&mut self, node: &Node) -> String {
         match node {
+            Node::Shared(shared) => self.node(&shared.node),
             Node::Lit(value) => self.value(value),
             Node::Nothing => "null".to_owned(),
             Node::Array(items) => format!("[{}]", self.nodes(items)),
@@ -136,7 +137,7 @@ impl Writer<'_> {
             Node::State(name) | Node::Query(name) | Node::Mutation(name) | Node::Loop(name) => name.clone(),
             Node::Unary(op, operand) => {
                 let inner = self.node(operand);
-                match **operand {
+                match operand.unshared() {
                     Node::Binary(..) | Node::Ternary(..) => format!("{}({inner})", op.as_str()),
                     _ if *op == UnaryOp::Neg && inner.starts_with('-') => format!("-({inner})"),
                     _ => format!("{}{inner}", op.as_str()),
@@ -148,7 +149,7 @@ impl Writer<'_> {
                 format!("{left} {} {right}", op.as_str())
             }
             Node::Ternary(cond, then, otherwise) => {
-                let cond = match **cond {
+                let cond = match cond.unshared() {
                     Node::Ternary(..) => format!("({})", self.node(cond)),
                     _ => self.node(cond),
                 };
@@ -225,7 +226,7 @@ impl Writer<'_> {
     /// otherwise: `a - (b - c)`, `(a || b) && c`.
     fn operand(&mut self, node: &Node, parent: BinaryOp, right: bool) -> String {
         let text = self.node(node);
-        let wrap = match node {
+        let wrap = match node.unshared() {
             Node::Ternary(..) | Node::Assign(..) => true,
             Node::Binary(op, ..) => {
                 op.precedence() < parent.precedence() || (right && op.precedence() == parent.precedence())
@@ -238,7 +239,7 @@ impl Writer<'_> {
     /// What a member access or an index follows.
     fn postfix(&mut self, node: &Node) -> String {
         let text = self.node(node);
-        match node {
+        match node.unshared() {
             Node::Unary(..) | Node::Binary(..) | Node::Ternary(..) | Node::Assign(..) => format!("({text})"),
             Node::Lit(Value::Number(number)) if *number < 0.0 || text.contains(['.', 'e']) => format!("({text})"),
             _ => text,
