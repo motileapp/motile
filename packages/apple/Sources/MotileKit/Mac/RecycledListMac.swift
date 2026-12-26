@@ -396,8 +396,61 @@ private final class RecycledTable: NSTableView {
 
     override func layout() {
         super.layout()
+        if changedSinceDrawn { followPointer() }
         changedSinceDrawn = false
         for row in rowsUnderPointer { cell(row)?.hadPointer = true }
+    }
+
+    private var follower: Any?
+    /// The list changed under a press on a row that moves, which is still held.
+    private var lostPress = false
+
+    /// SwiftUI lights a row made under the pointer. While a button is held or a menu is open AppKit
+    /// may not tell the row of it, nor then that the pointer left. So the table does, until the pointer
+    /// moves with no button held.
+    private func followPointer() {
+        guard follower == nil else { return }
+        follower = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .mouseMoved]) { [weak self] event in
+            self?.pointerMoved()
+            return event
+        }
+    }
+
+    private func stopFollowing() {
+        lostPress = false
+        guard let follower else { return }
+        NSEvent.removeMonitor(follower)
+        self.follower = nil
+    }
+
+    fileprivate func pointerMoved() {
+        guard follower != nil else { return }
+        lightRows()
+        if NSEvent.pressedMouseButtons == 0 { stopFollowing() }
+    }
+
+    /// Puts out the rows the pointer isn't on. The one it came to is lit only after a press on a row
+    /// that moves, as a drag from elsewhere lights none.
+    private func lightRows() {
+        guard let window else { return }
+        let location = window.mouseLocationOutsideOfEventStream
+        let point = convert(location, from: nil)
+        let pointed = visibleRect.contains(point) ? row(at: point) : -1
+        guard let event = NSEvent.mouseEvent(
+            with: .mouseMoved, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+        ) else { return }
+        enumerateAvailableRowViews { _, row in
+            guard row != pointed else { return }
+            cell(row)?.pointer(isOn: false, event)
+        }
+        guard lostPress, pointed >= 0 else { return }
+        cell(pointed)?.pointer(isOn: true, event)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { stopFollowing() }
     }
 
     private func cell(_ row: Int) -> PointerCell? {
@@ -477,6 +530,7 @@ private final class RecycledTable: NSTableView {
         window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: NSEvent.foreverDuration, mode: .eventTracking) { [self] event, stop in
             guard pressed, let event, event.type == .leftMouseDragged else {
                 stop.pointee = true
+                if event?.type == .leftMouseDragged { pointerMoved() }
                 release(row)
                 return
             }
@@ -515,6 +569,7 @@ private final class RecycledTable: NSTableView {
 
     /// Puts the rows back where they are laid out, for when the list changes under a lift.
     func cancelLift() {
+        if pressed { lostPress = true }
         pressed = false
         hold?.invalidate()
         hold = nil
@@ -670,8 +725,7 @@ private final class FadingScrollView: NSScrollView {
     }
 }
 
-/// Knows whether the pointer was ever on it. A row can stay lit once the pointer has left it, as when
-/// the list changed under a lifted row.
+/// Knows whether the pointer was ever on it, as its row may show what the pointer brought up.
 class PointerCell: NSView {
     fileprivate(set) var hadPointer = false
 
@@ -684,8 +738,15 @@ class PointerCell: NSView {
 
     override func mouseEntered(with event: NSEvent) { hadPointer = true }
 
+    /// Told by the table while AppKit doesn't.
+    fileprivate func pointer(isOn: Bool, _ event: NSEvent) {
+        if isOn { hadPointer = true }
+    }
+
     /// Not passed on: the table would take it for the pointer leaving the list.
-    override func mouseExited(with event: NSEvent) {}
+    override func mouseExited(with event: NSEvent) {
+        (enclosingScrollView?.documentView as? RecycledTable)?.pointerMoved()
+    }
 }
 
 final class RecycledCell<Content: View>: PointerCell {
@@ -697,6 +758,18 @@ final class RecycledCell<Content: View>: PointerCell {
         host.safeAreaRegions = []
         super.init(frame: .zero)
         addSubview(host)
+    }
+
+    private var toldPointerIsOn: Bool?
+
+    override fileprivate func pointer(isOn: Bool, _ event: NSEvent) {
+        super.pointer(isOn: isOn, event)
+        guard isOn != toldPointerIsOn else {
+            if isOn { host.mouseMoved(with: event) }
+            return
+        }
+        toldPointerIsOn = isOn
+        if isOn { host.mouseEntered(with: event) } else { host.mouseExited(with: event) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
