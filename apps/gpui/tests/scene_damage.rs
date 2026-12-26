@@ -1,6 +1,9 @@
+use std::borrow::Cow;
+
 use gpui_kit::{
-    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Hsla, MonochromeSprite, Point, Quad,
-    ScaledPixels, Scene, SceneDamage, Size, TileId, TransformationMatrix,
+    AtlasBackend, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, DevicePixels,
+    Hsla, ImageId, MonochromeSprite, Point, PolychromeSprite, Quad, RenderImageParams, ScaledPixels, Scene,
+    SceneDamage, Size, TileId, TransformationMatrix,
 };
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
@@ -114,6 +117,45 @@ fn a_rotated_sprite_damages_where_it_is_drawn() {
         rects(SceneDamage::between(&scene(&[], &[shown]), &scene(&[], &[recolored]))),
         [rect(left, top, right - left, bottom - top)]
     );
+}
+
+/// An atlas that gives every tile the same place, as a picture too large to share a texture gets.
+struct OnePlace;
+
+impl AtlasBackend for OnePlace {
+    fn insert(&mut self, kind: AtlasTextureKind, size: Size<DevicePixels>, _: &[u8]) -> anyhow::Result<AtlasTile> {
+        let bounds = Bounds { origin: Point::default(), size };
+        Ok(AtlasTile { texture_id: AtlasTextureId { index: 0, kind }, tile_id: TileId(0), padding: 0, bounds })
+    }
+
+    fn remove(&mut self, _: AtlasTile) {}
+}
+
+#[test]
+fn a_picture_that_takes_the_place_of_the_last_one_in_the_atlas_is_damage() {
+    let mut atlas = AtlasState::new(OnePlace);
+    let key = |image| AtlasKey::Image(RenderImageParams { image_id: ImageId(image), frame_index: 0 });
+    let mut frame = |image| {
+        let size = Size { width: DevicePixels(1920), height: DevicePixels(1080) };
+        let tile = atlas.get_or_insert_with(key(image), &mut || Ok(Some((size, Cow::Borrowed(&[]))))).unwrap().unwrap();
+        atlas.remove(&key(image - 1));
+        let mut scene = Scene::default();
+        scene.insert_primitive(PolychromeSprite {
+            order: 0,
+            pad: 0,
+            grayscale: false.into(),
+            opacity: 1.,
+            bounds: rect(0., 0., 960., 540.),
+            content_mask: ContentMask { bounds: rect(0., 0., 1000., 1000.) },
+            corner_radii: Default::default(),
+            tile,
+        });
+        scene.finish();
+        scene
+    };
+    let (first, same, next) = (frame(1), frame(1), frame(2));
+    assert_eq!(SceneDamage::between(&first, &same), SceneDamage::Unchanged);
+    assert_eq!(rects(SceneDamage::between(&same, &next)), [rect(0., 0., 960., 540.)]);
 }
 
 #[test]
