@@ -521,7 +521,8 @@ private fun BotAvatarView(bot: GroupFace, side: Dp) {
 /**
  * A message's text, and under a `more` one the button that shows the rest, whose press takes the
  * strip from the text across the whole bubble. The text is at least as wide as the button's light.
- * In a chat the message's time ends the button's line.
+ * In a chat the message's time ends the button's line, or stands on a line of its own under it where the
+ * widest bubble has no room for both.
  */
 @Composable
 private fun MessageWithMore(more: Boolean, stamp: String?, content: @Composable () -> Unit) {
@@ -533,17 +534,29 @@ private fun MessageWithMore(more: Boolean, stamp: String?, content: @Composable 
         val button = measurables.getOrNull(1)?.takeIf { more }
         val least = button?.let { it.maxIntrinsicWidth(constraints.maxHeight) + Cut.inset.roundToPx() - side * 2 } ?: 0
         val text = measurables[0].measure(constraints.copy(minWidth = 0))
-        val width = maxOf(text.width, least).coerceAtMost(constraints.maxWidth)
+        val inner = maxOf(text.width, least).coerceAtMost(constraints.maxWidth)
+        val ink = stamp?.takeIf { button != null }?.let { BubbleStamp.ink(it, this) }
+        val fit = ink?.takeIf { least + it.width > inner }?.let {
+            val gap = BubbleStamp.gap.roundToPx().coerceAtMost((constraints.maxWidth - least - it.width).coerceAtLeast(0))
+            BubbleStamp.fit(least.toFloat(), it.width, gap, inner, constraints.maxWidth, grows = true)
+        }
+        val width = fit?.inner ?: inner
         val placed = button?.measure(Constraints.fixedWidth(width + side * 2))
         val time = measurables.getOrNull(2)?.measure(Constraints())
-        val after = stamp?.let { BubbleStamp.ink(it, this).after } ?: 0
-        layout(width, text.height + (placed?.height ?: 0)) {
+        val room = ChatText.room(this)
+        val below = if (fit?.ownLine == true) room.stampBelowText.roundToPx() else 0
+        val height = text.height + (placed?.height ?: 0) + below
+        layout(width, height) {
             text.place(0, 0)
             placed?.place(-side, text.height)
-            if (placed == null || time == null) return@layout
+            if (placed == null || time == null || ink == null) return@layout
             val baseline = placed[FirstBaseline]
-            val y = if (baseline == AlignmentLine.Unspecified) (placed.height - time.height) / 2 else baseline - time[FirstBaseline]
-            time.place(width - time.width + after, text.height + y)
+            val y = when {
+                below > 0 -> height - room.baseline.roundToPx() - time[FirstBaseline]
+                baseline == AlignmentLine.Unspecified -> text.height + (placed.height - time.height) / 2
+                else -> text.height + baseline - time[FirstBaseline]
+            }
+            time.place(width - time.width + ink.after, y)
         }
     }
 }
