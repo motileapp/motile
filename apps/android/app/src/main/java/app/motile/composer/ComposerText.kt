@@ -271,7 +271,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
             val shown = SkillChip.shown(chip.label, chip.kind)
             replace(chip.start, chip.end, shown)
             addStyle(SkillChip.style(palette, chip.kind, chip.mention), chip.start, chip.start + shown.length)
-            for ((style, from, to) in SkillChip.rooms(shown.length)) addStyle(style, chip.start + from, chip.start + to)
+            for ((style, from, to) in SkillChip.rooms(shown)) addStyle(style, chip.start + from, chip.start + to)
         }
         val heard = store.dictation.pending(scope)
         if (heard.isEmpty()) return@OutputTransformation
