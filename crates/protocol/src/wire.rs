@@ -110,6 +110,12 @@ pub struct Thread {
     /// The thread came here from another server, where it is kept to read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<ThreadAt>,
+    /// Set when the thread was forked from another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<ForkedFrom>,
+    /// The fork that was merged back into the thread, whose conversation its next message carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merging: Option<Merging>,
     /// The server group it was started from, by its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_group: Option<String>,
@@ -207,6 +213,67 @@ pub struct ThreadParent {
     /// chat, which goes on from the parent's conversation in the parent's folder.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub side: bool,
+}
+
+/// Where a thread was forked. Its transcript starts with the other thread's up to there, which stays
+/// where it is: `history` says which threads' items those are.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ForkedFrom {
+    pub thread_id: String,
+    /// The server that thread is on, by key, once the fork moved to another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// The threads that hold the items before the fork's own, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<HistoryPart>,
+    /// The revision the fork started at, which none of the items before its own is past.
+    #[serde(default)]
+    pub rev: u64,
+    /// The position of the last item that was merged back, or else the last one before the fork's own.
+    #[serde(default)]
+    pub merged_through: u64,
+    /// What that thread was to the user, which the fork isn't.
+    #[serde(default, skip_serializing_if = "ForkSource::is_thread")]
+    pub was: ForkSource,
+    /// A turn ended since it was forked or last merged back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmerged: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ForkSource {
+    SideChat,
+    /// Another thread's agent started it.
+    Agent,
+    #[default]
+    #[serde(other)]
+    Thread,
+}
+
+impl ForkSource {
+    fn is_thread(&self) -> bool {
+        *self == Self::Thread
+    }
+}
+
+/// The items of `thread_id` up to the position `through`, from where the part before it ends.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct HistoryPart {
+    pub thread_id: String,
+    pub through: u64,
+}
+
+/// A fork that waits to be told to the agent of the thread it was merged back into.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Merging {
+    /// The fork.
+    pub thread_id: String,
+    /// The `MergedBack` item that says so.
+    pub item_id: String,
+    /// The fork's items it is told are those after this position.
+    #[serde(default)]
+    pub after: u64,
 }
 
 /// A thread of a server, by the server's key.
@@ -362,6 +429,8 @@ impl Bot {
             parent: None,
             moved_to: None,
             moved_from: None,
+            forked_from: None,
+            merging: None,
             server_group: None,
             terminals: Vec::new(),
             dialogs: self.dialogs.clone(),
@@ -852,6 +921,8 @@ impl GroupChat {
             parent: None,
             moved_to: None,
             moved_from: None,
+            forked_from: None,
+            merging: None,
             server_group: None,
             terminals: Vec::new(),
             dialogs: self.dialogs.clone(),
@@ -1007,8 +1078,8 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// 7: a dialog the server told the agent of. 8: the files of the thread's folder a reply points at.
 /// 9: the home and the ghost shapes of a bot's face. 10: the scroll and the spool shapes. 11: the face
 /// of a bot that asks with ask_bot, and the bot a notice of its reply is of. 12: the effort an agent
-/// that acts from another thread ran at.
-pub const ITEMS_FORMAT: u32 = 13;
+/// that acts from another thread ran at. 14: forks and what was merged back of them.
+pub const ITEMS_FORMAT: u32 = 14;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -1194,6 +1265,28 @@ pub enum ItemKind {
         face: BotFace,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
+    },
+    /// The thread was forked here from another one, whose title it was: what comes before is that
+    /// thread's.
+    Forked {
+        thread_id: String,
+        title: String,
+        /// The server that thread is on, by key, once the fork moved to another one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        server: Option<String>,
+    },
+    /// A fork of the thread was merged back: `text` is what its agent is told of the fork, with the
+    /// thread's next message. Clients aren't sent `text`.
+    MergedBack {
+        thread_id: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        server: Option<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+        /// A message has carried it to the agent.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        told: bool,
     },
     /// An item of a newer server.
     #[serde(other)]
@@ -1571,6 +1664,15 @@ pub struct NewThread {
     /// The server group it was started from, by its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_group: Option<String>,
+}
+
+/// Where to fork a thread.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ForkPoint {
+    pub thread_id: String,
+    /// The `TurnEnd` of the reply it is forked after; `None` is the last one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
 }
 
 /// A thread of another server, by the server it started on.
@@ -2435,6 +2537,19 @@ pub enum Request {
     /// `Ok` answers at once; the agent's `update` in `ServerInfo` says how it goes.
     UpdateAgent {
         agent: Agent,
+    },
+    /// Makes a thread that goes on from another one's conversation up to one of its replies, in the
+    /// same folder. Its agent starts with its first message. `Sent` answers with its id, as for a
+    /// fork that came before under the same `id`, a UUID the client chose.
+    Fork {
+        id: String,
+        #[serde(flatten)]
+        at: ForkPoint,
+    },
+    /// Has the next message of the thread the fork is from carry what was said in the fork since it
+    /// was forked, or since it was last merged back. `Sent` answers with that thread's id.
+    MergeBack {
+        thread_id: String,
     },
     /// Has the thread's agent go on with what it was doing.
     Continue {
@@ -5155,6 +5270,9 @@ pub struct Queued {
     /// the turn to end and can't steer it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switches_to: Option<HandoffEnd>,
+    /// The fork whose conversation it carries to the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged: Option<Merging>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -5667,7 +5785,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (13, "21ab74a1dc2ed3b9".to_string()),
+            (14, "543799c85104868a".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

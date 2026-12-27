@@ -125,6 +125,8 @@ mod tests {
             moved: None,
             read_only: false,
             out_of_reach: false,
+            forks: false,
+            merges_into: None,
             asleep: None,
         }
     }

@@ -10,6 +10,7 @@ use super::link::{Command, Request};
 use super::tools::{self, McpServers, has_driver_first, shows_all};
 use super::{FORM, MESSAGE, Next, PERMISSION, location, model_id, model_ref, query};
 use crate::agents::{AgentEvent, Background, COMPACT, Turn};
+use crate::forks::ForkAt;
 
 const CANT_BE_SHOWN: &str = "The user can't be shown this form. Continue without it, or ask them in your reply.";
 const SIGN_IN_AGAIN: &str = "OpenCode isn't signed in to this model's provider. Sign in to it again.";
@@ -23,7 +24,7 @@ pub struct Parser {
     folder: String,
     /// The session the turn goes on from, and whether in a session of its own.
     resumes: Option<String>,
-    fork: bool,
+    fork: Option<ForkAt>,
     prompt: Next,
     /// The messages the prompt repeats, which the session may still have unread.
     repeated: Vec<String>,
@@ -46,6 +47,8 @@ pub struct Parser {
     readying: usize,
     accepted: bool,
     ended: bool,
+    /// Nothing of the next turn has come yet.
+    between: bool,
     /// How the turn ended, held until what it was given meanwhile has been read.
     ending: Option<Ending>,
     settles: u32,
@@ -97,7 +100,7 @@ impl Parser {
         Self {
             folder: folder.to_string(),
             resumes: turn.session_id.map(String::from),
-            fork: turn.fork,
+            fork: turn.fork.cloned(),
             prompt: Next {
                 prompt: turn.handoff.map_or_else(|| prompt.to_string(), |handoff| handoff.inline(prompt)),
                 id: prompt_id.to_string(),
@@ -119,6 +122,7 @@ impl Parser {
             readying: 0,
             accepted: false,
             ended: false,
+            between: true,
             ending: None,
             settles: 0,
             context_used: None,
@@ -239,11 +243,15 @@ impl Parser {
     }
 
     fn session_request(&self) -> Request {
-        match (&self.resumes, self.fork) {
-            (Some(session), true) => {
-                Request::new("session", "POST", format!("/api/session/{session}/fork")).with(json!({}))
+        match (&self.resumes, &self.fork) {
+            (Some(session), Some(at)) => {
+                let up_to = match at {
+                    ForkAt::Before(message) => json!({ "before": message }),
+                    ForkAt::Latest | ForkAt::Through(_) => json!({}),
+                };
+                Request::new("session", "POST", format!("/api/session/{session}/fork")).with(up_to)
             }
-            (Some(session), false) => Request::new("session", "GET", format!("/api/session/{session}")),
+            (Some(session), None) => Request::new("session", "GET", format!("/api/session/{session}")),
             (None, _) => {
                 let title: String = self.prompt.prompt.lines().next().unwrap_or_default().chars().take(80).collect();
                 let mut session = json!({
@@ -405,7 +413,8 @@ impl Parser {
             "session.execution.failed" => self.ends(failure(&data["error"])),
             "session.deleted" => vec![AgentEvent::Failed { message: "The session was deleted in OpenCode.".into() }],
             "session.step.started" => {
-                let mut events = vec![AgentEvent::Thinking { active: true }];
+                let mut events: Vec<AgentEvent> = self.began("").into_iter().collect();
+                events.push(AgentEvent::Thinking { active: true });
                 let model = self.step_started(data);
                 events.extend(model.as_deref().and_then(|model| self.chose(model)));
                 events.extend(model.and_then(|model| {
@@ -637,7 +646,12 @@ impl Parser {
     fn taken(&mut self, id: &Value) -> Vec<AgentEvent> {
         let Some(id) = id.as_str().and_then(|id| id.strip_prefix(MESSAGE)) else { return vec![] };
         self.accepted = true;
-        vec![AgentEvent::Taken { id: id.to_string() }]
+        let taken = AgentEvent::Taken { id: id.to_string() };
+        self.began(&format!("{MESSAGE}{id}")).into_iter().chain([taken]).collect()
+    }
+
+    fn began(&mut self, id: &str) -> Option<AgentEvent> {
+        std::mem::take(&mut self.between).then(|| AgentEvent::Began { id: id.to_string() })
     }
 
     fn ends(&mut self, ending: Ending) -> Vec<AgentEvent> {
@@ -695,6 +709,7 @@ impl Parser {
         }
         if let Some(ending) = self.ending.take() {
             self.ended = true;
+            self.between = true;
             events.extend(ending.before);
             let Ending { summary, said: result_text, .. } = ending;
             events.push(AgentEvent::Completed { summary, result_text, preempted: false });
@@ -1018,7 +1033,7 @@ mod tests {
             effort: None,
             access: Access::Full,
             session_id: None,
-            fork: false,
+            fork: None,
             handoff: None,
             mcp: None,
             bot: None,

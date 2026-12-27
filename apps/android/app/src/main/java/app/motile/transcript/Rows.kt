@@ -121,6 +121,8 @@ class RowModel(
         class Handoff(val content: HandoffContent) : Kind
         /** Where the agent summarized its conversation, and how far that shrank its context. */
         class Compaction(val label: String) : Kind
+        /** The thread was forked from another one, or a fork of it was [merged] back: a line that opens the other one by its [url]. */
+        class Fork(val label: String, val url: String, val merged: Boolean) : Kind
         /** A run of one of a bot's routines, first in its run's turn. A quiet one folds the rest under it. */
         class Routine(val run: RoutineRun) : Kind
         /** A page the bot saved, as a card that opens it. */
@@ -221,6 +223,7 @@ class RowModel(
                 "turn_end" -> Kind.TurnEnd(TurnEndContent(json))
                 "handoff" -> Kind.Handoff(HandoffContent(json))
                 "compaction" -> Kind.Compaction(json.string("label"))
+                "fork" -> Kind.Fork(json.string("label"), json.string("url"), json.bool("merged"))
                 "routine" -> Kind.Routine(RoutineRun.of(json))
                 "page" -> Kind.Page(PageCard(json.string("slug"), json.string("title"), json.string("text"), json.optionalString("bot_id")))
                 "member" -> Kind.Member(GroupFace.of(json), json.bool("working"), json.bool("quiet"))

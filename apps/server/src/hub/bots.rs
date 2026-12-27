@@ -189,6 +189,8 @@ impl Hub {
             parent: None,
             moved_to: None,
             moved_from: None,
+            forked_from: None,
+            merging: None,
             server_group: None,
             terminals: Vec::new(),
             dialogs: Vec::new(),

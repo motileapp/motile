@@ -8,8 +8,8 @@ import UIKit
 #endif
 
 /// A skill a message starts, drawn as a chip in the composer and in the transcript: the skill's
-/// symbol and its name in the skill colour, on its wash. The side chat command a message starts
-/// with is one in the working colour, with the side chat's symbol, and so is a thread it links to,
+/// symbol and its name in the skill colour, on its wash. The command of Motile's own a message starts
+/// with is one in the working colour, with the side chat's or the fork's symbol, and so is a thread it links to,
 /// with its project's icon, a reply it quotes or answers, with the quote's or the reply's symbol, and
 /// a file of the thread's folder a reply points at, with the file symbol, and a file attached to the
 /// message that it marks, with its kind's. A model a message names
@@ -17,7 +17,7 @@ import UIKit
 /// names, with the server's icon. A bot it names is one in its colour, with its face.
 enum SkillChip {
     enum Kind {
-        case skill, command, thread, quote, reply, file, model, server, member
+        case skill, command, fork, thread, quote, reply, file, model, server, member
         /// The files attached to the message, by their marks.
         case attachedImage, attachedVideo, attachedFile
 
@@ -25,6 +25,7 @@ enum SkillChip {
             switch self {
             case .skill: .box
             case .command: .messagesSquare
+            case .fork: .gitFork
             case .thread: .messageSquare
             case .quote: .quote
             case .reply: .reply
@@ -37,6 +38,9 @@ enum SkillChip {
             case .attachedFile: .fileText
             }
         }
+
+        /// The kind of the chip of one of Motile's own commands.
+        static func command(_ name: String) -> Self { name == "fork" ? .fork : .command }
 
         /// A link's or a mark's chip, which is one as soon as it is whole.
         var isLink: Bool { self == .thread || self == .quote || self == .reply || self == .server || marksAttachment }

@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::{AgentEvent, ModelUsage, PLAN_TOOL, Settings, ToolImage, Turn, content_images};
 use crate::computer_use::{self, DriverAccess};
+use crate::forks::ForkAt;
 
 const INITIALIZE: u64 = 1;
 const THREAD: u64 = 2;
@@ -318,6 +319,9 @@ impl Parser {
         if let Some(session_id) = turn.session_id {
             thread["threadId"] = json!(session_id);
             thread["excludeTurns"] = json!(true);
+            if let Some(ForkAt::Through(turn_id)) = turn.fork {
+                thread["lastTurnId"] = json!(turn_id);
+            }
         }
         if let Some(mcp) = turn.mcp {
             let headers = json!({"Authorization": format!("Bearer {}", mcp.token)});
@@ -347,7 +351,7 @@ impl Parser {
         Self {
             thread,
             resumes: turn.session_id.is_some(),
-            forks: turn.fork,
+            forks: turn.fork.is_some(),
             prompt: prompt.to_string(),
             prompt_id: prompt_id.to_string(),
             inject: turn.handoff.map(|handoff| handoff.codex_items()),
@@ -930,7 +934,7 @@ mod tests {
             effort: Some("high"),
             access,
             session_id: None,
-            fork: false,
+            fork: None,
             handoff: None,
             mcp: None,
             bot: None,

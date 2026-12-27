@@ -99,6 +99,7 @@ enum class Symbol(val character: String?) {
     Gauge("\uE1BF"),
     GitBranch("\uE0E2"),
     GitCommitHorizontal("\uE0E3"),
+    GitFork("\uE28D"),
     GitMerge("\uE0E4"),
     GitPullRequest("\uE0E5"),
     GitPullRequestClosed("\uE35A"),
@@ -263,6 +264,7 @@ enum class Symbol(val character: String?) {
             "message-square" -> MessageSquare
             "message-square-text" -> MessageSquareText
             "messages-square" -> MessagesSquare
+            "git-fork" -> GitFork
             "link" -> Link
             "arrow-right" -> ArrowRight
             "arrow-left" -> ArrowLeft

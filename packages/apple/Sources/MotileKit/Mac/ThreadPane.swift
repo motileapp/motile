@@ -103,6 +103,7 @@ struct ThreadPane: View {
                 }
                 Spacer(minLength: 0)
                 if !store.rightPanel.isOpen || besidePanel {
+                    mergeButton
                     gitControl
                 }
             }
@@ -113,6 +114,13 @@ struct ThreadPane: View {
             .frame(maxWidth: .infinity)
             .frame(height: proxy.safeAreaInsets.top)
             .offset(y: -proxy.safeAreaInsets.top)
+        }
+    }
+
+    /// Merges a fork back, while there is something new in it to merge.
+    @ViewBuilder private var mergeButton: some View {
+        if store.shownAgent == nil, let fork = store.selectedThread, let source = fork.mergesInto.flatMap(store.anyThread) {
+            ToolbarButton(symbol: .gitMerge, help: "Merge back into \(source.title)") { store.mergeBack(fork) }
         }
     }
 

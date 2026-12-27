@@ -468,6 +468,10 @@ impl Server {
             Request::CancelQueued { thread_id, message_id } => {
                 hub.cancel_queued(&thread_id, &message_id).await.map(|_| Message::Ok)
             }
+            Request::Fork { id, at } => hub.fork(&id, &at).await.map(|thread_id| Message::Sent { thread_id }),
+            Request::MergeBack { thread_id } => {
+                hub.merge_back(&thread_id).await.map(|thread_id| Message::Sent { thread_id })
+            }
             Request::Continue { thread_id, runs_with } => {
                 hub.continue_thread(&thread_id, Ok(caller.sender()), runs_with).await.map(|_| Message::Ok)
             }

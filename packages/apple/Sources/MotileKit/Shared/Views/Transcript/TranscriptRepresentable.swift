@@ -80,6 +80,10 @@ struct TranscriptRepresentable {
             view.startsSideChats = { store.startsSideChats }
             view.onPlaceSettled = { model.settled { store.keepPlace($1, threadID: $0) } }
         }
+        if ofThread || besideThread != nil {
+            view.offersForks = { store.forksReplies(of: model.threadID) }
+            view.onFork = { itemID in model.threadID.flatMap(store.anyThread).map { store.fork($0, after: itemID) } }
+        }
         view.onOpenFileLink = { link, botID in store.openFile(link, botID: botID) }
         view.describeThread = { link in store.summary(of: link) }
         view.onRevealed = { rowID in store.revealed(rowID: rowID) }

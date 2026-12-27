@@ -2,7 +2,7 @@
 //! carry between servers. A batch of a log holds every row written after one change and up to
 //! another; a copy keeps each row with the change its origin gave it, so a copy can be passed on.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, bail};
 use base64::Engine;
@@ -1122,14 +1122,23 @@ impl Store {
         let connection = self.connection();
         let mut statement =
             connection.prepare("SELECT payload FROM copied_items WHERE origin = ?1 AND thread_id = ?2 ORDER BY seq")?;
-        let rows = statement.query_map([origin, thread_id], |row| row.get::<_, String>(0))?;
-        let mut items = Vec::new();
-        for payload in rows {
-            if let Ok(item) = serde_json::from_str(&payload?) {
-                items.push(item);
-            }
+        let mut held_by = |holder: &str| -> rusqlite::Result<Vec<Item>> {
+            let payloads = statement.query_map([origin, holder], |row| row.get::<_, String>(0))?;
+            let payloads = payloads.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(payloads.iter().filter_map(|payload| serde_json::from_str(payload).ok()).collect())
+        };
+        let own = held_by(thread_id)?;
+        let forked_from = read_copied_thread(&connection, origin, thread_id)?.and_then(|thread| thread.forked_from);
+        let Some(forked) = forked_from.filter(|forked| !forked.history.is_empty()) else { return Ok(own) };
+        let mut items = BTreeMap::new();
+        let mut from = 0;
+        for part in &forked.history {
+            let held = held_by(&part.thread_id)?.into_iter().filter(|item| (from..=part.through).contains(&item.seq));
+            items.extend(held.map(|item| (item.seq, item)));
+            from = part.through + 1;
         }
-        Ok(items)
+        items.extend(own.into_iter().map(|item| (item.seq, item)));
+        Ok(items.into_values().collect())
     }
 
     /// Whether the copy of another server holds a thread whose id starts with `prefix`.
@@ -1139,14 +1148,17 @@ impl Store {
     }
 
     pub fn copied_thread(&self, origin: &str, thread_id: &str) -> rusqlite::Result<Option<Thread>> {
-        let payload: Option<String> = self
-            .connection()
-            .query_row("SELECT payload FROM copied_threads WHERE origin = ?1 AND id = ?2", [origin, thread_id], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        Ok(payload.and_then(|payload| serde_json::from_str(&payload).ok()))
+        read_copied_thread(&self.connection(), origin, thread_id)
     }
+}
+
+fn read_copied_thread(connection: &Connection, origin: &str, thread_id: &str) -> rusqlite::Result<Option<Thread>> {
+    let payload: Option<String> = connection
+        .query_row("SELECT payload FROM copied_threads WHERE origin = ?1 AND id = ?2", [origin, thread_id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    Ok(payload.and_then(|payload| serde_json::from_str(&payload).ok()))
 }
 
 /// Keeps a row of a copy unless the copy has it from a later change.

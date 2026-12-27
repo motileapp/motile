@@ -144,6 +144,8 @@ pub fn bot_chat(view: &BotView) -> ThreadInfo {
         moved: None,
         read_only: false,
         out_of_reach: view.out_of_reach,
+        forks: false,
+        merges_into: None,
         asleep: asleep.then(|| view.bot.asleep_at.unwrap_or(view.bot.updated_at)),
     }
 }
@@ -192,6 +194,8 @@ pub fn group_chat(view: &GroupView) -> ThreadInfo {
         moved: None,
         read_only: false,
         out_of_reach: view.out_of_reach,
+        forks: false,
+        merges_into: None,
         asleep: asleep.then(|| view.group.asleep_at.unwrap_or(view.group.updated_at)),
     }
 }

@@ -397,6 +397,9 @@ data class Server(
     /** Whether its threads can be snoozed. */
     val snoozes: Boolean get() = protocolVersion >= 38
 
+    /** It forks threads and merges the forks back. */
+    val forks: Boolean get() = protocolVersion >= 68
+
     /** Whether the server asks its agents for their models when asked to. */
     val refreshesModels: Boolean get() = protocolVersion >= 23
 
@@ -1243,6 +1246,10 @@ data class ThreadInfo(
     val outOfReach: Boolean = false,
     /** It holds so many of the user's messages that deleting it asks for words to be typed. */
     val long: Boolean = false,
+    /** Its replies can be forked. */
+    val forks: Boolean = false,
+    /** The thread it was forked from, while it has something new to merge back there. */
+    val mergesInto: String? = null,
     /** The system dialogs open on its server's screen that may hold up its agent's commands. */
     val dialogs: List<ScreenDialog> = emptyList(),
     /** The id of the server group it was started from. */
@@ -1263,6 +1270,9 @@ data class ThreadInfo(
 
     /** The agent's process is still there, working or monitoring. */
     val busy: Boolean get() = running || monitoring
+
+    /** Whether it can be forked from its last reply. */
+    val canFork: Boolean get() = forks && !running && !deleting
 
     /** It works, or an agent it started does. */
     val working: Boolean get() = running || (children?.running ?: 0) > 0
@@ -1353,6 +1363,8 @@ data class ThreadInfo(
                 readOnly = json.bool("read_only"),
                 outOfReach = json.bool("out_of_reach"),
                 long = json.bool("long"),
+                forks = json.bool("forks"),
+                mergesInto = json.optionalString("merges_into"),
                 dialogs = json.objects("dialogs").map(::ScreenDialog),
                 serverGroup = json.optionalString("server_group"),
             )

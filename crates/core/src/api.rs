@@ -295,6 +295,8 @@ pub enum Command {
     /// turn starting with it. With `side_chat_of`, the message starts a side chat of that thread,
     /// as `/side <question>` or `/btw <question>` sent in the thread does; the answer then says
     /// `side_chat_of`, and without a question has no `message_id`: the side chat waits for one.
+    /// `/fork <message>` forks the thread after its last turn, sends the fork the message when there is
+    /// one, and answers with the fork's `thread_id` and `fork_of`, once the core has the fork.
     /// A side chat's first message may give `new_thread`, the settings it starts with; without it,
     /// it starts with its parent's. A thread the message points its agent at is a link in its text.
     /// Keeps the message in the outbox and answers with its `message_id` at once; the core sends
@@ -314,6 +316,14 @@ pub enum Command {
         shown: Value,
         #[serde(default)]
         side_chat_of: Option<String>,
+    },
+    /// Forks the thread after the turn that ended with `turn`, a turn's end row's item, or after its last
+    /// one. Answers with the fork's `thread_id` once the core has the fork.
+    Fork {
+        server_id: String,
+        thread_id: String,
+        #[serde(default)]
+        turn: Option<String>,
     },
     /// Sends a file of this device to the server, for a message to be sent with. Answers with
     /// its `path` there, and for an image or a video with `media`, the name the `media` command
@@ -1920,6 +1930,12 @@ pub struct ThreadView {
     /// What the user picked for its next message, where that isn't what it runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pick: Option<Pick>,
+    /// Its replies can be forked. It can be forked from its last one while its agent rests.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forks: bool,
+    /// The thread it was forked from, by its id, while it has something new to merge back there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merges_into: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -2051,6 +2067,8 @@ mod tests {
                 out_of_reach: false,
                 long: false,
                 pick: None,
+                forks: false,
+                merges_into: None,
             }),
         };
         let json = serde_json::to_value(event).unwrap();

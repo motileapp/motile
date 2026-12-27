@@ -728,6 +728,7 @@ class AppStore(private val context: Context) {
     /** What the agent did that the right panel shows. */
     val agentTranscript = TranscriptModel()
     val sideChats = SideChats()
+    val forks = Forks(this)
     private var signInSession: SignInSession? = null
     private val lifecycle = Lifecycle()
     val engagement = Engagement()
@@ -1398,6 +1399,7 @@ class AppStore(private val context: Context) {
         markOpenThreadSeen()
         restoreSelection()
         sideChats.threadsChanged()
+        forks.openOnceHere()
     }
 
     private fun upsert(thread: ThreadInfo) {
@@ -1408,6 +1410,7 @@ class AppStore(private val context: Context) {
         openArrivedThreads()
         markOpenThreadSeen()
         sideChats.threadsChanged()
+        forks.openOnceHere()
         before ?: return
         if (!before.isArchived && thread.isArchived && before.pullRequest != thread.pullRequest) revealedThreadID = thread.id
         if (selection != Selection.Thread(thread.id)) return
@@ -3743,6 +3746,7 @@ class AppStore(private val context: Context) {
         val text = draft(scope).trim()
         val attached = attachments(scope)
         val starts = anyThread(key) == null
+        if (!starts && settings.canFork && Forks.asks(text)) return sendFork(text, attached, settings)
         val switchesTo = settings.pick?.switchesTo.takeIf { !starts }
         val steers = !starts && this.steers != alternate && switchesTo == null
         val command = buildMap<String, Any?> {
@@ -3812,6 +3816,7 @@ class AppStore(private val context: Context) {
         val key = draftKey
         val existing = selectedThread
         if (existing != null && canHaveSideChats(existing) && SideChats.asks(text)) return startSideChat(text, attached, existing)
+        if (existing?.canFork == true && Forks.asks(text)) return sendFork(text, attached, existing)
         val command = mutableMapOf<String, Any?>("text" to text, "attachments" to attached.mapNotNull { it.path })
         // Another model can't join the turn that runs.
         val switchesTo = existing?.pick?.switchesTo
@@ -3918,6 +3923,25 @@ class AppStore(private val context: Context) {
             }
             val sideChat = answer.optionalString("thread_id")?.takeIf { answer.optionalString("side_chat_of") == thread.id } ?: return@send
             if (selection == Selection.Thread(thread.id)) sideChats.open(sideChat)
+        }
+    }
+
+    /** Forks the thread with the `/fork` written in its composer and opens the fork. */
+    private fun sendFork(text: String, attached: List<Attachment>, thread: ThreadInfo) {
+        val key = thread.id
+        setText("", key)
+        attachmentsByKey = attachmentsByKey - key
+        val command = mapOf(
+            "server_id" to thread.serverID, "thread_id" to key, "text" to text,
+            "attachments" to attached.mapNotNull { it.path }, "shown" to OutgoingMessage.shown(attached.map { it.attached }, null),
+        )
+        core.send("send", command) { result ->
+            val answer = result.getOrNull()
+            if (answer == null) {
+                alert(result)
+                return@send putBack(key, text, attached.mapNotNull { it.path }, attached.map { it.attached }, thread.serverID)
+            }
+            forks.open(answer)
         }
     }
 

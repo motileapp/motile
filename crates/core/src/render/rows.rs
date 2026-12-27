@@ -328,6 +328,10 @@ pub enum RowKind {
     },
     /// The thread went on with another agent or account from the next turn.
     Handoff { from: HandoffLabel, to: HandoffLabel },
+    /// The thread was forked from another one here, or a fork of it was merged back: "Forked from Fix
+    /// the login", "Merged back from Fix the login fork · Goes with your next message". It opens the
+    /// other thread, by its `url`.
+    Fork { label: String, url: String, merged: bool },
     /// A line across the transcript that says what happened: "Context compacted · 21k → 2.9k
     /// tokens", "Memory saved · New session", or a bot's routine made, "Created routine · Check the deploys".
     Compaction { label: String },
@@ -1793,9 +1797,9 @@ fn present<'a>(
     let mut shown = Vec::new();
     let mut start = 0;
     let is_turn_end = |item: &Item| matches!(item.kind, ItemKind::TurnEnd { .. });
-    let is_handoff = |item: &Item| matches!(item.kind, ItemKind::Handoff { .. });
+    let is_between = stands_between_turns;
     while start < items.len() {
-        if is_handoff(&items[start]) {
+        if is_between(&items[start]) {
             shown.extend(rendered[start].iter().map(Cow::Borrowed));
             start += 1;
             continue;
@@ -1803,20 +1807,20 @@ fn present<'a>(
         // What is loaded on either side of a gap is never one part, as the rest of it isn't there.
         let apart = |index: usize| index > 0 && gap_between(gaps, &items[index - 1], &items[index]);
         let next_turn = (start + 1..items.len()).find(|&index| {
-            starts_turn(&items[index]) || is_handoff(&items[index]) || is_turn_end(&items[index - 1]) || apart(index)
+            starts_turn(&items[index]) || is_between(&items[index]) || is_turn_end(&items[index - 1]) || apart(index)
         });
         let end = next_turn.unwrap_or(items.len());
         let went_on = !items[start..end].iter().any(is_turn_end);
         let part = Part {
             took_message: start > 0
                 && !is_turn_end(&items[start - 1])
-                && !is_handoff(&items[start - 1])
+                && !is_between(&items[start - 1])
                 && !apart(start),
             last: end == items.len() && !settled,
             // The user said more while the agent worked, and the turn has ended since.
             ended_after: items[end..]
                 .first()
-                .filter(|next| went_on && !is_handoff(next) && !apart(end) && items[end..].iter().any(is_turn_end)),
+                .filter(|next| went_on && !is_between(next) && !apart(end) && items[end..].iter().any(is_turn_end)),
             chat,
         };
         present_turn(&items[start..end], &rendered[start..end], part, opened, &mut shown);
@@ -1829,7 +1833,7 @@ fn present<'a>(
 /// Where the work of the part of a turn that has the item at `at` starts, as `present` splits
 /// them, among the loaded items up to the gap before it.
 fn work_start(items: &[Item], gaps: &[Range<u64>], at: usize) -> usize {
-    let is_after = |item: &Item| matches!(item.kind, ItemKind::TurnEnd { .. } | ItemKind::Handoff { .. });
+    let is_after = |item: &Item| matches!(item.kind, ItemKind::TurnEnd { .. }) || stands_between_turns(item);
     let mut start = at;
     while start > 0
         && !starts_turn(&items[start])
@@ -2590,6 +2594,15 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         ItemKind::Handoff { from, to, .. } => {
             vec![row(0, RowKind::Handoff { from: HandoffLabel::new(from), to: HandoffLabel::new(to) })]
         }
+        ItemKind::Forked { thread_id, title, server } => {
+            let url = thread_links::url(server.as_deref(), thread_id);
+            vec![row(0, RowKind::Fork { label: format!("Forked from {title}"), url, merged: false })]
+        }
+        ItemKind::MergedBack { thread_id, title, server, told, .. } => {
+            let url = thread_links::url(server.as_deref(), thread_id);
+            let waits = if *told { "" } else { " · Goes with your next message" };
+            vec![row(0, RowKind::Fork { label: format!("Merged back from {title}{waits}"), url, merged: true })]
+        }
         ItemKind::Compaction { before, after } => {
             vec![row(0, RowKind::Compaction { label: compaction_label(*before, *after) })]
         }
@@ -2705,6 +2718,11 @@ fn compaction_label(before: Option<u64>, after: Option<u64>) -> String {
     }
 }
 
+/// Whether the item says what happened to the thread between two turns, and is part of neither.
+fn stands_between_turns(item: &Item) -> bool {
+    matches!(item.kind, ItemKind::Handoff { .. } | ItemKind::Forked { .. } | ItemKind::MergedBack { .. })
+}
+
 /// An item's own rows, as the transcript renders them when nothing streams.
 pub fn rendered(item: &Item, cwd: &str) -> Vec<Row> {
     render(item, cwd, &Started::default(), None)
@@ -2728,7 +2746,9 @@ pub fn searched_text(row: &Row) -> Option<Cow<'_, str>> {
             Some(Cow::Borrowed(text))
         }
         RowKind::Prose { prose } => Some(Cow::Borrowed(&prose.text)),
-        RowKind::Compaction { label } | RowKind::ServerNote { label, .. } => Some(Cow::Borrowed(label)),
+        RowKind::Compaction { label } | RowKind::ServerNote { label, .. } | RowKind::Fork { label, .. } => {
+            Some(Cow::Borrowed(label))
+        }
         RowKind::Handoff { from, to } => {
             let account = |end: &HandoffLabel| end.account.clone().unwrap_or_default();
             Some(Cow::Owned([from.label.clone(), account(from), to.label.clone(), account(to)].join("\n")))
@@ -3244,6 +3264,7 @@ fn in_open_folds(shown: &[Cow<'_, Row>]) -> HashMap<String, bool> {
             | RowKind::Member { .. }
             | RowKind::Routine { .. }
             | RowKind::Handoff { .. }
+            | RowKind::Fork { .. }
             | RowKind::Moved { .. } => open = None,
             _ => {
                 if let Some(fold) = open {
@@ -4386,6 +4407,36 @@ mod tests {
     }
 
     #[test]
+    fn a_fork_and_a_merge_stand_on_lines_between_the_turns() {
+        let mut transcript = Transcript::new("");
+        let ended = || ItemKind::TurnEnd { summary: Default::default() };
+        let (thread_id, title) = ("f".to_string(), "Blue one".to_string());
+        let merged = |told: bool| ItemKind::MergedBack {
+            thread_id: thread_id.clone(),
+            title: title.clone(),
+            server: None,
+            text: String::new(),
+            told,
+        };
+        let forked = ItemKind::Forked { thread_id: thread_id.clone(), title: title.clone(), server: Some("s".into()) };
+        for (id, seq, kind) in [("a", 1, ended()), ("b", 2, forked), ("c", 3, merged(false))] {
+            transcript.upsert(item(id, seq, kind), false);
+        }
+        let lines = |transcript: &Transcript| -> Vec<(String, String)> {
+            let fork = |row: &Row| match &row.kind {
+                RowKind::Fork { label, url, .. } => Some((label.clone(), url.clone())),
+                _ => None,
+            };
+            transcript.rows().iter().filter_map(fork).collect()
+        };
+        let shown = lines(&transcript);
+        assert_eq!(shown[0], ("Forked from Blue one".to_string(), "motile://thread/s/f".to_string()));
+        assert_eq!(shown[1].0, "Merged back from Blue one · Goes with your next message");
+        transcript.upsert(item("c", 3, merged(true)), false);
+        assert_eq!(lines(&transcript)[1].0, "Merged back from Blue one");
+    }
+
+    #[test]
     fn rows_are_flat_json_objects_tagged_by_kind() {
         let mut transcript = Transcript::new("");
         transcript.upsert(assistant("a", 0, "Hi **you**\n\n```sh\nls\n```"), false);
@@ -4432,7 +4483,9 @@ mod tests {
             RowKind::FoldEnd => "fold end".to_string(),
             RowKind::TurnEnd { folded, .. } => format!("end{}", if *folded { " folded" } else { "" }),
             RowKind::Handoff { from, to } => format!("{} -> {}", from.label, to.label),
-            RowKind::Compaction { label } | RowKind::ServerNote { label, .. } => label.clone(),
+            RowKind::Compaction { label } | RowKind::ServerNote { label, .. } | RowKind::Fork { label, .. } => {
+                label.clone()
+            }
             RowKind::Agent { agent } => {
                 let card = agent.card.map(|card| format!(" {card:?}")).unwrap_or_default();
                 format!("({}: {}{card})", agent.title, agent.label)
@@ -5530,6 +5583,7 @@ mod tests {
             side_chats: Vec::new(),
             runs_with: None,
             switches_to: None,
+            merged: None,
         };
         let statuses = |transcript: &Transcript| {
             let rows = transcript.rows().iter().filter_map(|row| match &row.kind {
@@ -5596,6 +5650,7 @@ mod tests {
             side_chats: Vec::new(),
             runs_with: None,
             switches_to: None,
+            merged: None,
         };
         let mut transcript = Transcript::new("");
         transcript.load(vec![assistant("a", 0, "Working on it.")]);
@@ -6120,6 +6175,7 @@ mod tests {
             side_chats: Vec::new(),
             runs_with: None,
             switches_to: None,
+            merged: None,
         };
         let runs = |chat: &Transcript| {
             let rows = chat.rows().iter().filter_map(|row| match row.kind {

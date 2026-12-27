@@ -103,6 +103,7 @@ enum Symbol: String {
     case gauge = "\u{e1bf}"
     case gitBranch = "\u{e0e2}"
     case gitCommitHorizontal = "\u{e0e3}"
+    case gitFork = "\u{e28d}"
     case gitMerge = "\u{e0e4}"
     case gitPullRequest = "\u{e0e5}"
     case gitPullRequestClosed = "\u{e35a}"

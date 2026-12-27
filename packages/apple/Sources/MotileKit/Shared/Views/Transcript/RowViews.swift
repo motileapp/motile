@@ -53,6 +53,9 @@ protocol RowOwner: AnyObject {
     /// Whether the messages and the replies can be quoted and answered in the draft: not in a side
     /// chat's or an agent's.
     var quotesReplies: Bool { get }
+    /// Whether a turn's reply offers to fork the thread after it.
+    var forksReplies: Bool { get }
+    func fork(after itemID: String)
     /// A bot's or a group's chat, whose messages sit as close as a messenger's.
     var chat: Bool { get }
     /// Quotes the words of the message or the reply the row shows in the draft.
@@ -296,7 +299,7 @@ class RowView: FlippedView {
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .ui(let content):
             return ProgramRowView.height(content, width: width, chat: row.chat, underLine: row.underLine)
-        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .routine, .page, .member, .time, .serverNote, .showScreen, .foldEnd, .moved, .queued, .gap,
+        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .fork, .routine, .page, .member, .time, .serverNote, .showScreen, .foldEnd, .moved, .queued, .gap,
             .unknown:
             return estimateInColumn(row, width: width)
         }
@@ -373,6 +376,8 @@ class RowView: FlippedView {
             return ShowScreenRowView.height
         case .foldEnd:
             return row.above + FoldRule.height
+        case .fork(let fork):
+            return NoteLineRowView.height(label: fork.label, width: width, apart: row.apart)
         case .moved(let moved):
             return NoteLineRowView.height(label: moved.label, width: width, apart: row.apart)
         case .routine(let run):
@@ -420,6 +425,7 @@ class RowView: FlippedView {
         case .showScreen: return ShowScreenRowView()
         case .foldEnd: return FoldEndRowView()
         case .moved: return MovedRowView()
+        case .fork: return ForkRowView()
         case .routine: return RoutineRowView()
         case .page: return PageCardRowView()
         case .member: return MemberRowView()
@@ -450,6 +456,7 @@ class RowView: FlippedView {
         case .showScreen: return "showScreen"
         case .foldEnd: return "foldEnd"
         case .moved: return "moved"
+        case .fork: return "fork"
         case .routine: return "routine"
         case .page: return "page"
         case .member: return "member"
@@ -2116,7 +2123,7 @@ final class ChangesRowView: RowView {
     }
 }
 
-/// Closes a turn: a way to copy the reply and when it ended.
+/// Closes a turn: ways to copy the reply, answer it and fork the thread after it, and when it ended.
 final class TurnEndRowView: RowView {
     static let height = MessageMeta.height + 10
 
@@ -2143,6 +2150,10 @@ final class TurnEndRowView: RowView {
         meta.onReply = owner?.quotesReplies == true ? { [weak self] in
             guard let self else { return }
             self.owner?.reply(to: self.rowID)
+        } : nil
+        meta.onFork = owner?.forksReplies == true ? { [weak self] in
+            guard let self else { return }
+            self.owner?.fork(after: self.itemID)
         } : nil
         meta.show(end.stamp)
     }
@@ -3092,6 +3103,30 @@ final class MovedRowView: NoteLineRowView {
     }
 }
 
+/// Which thread this one was forked from, or which fork of it was merged back. It opens that thread.
+final class ForkRowView: NoteLineRowView {
+    private var fork: ForkLine?
+
+    override var label: String { fork?.label ?? "" }
+    override var symbol: Symbol { fork?.merged == true ? .gitMerge : .gitFork }
+    override var chevron: Symbol? { .arrowUpRight }
+    override var color: PlatformColor { Theme.process }
+    override var link: Bool { true }
+
+    override func press() {
+        guard let link = fork.flatMap({ URL(string: $0.url) }).flatMap(ThreadLink.init(url:)) else { return }
+        owner?.openThreadLink(link)
+    }
+
+    override func configure(_ row: RowModel) {
+        super.configure(row)
+        guard case .fork(let fork) = row.kind else { return }
+        self.fork = fork
+        describeHeader("\(fork.label). Open that thread")
+        redraw()
+    }
+}
+
 /// A run of a bot's routine: its name, when it started and how it went. A quiet run opens onto
 /// what the bot did.
 final class RoutineRowView: NoteLineRowView {
@@ -3118,8 +3153,8 @@ final class RoutineRowView: NoteLineRowView {
     }
 }
 
-/// Under a message or a reply: a button that copies it, one that answers it where it can be
-/// answered, and when it was sent, in that order from the side the message is on. Where there is a
+/// Under a message or a reply: a button that copies it, one that answers it and one that forks the
+/// thread after it where they can be, and when it was sent, in that order from the side the message is on. Where there is a
 /// pointer it is only seen while the pointer is over its message.
 final class MessageMeta: FlippedView {
     static let height = IconButton.side
@@ -3132,7 +3167,16 @@ final class MessageMeta: FlippedView {
         didSet {
             guard (onReply == nil) != (replyButton == nil) else { return }
             replyButton?.removeFromSuperview()
-            replyButton = onReply == nil ? nil : makeReplyButton()
+            replyButton = onReply == nil ? nil : makeButton(.reply, "Reply") { [weak self] in self?.onReply?() }
+            layoutNow()
+        }
+    }
+    /// Forks the thread after the reply, with a button after the others.
+    var onFork: (() -> Void)? {
+        didSet {
+            guard (onFork == nil) != (forkButton == nil) else { return }
+            forkButton?.removeFromSuperview()
+            forkButton = onFork == nil ? nil : makeButton(.gitFork, "Fork from here") { [weak self] in self?.onFork?() }
             layoutNow()
         }
     }
@@ -3147,6 +3191,7 @@ final class MessageMeta: FlippedView {
     private let time = TextLabel(font: Theme.smallFont, color: Theme.mutedStrongerForeground)
     private var button: IconButton?
     private var replyButton: IconButton?
+    private var forkButton: IconButton?
     private var copied = false
 
     init(trailing: Bool, tooltip: String) {
@@ -3167,8 +3212,8 @@ final class MessageMeta: FlippedView {
         layoutNow()
     }
 
-    private func makeReplyButton() -> IconButton {
-        let button = IconButton(symbol: .reply, tooltip: "Reply") { [weak self] in self?.onReply?() }
+    private func makeButton(_ symbol: Symbol, _ tooltip: String, press: @escaping () -> Void) -> IconButton {
+        let button = IconButton(symbol: symbol, tooltip: tooltip, action: press)
         button.quiet = true
         addSubview(button)
         return button
@@ -3188,17 +3233,22 @@ final class MessageMeta: FlippedView {
         let natural = time.natural.width
         let words = ceil(time.string.size(withAttributes: [.font: Theme.smallFont]).width)
         let room = max(0, (natural - words) / 2)
-        let buttons = replyButton == nil ? side : side * 2
+        let after = [replyButton, forkButton].compactMap { $0 }
+        let buttons = side * CGFloat(after.count + 1)
         let timeWidth = min(natural, max(0, bounds.width - buttons - Self.gap + room))
         guard trailing else {
             button.frame = CGRect(x: 0, y: 0, width: side, height: side)
-            replyButton?.frame = CGRect(x: side, y: 0, width: side, height: side)
+            for (index, button) in after.enumerated() {
+                button.frame = CGRect(x: side * CGFloat(index + 1), y: 0, width: side, height: side)
+            }
             time.frame = CGRect(x: buttons + Self.gap - room, y: lineY, width: timeWidth, height: lineHeight)
             return
         }
         // A message's is a reply's mirrored: copy at the side its message is on, then reply, then the time.
         button.frame = CGRect(x: bounds.width - side, y: 0, width: side, height: side)
-        replyButton?.frame = CGRect(x: bounds.width - buttons, y: 0, width: side, height: side)
+        for (index, button) in after.enumerated() {
+            button.frame = CGRect(x: bounds.width - side * CGFloat(index + 2), y: 0, width: side, height: side)
+        }
         time.frame = CGRect(x: bounds.width - buttons - Self.gap + room - timeWidth, y: lineY, width: timeWidth, height: lineHeight)
     }
 

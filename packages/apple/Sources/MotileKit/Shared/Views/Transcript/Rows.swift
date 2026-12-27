@@ -169,6 +169,8 @@ final class RowModel {
         case handoff(HandoffContent)
         /// The agent summarized its conversation; the core's label says how far the context shrank.
         case compaction(String)
+        /// The thread was forked from another one, or a fork of it was merged back; the row opens it.
+        case fork(ForkLine)
         /// A run of one of a bot's routines, first in its run's turn. A quiet one folds the rest under it.
         case routine(RoutineRun)
         /// A page the bot saved, as a card that opens it.
@@ -325,6 +327,8 @@ final class RowModel {
             kind = .handoff(HandoffContent(json: json))
         case "compaction":
             kind = .compaction(json.string("label"))
+        case "fork":
+            kind = .fork(ForkLine(label: json.string("label"), url: json.string("url"), merged: json.bool("merged")))
         case "routine":
             kind = .routine(RoutineRun(json: json))
         case "page":
@@ -876,6 +880,14 @@ struct AgentsContent {
         durationMs = (json["duration_ms"] as? NSNumber)?.intValue
         open = json.bool("open")
     }
+}
+
+/// Which thread this one was forked from, or which fork of it was merged back.
+struct ForkLine {
+    let label: String
+    /// Opens the other thread.
+    let url: String
+    let merged: Bool
 }
 
 /// The thread went on with another agent or account: the model before and the one after.

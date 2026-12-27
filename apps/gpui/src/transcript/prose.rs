@@ -51,7 +51,7 @@ impl Chip {
             (Some(_), _, _, _) => Kind::Quote,
             (None, Some(_), _, _) => Kind::Thread,
             (None, None, Some(_), _) => Kind::File,
-            (None, None, None, true) => Kind::Command,
+            (None, None, None, true) => Kind::command(&chip.name),
             (None, None, None, false) => Kind::Skill,
         };
         let url = chip

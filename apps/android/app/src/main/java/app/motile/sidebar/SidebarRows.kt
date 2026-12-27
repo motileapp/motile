@@ -200,6 +200,8 @@ fun MenuBuilder.threadMenu(store: AppStore, thread: ThreadInfo, rename: (ThreadI
         thread.section == ThreadSection.Snoozed -> item("Wake") { store.wake(listOf(thread.id)) }
         store.snoozes(thread) -> submenu("Snooze") { snoozeItems(store, listOf(thread.id), fromSidebar = true) }
     }
+    if (thread.canFork) item("Fork") { store.forks.fork(thread) }
+    if (thread.mergesInto != null) item("Merge Back") { store.forks.mergeBack(thread) }
     item("Rename") { rename(thread) }
     if (store.canMove(thread)) item("Move to Server") { store.chooseMove(thread) }
     projectItems(store, thread)

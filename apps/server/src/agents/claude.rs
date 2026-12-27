@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::{AgentEvent, Background, ModelUsage, Turn, content_images};
 use crate::computer_use::{self, DriverAccess};
+use crate::forks::ForkAt;
 use crate::mcp::McpAccess;
 
 /// Background tasks that watch a command: the Monitor tool's and shells left running.
@@ -34,6 +35,8 @@ const WORKFLOW_TASK: &str = "local_workflow";
 const AGENT_ID: &str = "agentId: ";
 /// What Claude Code says when the session it was told to resume isn't in its folder.
 pub const NO_CONVERSATION: &str = "No conversation found";
+/// What it says when the session it is to fork has no such message.
+const NO_MESSAGE: &str = "No message found with message.uuid";
 /// What the answer to `mcp_lines` is known by.
 const MCP_SETUP: &str = "mcp_setup:";
 /// How claude.ai's connectors are named among the MCP servers.
@@ -95,8 +98,11 @@ pub fn arguments(turn: &Turn) -> Vec<String> {
     if let Some(session_id) = turn.session_id {
         arguments.extend(["--resume".to_string(), session_id.to_string()]);
     }
-    if turn.fork {
+    if let Some(at) = turn.fork {
         arguments.push("--fork-session".to_string());
+        if let ForkAt::Through(message) = at {
+            arguments.extend(["--resume-session-at".to_string(), message.clone()]);
+        }
     }
     arguments.extend(["--append-system-prompt".to_string(), super::instructions(turn)]);
     arguments
@@ -369,7 +375,8 @@ impl Parser {
             }
             Some("assistant") => {
                 let grown = self.note_context(&object["message"]["usage"]);
-                self.parse_assistant(&object["message"]).into_iter().chain(grown).collect()
+                let mark = object["uuid"].as_str().map(|id| AgentEvent::Mark { id: id.to_string() });
+                self.parse_assistant(&object["message"]).into_iter().chain(grown).chain(mark).collect()
             }
             Some("user") if object["isReplay"] == true => {
                 let taken = object["uuid"].as_str().map(|id| AgentEvent::Taken { id: id.to_string() });
@@ -805,7 +812,8 @@ fn parse_control_request(object: &Value) -> Vec<AgentEvent> {
 fn missing_session(result: &Value) -> bool {
     let errors = result["errors"].as_array().map(Vec::as_slice).unwrap_or_default();
     let said = errors.iter().chain([&result["result"]]).filter_map(Value::as_str);
-    result["is_error"] == true && said.into_iter().any(|text| text.contains(NO_CONVERSATION))
+    result["is_error"] == true
+        && said.into_iter().any(|text| text.contains(NO_CONVERSATION) || text.contains(NO_MESSAGE))
 }
 
 /// A result's `modelUsage`: what its process's session has spent on each model.
@@ -1647,7 +1655,7 @@ mod tests {
             effort: None,
             access: Access::Supervised,
             session_id: None,
-            fork: false,
+            fork: None,
             handoff: None,
             mcp: Some(&mcp),
             bot: None,
@@ -1720,7 +1728,7 @@ mod tests {
             effort: None,
             access: Access::Supervised,
             session_id: None,
-            fork: false,
+            fork: None,
             handoff: None,
             mcp: Some(&mcp),
             bot: None,
@@ -1782,7 +1790,7 @@ mod tests {
             effort: None,
             access: Access::Supervised,
             session_id: None,
-            fork: false,
+            fork: None,
             handoff: None,
             mcp,
             bot: None,
@@ -1815,7 +1823,7 @@ mod tests {
             effort: None,
             access: Access::Full,
             session_id: None,
-            fork: false,
+            fork: None,
             handoff: None,
             mcp: None,
             gateway_token: None,
@@ -1891,7 +1899,7 @@ mod tests {
                 effort: None,
                 access: Access::Full,
                 session_id,
-                fork: session_id.is_some(),
+                fork: session_id.map(|_| &ForkAt::Latest),
                 handoff: None,
                 mcp,
                 bot: None,

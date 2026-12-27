@@ -121,6 +121,9 @@ extension AppStore {
         let text = draft(scope).trimmingCharacters(in: .whitespacesAndNewlines)
         let (key, attached) = (sideChat.threadID, attachments(scope))
         let starts = !sideChat.opened
+        if !starts, let thread = anyThread(key), forks(thread), AppStore.asksToFork(text) {
+            return askApart(["server_id": thread.serverID, "thread_id": key, "text": text], key: key, attached: attached)
+        }
         let switchesTo = anyThread(key)?.pick?.switchesTo
         let steers = !starts && self.steers != alternate && switchesTo == nil
         var command: JSON = [

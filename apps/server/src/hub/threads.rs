@@ -9,15 +9,17 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use motile_protocol::search::{self, Matcher};
 use motile_protocol::wire::{
-    Ask, Interruption, Message, NewThread, NewWorktree, Project, Speaker, Thread, ThreadChange, ThreadMatch,
+    Ask, ForkPoint, Interruption, ItemKind, Message, NewThread, NewWorktree, Project, Speaker, Thread, ThreadChange,
+    ThreadMatch,
 };
 use serde_json::{Value, json};
 
 use super::children::{agent_key, live_status, parse_agent, pick_access};
-use super::{Caller, Hub, NewMessage};
+use super::{Caller, Hub, NewMessage, new_id};
 use crate::git;
 use crate::mcp::{
-    AddProject, CreateThread, LinkPullRequest, ListThreads, QueueAction, ReadPullRequest, ThreadQueue, UpdateThread,
+    AddProject, CreateThread, ForkThread, LinkPullRequest, ListThreads, QueueAction, ReadPullRequest, ThreadQueue,
+    UpdateThread,
 };
 
 const LISTED: usize = 30;
@@ -114,6 +116,57 @@ impl Hub {
             self.update(&thread_id, change, self.agent_actor(caller).await).await?;
         }
         self.thread_json_of(&thread_id).await
+    }
+
+    /// Forks a thread after one of its turns, as the user forks one, and sends the fork its first
+    /// message when there is one.
+    pub async fn fork_thread(self: &Arc<Self>, caller: &Caller, fork: ForkThread) -> anyhow::Result<Value> {
+        let request = fork.request_id.clone().filter(|id| !id.is_empty()).map(|id| (caller.key(), id));
+        if let Some(forked) = request.as_ref().and_then(|request| self.lock_started().get(request).cloned()) {
+            return self.thread_json_of(&forked).await;
+        }
+        let source_id = self.own_or_reached(caller, fork.thread_id).await?;
+        let turn = match fork.item_id.filter(|id| !id.is_empty()) {
+            Some(item_id) => Some(self.turn_of(&source_id, &item_id)?),
+            None => None,
+        };
+        let thread_id = self.fork(&new_id(), &ForkPoint { thread_id: source_id, turn }).await?;
+        if let Some(request) = request {
+            self.lock_started().insert(request, thread_id.clone());
+        }
+        if let Some(title) = fork.title.filter(|title| !title.trim().is_empty()) {
+            let change = ThreadChange { title: Some(title), ..ThreadChange::default() };
+            self.update(&thread_id, change, self.agent_actor(caller).await).await?;
+        }
+        if let Some(prompt) = fork.prompt.map(|prompt| prompt.trim().to_string()).filter(|prompt| !prompt.is_empty()) {
+            let message = NewMessage::text(prompt, self.agent_actor(caller).await);
+            self.send_started_by(Some(thread_id.clone()), None, message, Some(caller)).await?;
+        }
+        self.thread_json_of(&thread_id).await
+    }
+
+    /// The end of the turn an item of the thread is in.
+    fn turn_of(&self, thread_id: &str, item_id: &str) -> anyhow::Result<String> {
+        let item = self.store.item(thread_id, item_id)?.context("That thread has no item with that id.")?;
+        let mut end = None;
+        self.store.walk_items(thread_id, item.seq, false, |item| {
+            let ends = item.parent.is_none() && matches!(item.kind, ItemKind::TurnEnd { .. });
+            end = ends.then_some(item.id);
+            end.is_none()
+        })?;
+        end.context("That turn hasn't ended yet.")
+    }
+
+    /// Merges a fork back, when the caller may drive both it and the thread it is from.
+    pub async fn merge_thread_back(self: &Arc<Self>, caller: &Caller, thread_id: &str) -> anyhow::Result<Value> {
+        self.own_or_reached(caller, Some(thread_id.to_string())).await?;
+        let fork = self.thread(thread_id).await.context("That thread is no longer on your server.")?;
+        let forked = fork.forked_from.context("That thread isn't a fork.")?;
+        if forked.server.is_none() && self.slot(&forked.thread_id).is_some() {
+            self.own_or_reached(caller, Some(forked.thread_id)).await?;
+        }
+        let source_id = self.merge_back(thread_id).await?;
+        self.thread_json_of(&source_id).await
     }
 
     /// Your server's threads, the last active first, or those a search finds, the best first.
@@ -422,6 +475,9 @@ impl Hub {
         }
         if let Some(parent) = thread.side_chat_of() {
             read["side_chat_of"] = json!(parent);
+        }
+        if let Some(forked) = &thread.forked_from {
+            read["forked_from"] = json!({"thread_id": forked.thread_id, "server": forked.server});
         }
         if let Some(at) = &thread.moved_to {
             read["moved_to"] = json!(at);

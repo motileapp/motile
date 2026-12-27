@@ -851,10 +851,13 @@ def create(handler, body, given):
 
 
 def fork(handler, body, given, ident):
-    record({"fork": ident})
+    record({"fork": ident, **body})
     before = session_of(ident)
     if not before.log:
         raise Refused(400, {"message": "The session is empty.", "kind": "empty_session"})
+    if body.get("before") and not any(event["type"] == "session.inbox.enqueued"
+                                      and event["data"]["inboxID"] == body["before"] for event in before.log):
+        raise Refused(404, {"message": f"Message not found: {body['before']}"})
     session = Session(directory=before.directory, permissions=before.permissions, model=before.model, title=before.title)
     with LOCK:
         SESSIONS[session.id] = session

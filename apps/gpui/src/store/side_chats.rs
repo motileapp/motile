@@ -255,6 +255,9 @@ impl Store {
         let attached = self.attachments(&scope);
         let switches_to = self.composer_thread(&scope).and_then(|thread| thread.switches_to().cloned());
         let steers = self.steers() != alternate && switches_to.is_none();
+        let forks = self.side_chat.as_ref().filter(|side_chat| side_chat.opened);
+        let forks = forks.and_then(|side_chat| self.threads.get(&side_chat.thread_id));
+        let forks = forks.is_some_and(|thread| self.asks_to_fork(thread, &text));
         let Some(side_chat) = self.side_chat.as_mut() else { return };
         let (thread_id, starts) = (side_chat.thread_id.clone(), !side_chat.opened);
         let steers = steers && !starts;
@@ -286,6 +289,11 @@ impl Store {
             side_chat_of: starts.then(|| side_chat.parent_id.clone()),
         };
         side_chat.version += 1;
+        if forks {
+            self.set_text(String::new(), &thread_id);
+            self.attachments_by_key.remove(&thread_id);
+            return self.send_fork(command, thread_id, text, attached);
+        }
         let queued = side_chat.activity.running && !steers && !starts;
         if starts {
             side_chat.activity = Activity::starting();

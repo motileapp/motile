@@ -516,7 +516,9 @@ extension AppStore {
         #else
         let details: [RowAction] = []
         #endif
-        let actions = [archive] + snooze + move + projects + [RowAction(title: "Rename") { rename(thread) }] + details
+        let fork = forks(thread) ? [RowAction(title: "Fork") { self.fork(thread) }] : []
+        let merge = thread.mergesInto == nil ? [] : [RowAction(title: "Merge Back") { self.mergeBack(thread) }]
+        let actions = [archive] + snooze + fork + merge + move + projects + [RowAction(title: "Rename") { rename(thread) }] + details
         return [actions, [RowAction(title: "Delete", destructive: true) { delete(thread) }]]
     }
 

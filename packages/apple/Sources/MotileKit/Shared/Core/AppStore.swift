@@ -791,6 +791,8 @@ final class AppStore {
     var sideChat: SideChat?
     /// The side chat whose composer is to take the keys once the panel shows it.
     @ObservationIgnored var sideChatToFocus: String?
+    /// A fork that is shown as soon as its server told of it.
+    @ObservationIgnored var forkToOpen: String?
     @ObservationIgnored private var signInSession: SignInSession?
     @ObservationIgnored private let lifecycle = Lifecycle()
     @ObservationIgnored private let engagement = Engagement()
@@ -1586,6 +1588,7 @@ final class AppStore {
         defer {
             showSelectedThread()
             if sideChat?.threadID == id { openSideChatThread() }
+            if forkToOpen == id { openForkOnceHere() }
         }
         place(thread, id: id)
     }
@@ -3894,10 +3897,10 @@ final class AppStore {
         // Another model can't join the turn that runs.
         let switchesTo = existing?.pick?.switchesTo
         let steers = existing != nil && self.steers != alternate && switchesTo == nil
-        if let thread = existing, startsSideChats, AppStore.asksOnTheSide(text) {
+        if let thread = existing, startsSideChats && AppStore.asksOnTheSide(text) || forks(thread) && AppStore.asksToFork(text) {
             command["server_id"] = thread.serverID
             command["thread_id"] = thread.id
-            return askOnTheSide(command, key: key)
+            return askApart(command, key: key, attached: attached)
         }
         if let thread = existing {
             command["server_id"] = thread.serverID
@@ -4011,18 +4014,23 @@ final class AppStore {
             "server_id": thread.serverID, "side_chat_of": thread.id, "text": draft.trimmingCharacters(in: .whitespacesAndNewlines),
             "attachments": attached.compactMap(\.path), "shown": OutgoingMessage.shown(attached.map(\.attached)),
         ]
-        askOnTheSide(command, key: draftKey)
+        askApart(command, key: draftKey, attached: attached)
     }
 
-    /// Starts the side chat the command asks for, and shows it beside the thread.
-    private func askOnTheSide(_ command: JSON, key: String) {
-        let (text, attached) = (draft, attachments)
-        draft = ""
+    /// Starts the side chat or the fork the command asks for, and shows it.
+    func askApart(_ command: JSON, key: String, attached: [Attachment]) {
+        let text = command.string("text")
+        var command = command
+        command["attachments"] = attached.compactMap(\.path)
+        command["shown"] = OutgoingMessage.shown(attached.map(\.attached))
+        setText("", for: key)
         attachmentsByKey[key] = nil
         core.send("send", command) { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(let answer): self.openStartedSideChat(answer)
+            case .success(let answer):
+                self.openStartedSideChat(answer)
+                self.openFork(answer)
             case .failure(let error):
                 self.setText(text, for: key)
                 self.attachmentsByKey[key] = attached.isEmpty ? nil : attached

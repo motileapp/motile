@@ -293,6 +293,19 @@ enum DemoDriver {
         case "reply":
             guard let row = store.transcript.rows.last(where: { if case .turnEnd = $0.kind { true } else { false } }) else { return }
             store.reply(to: row.id)
+        case "fork":
+            // From the last reply, or from the first one that says the words.
+            guard let thread = store.selectedThread else { return }
+            guard !rest.isEmpty else { return store.fork(thread) }
+            let rows = store.transcript.rows.drop { row in
+                guard case .prose(let text, _) = row.kind else { return true }
+                return !text.string.localizedCaseInsensitiveContains(rest)
+            }
+            guard let end = rows.first(where: { if case .turnEnd = $0.kind { true } else { false } }) else { return }
+            store.fork(thread, after: end.itemID)
+        case "merge":
+            guard let thread = store.selectedThread else { return }
+            store.mergeBack(thread)
         case "follow":
             let links = store.transcript.rows.reversed().lazy.compactMap { row -> QuoteLink? in
                 guard case .user(let text, _, _, _, _, _) = row.kind else { return nil }

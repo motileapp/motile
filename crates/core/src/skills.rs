@@ -183,25 +183,62 @@ const SERVER_SYMBOL: &str = "server";
 const SERVER_GROUP_SYMBOL: &str = "group";
 const BOT_SYMBOL: &str = "bot";
 
-/// Motile's own commands, which start a side chat of the thread.
-const SIDE_CHAT_COMMANDS: [(&str, &str); 2] =
-    [("side", "Ask a side question in a side chat"), ("btw", "Ask a side question in a side chat, as /side does")];
 const SIDE_CHAT_SYMBOL: &str = "messages-square";
+const FORK_SYMBOL: &str = "git-fork";
 
-/// The question of a message that starts a side chat, `/side <question>` or `/btw <question>`,
-/// `$` in place of `/` too, which may be empty.
-pub fn side_question(text: &str) -> Option<&str> {
-    side_command(text).map(|(range, _)| text[range.end..].trim())
+/// What a command of Motile's own does with the message that starts with it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Command {
+    SideChat,
+    Fork,
 }
 
-/// The side chat command a message starts with: where it is, and its name.
-fn side_command(text: &str) -> Option<(Range<usize>, &'static str)> {
+/// Motile's own commands, `$` in place of `/` too.
+const COMMANDS: [(&str, &str, Command); 3] = [
+    ("side", "Ask a side question in a side chat", Command::SideChat),
+    ("btw", "Ask a side question in a side chat, as /side does", Command::SideChat),
+    ("fork", "Go on from the last reply in a new thread", Command::Fork),
+];
+
+/// Which of Motile's own commands a thread takes.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Commands {
+    pub side_chats: bool,
+    pub forks: bool,
+}
+
+impl Commands {
+    fn takes(self, command: Command) -> bool {
+        match command {
+            Command::SideChat => self.side_chats,
+            Command::Fork => self.forks,
+        }
+    }
+}
+
+/// The question of a message that starts a side chat, `/side <question>` or `/btw <question>`, which
+/// may be empty.
+pub fn side_question(text: &str) -> Option<&str> {
+    asked(text, Command::SideChat)
+}
+
+/// The first message of the fork that `/fork <message>` makes, which may be empty.
+pub fn fork_message(text: &str) -> Option<&str> {
+    asked(text, Command::Fork)
+}
+
+fn asked(text: &str, of: Command) -> Option<&str> {
+    command(text).filter(|(_, _, command)| *command == of).map(|(range, ..)| text[range.end..].trim())
+}
+
+/// The command a message starts with: where it is, and its name.
+fn command(text: &str) -> Option<(Range<usize>, &'static str, Command)> {
     let start = text.len() - text.trim_start().len();
     let rest = text[start..].strip_prefix(['/', '$'])?;
-    let (name, _) = SIDE_CHAT_COMMANDS.iter().find(|(name, _)| {
+    let (name, _, command) = COMMANDS.iter().find(|(name, ..)| {
         rest.strip_prefix(name).is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
     })?;
-    Some((start..start + 1 + name.len(), name))
+    Some((start..start + 1 + name.len(), name, *command))
 }
 
 /// Whether the word that ends `before_cursor` is one the composer has a menu for.
@@ -226,27 +263,31 @@ pub fn typed(before_cursor: &str) -> Option<&str> {
     query.chars().all(is_name_character).then_some(word)
 }
 
-/// The menu for `before_cursor`, or `None` when no skill fits what is typed. With `side_chats`,
-/// `/side` and `/btw` come first where they fit.
-pub fn menu(before_cursor: &str, offered: &[Offered], side_chats: bool) -> Option<Menu> {
+/// The menu for `before_cursor`, or `None` when no skill fits what is typed. The `commands` the thread
+/// takes come first where they fit.
+pub fn menu(before_cursor: &str, offered: &[Offered], commands: Commands) -> Option<Menu> {
     let typed = typed(before_cursor)?;
     let query = typed[1..].to_lowercase();
-    // A side chat starts from a message that starts with its command.
+    // A message is a command's only when it starts with it.
     let at_start = before_cursor.trim_start().len() == typed.len();
-    let commands = SIDE_CHAT_COMMANDS.iter().filter(|_| side_chats && at_start);
-    let commands =
-        commands.filter(|(name, _)| query.is_empty() || fit(name, &query).is_some()).map(|(name, about)| MenuRow {
-            name: name.to_string(),
-            label: name.to_string(),
-            description: about.to_string(),
-            source: "Motile".into(),
-            source_symbol: "motile",
-            symbol: SIDE_CHAT_SYMBOL,
-            link: None,
-            model: None,
-            server: None,
-            member: None,
-        });
+    let fitting = COMMANDS.iter().filter(|(name, _, command)| {
+        at_start && commands.takes(*command) && (query.is_empty() || fit(name, &query).is_some())
+    });
+    let commands = fitting.map(|(name, about, command)| MenuRow {
+        name: name.to_string(),
+        label: name.to_string(),
+        description: about.to_string(),
+        source: "Motile".into(),
+        source_symbol: "motile",
+        symbol: match command {
+            Command::SideChat => SIDE_CHAT_SYMBOL,
+            Command::Fork => FORK_SYMBOL,
+        },
+        link: None,
+        model: None,
+        server: None,
+        member: None,
+    });
     let mut ranked: Vec<(u32, &Offered)> =
         offered.iter().filter_map(|offer| Some((score(&offer.skill, &query)?, offer))).collect();
     ranked.sort_by_key(|(score, offer)| (*score, offer.skill.label.to_lowercase()));
@@ -454,14 +495,16 @@ fn source_symbol(source: SkillSource) -> &'static str {
 /// The `$name`s of `text` that are skills of `skills`, the threads it links to and the models and
 /// the servers it names, by their names in `named`, as chips. With `side_chats`, the side chat
 /// command the text starts with is one too.
-pub fn chips(text: &str, skills: &[Skill], named: &Named, side_chats: bool) -> Vec<SkillChip> {
+pub fn chips(text: &str, skills: &[Skill], named: &Named, commands: Commands) -> Vec<SkillChip> {
     let mentions: Vec<SkillMention> =
         skills.iter().map(|skill| SkillMention { name: skill.name.clone(), label: skill.label.clone() }).collect();
     let mut chips = skill_chips(text, &mentions);
     model_mentions::name(&mut chips, &named.models);
     server_mentions::name(&mut chips, &named.servers);
     bot_mentions::name(&mut chips, &named.bots);
-    let Some((range, name)) = side_command(text).filter(|_| side_chats) else { return chips };
+    let Some((range, name, _)) = command(text).filter(|(.., command)| commands.takes(*command)) else {
+        return chips;
+    };
     let start = utf16_len(&text[..range.start]);
     chips.retain(|chip| chip.start != start);
     let len = utf16_len(&text[range]);
@@ -503,14 +546,14 @@ mod tests {
     }
 
     fn names(before_cursor: &str) -> Vec<String> {
-        menu(before_cursor, &offered(&skills(), false), false)
+        menu(before_cursor, &offered(&skills(), false), Commands::default())
             .map(|menu| menu.rows.into_iter().map(|row| row.name).collect())
             .unwrap_or_default()
     }
 
     #[test]
     fn a_bot_s_own_skill_is_the_bot_s_and_a_group_says_who_has_one_not_all_do() {
-        let bot = menu("$", &offered(&skills(), true), false).unwrap();
+        let bot = menu("$", &offered(&skills(), true), Commands::default()).unwrap();
         let ship = bot.rows.iter().find(|row| row.name == "ship-it").unwrap();
         assert_eq!((ship.source.as_ref(), ship.symbol), ("Bot", "bot"));
         let review = bot.rows.iter().find(|row| row.name == "review").unwrap();
@@ -520,7 +563,7 @@ mod tests {
             ("Scout".to_string(), skills()),
             ("Ledger".to_string(), vec![skill("review", "review", "", SkillSource::Personal)]),
         ];
-        let group = menu("$", &group_offered(&members), false).unwrap();
+        let group = menu("$", &group_offered(&members), Commands::default()).unwrap();
         let sources: Vec<(&str, &str)> =
             group.rows.iter().map(|row| (row.name.as_str(), row.source.as_ref())).collect();
         assert!(sources.contains(&("review", "Personal")), "every member has it");
@@ -581,7 +624,7 @@ mod tests {
         assert_eq!(names("$gen"), ["imagegen"], "a word of its label starts with it");
         assert_eq!(names("$pull"), ["ship-it"], "its description has it");
         assert_eq!(names("$zz"), Vec::<String>::new());
-        assert!(menu("$zz", &offered(&skills(), false), false).is_none(), "no menu when nothing fits");
+        assert!(menu("$zz", &offered(&skills(), false), Commands::default()).is_none(), "no menu when nothing fits");
     }
 
     #[test]
@@ -595,9 +638,32 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_starts_with_fork_is_the_forks_first() {
+        assert_eq!(fork_message("/fork try it with a queue"), Some("try it with a queue"));
+        assert_eq!(fork_message("$fork"), Some(""));
+        assert_eq!(fork_message("/forks are fine"), None);
+        assert_eq!(fork_message("/side why?"), None);
+        assert_eq!(side_question("/fork now"), None);
+    }
+
+    #[test]
+    fn fork_is_offered_and_a_chip_only_where_the_thread_can_be_forked() {
+        let forks = Commands { forks: true, ..Commands::default() };
+        let fork = &menu("/fo", &offered(&skills(), false), forks).unwrap().rows[0];
+        assert_eq!((fork.name.as_str(), fork.source.as_ref(), fork.symbol), ("fork", "Motile", "git-fork"));
+        assert!(
+            menu("/fo", &offered(&skills(), false), Commands { side_chats: true, ..Commands::default() }).is_none()
+        );
+        let chips = |commands| chips("/fork and go on", &skills(), &Named::default(), commands);
+        assert_eq!((chips(forks)[0].len, chips(forks)[0].command), (5, true));
+        assert!(chips(Commands::default()).is_empty());
+    }
+
+    #[test]
     fn side_and_btw_lead_the_menu_at_the_start_of_a_message_of_a_thread_that_can_have_side_chats() {
         let names = |before_cursor: &str, side_chats: bool| -> Vec<String> {
-            let menu = menu(before_cursor, &offered(&skills(), false), side_chats);
+            let commands = Commands { side_chats, ..Commands::default() };
+            let menu = menu(before_cursor, &offered(&skills(), false), commands);
             menu.map(|menu| menu.rows.into_iter().map(|row| row.name).collect()).unwrap_or_default()
         };
         assert_eq!(names("/", true)[..3], ["side", "btw", "ship-it"]);
@@ -605,14 +671,16 @@ mod tests {
         assert_eq!(names("/", false)[0], "ship-it");
         assert_eq!(names("ask /si", true), ["ship-it"], "only a message that starts with it");
         assert_eq!(names("$si", true), ["side", "ship-it"], "under a dollar too");
-        let side = &menu("/", &offered(&skills(), false), true).unwrap().rows[0];
+        let commands = Commands { side_chats: true, ..Commands::default() };
+        let side = &menu("/", &offered(&skills(), false), commands).unwrap().rows[0];
         assert_eq!((side.source.as_ref(), side.source_symbol, side.symbol), ("Motile", "motile", "messages-square"));
     }
 
     #[test]
     fn the_side_chat_command_a_message_starts_with_is_a_chip_where_the_thread_can_have_side_chats() {
         let chips = |text: &str, side_chats: bool| -> Vec<(u32, u32, String, bool)> {
-            let chips = chips(text, &skills(), &Named::default(), side_chats);
+            let commands = Commands { side_chats, ..Commands::default() };
+            let chips = chips(text, &skills(), &Named::default(), commands);
             chips.into_iter().map(|chip| (chip.start, chip.len, chip.name, chip.command)).collect()
         };
         assert_eq!(chips(" /btw are we done", true), [(1, 4, "btw".to_string(), true)]);

@@ -27,13 +27,14 @@ use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
     BotColor, BotFace, BotFile, BotShape, CONTINUE_PROMPT, Change, CheckStatus, ClientForm, ClientInfo, ClientKind,
     ComputerUse, ComputerUseState, ContextUsed, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind,
-    EveryServerSetting, FileKind, GitAction, GitHubState, GitStage, GitStatus, GroupChat, Interruption, Item, ItemKind,
-    LimitWindow, LineComment, MemoryVersion, MergeMethod, Mergeable, Message, MissedRuns, NewBot, NewGroup, NewRoutine,
-    NewThread, NewWorktree, Preference, Preferences, Project, ProviderSignIn, PullRequestAction, PullRequestDetail,
-    PullRequestEdit, PullRequestState, Queued, ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter,
-    RunOutcome, RunSettings, RunState, ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention,
-    SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter,
-    TurnSummary, UsageBucket, Variable, WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
+    EveryServerSetting, FileKind, ForkPoint, GitAction, GitHubState, GitStage, GitStatus, GroupChat, Interruption,
+    Item, ItemKind, LimitWindow, LineComment, MemoryVersion, MergeMethod, Mergeable, Message, MissedRuns, NewBot,
+    NewGroup, NewRoutine, NewThread, NewWorktree, Preference, Preferences, Project, ProviderSignIn, PullRequestAction,
+    PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind, Request, RestartWhen, ReviewVerdict,
+    Routine, RunFilter, RunOutcome, RunSettings, RunState, ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd,
+    Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, Trigger, TurnChanges,
+    TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable, WatchCheck, WorkflowRunAction, WorktreeCleanup,
+    WriterPurpose, bot_project_id,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -9372,6 +9373,309 @@ async fn a_side_chat_whose_fork_fails_is_told_what_its_thread_said_instead() {
     let prompt = harness.recorded_prompts().pop().unwrap();
     assert!(prompt.contains("Here is what the main thread said so far."));
     assert!(prompt.contains("What does the note say?"));
+}
+
+/// Forks the thread after its turn that ended with `turn`, or the last one, and answers with the fork.
+async fn fork(connection: &Connection, thread_id: &str, turn: Option<String>) -> String {
+    let at = ForkPoint { thread_id: thread_id.to_string(), turn };
+    match connection.request(&Request::Fork { id: uuid::Uuid::new_v4().to_string(), at }).await.unwrap() {
+        Message::Sent { thread_id } => thread_id,
+        other => panic!("unexpected answer to a fork: {other:?}"),
+    }
+}
+
+async fn merge_back(connection: &Connection, thread_id: &str) -> Message {
+    connection.request(&Request::MergeBack { thread_id: thread_id.to_string() }).await.unwrap()
+}
+
+/// The ids of the ends of a thread's turns, in order.
+fn turn_end_ids(transcript: &Transcript) -> Vec<String> {
+    let ends = transcript.items.iter().filter(|item| matches!(item.kind, ItemKind::TurnEnd { .. }));
+    ends.map(|item| item.id.clone()).collect()
+}
+
+/// A thread of the agent whose turns answered `texts`, with what it shows.
+async fn thread_that_said(
+    harness: &Harness,
+    connection: &Connection,
+    agent: Agent,
+    texts: &[&str],
+) -> (String, Transcript) {
+    let new_thread = full_access(harness, connection, agent).await;
+    let thread_id = send(connection, None, new_thread, texts[0]).await;
+    let mut transcript = finished_transcript(connection, &thread_id).await;
+    for text in &texts[1..] {
+        send(connection, Some(thread_id.clone()), None, text).await;
+        transcript = finished_transcript(connection, &thread_id).await;
+    }
+    (thread_id, transcript)
+}
+
+#[tokio::test]
+async fn a_fork_shows_the_conversation_up_to_its_reply_and_goes_on_from_the_session_there() {
+    let mut harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let (source, said) = thread_that_said(&harness, &connection, Agent::Claude, &["First", "Second"]).await;
+    let turns = harness.recorded_turns().len();
+    let source_session = session_of(&harness, &source);
+
+    let earlier = fork(&connection, &source, Some(turn_end_ids(&said)[0].clone())).await;
+    let transcript = finished_transcript(&connection, &earlier).await;
+    assert_eq!(transcript.user_texts(), ["First"]);
+    let end = said.items.iter().position(|item| matches!(item.kind, ItemKind::TurnEnd { .. })).unwrap();
+    let ids = |items: &[Item]| items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&transcript.items[..=end]), ids(&said.items[..=end]), "it reads them from the thread");
+    let ItemKind::Forked { thread_id, .. } = &transcript.items[end + 1].kind else {
+        panic!("it says where it is from")
+    };
+    assert_eq!(*thread_id, source);
+    assert_eq!(harness.recorded_turns().len(), turns, "no agent runs before it is sent a message");
+    let thread = harness.hub.thread(&earlier).await.unwrap();
+    let source_thread = harness.hub.thread(&source).await.unwrap();
+    assert_eq!(thread.title, format!("{} fork", source_thread.title));
+    assert_eq!((thread.cwd, thread.parent), (source_thread.cwd, None));
+    assert!(!thread.forked_from.unwrap().unmerged);
+
+    harness.restart().await;
+    let connection = harness.connect().await;
+    send(&connection, Some(earlier.clone()), None, "Another way").await;
+    let transcript = finished_transcript(&connection, &earlier).await;
+    assert_eq!(transcript.user_texts(), ["First", "Another way"]);
+    assert!(transcript.errors().is_empty(), "{:?}", transcript.errors());
+    let forked = harness.recorded_turns().pop().unwrap();
+    assert!(forked.contains(&format!("--resume\n{source_session}\n--fork-session\n--resume-session-at\n")), "{forked}");
+    let prompt = harness.recorded_prompts().pop().unwrap();
+    assert!(prompt.contains(&format!("({source})")) && prompt.contains("read a file again"), "{prompt}");
+    assert!(!prompt.contains("Here is what was said before"), "its session has it: {prompt}");
+    assert_ne!(session_of(&harness, &earlier), source_session);
+
+    let started = harness.recorded_turns().len();
+    send(&connection, Some(earlier.clone()), None, "And then?").await;
+    let transcript = finished_transcript(&connection, &earlier).await;
+    assert_eq!(transcript.user_texts().len(), 3);
+    let again = harness.recorded_turns().into_iter().skip(started).any(|turn| turn.contains("--fork-session"));
+    assert!(!again, "it goes on in its own session");
+    assert!(!harness.recorded_prompts().pop().unwrap().contains("was forked from"));
+    let source_transcript = finished_transcript(&connection, &source).await;
+    assert_eq!(source_transcript.user_texts(), ["First", "Second"]);
+}
+
+#[tokio::test]
+async fn codex_and_opencode_forks_cut_their_sessions_after_the_turn() {
+    let harness = Harness::with_sessions(fixture(Agent::Codex), &[]).await;
+    let connection = harness.connect().await;
+    let (source, said) = thread_that_said(&harness, &connection, Agent::Codex, &["First", "Second"]).await;
+    let forked = fork(&connection, &source, Some(turn_end_ids(&said)[0].clone())).await;
+    send(&connection, Some(forked.clone()), None, "Another way").await;
+    let transcript = finished_transcript(&connection, &forked).await;
+    assert!(transcript.errors().is_empty(), "{:?}", transcript.errors());
+    let forks = harness.recorded_requests("thread/fork");
+    assert_eq!(forks.len(), 1);
+    assert!(forks[0]["lastTurnId"].is_string(), "{}", forks[0]);
+    let told = harness.recorded_requests("thread/inject_items").pop().unwrap().to_string();
+    assert!(told.contains("was forked from") && !told.contains("said before"), "its session has it: {told}");
+
+    let (source, said) = thread_that_said(&harness, &connection, Agent::OpenCode, &["First", "Second"]).await;
+    let ends = turn_end_ids(&said);
+    let earlier = fork(&connection, &source, Some(ends[0].clone())).await;
+    send(&connection, Some(earlier.clone()), None, "Another way").await;
+    let transcript = finished_transcript(&connection, &earlier).await;
+    assert!(transcript.errors().is_empty(), "{:?}", transcript.errors());
+    let latest = fork(&connection, &source, Some(ends[1].clone())).await;
+    send(&connection, Some(latest.clone()), None, "Go on").await;
+    finished_transcript(&connection, &latest).await;
+    let turns: Vec<serde_json::Value> = harness.recorded_changes();
+    let forks: Vec<_> = turns.iter().filter(|turn| turn.get("fork").is_some()).collect();
+    assert_eq!(forks.len(), 2, "{turns:?}");
+    assert!(forks[0]["before"].is_string(), "it is cut before the second message: {}", forks[0]);
+    assert!(forks[1].get("before").is_none(), "nothing came after: {}", forks[1]);
+}
+
+#[tokio::test]
+async fn an_antigravity_fork_of_an_earlier_reply_is_told_what_was_said() {
+    let harness = Harness::with_sessions(fixture(Agent::Antigravity), &[]).await;
+    let connection = harness.connect().await;
+    let (source, said) = thread_that_said(&harness, &connection, Agent::Antigravity, &["First", "Second"]).await;
+    let ends = turn_end_ids(&said);
+    let earlier = fork(&connection, &source, Some(ends[0].clone())).await;
+    send(&connection, Some(earlier.clone()), None, "Another way").await;
+    finished_transcript(&connection, &earlier).await;
+    assert!(harness.recorded_requests("session/fork").is_empty());
+    let prompt = harness.recorded_requests("session/prompt").pop().unwrap().to_string();
+    assert!(prompt.contains("Here is what was said before.") && prompt.contains("First"), "{prompt}");
+    assert!(!prompt.contains("Second"), "{prompt}");
+
+    let latest = fork(&connection, &source, None).await;
+    send(&connection, Some(latest.clone()), None, "Go on").await;
+    finished_transcript(&connection, &latest).await;
+    assert_eq!(harness.recorded_requests("session/fork").len(), 1);
+}
+
+#[tokio::test]
+async fn a_working_thread_is_forked_from_its_last_finished_reply() {
+    let harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[("FAKE_AGENT_CHILD_STEP", "0.3")]).await;
+    let connection = harness.connect().await;
+    let new_thread = full_access(&harness, &connection, Agent::Claude).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let source = send(&connection, None, new_thread, "Look over greet.py slowly").await;
+    let at = ForkPoint { thread_id: source.clone(), turn: None };
+    let early = connection.request(&Request::Fork { id: uuid::Uuid::new_v4().to_string(), at }).await.unwrap();
+    assert!(matches!(early, Message::Error { message } if message.contains("no finished reply")));
+    finished_transcript(&connection, &source).await;
+
+    send(&connection, Some(source.clone()), None, "Look over greet.py slowly again").await;
+    thread_where(&mut list, |thread| thread.id == source && thread.running).await;
+    let forked = fork(&connection, &source, None).await;
+    let transcript = finished_transcript(&connection, &forked).await;
+    assert_eq!(transcript.user_texts(), ["Look over greet.py slowly"]);
+    send(&connection, Some(forked.clone()), None, "What does the note say?").await;
+    let transcript = finished_transcript(&connection, &forked).await;
+    assert!(transcript.errors().is_empty(), "{:?}", transcript.errors());
+    assert!(harness.recorded_turns().pop().unwrap().contains("--resume-session-at"));
+    finished_transcript(&connection, &source).await;
+}
+
+#[tokio::test]
+async fn forks_keep_what_they_show_of_a_deleted_thread() {
+    let mut harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let (source, said) = thread_that_said(&harness, &connection, Agent::Claude, &["First", "Second"]).await;
+    let earlier = fork(&connection, &source, Some(turn_end_ids(&said)[0].clone())).await;
+    let later = fork(&connection, &source, None).await;
+    send(&connection, Some(later.clone()), None, "Third").await;
+    finished_transcript(&connection, &later).await;
+    let nested = fork(&connection, &later, None).await;
+    let before = finished_transcript(&connection, &nested).await;
+    assert_eq!(before.user_texts(), ["First", "Second", "Third"]);
+
+    let search = Request::SearchThreads { query: "Second".into(), limit: 10, removed: Vec::new() };
+    let Message::ThreadMatches { matches } = connection.request(&search).await.unwrap() else { panic!() };
+    assert_eq!(matches.iter().filter(|found| found.excerpt.contains("Second")).count(), 1, "{matches:?}");
+
+    for gone in [&source, &later] {
+        connection.request(&Request::Delete { thread_id: gone.clone() }).await.unwrap();
+        assert_eq!(finished_transcript(&connection, &earlier).await.user_texts(), ["First"]);
+        assert_eq!(finished_transcript(&connection, &nested).await.items, before.items);
+    }
+    harness.restart().await;
+    let connection = harness.connect().await;
+    assert_eq!(finished_transcript(&connection, &nested).await.user_texts(), ["First", "Second", "Third"]);
+    send(&connection, Some(nested.clone()), None, "Fourth").await;
+    let transcript = finished_transcript(&connection, &nested).await;
+    assert_eq!(transcript.user_texts(), ["First", "Second", "Third", "Fourth"]);
+    connection.request(&Request::Delete { thread_id: nested }).await.unwrap();
+    assert_eq!(finished_transcript(&connection, &earlier).await.user_texts(), ["First"]);
+}
+
+#[tokio::test]
+async fn a_side_chats_fork_is_a_thread_that_knows_it_no_longer_is_one() {
+    let harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let parent = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &parent).await;
+    let side_chat = send(&connection, None, side_chat_of(&new_thread, &parent), "Why does greet join strings?").await;
+    finished_transcript(&connection, &side_chat).await;
+    let forked = fork(&connection, &side_chat, None).await;
+    assert_eq!(harness.hub.thread(&forked).await.unwrap().parent, None);
+    connection.request(&Request::Delete { thread_id: parent }).await.unwrap();
+    send(&connection, Some(forked.clone()), None, "Do it then").await;
+    let transcript = finished_transcript(&connection, &forked).await;
+    assert_eq!(transcript.user_texts(), ["Why does greet join strings?", "Do it then"]);
+    let prompt = harness.recorded_prompts().pop().unwrap();
+    assert!(prompt.contains("That one is a side chat, and this one isn't"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_fork_merged_back_is_told_to_its_thread_with_the_next_message() {
+    let mut harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let (source, _) = thread_that_said(&harness, &connection, Agent::Claude, &["First"]).await;
+    let forked = fork(&connection, &source, None).await;
+    let refused = merge_back(&connection, &forked).await;
+    assert!(matches!(refused, Message::Error { message } if message.contains("nothing new")));
+    send(&connection, Some(forked.clone()), None, "Try the blue one").await;
+    finished_transcript(&connection, &forked).await;
+    assert!(harness.hub.thread(&forked).await.unwrap().forked_from.unwrap().unmerged);
+
+    let turns = harness.recorded_turns().len();
+    assert_eq!(merge_back(&connection, &forked).await, Message::Sent { thread_id: source.clone() });
+    let transcript = finished_transcript(&connection, &source).await;
+    let merged = |transcript: &Transcript| {
+        let merged = transcript.items.iter().filter_map(|item| match &item.kind {
+            ItemKind::MergedBack { thread_id, text, told, .. } => Some((thread_id.clone(), text.clone(), *told)),
+            _ => None,
+        });
+        merged.collect::<Vec<_>>()
+    };
+    assert_eq!(merged(&transcript), [(forked.clone(), String::new(), false)], "clients aren't sent what it tells");
+    assert_eq!(harness.recorded_turns().len(), turns, "no turn starts for it");
+    let refused = merge_back(&connection, &forked).await;
+    assert!(matches!(refused, Message::Error { message } if message.contains("nothing new")));
+
+    // Another fork waits for it to be told; the same one takes its place.
+    let other = fork(&connection, &source, None).await;
+    send(&connection, Some(other.clone()), None, "Try the red one").await;
+    finished_transcript(&connection, &other).await;
+    let refused = merge_back(&connection, &other).await;
+    assert!(matches!(refused, Message::Error { message } if message.contains("Another fork")));
+    send(&connection, Some(forked.clone()), None, "Or the green one").await;
+    finished_transcript(&connection, &forked).await;
+    assert_eq!(merge_back(&connection, &forked).await, Message::Sent { thread_id: source.clone() });
+
+    harness.restart().await;
+    let connection = harness.connect().await;
+    send(&connection, Some(source.clone()), None, "Go with it").await;
+    let transcript = finished_transcript(&connection, &source).await;
+    assert_eq!(merged(&transcript), [(forked.clone(), String::new(), true)], "it is one merge");
+    let prompt = harness.recorded_prompts().pop().unwrap();
+    assert!(prompt.starts_with("Go with it"), "{prompt}");
+    assert!(prompt.contains("Try the blue one") && prompt.contains("Or the green one"), "{prompt}");
+    assert!(!prompt.contains("]\nFirst"), "the thread knows what was said before the fork: {prompt}");
+
+    send(&connection, Some(forked.clone()), None, "One more").await;
+    finished_transcript(&connection, &forked).await;
+    assert_eq!(merge_back(&connection, &forked).await, Message::Sent { thread_id: source.clone() });
+    send(&connection, Some(source.clone()), None, "And that").await;
+    finished_transcript(&connection, &source).await;
+    let prompt = harness.recorded_prompts().pop().unwrap();
+    assert!(prompt.contains("One more") && !prompt.contains("Try the blue one"), "only what is new: {prompt}");
+
+    connection.request(&Request::Delete { thread_id: source }).await.unwrap();
+    send(&connection, Some(forked.clone()), None, "Still here").await;
+    finished_transcript(&connection, &forked).await;
+    let refused = merge_back(&connection, &forked).await;
+    assert!(matches!(refused, Message::Error { message } if message.contains("was deleted")));
+}
+
+#[tokio::test]
+async fn an_agent_forks_a_thread_and_merges_the_fork_back() {
+    let harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let (source, _) = thread_that_said(&harness, &connection, Agent::Claude, &["First"]).await;
+    thread_that_said(&harness, &connection, Agent::Codex, &["Hello"]).await;
+    let started = harness.recorded_requests("thread/start");
+    let server = &started.last().unwrap()["config"]["mcp_servers"]["motile"];
+    let url = server["url"].as_str().unwrap();
+    let token = server["http_headers"]["Authorization"].as_str().unwrap().strip_prefix("Bearer ").unwrap();
+
+    let forking = json!({"thread_id": source, "prompt": "Try the blue one", "title": "Blue", "request_id": "1"});
+    let (said, failed) = call_tool(url, token, "fork_thread", forking.clone()).await;
+    assert!(!failed, "{said}");
+    let read: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert_eq!((read["title"].as_str(), read["forked_from"]["thread_id"].as_str()), (Some("Blue"), Some(&source[..])));
+    let forked = read["id"].as_str().unwrap().to_string();
+    let (again, _) = call_tool(url, token, "fork_thread", forking).await;
+    assert!(again.contains(&forked), "a retry forks nothing: {again}");
+    let transcript = finished_transcript(&connection, &forked).await;
+    assert_eq!(transcript.user_texts(), ["First", "Try the blue one"]);
+
+    let (said, failed) = call_tool(url, token, "merge_back", json!({"thread_id": forked})).await;
+    assert!(!failed && said.contains(&source), "{said}");
+    send(&connection, Some(source.clone()), None, "Go with it").await;
+    finished_transcript(&connection, &source).await;
+    assert!(harness.recorded_prompts().pop().unwrap().contains("Try the blue one"));
 }
 
 /// Gives a server the account's servers and links, and the way to the others, before it serves.

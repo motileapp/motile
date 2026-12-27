@@ -627,7 +627,7 @@ impl Parser {
             servers = given.iter().filter_map(|server| server["name"].as_str().map(String::from)).collect();
         }
         let mut session = json!({"cwd": cwd, "mcpServers": given});
-        let method = match (turn.session_id, turn.fork) {
+        let method = match (turn.session_id, turn.fork.is_some()) {
             (Some(_), true) => "session/fork",
             (Some(_), false) => "session/resume",
             (None, _) => "session/new",
@@ -1148,7 +1148,7 @@ mod tests {
             effort: None,
             access,
             session_id: None,
-            fork: false,
+            fork: None,
             handoff: None,
             mcp: None,
             bot: None,

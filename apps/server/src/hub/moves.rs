@@ -17,7 +17,7 @@ use motile_protocol::wire::{Actor, ItemKind, NewThread, Project, ServerReason, T
 use tokio::io::AsyncReadExt;
 
 use super::linked::refuse_if_moved;
-use super::{Caller, Hub, Live, NewMessage, TitleSource, file_name, moved_work, thread_worktree};
+use super::{Caller, Hub, Live, NewMessage, TitleSource, file_name, forks, moved_work, thread_worktree};
 use crate::git;
 use crate::links::Links;
 use crate::relocate;
@@ -270,6 +270,7 @@ impl Hub {
         stored.title_source = TitleSource::Generated;
         stored.thread.last_run = source.last_run.clone();
         stored.thread.moved_from = Some(ThreadAt { server: from.to_string(), thread_id: source.id.clone() });
+        stored.thread.forked_from = source.forked_from.as_ref().map(|forked| forks::moved_fork(forked, from));
         let base = project.branch.clone().unwrap_or_default();
         stored.worktree = branch.map(|branch| StoredWorktree::new(branch, base));
         self.store.save_thread(&stored)?;
@@ -279,7 +280,7 @@ impl Hub {
             self.lock_worktrees().insert(thread_id, worktree);
         }
         let mut live = Live::new(stored, self.media.clone(), self.readable.clone());
-        live.take_history(&self.store, moved.items)?;
+        live.take_history(&self.store, forks::moved_links(moved.items, from))?;
         self.announce(&live.stored.thread);
         self.add_thread(live);
         self.moved_media_due.notify_one();
