@@ -386,7 +386,7 @@ enum PullRequestText {
                 }
                 return .code(code)
             }
-            return .prose(Typesetter.prose(block, changedBy: resized))
+            return .prose(resized(Typesetter.prose(block, look: .panel)))
         }
     }
 
@@ -394,7 +394,8 @@ enum PullRequestText {
     private static func resized(_ text: NSAttributedString) -> NSAttributedString {
         let factor = size / Theme.proseSize
         let result = NSMutableAttributedString(attributedString: text)
-        result.enumerateAttribute(.font, in: NSRange(location: 0, length: result.length)) { value, range, _ in
+        // Not of `result`, where a font just changed is met again as part of a longer range.
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let font = value as? PlatformFont else { return }
             result.addAttribute(.font, value: font.withSize(font.pointSize * factor), range: range)
         }

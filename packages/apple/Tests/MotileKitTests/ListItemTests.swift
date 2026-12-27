@@ -2,7 +2,8 @@ import XCTest
 
 @testable import MotileKit
 
-/// The text of a list's item stands clear of its marker, every line of it under the first.
+/// The text of a list's item stands clear of its marker, every line of it under the first, and a
+/// quote's clear of its bars.
 final class ListItemTests: XCTestCase {
     private let markers = ["•", "☐", "☑", "1.", "9.", "10.", "11.", "99.", "100.", "999.", "1000.", "10000.", "123456789."]
     private let looks: [(name: String, set: (JSON) -> NSAttributedString?)] = [
@@ -28,7 +29,10 @@ final class ListItemTests: XCTestCase {
                     let indent = CGFloat(quote * 14 + depth * 22)
                     XCTAssertEqual(first[0], indent - 18, accuracy: 0.01, name)
                     XCTAssertGreaterThanOrEqual(text, first[marker.utf16.count], name)
-                    if first[marker.utf16.count] < indent { XCTAssertEqual(text, indent, accuracy: 0.01, name) } else { moved += 1 }
+                    // "4" is the widest digit, which every digit counts as.
+                    let widest = item(String(marker.map { $0.isNumber ? "4" : $0 }), "words", depth: depth, quote: quote)
+                    let end = try self.lines(of: widest, look.set, width: 400)[0][marker.utf16.count]
+                    if end < indent { XCTAssertEqual(text, indent, accuracy: 0.01, name) } else { moved += 1 }
                     XCTAssertGreaterThan(lines.count, 1, name)
                     for line in lines.dropFirst() { XCTAssertEqual(line[0], text, accuracy: 0.01, name) }
                 }
@@ -37,20 +41,38 @@ final class ListItemTests: XCTestCase {
         XCTAssertGreaterThan(moved, 0)
     }
 
-    /// The pull request page makes its text smaller once it is set, more so beside a table.
-    func testANumberAfterATableIsAsWideAsItShows() throws {
-        let words = Array(repeating: "words", count: 30).joined(separator: " ")
-        for number in 10...99 {
-            let marker = "\(number)."
-            let text = "cell\n\(marker)\t\(words)"
-            let json: JSON = ["text": text, "paras": [
-                ["start": 0, "len": 5, "kind": "cell", "table": 0, "row": 0, "column": 0],
-                ["start": 5, "len": text.utf16.count - 5, "kind": "list_item", "depth": 1, "marker": true],
-            ] as [JSON]]
-            let lines = try lines(of: json, looks[3].set, width: 300).dropFirst()
-            let first = try XCTUnwrap(lines.first)
-            if first[marker.utf16.count] < 22 { XCTAssertEqual(first[marker.utf16.count + 1], 22, accuracy: 0.01, marker) }
-            for line in lines.dropFirst() { XCTAssertEqual(line[0], first[marker.utf16.count + 1], accuracy: 0.01, marker) }
+    /// The texts of "10." and "11." start under each other, though "11." is narrower.
+    func testNumbersAsLongHaveTheirTextsInLine() throws {
+        for look in looks {
+            for (depth, quote) in [(1, 0), (2, 0), (1, 1), (3, 2)] {
+                for numbers in [Array(10...99), Array(100...199), [1000, 1111, 4444], [10000, 11111, 44444], [100_000, 111_111, 444_444]] {
+                    let starts = try numbers.map { number in
+                        let marker = "\(number)."
+                        return try lines(of: item(marker, "words", depth: depth, quote: quote), look.set, width: 400)[0][marker.utf16.count + 1]
+                    }
+                    XCTAssertEqual(Set(starts.map { ($0 * 100).rounded() }).count, 1, "\(numbers[0]) on in a \(look.name), \(depth) deep, \(quote) quotes")
+                }
+            }
+        }
+    }
+
+    /// A quote's text stands past its bars whichever way it reads, laid out as without them.
+    func testARightToLeftQuoteStandsClearOfItsBars() throws {
+        let long = Array(repeating: "שלום עולם Docker, זה", count: 12).joined(separator: " ")
+        for look in looks {
+            for depth in 1...3 {
+                for text in ["שלום", long, "مرحبا بالعالم (server) هذا كتاب", "שלום\u{2028}server, 2026.\u{2028}עולם", "The server.\u{2028}שלום עולם", "words"] {
+                    let name = "\(text.prefix(20)) in a \(look.name), \(depth) deep"
+                    let indent = CGFloat(depth * 14)
+                    let laid = try lines(of: quote(text, depth: depth), look.set, width: 300)
+                    let alone = try lines(of: paragraph(text), look.set, width: 300 - indent)
+                    XCTAssertEqual(laid.map(\.count), alone.map(\.count), name)
+                    for (line, plain) in zip(laid, alone) {
+                        for (place, expected) in zip(line, plain) { XCTAssertEqual(place, indent + expected, accuracy: 0.01, name) }
+                    }
+                    XCTAssertEqual(try height(of: quote(text, depth: depth), look.set, width: 300), try height(of: paragraph(text), look.set, width: 300 - indent), name)
+                }
+            }
         }
     }
 
@@ -114,6 +136,14 @@ final class ListItemTests: XCTestCase {
         XCTAssertNil(Typesetter.unturned(Typesetter.prose(list(["•\twords"]))))
     }
 
+    func testARightToLeftQuoteIsCopiedAsAnyOther() throws {
+        let text = "שלום\u{2028}server\u{2028}עולם"
+        let copied = try XCTUnwrap(Typesetter.unturned(Typesetter.prose(quote(text, depth: 2))))
+        XCTAssertEqual(copied.string, text)
+        let style = copied.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertEqual([style?.firstLineHeadIndent, style?.headIndent, style?.tailIndent], [28, 28, 0])
+    }
+
     /// A chat's bubble is as wide as the item's lines, no wider.
     func testARightToLeftItemIsAsWideAsItsLines() throws {
         let text = Array(repeating: "שלום עולם זה ארוך", count: 9).joined(separator: " ")
@@ -148,6 +178,10 @@ final class ListItemTests: XCTestCase {
             return ["start": start, "len": item.utf16.count + 1, "kind": "list_item", "depth": 1, "marker": true]
         }
         return ["text": items.joined(separator: "\n") + "\n", "paras": paras]
+    }
+
+    private func quote(_ text: String, depth: Int) -> JSON {
+        ["text": text, "paras": [["start": 0, "len": text.utf16.count, "kind": "quote", "depth": depth]]]
     }
 
     private func paragraph(_ text: String) -> JSON {

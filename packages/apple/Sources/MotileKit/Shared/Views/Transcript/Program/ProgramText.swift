@@ -38,6 +38,7 @@ enum ProgramText {
             result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: result.length))
         }
         let length = result.length
+        var codes: [NSRange] = []
         for run in rich.runs where run.count == 3 {
             let range = NSRange(location: run[0], length: run[1])
             guard range.location >= 0, range.length > 0, NSMaxRange(range) <= length else { continue }
@@ -45,7 +46,7 @@ enum ProgramText {
             if style & code != 0 {
                 let mono = PlatformFont.uiMono(.xs, weight: style & bold != 0 ? .semibold : .regular)
                 result.addAttributes([.font: mono, .foregroundColor: Theme.foreground, .motileInlineCode: true], range: range)
-                Typesetter.makeRoom(aroundCode: range, in: result)
+                codes.append(range)
             } else if style & (bold | italicBit) != 0 {
                 var font = style & bold != 0 ? PlatformFont.systemFont(ofSize: base.pointSize, weight: .semibold) : base
                 if options.digits || style & bold != 0 && base.isDigits { font = font.digits }
@@ -62,6 +63,7 @@ enum ProgramText {
             guard range.location >= 0, range.length > 0, NSMaxRange(range) <= length, let url = URL(string: link.url) else { continue }
             result.addAttributes([.link: url, .foregroundColor: Theme.primary], range: range)
         }
+        Typesetter.makeRoom(aroundCode: codes, in: result)
         return result
     }
 
