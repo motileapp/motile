@@ -38,6 +38,7 @@ import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -54,8 +55,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.motile.theme.TextSize
+import java.text.Bidi
 import kotlin.math.roundToInt
 import app.motile.core.UiItemMarker
 import app.motile.core.UiKind
@@ -72,9 +75,11 @@ import app.motile.theme.LocalSurface
 import app.motile.theme.Palette
 import app.motile.theme.Theme
 import app.motile.transcript.CodeBox
+import app.motile.transcript.CodeRooms
 import app.motile.transcript.MarkedText
 import app.motile.transcript.ProseBlockView
 import app.motile.transcript.ProseSource
+import app.motile.transcript.ShownPlaces
 import app.motile.transcript.TextMarks
 import app.motile.transcript.Typesetter
 import app.motile.ui.Chip
@@ -92,8 +97,11 @@ private object Runs {
 /** The tag of an inline component in a Text's text. */
 private const val INLINE = '￼'
 
-/** Core's text with its runs and links, as LAYOUT.md's inline formatting draws it. */
-fun UiRich.annotated(color: Color, palette: Palette, inlines: Int = 0): AnnotatedString {
+/** Core's text with its runs and links, as LAYOUT.md's inline formatting draws it, its lines read from right to left or from left to right. */
+fun UiRich.annotated(color: Color, palette: Palette, inlines: Int = 0, rightToLeft: Boolean = false): AnnotatedString {
+    val code = runs.filter { it.size == 3 && it[2] and Runs.CODE != 0 && it[0] >= 0 && it[1] > 0 }.map { it[0] to it[0] + it[1] }
+    val places = ShownPlaces(CodeRooms.marks(text, code, if (rightToLeft) Bidi.DIRECTION_RIGHT_TO_LEFT else Bidi.DIRECTION_LEFT_TO_RIGHT))
+    val text = places.shown(this.text)
     val builder = AnnotatedString.Builder()
     builder.pushStyle(SpanStyle(color = color))
     var inline = 0
@@ -106,27 +114,30 @@ fun UiRich.annotated(color: Color, palette: Palette, inlines: Int = 0): Annotate
         }
     }
     builder.pop()
-    val length = text.length
+    val codes = mutableListOf<IntRange>()
     for (run in runs) {
         if (run.size != 3) continue
-        val (start, count, bits) = Triple(run[0], run[1], run[2])
-        val end = start + count
-        if (start < 0 || count <= 0 || end > length) continue
+        val (from, count, bits) = Triple(run[0], run[1], run[2])
+        if (from < 0 || count <= 0 || from + count > this.text.length) continue
+        val start = places.start(from)
+        val end = places.end(from + count)
         if (bits and Runs.CODE != 0) {
             builder.addStyle(SpanStyle(fontFamily = Theme.mono, fontSize = Theme.inlineCodeFont.fontSize, color = palette.foreground), start, end)
             builder.addStringAnnotation(TextMarks.code, "", start, end)
-            TextMarks.makeRoomAroundCode(builder, text, start, end)
+            codes += start until end
         }
         if (bits and Runs.BOLD != 0) builder.addStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = palette.foreground), start, end)
         if (bits and Runs.ITALIC != 0) builder.addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, end)
         if (bits and Runs.STRIKE != 0) builder.addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), start, end)
     }
+    TextMarks.makeRoomAroundCode(builder, text, codes)
     for (link in links) {
-        val end = link.start + link.len
-        if (link.start < 0 || link.len <= 0 || end > length) continue
+        if (link.start < 0 || link.len <= 0 || link.start + link.len > this.text.length) continue
+        val start = places.start(link.start)
+        val end = places.end(link.start + link.len)
         val style = SpanStyle(color = palette.primary)
-        builder.addStyle(style, link.start, end)
-        builder.addLink(LinkAnnotation.Url(link.url, Typesetter.linkStyles(style)) { Platform.open(link.url) }, link.start, end)
+        builder.addStyle(style, start, end)
+        builder.addLink(LinkAnnotation.Url(link.url, Typesetter.linkStyles(style)) { Platform.open(link.url) }, start, end)
     }
     return builder.toAnnotatedString()
 }
@@ -147,7 +158,8 @@ fun UiRichText(
 ) {
     val palette = LocalPalette.current
     val align = LocalUiTextAlign.current
-    val text = remember(rich, color, palette, inlines.size) { rich.annotated(color, palette, inlines.size) }
+    val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val text = remember(rich, color, palette, inlines.size, rightToLeft) { rich.annotated(color, palette, inlines.size, rightToLeft) }
     val styled = if (align != null) style.copy(textAlign = align) else style
     if (inlines.isEmpty()) {
         if (maxLines == Int.MAX_VALUE) {

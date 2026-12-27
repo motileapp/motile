@@ -67,7 +67,7 @@ fun DetailRow(detail: Detail) {
                     Modifier.weight(1f, fill = false).layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints)
                         val width = ceil(longest.width).toInt().coerceIn(constraints.minWidth, placeable.width)
-                        layout(width, placeable.height) { placeable.place(0, 0) }
+                        layout(width, placeable.height) { placeable.placeRelative(width - placeable.width, 0) }
                     },
                     color = color,
                     align = TextAlign.End,
