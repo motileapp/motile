@@ -141,6 +141,7 @@ import app.motile.ui.Text
 import app.motile.ui.balancedWidth
 import app.motile.ui.color
 import app.motile.ui.edgeFade
+import app.motile.ui.proseStyle
 import app.motile.ui.proxied
 import app.motile.ui.symbol
 import kotlin.math.ceil
@@ -244,13 +245,14 @@ fun bubbleRadius(): Dp = avatarSide() / 2
 fun avatarSide(): Dp {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val line = remember(measurer, density) { measurer.measure("M", messageStyle).size.height }
+    val style = messageStyle
+    val line = remember(measurer, density) { measurer.measure("M", style).size.height }
     val room = ChatText.room(density, oneLine = true)
     return room.top + room.bottom + with(density) { line.toDp() }
 }
 
 /** A message is set as a thread's reply is: its size, and its lines as far apart. */
-private val messageStyle: TextStyle get() = TextStyle(fontSize = Theme.proseSize, lineHeight = Theme.proseLineHeight)
+private val messageStyle: TextStyle @Composable get() = proseStyle.copy(fontSize = Theme.proseSize, lineHeight = Theme.proseLineHeight)
 
 /**
  * A message's paragraphs, each a text of its own, as far apart as a reply's, laid out as wide as their widest line and as wide as its ink. A lone line break stays
@@ -260,11 +262,12 @@ private val messageStyle: TextStyle get() = TextStyle(fontSize = Theme.proseSize
 private fun MessageParagraphs(text: AnnotatedString, found: List<FoundSpan>, onCurrent: (Rect, Rect) -> Unit, sent: (Int) -> Int, stamp: String? = null) {
     val pieces = remember(text) { paragraphs(text.text) }
     val tops = remember(pieces) { FloatArray(pieces.size) }
+    val style = messageStyle
     val measurer = rememberTextMeasurer()
     Layout({
         pieces.forEachIndexed { index, piece ->
             MarkedText(
-                text.subSequence(piece.first, piece.last + 1), messageStyle,
+                text.subSequence(piece.first, piece.last + 1), style,
                 Modifier.onPlaced { tops[index] = it.positionInParent().y },
                 found = found.mapNotNull { span ->
                     val start = maxOf(span.start, piece.first)
@@ -277,7 +280,7 @@ private fun MessageParagraphs(text: AnnotatedString, found: List<FoundSpan>, onC
         }
     }) { measurables, constraints ->
         val room = if (constraints.hasBoundedWidth) Constraints(maxWidth = constraints.maxWidth) else Constraints()
-        val laid = pieces.map { measurer.measure(text.subSequence(it.first, it.last + 1), messageStyle, constraints = room) to 0 }
+        val laid = pieces.map { measurer.measure(text.subSequence(it.first, it.last + 1), style, constraints = room) to 0 }
         val ink = ChatInk.of(laid, this, Theme.proseSize)
         val advance = ink.advance.coerceIn(constraints.minWidth, constraints.maxWidth)
         val placeables = measurables.map { it.measure(Constraints.fixedWidth(advance)) }
@@ -335,7 +338,8 @@ private fun UserRow(row: RowModel, user: RowModel.Kind.User) {
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current
         val width = with(density) { bubbleWidest(constraints.maxWidth, room) - (Bubble.PADDING.dp * 2).roundToPx() }
-        val lines = remember(text, width) { measurer.measure(text, messageStyle, constraints = Constraints(maxWidth = width)).lineCount }
+        val style = messageStyle
+        val lines = remember(text, width) { measurer.measure(text, style, constraints = Constraints(maxWidth = width)).lineCount }
         UserBubble(row, user, text, more = lines > Cut.PAST, beside)
     }
 }
@@ -379,13 +383,14 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     val stamp = if (chat) Time.clock(user.at) else null
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
+    val style = messageStyle
     val avatarRoom = bubbleRoom()
     val stampWidth = with(density) { remember(stamp, density) { stamp?.let { BubbleStamp.ink(it, density).width } ?: 0 }.toDp() }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val oneLine = remember(text, stamp, hasFiles, more, maxWidth, density) {
             !hasFiles && !more && with(density) {
                 val inside = bubbleWidest(maxWidth.roundToPx(), avatarRoom) - (Bubble.PADDING.dp * 2).roundToPx()
-                isOneLine(measurer, text, inside, stamp, this)
+                isOneLine(measurer, text, style, inside, stamp, this)
             }
         }
         val room = ChatText.room(density, oneLine)
@@ -446,9 +451,9 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
 }
 
 /** Whether a message's `text` is one line in a bubble's inside `width` pixels wide, its time beside it. */
-private fun isOneLine(measurer: TextMeasurer, text: AnnotatedString, width: Int, stamp: String?, density: Density): Boolean {
+private fun isOneLine(measurer: TextMeasurer, text: AnnotatedString, style: TextStyle, width: Int, stamp: String?, density: Density): Boolean {
     if (text.isEmpty() || width <= 0) return false
-    val laid = measurer.measure(text, messageStyle, constraints = Constraints(maxWidth = width), density = density)
+    val laid = measurer.measure(text, style, constraints = Constraints(maxWidth = width), density = density)
     if (laid.lineCount != 1) return false
     if (stamp == null) return true
     val needs = kotlin.math.ceil(laid.getLineRight(0)).toInt() + with(density) { BubbleStamp.gap.roundToPx() } + BubbleStamp.ink(stamp, density).width
@@ -779,7 +784,7 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, written: (Int) 
     val placed = if (block.joined) bars.padding(top = block.top.dp) else Modifier.padding(top = block.top.dp).then(bars)
     when (block) {
         is TextBlock -> {
-            val style = TextStyle(lineHeight = block.lineHeight)
+            val style = proseStyle.copy(lineHeight = block.lineHeight)
             Row(placed.fillMaxWidth().padding(start = (if (block.marker != null) block.markerIndent else block.indent).dp)) {
                 block.marker?.let { marker ->
                     Box(Modifier.width((block.indent - block.markerIndent).dp)) {

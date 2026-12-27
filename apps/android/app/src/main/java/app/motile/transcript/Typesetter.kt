@@ -152,7 +152,7 @@ object Typesetter {
         for (chip in chips) {
             if (chip.start < at) continue
             builder.append(text.substring(at, chip.start))
-            val shown = addChip(builder, chip.copy(written = text.substring(chip.start, chip.end)), palette, message.botID)
+            val shown = addChip(builder, chip.copy(written = text.substring(chip.start, chip.end)), text, palette, message.botID)
             moves += chip.end to (shown.length - chip.length)
             at = chip.end
         }
@@ -172,24 +172,23 @@ object Typesetter {
      * Appends the chip as the composer shows it: its symbol and its name, a skill's in the skill colour and a thread's or a quote's in
      * the working colour, which opens the thread or brings the reply quoted into sight. Answers with what it shows.
      */
-    private fun addChip(builder: AnnotatedString.Builder, chip: SkillSpan, palette: Palette, botID: String?): String {
+    private fun addChip(builder: AnnotatedString.Builder, chip: SkillSpan, text: String, palette: Palette, botID: String?): String {
         val kind = if (chip.kind.isLink || chip.kind == ChipKind.Model || chip.kind == ChipKind.Member) chip.kind else ChipKind.Skill
         val start = builder.length
-        val shown = SkillChip.shown(chip.label, kind)
+        val shown = SkillChip.shown(chip, text, kind)
         builder.append(shown)
-        styleChip(builder, chip.copy(kind = kind), start, palette, botID)
+        styleChip(builder, chip.copy(kind = kind), shown, start, palette, botID)
         return shown
     }
 
     /**
-     * Styles the chip's text from `start`, which shows it, and has a thread's open the thread, a quote's bring its reply into sight and
+     * Styles the chip's text from `start`, `shown`, and has a thread's open the thread, a quote's bring its reply into sight and
      * a file's open the file in the panel, in a group chat in the home folder of the member `botID` that wrote it.
      */
-    private fun styleChip(builder: AnnotatedString.Builder, chip: SkillSpan, start: Int, palette: Palette, botID: String?) {
-        val length = SkillChip.shown(chip.label, chip.kind).length
-        val end = start + length
+    private fun styleChip(builder: AnnotatedString.Builder, chip: SkillSpan, shown: String, start: Int, palette: Palette, botID: String?) {
+        val end = start + shown.length
         builder.addStyle(SkillChip.style(palette, chip.kind, chip.mention), start, end)
-        for ((style, from, to) in SkillChip.rooms(length)) builder.addStyle(style, start + from, start + to)
+        for ((style, from, to) in SkillChip.rooms(shown)) builder.addStyle(style, start + from, start + to)
         builder.addStringAnnotation(TextMarks.of(chip.kind), chip.mention?.mark ?: chip.name, start, end)
         chip.written?.let { builder.addStringAnnotation(TextMarks.written, it, start, end) }
         chip.url?.let { url -> builder.addLink(LinkAnnotation.Url(url) { Platform.open(url) }, start, end) }
@@ -382,7 +381,7 @@ object Typesetter {
         }
         for (chip in source.chips) {
             if (!valid(chip.start, chip.length)) continue
-            styleChip(builder, chip, chip.start, palette, botID)
+            styleChip(builder, chip, text.substring(chip.start, chip.end), chip.start, palette, botID)
         }
         return blocks(source, builder.toAnnotatedString(), look)
     }

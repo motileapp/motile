@@ -64,6 +64,7 @@ import app.motile.theme.symbolSide
 import app.motile.ui.BotFace
 import app.motile.ui.Icon
 import app.motile.ui.Text
+import app.motile.ui.proseStyle
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.ceil
 import kotlin.math.max
@@ -111,6 +112,7 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
     val text = row.kind as? RowModel.Kind.Prose
     val blocks = remember(text, palette) { text?.content?.blocks?.get(palette) }
     val stamp = bubble.stamp
+    val style = proseStyle
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = row.above.dp)) {
         val padding = ChatBubbleView.padding
         val widest = (maxWidth - padding * 2).coerceAtLeast(0.dp)
@@ -120,7 +122,7 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
             with(density) {
                 val limit = widest.roundToPx()
                 val measure = { block: TextBlock, space: Int ->
-                    measurer.measure(block.text, TextStyle(lineHeight = block.lineHeight), constraints = Constraints(maxWidth = space))
+                    measurer.measure(block.text, style.copy(lineHeight = block.lineHeight), constraints = Constraints(maxWidth = space))
                 }
                 val ink = if (blocks == null || bubble.wide) ChatInk(limit, limit) else {
                     val name = if (showsName && member != null) measurer.measure(member.name, nameStyle).size.width else 0

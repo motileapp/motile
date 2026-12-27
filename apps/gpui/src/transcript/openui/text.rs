@@ -2,6 +2,8 @@
 //! Link, List and its items, Markdown, Quote and Code. Markdown and Code are the transcript's own
 //! prose and code boxes.
 
+use std::ops::Range;
+
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::openui::tree::{Glyph, ItemMarker, ListMarker, MarkdownBlock, Rich, UiKind, UiNode};
@@ -11,7 +13,7 @@ use super::{UiCx, framed, node};
 use crate::theme::{Colors, TextSize, colors};
 use crate::transcript::prose::{self, CodeBox};
 use crate::transcript::rows::{self, ProseLook, code_box, open_link};
-use crate::ui::rich_text::RichText;
+use crate::ui::rich_text::{RichText, left_of};
 use crate::ui::{Chip, CopyButton};
 
 const LIST_ITEM_GAP: f32 = 10.;
@@ -203,9 +205,9 @@ fn inlined(
     let placed: Vec<AnyElement> = inlines
         .iter()
         .zip(&boxes)
-        .zip(starts)
-        .map(|((inline, (_, height, raise)), start)| {
-            let at = Placed::new(layout.clone(), start, *height + raise, size, line);
+        .zip(starts.into_iter().zip(&spacers))
+        .map(|((inline, (_, height, raise)), (start, spacer))| {
+            let at = Placed::new(layout.clone(), start..start + spacer.len(), *height + raise, size, line);
             let child = node(inline, &inline_cx, window, app);
             at.child(framed(&inline.id, child)).into_any_element()
         })
@@ -293,7 +295,7 @@ fn spacer(width: f32, ty: Type, window: &Window) -> String {
 /// line's baseline.
 struct Placed {
     layout: TextLayout,
-    start: usize,
+    room: Range<usize>,
     height: f32,
     size: f32,
     line: f32,
@@ -301,8 +303,8 @@ struct Placed {
 }
 
 impl Placed {
-    fn new(layout: TextLayout, start: usize, height: f32, size: f32, line: f32) -> Self {
-        Self { layout, start, height, size, line, child: None }
+    fn new(layout: TextLayout, room: Range<usize>, height: f32, size: f32, line: f32) -> Self {
+        Self { layout, room, height, size, line, child: None }
     }
 
     fn child(mut self, child: AnyElement) -> Self {
@@ -357,7 +359,7 @@ impl Element for Placed {
         cx: &mut App,
     ) {
         let Some(child) = &mut self.child else { return };
-        let Some(at) = self.layout.position_for_index(self.start) else {
+        let Some(at) = left_of(&self.layout, self.room.clone()) else {
             child.prepaint(window, cx);
             return;
         };

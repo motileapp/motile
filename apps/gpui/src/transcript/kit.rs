@@ -650,10 +650,10 @@ fn fitted(
             index < end
         })
     };
-    let Some(style) = style_at(whole.index_for_x(width).unwrap_or(0)).or(runs.last()) else { return whole };
+    let Some(style) = style_at(whole.index_past_width(width)).or(runs.last()) else { return whole };
     let ellipsis = TextRun { len: ELLIPSIS.len(), ..style.clone() };
     let ellipsis_width = system.shape_line(ELLIPSIS.into(), font_size, std::slice::from_ref(&ellipsis), None).width;
-    let cut = whole.index_for_x(width - ellipsis_width).unwrap_or(0);
+    let cut = whole.index_past_width(width - ellipsis_width);
     let kept = text[..cut].trim_end();
     let mut left = kept.len();
     let mut cut_runs: Vec<TextRun> = runs
@@ -963,7 +963,22 @@ pub fn paint_corners(bounds: Bounds<Pixels>, radius: f32, color: Hsla, window: &
 mod tests {
     use gpui_kit::{Bounds, point, px, size};
 
-    use super::SidewaysState;
+    use super::{SidewaysState, fitted};
+
+    #[test]
+    fn a_right_to_left_line_is_cut_at_its_end() {
+        let text = "שלום עולם זה טקסט server ארוך יותר";
+        let shown = crate::ui::rich_text::tests::headless_window(|_| gpui_kit::Empty);
+        let Some((mut cx, window)) = shown else { return };
+        cx.update_window(window.into(), |_, window, _| {
+            let runs = [window.text_style().to_run(text.len())];
+            let cut = fitted(&text.into(), &runs, px(14.), Some(px(100.)), window);
+            let kept = cut.text.strip_suffix('…').expect("an ellipsis");
+            assert!(text.starts_with(kept) && kept.starts_with("שלום"), "{kept}");
+            assert!(cut.width <= px(100.) && cut.width > px(70.), "{kept}: {:?}", cut.width);
+        })
+        .expect("a window");
+    }
 
     #[test]
     fn a_span_comes_into_sight_moving_as_little_as_it_can() {
