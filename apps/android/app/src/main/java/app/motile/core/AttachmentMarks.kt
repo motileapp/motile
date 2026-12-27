@@ -1,5 +1,8 @@
 package app.motile.core
 
+/** An attached file's mark as the text writes it, and its name as the mark's chip shows it. */
+data class FileMark(val written: String, val label: String)
+
 /**
  * A message's marks of the files attached to it, `[Image #1]`, which the core reads and rewrites (`attachment_marks::marks_json`), at
  * once on any thread. `files` are the files' names, in their order.
@@ -7,10 +10,10 @@ package app.motile.core
 object AttachmentMarks {
     fun mayBeIn(text: String): Boolean = "[Image #" in text || "[Video #" in text || "[File #" in text
 
-    /** What each file is called: `Image #1`, `File #1`, `Image #2`. */
-    fun labels(files: List<String>): List<String> = if (files.isEmpty()) emptyList() else ask("op" to "labels", "files" to files)?.strings("labels").orEmpty()
-
-    fun written(label: String): String = "[$label]"
+    fun of(files: List<String>): List<FileMark> {
+        if (files.isEmpty()) return emptyList()
+        return ask("op" to "marks", "files" to files)?.objects("marks").orEmpty().map { FileMark(it.string("written"), it.string("label")) }
+    }
 
     /** The kind of the chip of a mark, as written. */
     fun kind(written: String): ChipKind = when {

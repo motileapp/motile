@@ -149,6 +149,7 @@ struct ComposerTextView: NSViewRepresentable {
             // Out of the view update, so that the text and the height it writes are taken.
             DispatchQueue.main.async { context.coordinator.put(pick) }
         }
+        if let skills, view.textStorage?.nameAttachedFiles(skills.marks) == true { context.coordinator.measure() }
         context.coordinator.putMarksSoon()
         if context.coordinator.focusKey != focusKey {
             context.coordinator.focusKey = focusKey

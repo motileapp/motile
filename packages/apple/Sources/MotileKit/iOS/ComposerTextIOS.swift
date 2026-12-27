@@ -134,6 +134,7 @@ struct ComposerTextView: UIViewRepresentable {
             // Out of the view update, so that the text and the height it writes are taken.
             DispatchQueue.main.async { context.coordinator.put(pick) }
         }
+        if let skills, view.textStorage.nameAttachedFiles(skills.marks) { context.coordinator.measure() }
         context.coordinator.putMarksSoon()
     }
 

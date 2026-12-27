@@ -464,6 +464,27 @@ extension NSAttributedString {
     }
 }
 
+extension NSTextStorage {
+    /// Has the chips of attached files show the names their files have now, as one marked up or named
+    /// late has another. Says whether any changed.
+    func nameAttachedFiles(_ marks: () -> [FileMark]) -> Bool {
+        var chips: [(NSRange, SkillChipAttachment)] = []
+        enumerateAttribute(.attachment, in: NSRange(location: 0, length: length)) { value, range, _ in
+            guard let chip = value as? SkillChipAttachment, chip.kind.marksAttachment else { return }
+            chips.append((range, chip))
+        }
+        guard !chips.isEmpty else { return false }
+        let marks = marks()
+        var renamed = false
+        for (range, chip) in chips {
+            guard let mark = marks.first(where: { $0.written == chip.written }), mark.label != chip.label else { continue }
+            addAttribute(.attachment, value: SkillChipAttachment(marking: mark, beside: chip.text), range: range)
+            renamed = true
+        }
+        return renamed
+    }
+}
+
 /// A skill's chip in the composer, the side chat command's, a thread's, a model's or a server's: one
 /// character, which the cursor steps over and a delete takes whole.
 final class SkillChipAttachment: NSTextAttachment {
@@ -497,10 +518,8 @@ final class SkillChipAttachment: NSTextAttachment {
 
     required init?(coder: NSCoder) { nil }
 
-    /// The mark of the attached file called `label`.
-    convenience init(marking label: String, beside text: PlatformFont) {
-        let written = AttachmentMarks.written(label)
-        self.init(label: label, kind: SkillChip.Kind(marking: written), written: written, beside: text)
+    convenience init(marking mark: FileMark, beside text: PlatformFont) {
+        self.init(label: mark.label, kind: SkillChip.Kind(marking: mark.written), written: mark.written, beside: text)
     }
 
     /// The chip with the spaces that keep it apart from the words around `place` in `text`.

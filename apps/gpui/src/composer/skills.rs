@@ -112,16 +112,16 @@ impl Composer {
         if !self.store.read(cx).has_added_marks(&scope) {
             return;
         }
-        let labels = self.store.update(cx, |store, _| store.take_added_marks(&scope));
+        let marks = self.store.update(cx, |store, _| store.take_added_marks(&scope));
         self.text.update(cx, |text, cx| {
-            for label in labels {
+            for mark in marks {
                 let end = text.selected_range().end;
                 text.set_selected_range(end..end, cx);
                 if text.value()[..end].chars().next_back().is_some_and(|before| !before.is_whitespace()) {
                     text.insert(" ", window, cx);
                 }
                 let at = text.cursor();
-                let mark = token(motile_protocol::attachment_marks::written(&label), label);
+                let mark = token(mark.written, mark.label);
                 if text.replace_range_with_token(at..at, mark, window, cx).is_err() {
                     continue;
                 }
@@ -602,11 +602,18 @@ mod tests {
                     composer.follow_store(window, cx);
                     composer.follow_store(window, cx);
                     let text = composer.text.read(cx);
-                    (text.value().to_string(), text.cursor(), text.tokens().len())
+                    {
+                        let shown: Vec<String> =
+                            text.tokens().iter().map(|token| token.token().label().to_string()).collect();
+                        (text.value().to_string(), text.cursor(), shown)
+                    }
                 })
             })
             .expect("the composer");
-        assert_eq!(written, ("Make it [Image #1] [File #1] look new".into(), 29, 2));
+        assert_eq!(
+            written,
+            ("Make it [Image #1] [File #1] look new".into(), 29, vec!["a.png".into(), "notes.txt".into()])
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -7,8 +7,6 @@ struct AttachmentTile: View {
 
     @Environment(AppStore.self) private var store
     let attachment: Attachment
-    /// What its marks in the text call it by: `#1`.
-    let number: String
     let open: () -> Void
     @State private var picture: CGImage?
     /// The checkerboard the picture lies on, when it has parts that are seen through.
@@ -32,15 +30,9 @@ struct AttachmentTile: View {
                 ActionButton(icon: .play, help: "Play", variant: .secondary, round: true, action: open)
             }
         }
-        .modifier(TileLook(attachment: attachment, number: failed ? nil : number, open: open))
+        .modifier(TileLook(attachment: attachment, open: open))
         .mediaSource(attachment.viewed, picture: picture, fills: false, radius: tileRadius)
         .task(id: attachment.file) { loadPicture() }
-    }
-
-    /// The button that tries again takes the number's place.
-    private var failed: Bool {
-        guard case .failed = attachment.state else { return false }
-        return true
     }
 
     private func loadPicture() {
@@ -87,11 +79,10 @@ private struct CheckerBoard: View {
     }
 }
 
-/// A file in the composer that isn't shown as a picture, as a tile beside the pictures: its kind and
-/// the number its marks call it by, its name, and how far it is on its way to the server.
+/// A file in the composer that isn't shown as a picture, as a tile beside the pictures: its kind,
+/// its name, and how far it is on its way to the server.
 struct AttachmentFileTile: View {
     let attachment: Attachment
-    let number: String
 
     var body: some View {
         Text(attachment.name)
@@ -102,11 +93,13 @@ struct AttachmentFileTile: View {
             .padding(.vertical, 8)
             .frame(width: AttachmentTile.side, height: AttachmentTile.side, alignment: .bottomLeading)
             .overlay(alignment: .topLeading) {
-                Chip(attachment.kind.map { "\($0) \(number)" } ?? number, small: true)
-                    .frame(maxWidth: kindWidth, alignment: .leading)
-                    .padding(kindInset)
+                if let kind = attachment.kind {
+                    Chip(kind, small: true)
+                        .frame(maxWidth: kindWidth, alignment: .leading)
+                        .padding(kindInset)
+                }
             }
-            .modifier(TileLook(attachment: attachment, number: nil, open: nil))
+            .modifier(TileLook(attachment: attachment, open: nil))
     }
 }
 
@@ -124,8 +117,6 @@ private struct TileLook: ViewModifier {
     @Environment(AppStore.self) private var store
     @Environment(\.surface) private var composer
     let attachment: Attachment
-    /// Over a picture's corner. A file's stands beside its kind.
-    let number: String?
     let open: (() -> Void)?
 
     func body(content: Content) -> some View {
@@ -135,9 +126,6 @@ private struct TileLook: ViewModifier {
             .frame(width: AttachmentTile.side, height: AttachmentTile.side)
             .background(box.color)
             .overlay(alignment: .bottom) { AttachmentProgress(attachment: attachment) }
-            .overlay(alignment: .bottomLeading) {
-                if let number { Chip(number, compact: true, small: true).padding(kindInset) }
-            }
             .clipShape(shape)
             .overlay(shape.strokeBorder(box.border, lineWidth: 1))
         Group {

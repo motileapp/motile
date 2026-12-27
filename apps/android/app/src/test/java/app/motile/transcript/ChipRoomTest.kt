@@ -57,8 +57,8 @@ class ChipRoomTest {
         }
     }
 
-    private fun laidOut(text: String): TextLayoutResult {
-        val chip = SkillSpan(text.indexOf('$'), 2, "x", "Review")
+    private fun laidOut(text: String, label: String = "Review"): TextLayoutResult {
+        val chip = SkillSpan(text.indexOf('$'), 2, "x", label)
         row = RowModel("a", "a", false, RowModel.Kind.User(MessageText(text, emptyList(), listOf(chip), muted = false), emptyList(), 0.0, false))
         compose.waitForIdle()
         val node = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().first()
@@ -94,6 +94,19 @@ class ChipRoomTest {
         val before = rooms("see \$x now").first
         width = 240.dp
         assertEquals(before, rooms("it says so in well-\$x").first, 0.5f)
+    }
+
+    @Test
+    fun aChipIsNeverBrokenAcrossLines() {
+        val text = "Make the header look like \$x"
+        val start = text.indexOf('$')
+        for (label in listOf("Quarterly-…n-team.pdf", "Image 2026…48.203.png", "ship-it-now-or-later")) {
+            val shown = SkillChip.shown(SkillSpan(start, 2, "x", label), text)
+            for (across in listOf(320.dp, 360.dp, 400.dp, 440.dp)) {
+                width = across
+                assertEquals("$label in $across", 1, SkillChip.pieces(laidOut(text, label), start, start + shown.length).size)
+            }
+        }
     }
 
     @Test

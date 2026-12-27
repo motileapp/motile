@@ -67,7 +67,7 @@ import java.io.File
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
-/** An image or a video in the composer: its picture, the number its marks in the text call it by, how far it is on its way to the server, and the button that removes it. A tap opens it in the viewer. */
+/** An image or a video in the composer: its picture, how far it is on its way to the server, and the button that removes it. A tap opens it in the viewer. */
 object AttachmentTile {
     val side = 96.dp
     internal val pictures = LruCache<String, ImageBitmap>(32)
@@ -76,7 +76,7 @@ object AttachmentTile {
 }
 
 @Composable
-fun AttachmentTile(attachment: Attachment, number: String, open: () -> Unit) {
+fun AttachmentTile(attachment: Attachment, open: () -> Unit) {
     val store = LocalStore.current
     val palette = Theme.colors
     val maxPixels = with(LocalDensity.current) { (AttachmentTile.side.toPx() * 2).roundToInt() }
@@ -94,8 +94,7 @@ fun AttachmentTile(attachment: Attachment, number: String, open: () -> Unit) {
         value = decoded
     }
     val checker = picture?.let { AttachmentTile.inks.get(key) }?.let { PictureCache.checker(it, LocalPalette.current) }
-    // The button that tries again takes the number's place.
-    TileLook(attachment, open, number.takeIf { attachment.state !is Attachment.State.Failed }) {
+    TileLook(attachment, open) {
         Box(Modifier.fillMaxSize().then(checker?.let { Modifier.checkerboard(it) } ?: Modifier), contentAlignment = Alignment.Center) {
             picture?.let { Image(it, null, Modifier.fillMaxSize().mediaSource(attachment.viewed, it, fills = false), contentScale = ContentScale.Fit) }
             if (attachment.state == Attachment.State.Preparing) {
@@ -118,24 +117,23 @@ private val kindInset get() = removeInset + (ControlSize.Small.height - Chip.com
 /** A file's kind is cut short before the remove button. */
 private val kindWidth get() = AttachmentTile.side - kindInset - 4.dp - ControlSize.Small.height - removeInset
 
-/** A file in the composer that isn't shown as a picture, as a tile beside the pictures: its kind and the number its marks call it by, its name, and how far it is on its way to the server. */
+/** A file in the composer that isn't shown as a picture, as a tile beside the pictures: its kind, its name, and how far it is on its way to the server. */
 @Composable
-fun AttachmentFileTile(attachment: Attachment, number: String) {
+fun AttachmentFileTile(attachment: Attachment) {
     TileLook(attachment, open = null) {
         Box(Modifier.fillMaxSize()) {
             Text(
                 attachment.name, Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 8.dp),
                 size = TextSize.Xxs, weight = FontWeight.Medium, color = Theme.colors.foreground, maxLines = 3,
             )
-            val kind = attachment.kind?.let { "$it $number" } ?: number
-            Chip(kind, Modifier.align(Alignment.TopStart).padding(kindInset).widthIn(max = kindWidth), small = true)
+            attachment.kind?.let { Chip(it, Modifier.align(Alignment.TopStart).padding(kindInset).widthIn(max = kindWidth), small = true) }
         }
     }
 }
 
-/** The square of an attachment, a box on the composer: its edge, its `number` over a picture's corner, how far its upload is along its bottom, and the button that removes it. */
+/** The square of an attachment, a box on the composer: its edge, how far its upload is along its bottom, and the button that removes it. */
 @Composable
-private fun TileLook(attachment: Attachment, open: (() -> Unit)?, number: String? = null, content: @Composable () -> Unit) = OnSurface(Surface.ComposerBox) {
+private fun TileLook(attachment: Attachment, open: (() -> Unit)?, content: @Composable () -> Unit) = OnSurface(Surface.ComposerBox) {
     val store = LocalStore.current
     val shape = RoundedCornerShape(tileRadius)
     val summary = attachment.bytes?.let { "${attachment.name}, ${Formatter.formatShortFileSize(Platform.context, it)}" } ?: attachment.name
@@ -144,7 +142,6 @@ private fun TileLook(attachment: Attachment, open: (() -> Unit)?, number: String
         val tile: @Composable () -> Unit = {
             content()
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) { AttachmentProgress(attachment) }
-            if (number != null) Chip(number, Modifier.align(Alignment.BottomStart).padding(kindInset), compact = true, small = true)
         }
         if (open != null) DimButton(open, framed) { tile() } else Box(framed) { tile() }
         ActionButton(

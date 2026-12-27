@@ -391,6 +391,18 @@ final class DraftsTests: XCTestCase {
         XCTAssertEqual(previews(store), ["Make like"], "a preview shows no files")
     }
 
+    func testAFileIsMarkedOnlyInAMessageWithSomethingWritten() {
+        let files = ["a.png", "demo.mov", "notes.pdf"].map { Attachment(file: URL(filePath: "/tmp/\($0)"), serverID: "studio") }
+        for (written, marked) in [("", []), (" \n", []), ("[Image #1] ", []), ("Make it like", ["[Image #1]", "[Video #1]", "[File #1]"])] {
+            let store = launch()
+            connect(store)
+            let draft = write(written, in: store)
+            store.attachmentsByKey[draft.id] = files
+            store.attach(files.compactMap(\.file))
+            XCTAssertEqual(store.takeAddedMarks(.main).map(\.written), marked, "in “\(written)”")
+        }
+    }
+
     func testADiscardedDraftComesBackWhereItWasWithWhatWasWritten() {
         let store = launch()
         write("The first", in: store)
