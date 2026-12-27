@@ -135,9 +135,10 @@ syntect.opt-level = 3
 fancy-regex.opt-level = 3
 regex-automata.opt-level = 3
 
-# Partial redraws on Linux, presented with damage, and painting scaled, for a lifted copy. Applied
-# by scripts/patch-crates.sh.
+# Partial redraws on Linux, presented with damage, painting scaled, for a lifted copy, and lines
+# with letters that read from right to left. Applied by scripts/patch-crates.sh.
 [patch.crates-io]
+gpui-base = { path = "../../build/patched/gpui-base" }
 gpui-pre = { path = "../../build/patched/gpui-pre" }
 gpui-pre-linux = { path = "../../build/patched/gpui-pre-linux" }
 gpui-pre-wgpu = { path = "../../build/patched/gpui-pre-wgpu" }

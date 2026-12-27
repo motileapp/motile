@@ -1020,37 +1020,41 @@ impl CodeView {
                                 if let Some((from, to)) = selection.filter(|(from, to)| {
                                     from.file == block.file && line >= from.line && line <= to.line
                                 }) {
-                                    let start = if line == from.line {
-                                        shaped.x_for_index(from.offset.min(text.len()))
-                                    } else {
-                                        px(0.)
-                                    };
+                                    let start = if line == from.line { from.offset.min(text.len()) } else { 0 };
+                                    let end = if line == to.line { to.offset.min(text.len()) } else { text.len() };
+                                    let mut lit = shaped.spans(start..end);
                                     // A line that is selected to its end is lit a little past it,
                                     // as its line break.
-                                    let end = if line == to.line {
-                                        shaped.x_for_index(to.offset.min(text.len()))
-                                    } else {
-                                        shaped.width + px(ADVANCE)
-                                    };
-                                    if end > start {
+                                    if line != to.line {
+                                        let past = shaped.width + px(ADVANCE);
+                                        match lit.last_mut().filter(|last| last.end >= shaped.width) {
+                                            Some(last) => last.end = past,
+                                            None => lit.push(shaped.width..past),
+                                        }
+                                    }
+                                    for span in lit.into_iter().filter(|span| span.end > span.start) {
                                         window.paint_quad(fill(
-                                            Bounds::new(point(text_x + start, y), size(end - start, px(LINE_HEIGHT))),
+                                            Bounds::new(
+                                                point(text_x + span.start, y),
+                                                size(span.end - span.start, px(LINE_HEIGHT)),
+                                            ),
                                             selection_fill,
                                         ));
                                     }
                                 }
                                 for index in on_line {
                                     let range = &found.matches[*index].range;
-                                    let start = shaped.x_for_index(range.start.min(text.len()));
-                                    let end = shaped.x_for_index(range.end.min(text.len()));
-                                    let lit = Bounds::new(
-                                        point(text_x + start - px(1.), y + px(1.)),
-                                        size(end - start + px(2.), px(LINE_HEIGHT - 2.)),
-                                    );
                                     let color =
                                         if Some(*index) == current_match { c.find_current } else { c.find_match };
-                                    window
-                                        .paint_quad(fill(lit, color).corner_radii(Corners::all(px(theme::Radius::XS))));
+                                    for span in shaped.spans(range.start.min(text.len())..range.end.min(text.len())) {
+                                        let lit = Bounds::new(
+                                            point(text_x + span.start - px(1.), y + px(1.)),
+                                            size(span.end - span.start + px(2.), px(LINE_HEIGHT - 2.)),
+                                        );
+                                        window.paint_quad(
+                                            fill(lit, color).corner_radii(Corners::all(px(theme::Radius::XS))),
+                                        );
+                                    }
                                 }
                                 let _ =
                                     shaped.paint(point(text_x, y), px(LINE_HEIGHT), TextAlign::Left, None, window, cx);
@@ -1566,8 +1570,10 @@ impl CodeView {
             &[run(text.len(), mono, transparent_black())],
             None,
         );
-        let left = layout.gutter + TEXT_INSET + f32::from(shaped.x_for_index(found.range.start.min(text.len())));
-        let right = layout.gutter + TEXT_INSET + f32::from(shaped.x_for_index(found.range.end.min(text.len())));
+        let spans = shaped.spans(found.range.start.min(text.len())..found.range.end.min(text.len()));
+        let (Some(first), Some(last)) = (spans.first(), spans.last()) else { return };
+        let left = layout.gutter + TEXT_INSET + f32::from(first.start);
+        let right = layout.gutter + TEXT_INSET + f32::from(last.end);
         let line_top = block.lines_top() + found.line as f32 * LINE_HEIGHT;
         let shown_size = self.scroll.viewport.get().size;
         let (width, height) = (f32::from(shown_size.width), f32::from(shown_size.height));
