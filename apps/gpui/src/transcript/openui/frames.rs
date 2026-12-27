@@ -128,6 +128,7 @@ fn drawn(
                 streaming: false,
                 ground: None,
                 in_control: false,
+                measured: Rc::default(),
                 sink: Rc::new(|_, _, _| {}),
                 store: None,
                 transcript: None,
@@ -218,7 +219,7 @@ mod tests {
     use core::prelude::v1::test;
 
     use motile_core::render::openui::tree::UiNode;
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -372,5 +373,121 @@ mod tests {
             let [x, y, content, _] = frame(&frames, "children/0");
             assert_eq!((x, y, content), (16., 16., width - 32.));
         }
+    }
+
+    fn node(id: &str, component: &str, mut props: Value) -> Value {
+        props["id"] = id.into();
+        props["component"] = component.into();
+        props
+    }
+
+    fn text(id: &str, text: &str) -> Value {
+        let text = json!({"text": text, "runs": [], "links": []});
+        node(
+            id,
+            "Text",
+            json!({"text": text, "inlines": [], "style": "body", "color": "foreground", "weight": "regular", "italic": false,
+                "strike": false, "digits": false, "max_lines": null}),
+        )
+    }
+
+    fn table(id: &str) -> Value {
+        let row = |row: usize, first: &str, second: &str| {
+            json!([{"kind": "node", "node": text(&format!("{id}/{row}/0"), first)},
+                {"kind": "node", "node": text(&format!("{id}/{row}/1"), second)}])
+        };
+        let columns = json!([{"title": "Plan", "numeric": false}, {"title": "For", "numeric": false}]);
+        let rows = json!([row(0, "Starter", "Trying it out"), row(1, "Team", "Working together on it every day")]);
+        node(id, "Table", json!({"columns": columns, "rows": rows, "radius": {"kind": "lg", "points": 12.}}))
+    }
+
+    fn carousel(id: &str) -> Value {
+        let items: Vec<Value> = (0..3).map(|index| text(&format!("{id}/{index}"), "An item")).collect();
+        node(id, "Carousel", json!({"children": items, "item_width": 200., "gap": 12., "fill": [false, false, false]}))
+    }
+
+    fn code(id: &str) -> Value {
+        let radius = json!({"kind": "lg", "points": 12.});
+        node(id, "Code", json!({"language": "sh", "code": "cargo build --release", "spans": null, "radius": radius}))
+    }
+
+    /// The child in a Box with `flex`.
+    fn flex(id: &str, flex: f32, child: Value) -> Value {
+        node(
+            id,
+            "Box",
+            json!({"children": [child], "direction": "col", "gap": 0., "spacing": [0.], "sizing": [], "padding": 0.,
+                "background": null, "inner_surface": false, "radius": null, "border": false, "width": null, "height": null,
+                "flex": flex, "align": "stretch", "justify": "start", "wrap": false}),
+        )
+    }
+
+    fn row(children: Vec<Value>) -> UiNode {
+        let sizing: Vec<Value> = children
+            .iter()
+            .map(|child| match (child["component"].as_str(), child["flex"].as_f64()) {
+                (_, Some(flex)) => json!({"basis": "zero", "length": null, "grow": flex, "shrink": false}),
+                (Some("Card"), _) => json!({"basis": "row", "length": null, "grow": 0., "shrink": true}),
+                _ => json!({"basis": "content", "length": null, "grow": 0., "shrink": true}),
+            })
+            .collect();
+        let props = json!({"children": children, "gap": 0., "align": "start", "justify": "start", "wrap": false, "sizing": sizing});
+        serde_json::from_value(node("", "Row", props)).unwrap()
+    }
+
+    #[test]
+    fn boxes_with_flex_share_a_row_by_weight_whatever_they_hold() {
+        let Some(mut cx) = headless() else {
+            eprintln!("skipped: GPUI has no text system here");
+            return;
+        };
+        for held in [table("b/held"), carousel("b/held")] {
+            let tree = row(vec![flex("a", 1., text("a/text", "Hi")), flex("b", 2., held)]);
+            let frames = frame_dump(&mut cx, tree, 390.);
+            let [[_, _, first, _], [x, _, second, _]] = [frame(&frames, "a"), frame(&frames, "b")];
+            assert_eq!((first, x, second), (130., 130., 260.));
+            assert_eq!(frame(&frames, "b/held")[2], 260.);
+        }
+    }
+
+    #[test]
+    fn a_wide_component_in_a_row_takes_its_widest_line_and_shrinks_as_its_neighbour_does() {
+        let Some(mut cx) = headless() else {
+            eprintln!("skipped: GPUI has no text system here");
+            return;
+        };
+        for held in [table("held"), carousel("held"), code("held")] {
+            let children = || vec![text("text", "A few words"), held.clone()];
+            let frames = frame_dump(&mut cx, row(children()), 2000.);
+            let [own_text, own] = ["text", "held"].map(|id| frame(&frames, id)[2]);
+            assert!(own < 1000., "it has a width of its own, not {own}");
+            let room = ((own_text + own) * 0.75).round();
+            let frames = frame_dump(&mut cx, row(children()), room);
+            let [shrunk_text, shrunk] = ["text", "held"].map(|id| frame(&frames, id)[2]);
+            assert!((shrunk_text - own_text * 0.75).abs() < 1., "the text is {shrunk_text} of {own_text}");
+            assert!((shrunk - own * 0.75).abs() < 1., "it is {shrunk} of {own}");
+        }
+    }
+
+    #[test]
+    fn a_table_in_a_card_of_a_row_is_laid_out_for_the_card() {
+        let Some(mut cx) = headless() else {
+            eprintln!("skipped: GPUI has no text system here");
+            return;
+        };
+        let card = |id: &str, child: Value| {
+            let radius = json!({"kind": "lg", "points": 12.});
+            node(
+                id,
+                "Card",
+                json!({"children": [child], "soft": false, "nested": false, "padding": null, "spacing": [0.], "radius": radius}),
+            )
+        };
+        let tree = row(vec![card("a", text("a/text", "Hi")), card("b", table("b/held"))]);
+        let frames = frame_dump(&mut cx, tree, 390.);
+        let [x, _, width, _] = frame(&frames, "b/held");
+        let [cell_x, _, cell_width, _] = frame(&frames, "b/held/1/1");
+        assert_eq!((x, width), (211., 163.));
+        assert!(cell_x + cell_width <= x + width, "the cell ends at {} of {}", cell_x + cell_width, x + width);
     }
 }

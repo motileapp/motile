@@ -12,11 +12,11 @@ use motile_core::render::openui::tree::{
 };
 
 use super::style::{self, Look};
-use super::{UiCx, framed, node};
+use super::{UiCx, framed, node, widths};
 use crate::theme::{Layer, Surface, colors};
 use crate::ui::GlassButton;
 
-const CARD_PADDING: f32 = 16.;
+pub(super) const CARD_PADDING: f32 = 16.;
 const CAROUSEL_SHARE: f32 = 0.85;
 const CAROUSEL_BLEED: f32 = 4.;
 const CAROUSEL_BUTTON_INSET: f32 = 8.;
@@ -152,22 +152,28 @@ pub fn row(
     let element = element.flex().flex_row().gap(px(line.gap)).when(line.wrap, |row| row.flex_wrap());
     let element = aligned(element, line.align);
     let element = justified(element, line.justify);
+    let shares = widths::of_row(children, sizing, line, cx, window, app);
     let laid: Vec<AnyElement> = children
         .iter()
         .enumerate()
         .map(|(index, child)| {
-            let sizing = sizing.get(index).copied().unwrap_or(Sizing {
-                basis: Basis::Content,
-                length: None,
-                grow: 0.,
-                shrink: true,
-            });
-            let width = basis_width(&sizing, cx);
-            let laid = sized(node(child, &cx.within(width.unwrap_or(cx.width)), window, app), &sizing, width);
+            let sizing = sizing_at(sizing, index);
+            let (base, width) = match &shares {
+                Some(shares) => (Some(shares[index].0), shares[index].1),
+                None => {
+                    let base = basis_width(&sizing, cx);
+                    (base, base.unwrap_or(cx.width))
+                }
+            };
+            let laid = sized(node(child, &cx.within(width), window, app), &sizing, base);
             framed(&child.id, laid)
         })
         .collect();
     element.children(laid)
+}
+
+pub(super) fn sizing_at(sizing: &[Sizing], index: usize) -> Sizing {
+    sizing.get(index).copied().unwrap_or(Sizing { basis: Basis::Content, length: None, grow: 0., shrink: true })
 }
 
 fn aligned(element: Stateful<Div>, align: Align) -> Stateful<Div> {
@@ -190,7 +196,7 @@ fn justified(element: Stateful<Div>, justify: Justify) -> Stateful<Div> {
 
 /// The width a row's child starts at when it is known before laying out: a length, or a media
 /// row's image.
-fn basis_width(sizing: &Sizing, cx: &UiCx) -> Option<f32> {
+pub(super) fn basis_width(sizing: &Sizing, cx: &UiCx) -> Option<f32> {
     match sizing.basis {
         Basis::Length => sizing.length.map(|length| points(length, cx)),
         Basis::Media => Some((cx.width / 3.).clamp(120., 200.)),
@@ -198,12 +204,14 @@ fn basis_width(sizing: &Sizing, cx: &UiCx) -> Option<f32> {
     }
 }
 
-fn sized(element: Stateful<Div>, sizing: &Sizing, width: Option<f32>) -> Stateful<Div> {
-    let element = match (sizing.basis, width) {
-        (Basis::Zero, _) => grown(element.flex_basis(px(0.)), sizing.grow),
+fn sized(element: Stateful<Div>, sizing: &Sizing, base: Option<f32>) -> Stateful<Div> {
+    let element = match (sizing.basis, base) {
+        (Basis::Zero, _) => return grown(element.flex_basis(px(0.)).min_w_0(), sizing.grow),
         (Basis::Row, _) => element.flex_basis(relative(1.)),
         (Basis::Length | Basis::Media, Some(width)) => element.w(px(width)).flex_basis(px(width)),
-        (Basis::Content, _) if sizing.grow > 0. => element.flex_grow(sizing.grow),
+        (Basis::Content, base) => element
+            .when(sizing.grow > 0., |element| element.flex_grow(sizing.grow))
+            .when_some(base, |element, base| element.flex_basis(px(base))),
         _ => element,
     };
     match sizing.shrink {
@@ -334,6 +342,10 @@ struct Paging {
     since: Instant,
 }
 
+pub(super) fn carousel_item(item_width: f32, width: f32) -> f32 {
+    item_width.clamp(80., 640.).min(width * CAROUSEL_SHARE)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn carousel(
     element: Stateful<Div>,
@@ -346,7 +358,7 @@ fn carousel(
     window: &mut Window,
     app: &mut App,
 ) -> Stateful<Div> {
-    let item = item_width.clamp(80., 640.).min(cx.width * CAROUSEL_SHARE);
+    let item = carousel_item(item_width, cx.width);
     let track = window.use_keyed_state(cx.id(id, "track"), app, |_, _| Track::default());
     step_paging(&track, window, app);
     let item_cx = cx.within(item);

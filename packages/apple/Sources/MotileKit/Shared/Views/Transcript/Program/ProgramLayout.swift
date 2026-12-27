@@ -104,12 +104,13 @@ enum ProgramLayout {
     }
 
     /// How wide the node is with nothing wrapped; `infinity` for what takes every width it is given.
-    static func natural(_ node: UiNode, env: ProgramEnv) -> CGFloat {
+    /// In a row of the width `row`, only what has no width of its own does: a table or a list has its widest line's.
+    static func natural(_ node: UiNode, row: CGFloat? = nil, env: ProgramEnv) -> CGFloat {
         let key = ProgramCacheKey(
-            id: node.id, width: -1, fill: false, height: -1, narrow: env.narrow, surface: env.surface, align: 0, sized: env.sized,
+            id: node.id, width: row ?? -1, fill: false, height: -1, narrow: env.narrow, surface: env.surface, align: 0, sized: env.sized,
             window: env.window)
         if let cached = env.cache?.width(key, generation: env.generation) { return cached }
-        let width = measureNatural(node, env: env)
+        let width = measureNatural(node, row: row, env: env)
         env.cache?.keep(width: width, for: key, generation: env.generation)
         return width
     }
@@ -241,30 +242,31 @@ enum ProgramLayout {
         }
     }
 
-    private static func measureNatural(_ node: UiNode, env: ProgramEnv) -> CGFloat {
+    private static func measureNatural(_ node: UiNode, row: CGFloat?, env: ProgramEnv) -> CGFloat {
         let wide = CGFloat.infinity
         switch node.kind {
         case .col(let col):
-            return col.children.map { natural($0, env: env.inner) }.max() ?? 0
+            return stackNatural(col.children, row: row, env: env.inner)
         case .form(let form):
-            return form.children.map { natural($0, env: env.inner) }.max() ?? 0
-        case .row(let row):
-            return rowNatural(row.children, sizing: row.sizing, gap: row.gap, env: env)
+            return stackNatural(form.children, row: row, env: env.inner)
+        case .row(let line):
+            return rowNatural(line.children, sizing: line.sizing, gap: line.gap, row: row, env: env)
         case .box(let box):
             if let width = box.width, box.width?.unit == .points { return width.value }
             let inner = env.on(box.innerSurface ? env.surface.inBox : env.surface).inner
             let content = box.direction == .row
-                ? rowNatural(box.children, sizing: box.sizing, gap: box.gap, env: inner)
-                : box.children.map { natural($0, env: inner) }.max() ?? 0
+                ? rowNatural(box.children, sizing: box.sizing, gap: box.gap, row: row, env: inner)
+                : stackNatural(box.children, row: row, env: inner)
             return content + 2 * box.padding
         case .pressable(let pressable):
             guard pressable.card == nil else { return wide }
-            return (pressable.children.map { natural($0, env: env.inner) }.max() ?? 0) + 2 * pressable.padding
+            return stackNatural(pressable.children, row: row, env: env.inner) + 2 * pressable.padding
         case .choiceMark:
             return ProgramChoiceMarkView.size.width
-        case .card, .grid, .carousel, .divider, .list, .listItem, .markdown, .quote, .code, .input, .textArea, .select, .slider,
-            .radioGroup, .datePicker, .timer, .searchImage, .image, .table, .chart, .diagram, .heatmap, .map, .youTube, .flashcard, .svg, .math,
-            .htmlView:
+        case .carousel, .list, .listItem, .markdown, .quote, .code, .radioGroup, .timer, .table, .flashcard, .svg, .math:
+            return row.map { ProgramWidest.width(node, row: $0, env: env) } ?? wide
+        case .card, .grid, .divider, .input, .textArea, .select, .slider, .datePicker, .searchImage, .image, .chart, .diagram, .heatmap,
+            .map, .youTube, .htmlView:
             return wide
         case .spacer, .mapMarker, .celebration, .g, .circle, .ellipse, .rect, .line, .path, .polyline, .polygon, .svgText:
             return 0
@@ -361,7 +363,9 @@ enum ProgramLayout {
     /// The width a child of a row starts at.
     private static func basis(_ child: UiNode, _ sizing: UiSizing?, row: CGFloat, env: ProgramEnv) -> CGFloat {
         switch sizing?.basis ?? .content {
-        case .content: return min(natural(child, env: env), max(row, 0) * 4 + 4000)
+        case .content:
+            let own = natural(child, row: row, env: env)
+            return own.isFinite ? own : row
         case .zero: return 0
         case .length: return sizing?.length.map { resolve($0, of: row, env: env) } ?? 0
         case .row: return row
@@ -378,15 +382,23 @@ enum ProgramLayout {
         }
     }
 
-    private static func rowNatural(_ children: [UiNode], sizing: [UiSizing], gap: Double, env: ProgramEnv) -> CGFloat {
+    /// The widest of what is stacked. A divider in a row's column is as wide as the rest of it.
+    private static func stackNatural(_ children: [UiNode], row: CGFloat?, env: ProgramEnv) -> CGFloat {
+        children.map { child in
+            if row != nil, case .divider = child.kind { return 0 }
+            return natural(child, row: row, env: env)
+        }.max() ?? 0
+    }
+
+    private static func rowNatural(_ children: [UiNode], sizing: [UiSizing], gap: Double, row: CGFloat? = nil, env: ProgramEnv) -> CGFloat {
         guard !children.isEmpty else { return 0 }
         var total = CGFloat(gap) * CGFloat(children.count - 1)
         for (index, child) in children.enumerated() {
             let size = index < sizing.count ? sizing[index] : nil
             switch size?.basis ?? .content {
-            case .content, .row: total += natural(child, env: env.inner)
+            case .content, .row: total += natural(child, row: row, env: env.inner)
             case .zero: break
-            case .length: total += size?.length?.unit == .points ? CGFloat(size?.length?.value ?? 0) : natural(child, env: env.inner)
+            case .length: total += size?.length?.unit == .points ? CGFloat(size?.length?.value ?? 0) : natural(child, row: row, env: env.inner)
             case .media: total += 200
             }
         }
@@ -555,8 +567,8 @@ enum ProgramLayout {
     }
 
     private static func carousel(_ node: UiNode, _ carousel: UiKind.Carousel, width: CGFloat, env: ProgramEnv) -> ProgramBox {
-        let item = min(min(640, max(80, CGFloat(carousel.itemWidth))), (width * 0.85).rounded(.down))
-        let gap = CGFloat(carousel.gap)
+        let part = ProgramCarousel(carousel, width: width)
+        let (item, gap) = (part.item, part.gap)
         let childEnv = env.inner
         let tallest = carousel.children.map { layout($0, width: item, env: childEnv).size.height }.max() ?? 0
         let boxes = carousel.children.enumerated().map { index, child in
@@ -564,10 +576,8 @@ enum ProgramLayout {
             return layout(child, width: item, height: fills ? tallest : nil, env: childEnv)
         }
         let origins = boxes.indices.map { CGPoint(x: CGFloat($0) * (item + gap), y: 0) }
-        let track = boxes.isEmpty ? 0 : CGFloat(boxes.count) * item + CGFloat(boxes.count - 1) * gap
         return ProgramBox(
-            node, size: CGSize(width: width, height: tallest), children: boxes, origins: origins, surface: env.surface,
-            extra: ProgramCarousel(item: item, gap: gap, track: track))
+            node, size: CGSize(width: width, height: tallest), children: boxes, origins: origins, surface: env.surface, extra: part)
     }
 
     private static func pressable(
@@ -896,6 +906,13 @@ struct ProgramCarousel {
     let item: CGFloat
     let gap: CGFloat
     let track: CGFloat
+
+    init(_ carousel: UiKind.Carousel, width: CGFloat) {
+        item = min(min(640, max(80, CGFloat(carousel.itemWidth))), (width * 0.85).rounded(.down))
+        gap = CGFloat(carousel.gap)
+        let count = CGFloat(carousel.children.count)
+        track = count == 0 ? 0 : count * item + (count - 1) * gap
+    }
 }
 
 enum ProgramLink {
