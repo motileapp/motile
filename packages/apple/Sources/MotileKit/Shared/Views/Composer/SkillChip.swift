@@ -246,6 +246,7 @@ enum SkillChip {
             makeRoom(in: chip, range: NSRange(location: 0, length: chip.length), beside: textFont)
             text.replaceCharacters(in: span.range, with: chip)
         }
+        if !spans.isEmpty { keepWhole(in: text) }
     }
 
     /// A reply's chips, which the core starts with the no-break space of their symbol's room: set
@@ -257,6 +258,7 @@ enum SkillChip {
             text.addAttributes(chipAttributes(span), range: span.range)
             makeRoom(in: text, range: span.range, beside: textFont)
         }
+        if !spans.isEmpty { keepWhole(in: text) }
     }
 
     private static func chipAttributes(_ span: SkillSpan) -> [NSAttributedString.Key: Any] {
@@ -286,6 +288,63 @@ enum SkillChip {
         let after = punctuated(text, after: range) ? iconInset : padding + margin
         text.addAttribute(.kern, value: after, range: NSRange(location: NSMaxRange(range) - 1, length: 1))
     }
+
+    /// Among letters that read from right to left, each chip reads from left to right as one piece, so
+    /// that its icon's room lies before its title and its padding after it, as in any other line.
+    private static func keepWhole(in text: NSMutableAttributedString) {
+        let string = text.string as NSString
+        guard string.rangeOfCharacter(from: TextSystem.rightToLeft).location != NSNotFound else { return }
+        var chips: [NSRange] = []
+        text.enumerateAttribute(.motileSkill, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if value != nil, range.length > 1 { chips.append(range) }
+        }
+        var turned: [(title: NSRange, paragraph: NSRange)] = []
+        var mixed: Set<NSRange> = []
+        for chip in chips {
+            let title = NSRange(location: chip.location + 1, length: chip.length - 1)
+            let paragraph = string.paragraphRange(for: chip)
+            text.addAttribute(.writingDirection, value: leftToRight, range: chip)
+            if string.readsRightToLeft(in: paragraph), string.readsRightToLeft(in: title) {
+                text.addAttribute(.writingDirection, value: rightToLeftInside, range: title)
+                turned.append((title, paragraph))
+                if string.rangeOfCharacter(from: TextSystem.leftToRight, range: title).length > 0 { mixed.insert(paragraph) }
+            }
+            movePadding(of: chip, in: text)
+        }
+        // After a word kept in its place, CoreText turns a title that mixes directions around.
+        for (title, paragraph) in turned where !mixed.contains(paragraph) {
+            keepPlace(of: title, in: paragraph, of: text)
+        }
+    }
+
+    /// A line that reads from right to left goes on from an English word to the chip at its left,
+    /// which would else join the word and stand at its right.
+    private static func keepPlace(of title: NSRange, in paragraph: NSRange, of text: NSMutableAttributedString) {
+        let string = text.string as NSString
+        let before = NSRange(location: paragraph.location, length: title.location - paragraph.location)
+        let last = string.rangeOfCharacter(from: .alphanumerics, options: .backwards, range: before)
+        guard last.length > 0, string.rangeOfCharacter(from: .letters, range: last).length > 0, !string.readsRightToLeft(in: last)
+        else { return }
+        text.addAttribute(.writingDirection, value: rightToLeft, range: last)
+    }
+
+    /// A kern is room at the right of its letter, and a title's last letter isn't always its rightmost.
+    private static func movePadding(of chip: NSRange, in text: NSMutableAttributedString) {
+        let string = text.string as NSString
+        let last = NSRange(location: NSMaxRange(chip) - 1, length: 1)
+        guard string.rangeOfCharacter(from: TextSystem.rightToLeft, range: chip).length > 0,
+            let padding = text.attribute(.kern, at: last.location, effectiveRange: nil),
+            let run = (CTLineGetGlyphRuns(CTLineCreateWithAttributedString(text.attributedSubstring(from: chip))) as? [CTRun])?.last
+        else { return }
+        var rightmost: CFIndex = 0
+        CTRunGetStringIndices(run, CFRange(location: CTRunGetGlyphCount(run) - 1, length: 1), &rightmost)
+        text.removeAttribute(.kern, range: last)
+        text.addAttribute(.kern, value: padding, range: string.rangeOfComposedCharacterSequence(at: chip.location + rightmost))
+    }
+
+    private static let leftToRight = [NSWritingDirection.leftToRight.rawValue]
+    private static let rightToLeft = [NSWritingDirection.rightToLeft.rawValue]
+    private static let rightToLeftInside = leftToRight + rightToLeft
 
     /// Punctuation right after a chip, which stands against its box as it would against a word: the
     /// box ends as close after the name as its icon stands from its start.
@@ -326,6 +385,12 @@ extension NSRange {
 }
 
 extension NSString {
+    /// Whether the first letter there is one that reads from right to left.
+    fileprivate func readsRightToLeft(in range: NSRange) -> Bool {
+        let first = rangeOfCharacter(from: TextSystem.directed, range: range)
+        return first.length > 0 && rangeOfCharacter(from: TextSystem.rightToLeft, range: first).length > 0
+    }
+
     /// The word that ends at `cursor` when it starts with `$`, `/` or `@`, which a skill or a
     /// thread picked from the menu replaces: what is typed now, which the menu may not have caught
     /// up with.

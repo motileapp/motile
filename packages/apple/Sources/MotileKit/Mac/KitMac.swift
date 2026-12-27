@@ -664,6 +664,8 @@ final class RowTextView: PointerTextView {
     /// In a program, its text is selected with the rest of the program's: its clicks go on to the program's row.
     var inProgram = false
     private var shownSelection: NSRange?
+    /// Whether the press under way has neither opened a link nor selected anything yet.
+    private var pressDidNothing = false
     private var system: TextSystem!
     private var tables: [TableView] = []
 
@@ -784,17 +786,33 @@ final class RowTextView: PointerTextView {
             return
         }
         onSelect?()
+        pressDidNothing = true
         // The text view follows the pointer inside `mouseDown` until it is let go.
         super.mouseDown(with: event)
-        guard selectedRange().length > 0 else { return }
+        guard selectedRange().length > 0 else { return openMissedChip(pressedWith: event) }
         let release = NSApp.currentEvent.flatMap { $0.type == .leftMouseUp && $0.window === window ? $0.locationInWindow : nil }
         releasePoint = (release ?? window?.mouseLocationOutsideOfEventStream).map { convert($0, from: nil) }
         onSelected?()
     }
 
+    /// Among letters that read from right to left, AppKit takes a click on a chip's icon for one beside the chip.
+    private func openMissedChip(pressedWith event: NSEvent) {
+        guard pressDidNothing, let storage = textStorage,
+            let release = NSApp.currentEvent, release.type == .leftMouseUp, release.window === window,
+            let index = characterIndex(under: convert(release.locationInWindow, from: nil)),
+            storage.attribute(.writingDirection, at: index, effectiveRange: nil) != nil,
+            let chip = storage.chipRange(at: index), let link = storage.attribute(.link, at: index, effectiveRange: nil),
+            characterIndex(under: convert(event.locationInWindow, from: nil)).flatMap(storage.chipRange(at:)) == chip
+        else { return }
+        clicked(onLink: link, at: index)
+    }
+
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
-        guard selectedRange().length == 0 else { return }
+        guard selectedRange().length == 0 else {
+            pressDidNothing = false
+            return
+        }
         onDeselected?()
     }
 
@@ -842,6 +860,7 @@ final class RowTextView: PointerTextView {
     }
 
     override func clicked(onLink link: Any, at charIndex: Int) {
+        pressDidNothing = false
         if let mention = textStorage?.chipMention(at: charIndex), let range = textStorage?.chipRange(at: charIndex), let place = chipBox(of: range, at: charIndex) {
             return openCard(of: mention, at: range, place: place)
         }
