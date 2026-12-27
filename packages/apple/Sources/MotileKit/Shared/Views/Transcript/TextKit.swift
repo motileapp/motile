@@ -452,28 +452,37 @@ extension NSAttributedString {
 }
 
 extension NSLayoutManager {
-    /// Inline code on its rounded box, as tall as its font around the baseline on every line and
-    /// `RowTextView.overhang` past its glyphs, which the text beside it keeps room for.
     func drawInlineCode(_ range: NSRange, at origin: CGPoint) {
+        Typesetter.inlineCodeBackground.setFill()
+        for box in inlineCodeBoxes(range) { RoundedBox.fill(box.offsetBy(dx: origin.x, dy: origin.y), radius: Radius.xs) }
+    }
+
+    /// Inline code's rounded boxes, as tall as its font around the baseline on every line and
+    /// `RowTextView.overhang` past its glyphs, which the text beside it keeps room for.
+    func inlineCodeBoxes(_ range: NSRange) -> [CGRect] {
         guard let storage = textStorage, range.length > 0, NSMaxRange(range) <= storage.length,
             let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
-        else { return }
+        else { return [] }
+        var boxes: [CGRect] = []
         let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         let unselected = NSRange(location: NSNotFound, length: 0)
-        Typesetter.inlineCodeBackground.setFill()
         enumerateLineFragments(forGlyphRange: glyphs) { line, _, container, lineGlyphs, _ in
             guard let onLine = lineGlyphs.intersection(glyphs), onLine.length > 0 else { return }
             let baseline = line.minY + self.location(forGlyphAt: onLine.location).y
             let top = (baseline - font.ascender).rounded()
             let bottom = (baseline - font.descender).rounded()
-            // The room after the code is the kern of its last character, inside its rect.
-            let ends = NSMaxRange(self.characterRange(forGlyphRange: onLine, actualGlyphRange: nil)) == NSMaxRange(range)
-            let room = ends ? storage.attribute(.kern, at: NSMaxRange(range) - 1, effectiveRange: nil) as? CGFloat ?? 0 : 0
+            // The room at the right of the code is the kern of the character there, inside its rect.
+            var rooms: [(x: CGFloat, room: CGFloat)] = []
+            storage.enumerateAttribute(.kern, in: self.characterRange(forGlyphRange: onLine, actualGlyphRange: nil)) { value, kerned, _ in
+                guard let room = value as? CGFloat else { return }
+                rooms.append((line.minX + self.location(forGlyphAt: self.glyphIndexForCharacter(at: kerned.location)).x, room))
+            }
             self.enumerateEnclosingRects(forGlyphRange: onLine, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
-                let box = CGRect(x: rect.minX - RowTextView.overhang, y: top, width: rect.width - room + 2 * RowTextView.overhang, height: bottom - top)
-                RoundedBox.fill(box.offsetBy(dx: origin.x, dy: origin.y), radius: Radius.xs)
+                let room = rooms.first { rect.minX <= $0.x && $0.x < rect.maxX }?.room ?? 0
+                boxes.append(CGRect(x: rect.minX - RowTextView.overhang, y: top, width: rect.width - room + 2 * RowTextView.overhang, height: bottom - top))
             }
         }
+        return boxes
     }
 }
 

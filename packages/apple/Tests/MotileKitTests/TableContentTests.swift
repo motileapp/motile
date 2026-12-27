@@ -50,4 +50,39 @@ final class TableContentTests: XCTestCase {
         XCTAssertEqual(system.height(forWidth: 300), table.layout(width: 300).size.height)
         XCTAssertEqual(system.height(forWidth: 700), table.layout(width: 700).size.height)
     }
+
+    /// Two tables with the same words are two, with words between them or none: what is found, drawn
+    /// and copied is each one's.
+    func testTablesWithTheSameWordsStayTwo() throws {
+        for between in ["", "The server\n"] {
+            let rows = "Name\nserver\n"
+            let text = rows + between + rows + "The server"
+            var paras: [JSON] = []
+            for (table, start) in [0, rows.count + between.count].enumerated() {
+                if table == 1, !between.isEmpty { paras.append(["start": rows.count, "len": between.count, "kind": "body"]) }
+                paras.append(["start": start, "len": 5, "kind": "cell", "table": table, "row": 0, "column": 0, "header": true])
+                paras.append(["start": start + 5, "len": 7, "kind": "cell", "table": table, "row": 1, "column": 0])
+            }
+            paras.append(["start": text.count - 10, "len": 10, "kind": "body"])
+            let prose = Typesetter.prose(["text": text, "paras": paras])
+            XCTAssertEqual(Typesetter.words(of: prose), text)
+            let system = TextSystem()
+            system.update(to: prose)
+            _ = system.height(forWidth: 300)
+            XCTAssertEqual(system.tableBoxes(origin: .zero).count, 2)
+
+            let last = NSRange(location: text.count - 6, length: 6)
+            let shown = try XCTUnwrap(Typesetter.shownRange(last, in: prose))
+            XCTAssertEqual((prose.string as NSString).substring(with: shown), "server")
+            XCTAssertEqual(Typesetter.sentLocation(shown.location, in: prose), last.location)
+
+            let inSecond = NSRange(location: rows.count + between.count + 5, length: 6)
+            let found = Typesetter.found(prose, FoundMarks(ranges: [inSecond], current: 0))
+            var marked: [Bool] = []
+            for index in 0..<found.length where (found.string as NSString).character(at: index) == 0x200B {
+                marked.append((found.attribute(.motileTable, at: index, effectiveRange: nil) as? TableContent)?.currentCell != nil)
+            }
+            XCTAssertEqual(marked, [false, true])
+        }
+    }
 }

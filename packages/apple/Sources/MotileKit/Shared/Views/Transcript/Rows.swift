@@ -915,7 +915,7 @@ extension NSAttributedString.Key {
     /// The marker and the tab a list's item that reads from right to left starts with, which are drawn
     /// at the left rather than laid out before its text; the value is how far from the text's left.
     static let motileMarker = NSAttributedString.Key("motile.marker")
-    /// The text is of a list's item with lines that read from right to left, which `Typesetter.turn` set;
+    /// The text is of a list's item or a quote with lines that read from right to left, which `Typesetter.turn` set;
     /// the value is the paragraph style it had, as other apps expect it.
     static let motileTurned = NSAttributedString.Key("motile.turned")
     /// The text is a shell command, whose lines break between its words.
@@ -1011,11 +1011,15 @@ struct ProseLook {
     let headings: Bool
     let codeFill: PlatformColor
     let inBubble: Bool
+    /// The font its lists' markers show in.
+    private let markerFont: PlatformFont
+    private let widestDigit: Character
     private let markerWidths = NSCache<NSString, NSNumber>()
 
     private init(
         size: TextSize, color: PlatformColor, strong: PlatformColor = Theme.foreground, lineSpacing: CGFloat = Typesetter.proseLineSpacing,
-        blockGap: CGFloat = Typesetter.blockGap, headings: Bool = true, codeFill: PlatformColor = Theme.backgroundSecondary, inBubble: Bool = false
+        blockGap: CGFloat = Typesetter.blockGap, headings: Bool = true, codeFill: PlatformColor = Theme.backgroundSecondary, inBubble: Bool = false,
+        markerSize: TextSize? = nil
     ) {
         font = .ui(size)
         bold = .ui(size, weight: .semibold)
@@ -1028,18 +1032,24 @@ struct ProseLook {
         self.headings = headings
         self.codeFill = codeFill
         self.inBubble = inBubble
+        let markerFont = PlatformFont.ui(markerSize ?? size)
+        self.markerFont = markerFont
+        widestDigit = "0123456789".max { String($0).width(in: markerFont) < String($1).width(in: markerFont) } ?? "0"
     }
 
+    /// Every digit counts as the widest, so that the texts of "10." and "11." start under each other.
     func width(ofMarker marker: String) -> CGFloat {
-        let key = marker as NSString
-        if let known = markerWidths.object(forKey: key) { return CGFloat(known.doubleValue) }
-        let width = key.size(withAttributes: [.font: font]).width
-        markerWidths.setObject(NSNumber(value: Double(width)), forKey: key)
+        let widest = String(marker.map { $0.isNumber ? widestDigit : $0 })
+        if let known = markerWidths.object(forKey: widest as NSString) { return CGFloat(known.doubleValue) }
+        let width = widest.width(in: markerFont)
+        markerWidths.setObject(NSNumber(value: Double(width)), forKey: widest as NSString)
         return width
     }
 
     static let reply = ProseLook(size: .md, color: Theme.proseForeground)
     static let bubble = ProseLook(size: .md, color: Theme.foreground, inBubble: true)
+    /// A reply's, whose fonts `PullRequestText` makes smaller once it is set.
+    static let panel = ProseLook(size: .md, color: Theme.proseForeground, markerSize: .sm)
     /// Small and muted, in the box under its row.
     static let thought = ProseLook(
         size: .sm, color: Theme.mutedForeground, strong: Theme.mutedForeground, lineSpacing: 5, blockGap: 8, headings: false,
@@ -1047,18 +1057,94 @@ struct ProseLook {
     )
 }
 
+extension String {
+    fileprivate func width(in font: PlatformFont) -> CGFloat {
+        (self as NSString).size(withAttributes: [.font: font]).width
+    }
+}
+
 enum Typesetter {
     static let inlineCodeBackground = Theme.inlineCode
 
-    /// Moves the text around inline code as far from it as its box reaches past it.
-    static func makeRoom(aroundCode range: NSRange, in text: NSMutableAttributedString) {
+    /// Moves the text around inline code as far from it as its box reaches past it. A chip keeps the
+    /// room it has of its own.
+    static func makeRoom(aroundCode codes: [NSRange], in text: NSMutableAttributedString) {
+        guard !codes.isEmpty else { return }
         let string = text.string as NSString
-        let newline: unichar = 0x0A
-        if range.location > 0, string.character(at: range.location - 1) != newline {
-            text.addAttribute(.kern, value: RowTextView.overhang, range: string.rangeOfComposedCharacterSequence(at: range.location - 1))
+        func add(_ room: CGFloat, after index: Int) {
+            guard text.attribute(.motileSkill, at: index, effectiveRange: nil) == nil else { return }
+            text.addAttribute(.kern, value: room, range: string.rangeOfComposedCharacterSequence(at: index))
         }
-        if NSMaxRange(range) < string.length, string.character(at: NSMaxRange(range)) != newline {
-            text.addAttribute(.kern, value: RowTextView.overhang, range: string.rangeOfComposedCharacterSequence(at: NSMaxRange(range) - 1))
+        func addRooms(around code: NSRange) {
+            let newline: unichar = 0x0A
+            if code.location > 0, string.character(at: code.location - 1) != newline { add(RowTextView.overhang, after: code.location - 1) }
+            if NSMaxRange(code) < string.length, string.character(at: NSMaxRange(code)) != newline { add(RowTextView.overhang, after: NSMaxRange(code) - 1) }
+        }
+        guard string.rangeOfCharacter(from: TextSystem.rightToLeft).length > 0 else { return codes.forEach(addRooms) }
+        for (line, codes) in Dictionary(grouping: codes, by: { string.lineRange(for: $0) }) {
+            guard string.rangeOfCharacter(from: TextSystem.rightToLeft, range: line).length > 0 else {
+                codes.forEach(addRooms)
+                continue
+            }
+            for (index, room) in rooms(around: codes, in: line, of: text, string) { add(room, after: index) }
+        }
+    }
+
+    /// The room each letter keeps at its right, where a kern goes, for the code in a line with letters
+    /// that read from right to left, which stand in another order than they are written in.
+    private static func rooms(around codes: [NSRange], in line: NSRange, of text: NSAttributedString, _ string: NSString) -> [Int: CGFloat] {
+        let space: unichar = 0x20
+        // Without the line's break, beside which code needs no room.
+        var end = 0
+        string.getLineStart(nil, end: nil, contentsEnd: &end, for: line)
+        let words = NSRange(location: line.location, length: end - line.location)
+        let pieces = pieces(of: words, around: codes, of: text, string)
+        var rooms: [Int: CGFloat] = [:]
+        for (left, right) in zip(pieces, pieces.dropFirst()) where left.code != right.code {
+            // Room beside a space is as good on either side of it, and the space before code stays
+            // beside it where the code breaks.
+            let spaced = right.code == nil && right.turned && string.character(at: right.first) == space
+            let index = spaced ? right.first : left.last
+            rooms[index, default: 0] += RowTextView.overhang
+        }
+        return rooms
+    }
+
+    /// Has the letters of every script of either direction itself, so that finding out which way a line
+    /// reads, which takes no font in particular, doesn't look for them in others.
+    private static let readingFont = PlatformFont(name: "ArialMT", size: 14) ?? Theme.proseFont
+
+    /// The line cut where code or the way it reads changes, its pieces as they stand from left to
+    /// right: the letters at either end of each, and which code it is.
+    private static func pieces(
+        of line: NSRange, around codes: [NSRange], of text: NSAttributedString, _ string: NSString
+    ) -> [(first: Int, last: Int, code: Int?, turned: Bool)] {
+        var marker = NSRange()
+        let marked = text.attribute(.motileMarker, at: line.location, longestEffectiveRange: &marker, in: line) != nil
+        let start = marked ? NSMaxRange(marker) : line.location
+        let rest = NSRange(location: start, length: NSMaxRange(line) - start)
+        let words = NSMutableAttributedString(string: string.substring(with: rest), attributes: [.font: readingFont])
+        // A link reads apart from the words around it.
+        for key in [NSAttributedString.Key.writingDirection, .link] {
+            text.enumerateAttribute(key, in: rest) { value, range, _ in
+                guard let value else { return }
+                words.addAttribute(key, value: value, range: NSRange(location: range.location - start, length: range.length))
+            }
+        }
+        let runs = CTLineGetGlyphRuns(CTLineCreateWithAttributedString(words)) as? [CTRun] ?? []
+        return runs.flatMap { run in
+            let range = CTRunGetStringRange(run)
+            let turned = CTRunGetStatus(run).contains(.rightToLeft)
+            let end = start + range.location + range.length
+            var pieces: [(first: Int, last: Int, code: Int?, turned: Bool)] = []
+            var from = start + range.location
+            while from < end {
+                let code = codes.firstIndex { NSLocationInRange(from, $0) }
+                let to = min(end, code.map { NSMaxRange(codes[$0]) } ?? codes.map(\.location).filter { $0 > from }.min() ?? end)
+                pieces.append(turned ? (to - 1, from, code, turned) : (from, to - 1, code, turned))
+                from = to
+            }
+            return turned ? pieces.reversed() : pieces
         }
     }
 
@@ -1246,9 +1332,9 @@ enum Typesetter {
         return ((marker / listIndent).rounded(.down) + 1) * listIndent
     }
 
-    /// Sets a list's item with lines that read from right to left, whose head the text system has at
-    /// the right: the list's indent goes to their tail, and the `marker` the item starts with is drawn.
-    /// Every line broken in the item becomes a paragraph, as each reads its own way.
+    /// Sets a list's item or a quote with lines that read from right to left, whose head the text system
+    /// has at the right: its indent goes to their tail, and the `marker` an item starts with is drawn.
+    /// Every line broken in it becomes a paragraph, as each reads its own way.
     private static func turn(_ item: NSRange, of string: NSString, marker: Int, in text: NSMutableAttributedString) {
         guard let style = text.attribute(.paragraphStyle, at: item.location, effectiveRange: nil) as? NSParagraphStyle else { return }
         var lines: [NSRange] = []
@@ -1301,20 +1387,6 @@ enum Typesetter {
     }
 
     static func prose(_ json: JSON, look: ProseLook = .reply) -> NSAttributedString {
-        set(json, look: look).text
-    }
-
-    /// A reply's text with its fonts changed by `change`, set once more when it has markers to measure
-    /// in the fonts they show in.
-    static func prose(_ json: JSON, changedBy change: (NSAttributedString) -> NSAttributedString) -> NSAttributedString {
-        let (text, measured) = set(json, look: .reply)
-        guard measured else { return change(text) }
-        return change(set(json, look: .reply, shownAs: change(text)).text)
-    }
-
-    /// The text, and whether any of its lists' markers was measured: in the fonts of `shown`, the same
-    /// text as it shows, when there is one.
-    private static func set(_ json: JSON, look: ProseLook, shownAs shown: NSAttributedString? = nil) -> (text: NSAttributedString, measured: Bool) {
         let (lineSpacing, blockGap) = (look.lineSpacing, look.blockGap)
         let result = NSMutableAttributedString(
             string: json.string("text"),
@@ -1331,7 +1403,7 @@ enum Typesetter {
 
         var tables = TableSetter()
         var codeBlocks = 0
-        var measured = false
+        var codes: [NSRange] = []
         var items: [(range: NSRange, marker: Int)] = []
         var headingRanges: [(NSRange, PlatformFont)] = []
         for para in json.objects("paras") {
@@ -1363,10 +1435,7 @@ enum Typesetter {
                     marker = tab.map { $0 + 1 - range.location } ?? 0
                     // A bullet, a checkbox and a number of one digit always end before the indent.
                     if marker > 3 {
-                        measured = true
-                        let text = string.substring(with: NSRange(location: range.location, length: marker - 1))
-                        let font = shown?.attribute(.font, at: range.location + tables.shift, effectiveRange: nil)
-                        let width = font.map { (text as NSString).size(withAttributes: [.font: $0]).width } ?? look.width(ofMarker: text)
+                        let width = look.width(ofMarker: string.substring(with: NSRange(location: range.location, length: marker - 1)))
                         style.headIndent = textStart(after: style.firstLineHeadIndent + width, indent: style.headIndent)
                     }
                 }
@@ -1388,6 +1457,7 @@ enum Typesetter {
                     [.paragraphStyle: style, .foregroundColor: Theme.mutedForeground, .motileQuote: NSNumber(value: depth)],
                     range: range
                 )
+                if turns { items.append((range, 0)) }
             case "pre":
                 let indent = CGFloat(para.int("depth")) * listIndent
                 let style = NSMutableParagraphStyle()
@@ -1452,7 +1522,7 @@ enum Typesetter {
             if code {
                 let font = bold || heading != nil ? inlineCodeBold : Theme.inlineCodeFont
                 result.addAttributes([.font: font, .foregroundColor: look.strong, .backgroundColor: inlineCodeBackground], range: range)
-                makeRoom(aroundCode: range, in: result)
+                codes.append(range)
             } else if let heading {
                 if italic { result.addAttribute(.font, value: heading.italicised, range: range) }
             } else if bold || italic {
@@ -1467,7 +1537,8 @@ enum Typesetter {
 
         SkillChip.mark(json.objects("chips").map(SkillSpan.init(json:)), in: result)
         link(result, json)
-        return (tables.finished(result, paras: paras), measured)
+        makeRoom(aroundCode: codes, in: result)
+        return tables.finished(result, paras: paras)
     }
 
     /// The text with what finding in the thread found set off: each match on its box, the

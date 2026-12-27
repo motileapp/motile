@@ -131,10 +131,11 @@ final class TableContent: NSObject {
         return table
     }
 
-    // The same table typeset again is equal, so streamed text keeps the layout before it.
+    // The same table typeset again is equal, so streamed text keeps the layout before it. Another one
+    // with the same words is not, or an attributed string would keep one of them for both.
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? TableContent else { return false }
-        return other.cells == cells && other.headers == headers
+        return other.source == source && other.headers == headers && other.cells == cells
     }
 
     override var hash: Int { words.hashValue }
@@ -194,11 +195,6 @@ struct TableSetter {
     }
 
     private var tables: [Int: [Cell]] = [:]
-
-    /// How far the text after the tables set so far moves once a place stands for each, on a line of its own.
-    var shift: Int {
-        tables.values.reduce(0) { $0 + 2 - $1.reduce(0) { $0 + $1.range.length } }
-    }
 
     mutating func set(_ para: JSON, style: NSMutableParagraphStyle) {
         let range = NSRange(location: para.int("start"), length: para.int("len"))
