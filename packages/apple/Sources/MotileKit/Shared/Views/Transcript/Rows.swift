@@ -915,7 +915,7 @@ extension NSAttributedString.Key {
     /// The marker and the tab a list's item that reads from right to left starts with, which are drawn
     /// at the left rather than laid out before its text; the value is how far from the text's left.
     static let motileMarker = NSAttributedString.Key("motile.marker")
-    /// The text is of a list's item or a quote with lines that read from right to left, which `Typesetter.turn` set;
+    /// The text is of a list's item, a quote or its code with lines that read from right to left, which `Typesetter.turn` set;
     /// the value is the paragraph style it had, as other apps expect it.
     static let motileTurned = NSAttributedString.Key("motile.turned")
     /// The text is a shell command, whose lines break between its words.
@@ -1332,8 +1332,8 @@ enum Typesetter {
         return ((marker / listIndent).rounded(.down) + 1) * listIndent
     }
 
-    /// Sets a list's item or a quote with lines that read from right to left, whose head the text system
-    /// has at the right: its indent goes to their tail, and the `marker` an item starts with is drawn.
+    /// Sets a list's item, a quote or its code with lines that read from right to left, whose head the text
+    /// system has at the right: its indents change sides, and the `marker` an item starts with is drawn.
     /// Every line broken in it becomes a paragraph, as each reads its own way.
     private static func turn(_ item: NSRange, of string: NSString, marker: Int, in text: NSMutableAttributedString) {
         guard let style = text.attribute(.paragraphStyle, at: item.location, effectiveRange: nil) as? NSParagraphStyle else { return }
@@ -1349,7 +1349,7 @@ enum Typesetter {
         for (index, line) in lines.enumerated() {
             guard let own = style.mutableCopy() as? NSMutableParagraphStyle else { continue }
             if index > 0 { (own.firstLineHeadIndent, own.paragraphSpacingBefore) = (style.headIndent, 0) }
-            if string.character(at: NSMaxRange(line) - 1) == 0x2028 {
+            if index < lines.count - 1, string.character(at: NSMaxRange(line) - 1) == 0x2028 {
                 own.paragraphSpacing = 0
                 text.replaceCharacters(in: NSRange(location: NSMaxRange(line) - 1, length: 1), with: "\n")
             }
@@ -1358,8 +1358,8 @@ enum Typesetter {
                     text.addAttribute(.motileMarker, value: style.firstLineHeadIndent, range: NSRange(location: line.location, length: marker))
                 }
                 own.tailIndent = -style.headIndent
-                own.headIndent = 0
-                own.firstLineHeadIndent = 0
+                own.headIndent = -style.tailIndent
+                own.firstLineHeadIndent = own.headIndent
             }
             text.addAttribute(.paragraphStyle, value: own, range: line)
         }
@@ -1473,6 +1473,7 @@ enum Typesetter {
                     range: range
                 )
                 result.removeAttribute(.motileChatLine, range: range)
+                if indent > 0, turns { items.append((range, 0)) }
                 colour(result, spans: para["spans"] as? [NSNumber] ?? [], in: range)
             case "rule":
                 let style = NSMutableParagraphStyle()
