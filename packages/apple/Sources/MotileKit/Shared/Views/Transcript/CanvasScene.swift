@@ -257,10 +257,10 @@ struct CanvasFlip: Decodable {
 enum CanvasLayout {
     private static let queue = DispatchQueue(label: "app.motile.canvas", qos: .userInitiated)
 
-    /// The scene of a component of `kind` with its props, `width` wide beside text `textSize`
-    /// tall, laid out on the calling thread: never the main one.
-    static func scene(kind: String, props: JSON, width: CGFloat, textSize: CGFloat = 14) -> CanvasScene? {
-        let input: JSON = ["kind": kind, "props": props, "width": width, "text_size": textSize]
+    /// The scene of a component of `kind` with its props, `width` wide, or `sized` to it by a row, beside text
+    /// `textSize` tall, laid out on the calling thread: never the main one.
+    static func scene(kind: String, props: JSON, width: CGFloat, textSize: CGFloat = 14, sized: Bool = false) -> CanvasScene? {
+        let input: JSON = ["kind": kind, "props": props, "width": width, "text_size": textSize, "sized": sized]
         guard let data = try? JSONSerialization.data(withJSONObject: input), let json = String(data: data, encoding: .utf8) else { return nil }
         guard let answer = json.withCString({ motile_ui_layout($0) }) else { return nil }
         defer { motile_free_string(answer) }

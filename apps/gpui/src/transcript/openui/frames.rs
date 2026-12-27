@@ -401,6 +401,11 @@ mod tests {
         node(id, "Table", json!({"columns": columns, "rows": rows, "radius": {"kind": "lg", "points": 12.}}))
     }
 
+    fn svg(id: &str, width: &str) -> Value {
+        let props = json!({"children": [], "viewBox": "0 0 100 40", "width": width});
+        node(id, "Svg", json!({"canvas": {"kind": "Svg", "props": props}}))
+    }
+
     fn carousel(id: &str) -> Value {
         let items: Vec<Value> = (0..3).map(|index| text(&format!("{id}/{index}"), "An item")).collect();
         node(id, "Carousel", json!({"children": items, "item_width": 200., "gap": 12., "fill": [false, false, false]}))
@@ -506,6 +511,36 @@ mod tests {
             let frames = frame_dump(&mut cx, row(vec![boxed("box", held, props)]), 390.);
             let [box_width, first, second] = ["box", "held/0", "held/1"].map(|id| frame(&frames, id)[2]);
             assert_eq!((box_width, first, second), (width, width / 2., width / 2.));
+        }
+    }
+
+    /// The drawing has the row measure its children, which must find the box as wide as it is drawn.
+    #[test]
+    fn a_box_with_a_share_of_the_columns_width_keeps_it_over_a_drawing() {
+        let Some(mut cx) = headless() else {
+            eprintln!("skipped: GPUI has no text system here");
+            return;
+        };
+        let half = boxed("half", text("half/0", "Half"), json!({"width": {"unit": "column", "value": 0.5}}));
+        let held = node(
+            "held",
+            "Col",
+            json!({"children": [half, svg("drawing", "40")], "align": "stretch", "spacing": [0., 0.]}),
+        );
+        let frames = frame_dump(&mut cx, row(vec![held, text("beside", "Beside")]), 390.);
+        assert_eq!((frame(&frames, "held")[2], frame(&frames, "half")[2]), (195., 195.));
+    }
+
+    #[test]
+    fn a_drawing_with_a_share_of_the_rows_width_takes_it_once() {
+        let Some(mut cx) = headless() else {
+            eprintln!("skipped: GPUI has no text system here");
+            return;
+        };
+        for width in ["50%", "50vw"] {
+            let frames = frame_dump(&mut cx, row(vec![svg("drawing", width), text("beside", "Beside")]), 390.);
+            let [_, _, drawn, height] = frame(&frames, "drawing");
+            assert_eq!((drawn, height), (195., 78.), "{width}");
         }
     }
 

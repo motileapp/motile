@@ -42,6 +42,24 @@ class RowWidthsTest : LaidOutPrograms() {
     }
 
     @Test
+    fun aDrawingTakesItsShareOfTheRowOnce() {
+        val drawing = { width: String -> canvas("Svg", """"viewBox":"0 0 100 40","children":[],"width":"$width"""") }
+        assertDrawn(300f, 120f, sharedRow(drawing("50%"), 0.5f))
+        assertDrawn(150f, 60f, row(drawing("25vw")))
+        assertDrawn(100f, 40f, box(sharedRow(drawing("50%"), 0.5f), width = """{"unit":"points","value":200}"""))
+    }
+
+    /** Core lays a drawing out off the main thread, so its frame is read until it is the expected one, for five seconds. */
+    private fun assertDrawn(width: Float, height: Float, program: String) {
+        val size = { frames(program)["child"]?.drop(2) }
+        repeat(250) {
+            if (size() == listOf(width, height)) return
+            Thread.sleep(20)
+        }
+        assertEquals(program, listOf(width, height), size())
+    }
+
+    @Test
     fun aTimerKeepsItsButtonsBesideItsTime() {
         val button = """"icon":{"name":"play","glyph":"\ue13c"},"disabled":null"""
         val timer = child("Timer", """"label":"Tea","time":"1:00","seconds":60,"running":false,"done":false,

@@ -63,18 +63,7 @@ pub fn drawing(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> 
                 ),
             }
         }
-        UiKind::Svg { canvas } => {
-            let c = colors(app);
-            let Some(prepared) = scene(id, canvas, cx.width, cx.text_size, cx, window, app) else {
-                return element;
-            };
-            let width = prepared.scene.width;
-            element
-                .w(px(width))
-                .flex_none()
-                .self_center()
-                .child(SceneView::new(cx.id(id, "svg"), prepared, width).surface(cx.surface).current(c.foreground))
-        }
+        UiKind::Svg { canvas } => svg(element, id, canvas, false, cx, window, app),
         UiKind::Flashcard { front, back, hint, flipped, canvas, radius } => {
             flashcard(element, id, front, back, hint, *flipped, canvas, style::radius(radius), cx, window, app)
         }
@@ -85,6 +74,29 @@ pub fn drawing(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> 
         }
         _ => element,
     }
+}
+
+/// An Svg in `element`; `sized`, as wide as `cx`, the share of a row its own width already took.
+pub(super) fn svg(
+    element: Stateful<Div>,
+    id: &str,
+    canvas: &Canvas,
+    sized: bool,
+    cx: &UiCx,
+    window: &mut Window,
+    app: &mut App,
+) -> Stateful<Div> {
+    let c = colors(app);
+    let input = serde_json::json!({"kind": canvas.kind, "props": canvas.props, "width": cx.width, "sized": sized});
+    let Some(prepared) = laid_out(cx.id(id, "scene"), input, window, app) else {
+        return element;
+    };
+    let width = prepared.scene.width;
+    element
+        .w(px(width))
+        .flex_none()
+        .self_center()
+        .child(SceneView::new(cx.id(id, "svg"), prepared, width).surface(cx.surface).current(c.foreground))
 }
 
 /// The scene of a canvas `width` wide beside text `text_size` big, laid out off the main thread;

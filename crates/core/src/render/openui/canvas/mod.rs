@@ -21,7 +21,8 @@ const TEXT_SIZE: f64 = 14.0;
 /// What `layout_json` reads: `{"kind": "Chart", "props": {…}, "width": 640, "text_size": 14}`.
 /// `props` are the component's, by name, as the program gives them; an Svg's `children` are
 /// `{"kind", "props"}` objects of its shapes, in order. `text_size` is the size of the text around
-/// a formula.
+/// a formula. `sized` when a row gave an Svg its `width`, which the Svg's own width in % or vw
+/// already decided.
 #[derive(Deserialize, Debug)]
 pub struct Canvas {
     pub kind: String,
@@ -31,6 +32,19 @@ pub struct Canvas {
     pub width: f64,
     #[serde(default = "text_size")]
     pub text_size: f64,
+    #[serde(default)]
+    pub sized: bool,
+}
+
+impl Canvas {
+    pub fn scene(&self) -> Scene {
+        let empty = Map::new();
+        let props = self.props.as_object().unwrap_or(&empty);
+        match self.kind.as_str() {
+            "Svg" if self.sized => svg::layout_sized(props, self.width),
+            kind => layout(kind, props, self.width, self.text_size),
+        }
+    }
 }
 
 fn text_size() -> f64 {
@@ -58,11 +72,7 @@ pub fn layout(kind: &str, props: &Map, width: f64, text_size: f64) -> Scene {
 /// [`layout`] from a [`Canvas`] as JSON to its scene as JSON; an empty scene when it can't be read.
 pub fn layout_json(input: &str) -> String {
     let scene = match serde_json::from_str::<Canvas>(input) {
-        Ok(canvas) => {
-            let empty = Map::new();
-            let props = canvas.props.as_object().unwrap_or(&empty);
-            layout(&canvas.kind, props, canvas.width, canvas.text_size)
-        }
+        Ok(canvas) => canvas.scene(),
         Err(error) => {
             tracing::warn!("couldn't read a canvas to lay out: {error}");
             Scene::default()

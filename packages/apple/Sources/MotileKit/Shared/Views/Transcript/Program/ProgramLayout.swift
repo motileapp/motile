@@ -252,7 +252,7 @@ enum ProgramLayout {
         case .row(let line):
             return rowNatural(line.children, sizing: line.sizing, gap: line.gap, row: row, env: env)
         case .box(let box):
-            if let width = box.width, box.width?.unit == .points { return width.value }
+            if let width = box.width, width.unit != .fraction { return resolve(width, of: 0, env: env) }
             let inner = env.on(box.innerSurface ? env.surface.inBox : env.surface).inner
             let content = box.direction == .row
                 ? rowNatural(box.children, sizing: box.sizing, gap: box.gap, row: row, env: inner)
@@ -396,8 +396,8 @@ enum ProgramLayout {
         for (index, child) in children.enumerated() {
             let size = index < sizing.count ? sizing[index] : nil
             switch size?.basis ?? .content {
-            case .content, .zero, .row: total += natural(child, row: row, env: env.inner)
-            case .length: total += size?.length?.unit == .points ? CGFloat(size?.length?.value ?? 0) : natural(child, row: row, env: env.inner)
+            case .length where size?.length?.unit != .fraction: total += size?.length.map { resolve($0, of: 0, env: env) } ?? 0
+            case .content, .zero, .row, .length: total += natural(child, row: row, env: env.inner)
             case .media: total += 200
             }
         }
@@ -825,7 +825,7 @@ enum ProgramLayout {
         case .math(let math): canvas = math.canvas
         default: return ProgramBox(node, size: .zero, surface: env.surface)
         }
-        guard let scene = scene(canvas, width: width) else { return ProgramBox(node, size: CGSize(width: width, height: 0), surface: env.surface) }
+        guard let scene = scene(canvas, width: width, sized: env.sized) else { return ProgramBox(node, size: CGSize(width: width, height: 0), surface: env.surface) }
         guard node.kind.isChart else {
             let size = scene.size
             let svg = if case .svg = node.kind { true } else { false }
@@ -838,8 +838,8 @@ enum ProgramLayout {
         return ProgramBox(node, size: CGSize(width: width, height: content.size.height), surface: env.surface, extra: content)
     }
 
-    static func scene(_ canvas: UiCanvas, width: CGFloat) -> CanvasScene? {
-        CanvasLayout.scene(kind: canvas.kind, props: canvas.props as? JSON ?? [:], width: width, textSize: Theme.proseSize)
+    static func scene(_ canvas: UiCanvas, width: CGFloat, sized: Bool = false) -> CanvasScene? {
+        CanvasLayout.scene(kind: canvas.kind, props: canvas.props as? JSON ?? [:], width: width, textSize: Theme.proseSize, sized: sized)
     }
 
     private static func flashcard(_ node: UiNode, _ card: UiKind.Flashcard, width: CGFloat, env: ProgramEnv) -> ProgramBox {

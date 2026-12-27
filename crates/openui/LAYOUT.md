@@ -188,7 +188,7 @@ the column (`min-width: 0` everywhere): what is too wide shrinks, wraps or scrol
   | Button, IconButton, Badge, Icon | its own width | no | no |
   | Card, Input, TextArea, Select, DatePicker, Slider | the row's width | no | yes |
   | Box without a width or `flex` that holds one of those | the row's width | no | yes |
-  | Box with a width in % | that share of the row | no | yes |
+  | Box or Svg with a width in % | that share of the row | no | yes |
   | A choice's content beside its checkbox (Pressable) | its widest single-line width | weight 1 | yes |
   | Anything else | its widest single-line width | no | yes |
 
@@ -198,7 +198,8 @@ the column (`min-width: 0` everywhere): what is too wide shrinks, wraps or scrol
   - List, ListItem: the marker's lane, its gap and the widest title, description or child.
   - Flashcard: its wider face with its padding, at least its hint. Timer: with its buttons beside it.
   - Quote, Code, Markdown: their longest line with their insets. A formula and an Svg: their own.
-  - Col, Box: the widest child and the padding; a Divider in them counts for nothing.
+  - Col, Box: the widest child and the padding; a Divider in them counts for nothing. A Box with a
+    width in points, `vw` or `vh`: that width.
   - Row, Box with `direction: row`: their children's widest widths together, of those with `flex` too,
     and the gaps between them.
   - What has no width of its own counts the row's width: Chart, Diagram, Heatmap, Grid, Map,

@@ -22,14 +22,31 @@ const BLACK: Color = Color::Rgba([0, 0, 0, 255]);
 /// The scene of an Svg's props in a column `width` wide. Its children are `{kind, props}` objects
 /// (or the evaluator's elements), lists of them flattened.
 pub fn layout(props: &Map, column: f64) -> Scene {
-    let view_box = props.get("viewBox").and_then(Value::as_str).and_then(view_box).unwrap_or(DEFAULT_VIEW_BOX);
-    let [vx, vy, vw, vh] = view_box;
+    let [_, _, vw, _] = view_box_of(props);
     let width_prop = props.get("width").filter(|width| !width.is_null());
     let width = match width_prop.and_then(|width| length(width, column)) {
         Some(width) => width.min(column),
         None if width_prop.is_none() && vw > 0.0 => column.min((vw * 1.5).max(280.0)),
         None => column,
     };
+    fitted(props, width)
+}
+
+/// [`layout`] in the `width` a row gave the Svg. A width in % or vw was taken of the row then, and isn't taken again.
+pub fn layout_sized(props: &Map, width: f64) -> Scene {
+    if props.get("width").is_some_and(is_share) { fitted(props, width) } else { layout(props, width) }
+}
+
+fn is_share(width: &Value) -> bool {
+    width.as_str().map(js::trim).is_some_and(|width| width.ends_with('%') || width.ends_with("vw"))
+}
+
+fn view_box_of(props: &Map) -> [f64; 4] {
+    props.get("viewBox").and_then(Value::as_str).and_then(view_box).unwrap_or(DEFAULT_VIEW_BOX)
+}
+
+fn fitted(props: &Map, width: f64) -> Scene {
+    let [vx, vy, vw, vh] = view_box_of(props);
     let height = props.get("height").and_then(|height| length(height, f64::NAN)).filter(|height| !height.is_nan());
     if vw <= 0.0 || vh <= 0.0 {
         return Scene::empty(width, height.unwrap_or(150.0));
@@ -477,6 +494,20 @@ mod tests {
         assert_eq!(fill("url(#x)"), None);
         assert_eq!(fill("bogus"), Some(BLACK));
         assert_eq!(css_color(&"bogus".into(), None), None);
+    }
+
+    #[test]
+    fn takes_a_share_of_a_width_once() {
+        let width = |own: &str, sized: bool| {
+            let props = Map::from_iter([("width".to_owned(), own.into()), ("viewBox".to_owned(), "0 0 100 50".into())]);
+            let scene = if sized { layout_sized(&props, 200.0) } else { layout(&props, 200.0) };
+            (scene.width, scene.height)
+        };
+        for share in ["50%", "50vw"] {
+            assert_eq!(width(share, false), (100.0, 50.0));
+            assert_eq!(width(share, true), (200.0, 100.0));
+        }
+        assert_eq!(width("120px", true), (120.0, 60.0));
     }
 
     #[test]

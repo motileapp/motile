@@ -44,11 +44,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlin.math.roundToInt
 
-/** A Chart, an Svg or a formula, painted from core's scene. */
+/** A Chart, an Svg or a formula, painted from core's scene; `inRow`, right in a row, which gives it its width. */
 @Composable
-fun UiCanvasView(node: UiNode, canvas: UiCanvas) {
+fun UiCanvasView(node: UiNode, canvas: UiCanvas, inRow: Boolean = false) {
     when {
-        canvas.kind != "Math" -> UiScene(node, canvas)
+        canvas.kind != "Math" -> UiScene(node, canvas, inRow)
         canvas.isInlineMath -> UiInlineMath(node, rememberScene(canvas, LocalUiExtent.current.column, LocalUiTextSize.current))
         else -> UiBlockMath(node, canvas)
     }
@@ -63,10 +63,10 @@ internal val UiCanvas.isInlineMath: Boolean
  * A scene wider than it scrolls sideways, from its end where core says so.
  */
 @Composable
-private fun UiScene(node: UiNode, canvas: UiCanvas) {
+private fun UiScene(node: UiNode, canvas: UiCanvas, inRow: Boolean) {
     val density = LocalDensity.current
     var width by remember { mutableFloatStateOf(0f) }
-    val scene = if (width > 0) rememberScene(canvas, width, LocalUiTextSize.current) else null
+    val scene = if (width > 0) rememberScene(canvas, width, LocalUiTextSize.current, sized = inRow) else null
     val own = if (canvas.kind == "Svg") rememberDrawingWidth(canvas, LocalUiExtent.current.column) else null
     Box(Modifier.withinReach(holdsLines = true).asksForRow(own, inCell = Modifier.cellWidth(canvas)).fillMaxWidth().onSizeChanged { width = it.width / density.density }, contentAlignment = Alignment.TopCenter) {
         val laid = scene ?: return@Box

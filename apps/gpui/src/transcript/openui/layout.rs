@@ -12,7 +12,7 @@ use motile_core::render::openui::tree::{
 };
 
 use super::style::{self, Look};
-use super::{UiCx, accessible, framed, node, widths};
+use super::{UiCx, accessible, drawing, framed, node, widths};
 use crate::theme::{Layer, Surface, colors};
 use crate::ui::GlassButton;
 
@@ -181,11 +181,15 @@ pub fn row(
     element.children(laid)
 }
 
-/// A row's child as wide as `cx`, the width the row gave it, which a Box's own `width` already decided.
+/// A row's child as wide as `cx`, the width the row gave it, which a Box's or an Svg's own `width` already decided.
 fn in_row(child: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Stateful<Div> {
-    let UiKind::Box { .. } = child.kind else { return node(child, cx, window, app) };
     let element = div().id(cx.id(&child.id, "node"));
-    accessible(boxed(element, child, cx.width, cx, window, app), child.a11y.as_ref())
+    let element = match &child.kind {
+        UiKind::Box { .. } => boxed(element, child, cx.width, cx, window, app),
+        UiKind::Svg { canvas } => drawing::svg(element, &child.id, canvas, true, cx, window, app),
+        _ => return node(child, cx, window, app),
+    };
+    accessible(element, child.a11y.as_ref())
 }
 
 pub(super) fn sizing_at(sizing: &[Sizing], index: usize) -> Sizing {
@@ -237,7 +241,7 @@ fn sized(element: Stateful<Div>, sizing: &Sizing, base: Option<f32>) -> Stateful
 }
 
 /// A length in points; a fraction is of `cx.width`.
-fn points(length: Length, cx: &UiCx) -> f32 {
+pub(super) fn points(length: Length, cx: &UiCx) -> f32 {
     match length.unit {
         LengthUnit::Points => length.value,
         LengthUnit::Fraction => length.value * cx.width,
