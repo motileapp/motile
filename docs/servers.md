@@ -21,7 +21,7 @@ Then sign in to what you use, on the server: `claude`, `codex login`, `agy acp -
 
 ## More than one account
 
-Add a second Claude Code, Codex or OpenCode account in **Settings → Agents**. An OpenCode account signs in to the providers you pick, as many as you like, on your own server and never through Motile. An account can have variables of its own too, for an API key or a router. The model menu lists every account, and a thread can move to another one once its agent has finished.
+Add a second Claude Code, Codex or OpenCode account in **Settings → Agent Providers**. An OpenCode account signs in to the providers you pick, as many as you like, on your own server and never through Motile. An account can have variables of its own too, for an API key or a router. The model menu lists every account, and a thread can move to another one once its agent has finished.
 
 ## A gateway
 
