@@ -407,7 +407,7 @@ private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: F
 
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int {
         val (count, cell) = cells(width)
-        val heights = heights(measurables, count, cell.roundToInt())
+        val heights = heights(measurables, count, if (width == Constraints.Infinity) width else cell.roundToInt())
         return heights.sum() + (gap * density * max(0, heights.size - 1)).roundToInt()
     }
 
