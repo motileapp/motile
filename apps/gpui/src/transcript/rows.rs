@@ -3770,14 +3770,16 @@ mod tests {
             (self.picture.width() - self.left) as f32 / self.scale
         }
 
-        /// How many things lie side by side, more than 7 points apart, `from` to `to` above its bottom.
+        /// How many things lie side by side with the usual gap or more between them, `from` to `to`
+        /// above its bottom.
         fn side_by_side(&self, from: f32, to: f32) -> usize {
             let rows = self.bottom - (to * self.scale) as u32..self.bottom - (from * self.scale) as u32;
             let inside = self.left + (BUBBLE_PADDING * self.scale) as u32 / 2..self.picture.width() - 8;
             let fill = *self.picture.get_pixel(inside.start, rows.start);
             let inked = inside.filter(|x| rows.clone().any(|y| *self.picture.get_pixel(*x, y) != fill));
             let inked: Vec<u32> = inked.collect();
-            inked.len().min(1) + inked.windows(2).filter(|pair| (pair[1] - pair[0]) as f32 > 7. * self.scale).count()
+            let gap = BubbleStamp::GAP * self.scale;
+            inked.len().min(1) + inked.windows(2).filter(|pair| (pair[1] - pair[0]) as f32 >= gap).count()
         }
     }
 
