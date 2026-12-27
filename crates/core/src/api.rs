@@ -109,8 +109,12 @@ pub struct Envelope {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
-    /// Answers with the `url` to open in a browser.
-    BeginSignIn,
+    /// Answers with the `url` to open in a browser. With `page` it ends on a page that opens the
+    /// client, for one that opens it in the user's own browser.
+    BeginSignIn {
+        #[serde(default)]
+        page: bool,
+    },
     /// Given the `motile://auth?…` address the browser was sent back to.
     CompleteSignIn {
         url: String,

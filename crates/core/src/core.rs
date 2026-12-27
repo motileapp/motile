@@ -2133,9 +2133,9 @@ impl Core {
         });
     }
 
-    fn begin_sign_in(&mut self) -> Value {
+    fn begin_sign_in(&mut self, page: bool) -> Value {
         let (verifier, state) = (random_token(), random_token());
-        let url = self.auth.sign_in_url(&verifier, &state);
+        let url = self.auth.sign_in_url(&verifier, &state, page);
         self.pending_sign_in = Some((verifier, state));
         json!({ "url": url })
     }
@@ -6296,8 +6296,8 @@ impl Core {
     /// `at` is when the command came, before it waited behind others.
     fn command(&mut self, id: u64, command: Command, at: Instant) {
         match command {
-            Command::BeginSignIn => {
-                let url = self.begin_sign_in();
+            Command::BeginSignIn { page } => {
+                let url = self.begin_sign_in(page);
                 self.reply(id, Ok(url));
             }
             Command::CompleteSignIn { url } => {

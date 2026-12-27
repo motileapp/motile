@@ -14,7 +14,7 @@ use super::{ANN, Auth, BOB, GoogleAccount, LINUX, MAC, WEB_URL, emails, names};
 
 fn web_sign_in_url(auth: &Auth, verifier: &str) -> String {
     let challenge = sha256_hex(verifier.as_bytes());
-    format!("{}/auth/start?challenge={challenge}&state=web-state&redirect={WEB_URL}/auth/callback", auth.base)
+    format!("{}/auth/start?challenge={challenge}&state=web-state&redirect={WEB_URL}/auth/callback&page=1", auth.base)
 }
 
 /// The code the web app's callback is handed after `account` signed in.
