@@ -1506,6 +1506,29 @@ impl BubbleStamp {
     }
 }
 
+/// How a chat's cut message keeps its time clear of its button: how wide the bubble's inside is at
+/// least, and the room under the button where the widest bubble can't hold both side by side.
+#[derive(Default)]
+struct BesideButton {
+    least: f32,
+    below: f32,
+}
+
+impl BesideButton {
+    /// `end` is where the button's chevron ends in the bubble's inside, `widest` wide at most. A bubble
+    /// that `holds` as much as the button and the time take without a gap stays as wide as it is.
+    fn new(end: f32, time: &BubbleStamp, widest: f32, holds: impl FnOnce(f32) -> bool) -> Self {
+        let needs = end + time.width;
+        if needs > widest {
+            return Self { least: 0., below: ProseSet::REPLY.line };
+        }
+        if holds(needs) {
+            return Self::default();
+        }
+        Self { least: (end.ceil() + BubbleStamp::GAP + time.width).min(widest), below: 0. }
+    }
+}
+
 /// The room between a long message's text and the button under it.
 const MORE_GAP: f32 = 8.;
 /// The button's light is this far from the bubble's side, so that its words start where the
@@ -1517,8 +1540,8 @@ const MORE_BELOW: f32 = 10.;
 /// The message and the files of a bubble, as wide as they are up to the widest a bubble may be.
 /// A `collapsible` message too long for it is cut, and wants a button under it that shows the
 /// rest; says whether it does, and whether the bubble is one line of text, which a `footed` one,
-/// with more under its text, never is. Unless it is cut, its last line keeps the `trailing` room
-/// its time takes.
+/// with more under its text, never is, and the text as it is drawn. Unless it is cut, its last line
+/// keeps the `trailing` room its time takes.
 #[allow(clippy::too_many_arguments)]
 fn bubble_content(
     model: &RowModel,
@@ -1533,7 +1556,7 @@ fn bubble_content(
     ctx: &RowContext,
     window: &mut Window,
     cx: &mut App,
-) -> (Div, bool, bool) {
+) -> (Div, bool, bool, Shown) {
     let text = message.text;
     let found = ctx.found.get(&model.row.id).map(|marks| marks.in_text(text, 0)).unwrap_or_default();
     let shown = with_skill_chips(message, cx);
@@ -1597,7 +1620,28 @@ fn bubble_content(
             };
             bubble.child(body)
         });
-    (bubble, more, one_line)
+    (bubble, more, one_line, shown)
+}
+
+/// Whether a line of a message's text is `width` wide or wider in a bubble's inside `widest` wide.
+fn reaches(shown: &Shown, width: f32, widest: f32, window: &Window, cx: &App) -> bool {
+    plain_parts(&shown.text).into_iter().any(|part| {
+        let labels = shown.labels.iter().filter(|(label, _)| label.start >= part.start && label.end <= part.end);
+        let labels: Vec<_> =
+            labels.map(|(label, kind)| (label.start - part.start..label.end - part.start, *kind)).collect();
+        let words = shown.text[part].to_string();
+        let run = TextRun {
+            len: words.len(),
+            font: font(theme::UI_FONT, FontWeight::NORMAL, false),
+            color: colors(cx).foreground,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let runs = with_skill_names(vec![run], &labels, &[], cx);
+        let text = crate::ui::rich_text::RichText::with_runs("line", words, runs).skills(labels);
+        text.fitted_width(theme::PROSE_SIZE.into(), px(widest), window) >= px(width)
+    })
 }
 
 /// The widest a message's bubble may be in a column `width` wide: all of it but an avatar's room
@@ -1660,12 +1704,12 @@ fn cut_height(text: &str, width: f32, window: &Window) -> Option<f32> {
 
 /// The button under a long message that shows the rest of it, or cuts it again. Its press takes
 /// the strip from the text down to the bubble's edge.
-fn more_button(model: &RowModel, ctx: &RowContext) -> Div {
+fn more_button(model: &RowModel, ctx: &RowContext) -> ActionButton {
     let open = ctx.expanded.contains(&model.row.id);
     let view = ctx.view.clone();
     let row_id = model.row.id.clone();
     let title = if open { "Show Less" } else { "Show More" };
-    let button = ActionButton::new(ElementId::Name(format!("{row_id}-more").into()), title)
+    ActionButton::new(ElementId::Name(format!("{row_id}-more").into()), title)
         .ghost()
         .prose()
         .expands(open)
@@ -1675,8 +1719,7 @@ fn more_button(model: &RowModel, ctx: &RowContext) -> Div {
         .margin(Edges { top: MORE_GAP, left: MORE_INSET, bottom: MORE_BELOW, right: 0. })
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |view, cx| view.toggle_expanded(&row_id, cx));
-        });
-    div().flex().mx(px(-BUBBLE_PADDING)).child(button)
+        })
 }
 
 /// How long a message is on its way before it shows as not yet taken: a send that goes through in
@@ -1715,7 +1758,7 @@ fn user_row(
     let sent = chat.then(|| BubbleStamp::new(at, cx));
     let dimmed = model.is_pending() && slow_send(at, window);
     let trailing = sent.as_ref().map(|sent| sent.room());
-    let (bubble, more, one_line) = bubble_content(
+    let (bubble, more, one_line, shown) = bubble_content(
         model,
         message,
         collapsible,
@@ -1729,22 +1772,32 @@ fn user_row(
         window,
         cx,
     );
+    let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx));
+    let button = more.then(|| more_button(model, ctx));
+    let beside = button.as_ref().zip(sent.as_ref()).map_or_else(BesideButton::default, |(button, sent)| {
+        let end = button.natural_width(window, cx) + MORE_INSET - BUBBLE_PADDING * 2.;
+        let inside = widest - BUBBLE_PADDING * 2.;
+        BesideButton::new(end, sent, inside, |width| {
+            crate::media::attached_files_width(attachments, inside) >= width
+                || reaches(&shown, width, inside, window, cx)
+        })
+    });
     let bottom = if text.is_empty() {
         BUBBLE_PADDING_Y + sent.as_ref().map_or(0., |_| BubbleStamp::below_box(cx))
     } else if more {
-        0.
+        beside.below
     } else {
         ChatText::of(one_line, cx).bottom
     };
-    // A cut message's time stands on its button's line.
-    let stamp_baseline = if more {
+    // A cut message's time stands on its button's line, where that has room for it.
+    let stamp_baseline = if more && beside.below == 0. {
         let button = ControlSize::Regular;
         MORE_BELOW + button.height() - crate::ui::control::prose_baseline(button, cx)
     } else {
         chat_ink_padding(one_line)
     };
-    let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx));
-    let least = sent.as_ref().map_or(0., |sent| sent.width.min(widest - BUBBLE_PADDING * 2.)).max(12.);
+    let least =
+        sent.as_ref().map_or(0., |sent| sent.width.min(widest - BUBBLE_PADDING * 2.)).max(12.).max(beside.least);
     // In a chat a reply that starts with work keeps no room above it, so the message keeps it.
     let work_below = matches!(model.row.kind, RowKind::User { work_below: true, .. });
     let after_own = matches!(model.row.kind, RowKind::User { after_own: true, .. });
@@ -1776,7 +1829,7 @@ fn user_row(
                 .child(
                     bubble
                         .relative()
-                        .when(more, |bubble| bubble.child(more_button(model, ctx)))
+                        .children(button.map(|button| div().flex().mx(px(-BUBBLE_PADDING)).child(button)))
                         .children(sent.map(|sent| sent.element(stamp_baseline, cx)))
                         .max_w(px(widest))
                         .min_w(px(least + BUBBLE_PADDING * 2.))
@@ -3575,7 +3628,231 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
 
 #[cfg(test)]
 mod tests {
-    use super::{face_top, plain_parts};
+    use core::prelude::v1::test;
+
+    use image::RgbaImage;
+    use serde_json::json;
+
+    use super::*;
+    use crate::prefs::Prefs;
+
+    const CHAT: &str = "chat";
+
+    /// One row of a chat in a column `width` wide.
+    struct Column {
+        row: RowModel,
+        width: f32,
+        open: bool,
+        thread: Option<String>,
+        store: Entity<Store>,
+    }
+
+    impl Render for Column {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let ctx = RowContext {
+                view: WeakEntity::new_invalid(),
+                store: self.store.clone(),
+                expanded: Rc::new(self.open.then(|| self.row.row.id.clone()).into_iter().collect()),
+                copied: None,
+                meta_row: None,
+                meta_fades: Rc::default(),
+                grown: Rc::default(),
+                rows: Rc::default(),
+                width: self.width,
+                agent: false,
+                removed: false,
+                thread_id: self.thread.clone(),
+                side_chat: None,
+                found: Rc::default(),
+                in_bubble: false,
+                lit_media: None,
+            };
+            let row = render_row(&self.row, &ctx, window, cx);
+            let c = colors(cx);
+            div()
+                .size_full()
+                .bg(c.background)
+                .text_color(c.foreground)
+                .font_family(theme::UI_FONT)
+                .child(div().w(px(self.width)).child(row))
+        }
+    }
+
+    struct Drawing {
+        cx: HeadlessAppContext,
+        store: Entity<Store>,
+        folder: std::path::PathBuf,
+    }
+
+    impl Drop for Drawing {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    impl Drawing {
+        /// None where GPUI has no headless renderer.
+        fn new() -> Option<Self> {
+            let text = crate::transcript::canvas::tests::platform_text()?;
+            if !matches!(gpui_kit::platform::current_headless_renderer(), Ok(Some(_))) {
+                eprintln!("skipped: GPUI has no headless renderer here");
+                return None;
+            }
+            let assets = std::sync::Arc::new(crate::assets::Assets);
+            let mut cx = HeadlessAppContext::with_platform(text, assets, gpui_kit::platform::current_headless_renderer);
+            let fonts = crate::assets::FONTS.iter().map(|bytes| std::borrow::Cow::Borrowed(*bytes)).collect();
+            cx.update(|cx| {
+                gpui_kit::init(cx);
+                cx.text_system().add_fonts(fonts)
+            })
+            .expect("the fonts");
+            crate::fonts::load();
+            let folder = std::env::temp_dir().join(format!("motile-rows-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let prefs = Prefs::load(folder.join("preferences.json"));
+            let thread = serde_json::from_value(json!({
+                "id": CHAT, "title": CHAT, "project_id": "bot:scout", "cwd": "", "agent": "claude", "model": null,
+                "effort": null, "access": "full", "created_at": 1.0, "updated_at": 1.0, "done_at": null,
+                "running": false, "needs_approval": false, "turn_ended_at": null, "rev": 0,
+            }))
+            .unwrap();
+            let thread = motile_core::api::ThreadView {
+                thread,
+                server_id: "studio".into(),
+                unread: false,
+                woke: false,
+                section: motile_core::api::Section::Active,
+                deleting: false,
+                children: None,
+                moved: None,
+                read_only: false,
+                out_of_reach: false,
+                long: false,
+                pick: None,
+            };
+            let store = cx.update(|cx| {
+                cx.new(|cx| {
+                    let mut store = Store::with_prefs(prefs, true, None, cx);
+                    store.threads.insert(CHAT.into(), thread.into());
+                    store
+                })
+            });
+            Some(Self { cx, store, folder })
+        }
+
+        fn picture(&mut self, row: RowModel, width: f32, height: f32, open: bool, chat: bool) -> RgbaImage {
+            let (store, thread) = (self.store.clone(), chat.then(|| CHAT.to_string()));
+            let window = self
+                .cx
+                .open_window(size(px(width), px(height)), |window, cx| {
+                    theme::apply(true, window, cx);
+                    cx.new(|_| Column { row, width, open, thread, store })
+                })
+                .expect("a window");
+            self.cx
+                .update_window(window.into(), |_, window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                })
+                .expect("a frame");
+            let shot = self.cx.capture_screenshot(window.into()).expect("a picture");
+            self.cx.update_window(window.into(), |_, window, _| window.remove_window()).expect("a window");
+            self.cx.run_until_parked();
+            shot
+        }
+    }
+
+    fn sent(text: &str) -> RowModel {
+        let mut row = RowModel::pending(text.into(), Vec::new(), None, Vec::new()).row;
+        (row.id, row.item) = ("a".into(), "a".into());
+        RowModel::new(row)
+    }
+
+    /// The picture of a bubble against its right edge.
+    struct Bubbled {
+        picture: RgbaImage,
+        scale: f32,
+        left: u32,
+        bottom: u32,
+    }
+
+    impl Bubbled {
+        fn new(picture: RgbaImage, width: f32) -> Self {
+            let (across, down) = picture.dimensions();
+            let ground = *picture.get_pixel(0, down - 1);
+            let middle = across - (across as f32 * 24. / width) as u32;
+            let bottom = (0..down).rev().find(|y| *picture.get_pixel(middle, *y) != ground).expect("a bubble");
+            let halfway = bottom - (across as f32 * 60. / width) as u32;
+            let left = (0..across).find(|x| *picture.get_pixel(*x, halfway) != ground).expect("a bubble");
+            Self { scale: across as f32 / width, picture, left, bottom }
+        }
+
+        fn width(&self) -> f32 {
+            (self.picture.width() - self.left) as f32 / self.scale
+        }
+
+        /// How many things lie side by side with the usual gap or more between them, `from` to `to`
+        /// above its bottom.
+        fn side_by_side(&self, from: f32, to: f32) -> usize {
+            let rows = self.bottom - (to * self.scale) as u32..self.bottom - (from * self.scale) as u32;
+            let inside = self.left + (BUBBLE_PADDING * self.scale) as u32 / 2..self.picture.width() - 8;
+            let fill = *self.picture.get_pixel(inside.start, rows.start);
+            let inked = inside.filter(|x| rows.clone().any(|y| *self.picture.get_pixel(*x, y) != fill));
+            let inked: Vec<u32> = inked.collect();
+            let gap = BubbleStamp::GAP * self.scale;
+            inked.len().min(1) + inked.windows(2).filter(|pair| (pair[1] - pair[0]) as f32 >= gap).count()
+        }
+    }
+
+    impl Drawing {
+        fn cut_message(&mut self, line: &str, width: f32, open: bool, chat: bool) -> Bubbled {
+            let row = sent(&[line; 13].join("\n"));
+            Bubbled::new(self.picture(row, width, 480., open, chat), width)
+        }
+    }
+
+    const BUTTON: (f32, f32) = (MORE_BELOW, MORE_BELOW + 28.);
+
+    #[test]
+    fn a_cut_messages_time_stands_beside_its_button() {
+        let Some(mut drawing) = Drawing::new() else { return };
+        for open in [false, true] {
+            let bubble = drawing.cut_message("No", 400., open, true);
+            assert_eq!(bubble.side_by_side(BUTTON.0, BUTTON.1), 2, "open {open}");
+        }
+    }
+
+    #[test]
+    fn a_cut_messages_time_stands_under_its_button_where_the_widest_bubble_has_no_room_beside_it() {
+        let Some(mut drawing) = Drawing::new() else { return };
+        for open in [false, true] {
+            let [thread, chat] = [false, true].map(|chat| drawing.cut_message("No", 176., open, chat));
+            assert_eq!(chat.width(), thread.width(), "open {open}");
+            let line = ProseSet::REPLY.line;
+            assert_eq!(chat.side_by_side(BUTTON.0 + line, BUTTON.1 + line), 1, "the button, open {open}");
+            assert_eq!(chat.side_by_side(MORE_BELOW, line), 1, "the time, open {open}");
+            assert_eq!(chat.side_by_side(line + 2., MORE_BELOW + line + 4.), 0, "between them, open {open}");
+        }
+    }
+
+    /// A bubble only widens for its time where they would overlap: not for the usual gap between them.
+    #[test]
+    fn a_cut_message_whose_time_is_clear_of_its_button_keeps_its_width() {
+        let Some(mut drawing) = Drawing::new() else { return };
+        let widened = drawing.cut_message("No", 400., false, true).width();
+        let mut tight = 0;
+        for letters in (24..44).step_by(2) {
+            let line = "i".repeat(letters);
+            let [thread, chat] = [false, true].map(|chat| drawing.cut_message(&line, 400., false, chat).width());
+            if thread >= widened - BubbleStamp::GAP {
+                assert_eq!(chat, thread, "{letters} letters");
+                tight += usize::from(thread < widened);
+            } else {
+                assert_eq!(chat, widened, "{letters} letters");
+            }
+        }
+        assert!(tight > 0, "none with less than the usual gap");
+    }
 
     #[test]
     fn a_face_rides_the_line_and_stays_beside_its_bubble() {

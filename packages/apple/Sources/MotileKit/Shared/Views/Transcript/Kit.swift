@@ -215,6 +215,11 @@ final class ExpandButton: FlippedView {
     /// The widest the lit part gets, whichever it says.
     static let litWidth = [titles.more, titles.less].map { ExpandButton.width($0) }.max() ?? 0
 
+    /// How far its chevron ends from where its words start.
+    static func reach(open: Bool) -> CGFloat {
+        width(open ? titles.less : titles.more) - leading - trailing
+    }
+
     private let highlight = SurfaceView()
     private let title = TextLabel(font: font, color: Theme.mutedForeground)
     private let chevron = SymbolView()

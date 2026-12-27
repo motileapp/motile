@@ -466,6 +466,15 @@ pub fn attached_files(
         .into_any_element()
 }
 
+/// How wide `attached_files` are with `width` to lie in.
+pub fn attached_files_width(files: &[AttachedFile], width: f32) -> f32 {
+    let across = |count: usize, side: f32| (count as f32 * (side + TILE_GAP) - TILE_GAP).clamp(0., width);
+    let pictured = files.iter().filter(|file| file.pictured()).count();
+    let named = files.len() - pictured;
+    let (columns, card_width) = file::card_grid(named, width);
+    across(pictured, TILE).max(across(columns.min(named), card_width))
+}
+
 /// What lies in the middle of a tile, over its picture.
 fn centred(shown: impl IntoElement) -> Div {
     div().absolute().inset_0().flex().items_center().justify_center().child(shown)

@@ -37,6 +37,58 @@ final class MessageFitTests: XCTestCase {
     }
     #endif
 
+    /// Short lines in a chat, where the bubble is no wider than its button and its time need.
+    func testACutMessagesTimeStandsClearOfItsButton() throws {
+        for open in [false, true] {
+            let parts = try cutMessage("No", width: 400, open: open)
+            XCTAssertGreaterThanOrEqual(parts.time - parts.button.maxX, BubbleStamp.gap, "open \(open)")
+            XCTAssertLessThan(parts.stamp.minY, parts.button.maxY, "open \(open)")
+        }
+    }
+
+    func testACutMessagesTimeStandsUnderItsButtonWhereTheWidestBubbleHasNoRoomBesideIt() throws {
+        for open in [false, true] {
+            let parts = try cutMessage("No", width: Platform.scale * 170, open: open)
+            XCTAssertGreaterThanOrEqual(parts.stamp.minY, parts.button.maxY, "open \(open)")
+            XCTAssertLessThanOrEqual(parts.stamp.maxY, parts.bubble.maxY, "open \(open)")
+        }
+    }
+
+    /// A bubble only widens for its time where they would overlap: not for the usual gap between them.
+    func testACutMessageWhoseTimeIsClearOfItsButtonKeepsItsWidth() throws {
+        for open in [false, true] {
+            let widened = try cutMessage("No", width: 400, open: open).bubble.width
+            var tight = 0
+            for letters in 10...50 {
+                let line = String(repeating: "i", count: letters)
+                let alone = try cutMessage(line, width: 400, open: open, chat: false)
+                let timed = try cutMessage(line, width: 400, open: open)
+                let clear = alone.time - alone.button.maxX >= 0
+                XCTAssertEqual(timed.bubble.width, clear ? alone.bubble.width : widened, "\(letters) letters, open \(open)")
+                if clear, alone.bubble.width < widened { tight += 1 }
+            }
+            XCTAssertGreaterThan(tight, 0, "none with less than the usual gap, open \(open)")
+        }
+    }
+
+    /// Where the parts of a message of `line`s and a short last one are in its row: its bubble, what its button shows,
+    /// the time, and where the time's ink starts, or would.
+    private func cutMessage(_ line: String, width: CGFloat, open: Bool, chat: Bool = true) throws -> (bubble: CGRect, button: CGRect, stamp: CGRect, time: CGFloat) {
+        let (view, _, transcript, _) = try shown(String(repeating: line + "\n", count: 12) + "No", width: width, chat: chat)
+        if open { transcript.rowToggledExpansion(id: "a") }
+        _ = view.place(width: width)
+        let bubble = try XCTUnwrap(view.subviews.first { $0 is SurfaceView })
+        let button = try XCTUnwrap(bubble.subviews.lazy.compactMap { $0 as? ExpandButton }.first)
+        button.layoutNow()
+        let light = try XCTUnwrap(button.subviews.first)
+        let chevron = try XCTUnwrap(light.subviews.first { $0 is SymbolView })
+        let (lit, arrow) = (view.convert(light.bounds, from: light), view.convert(chevron.bounds, from: chevron))
+        let shows = CGRect(x: lit.minX, y: lit.minY, width: arrow.maxX - lit.minX, height: lit.height)
+        let stamp = Self.stamp(in: view).map { view.convert($0.bounds, from: $0) } ?? .null
+        let time = try bubble.frame.maxX - BubbleFit.padding - XCTUnwrap(BubbleStamp(1_760_000_000)).width
+        return (bubble.frame, shows, stamp, time)
+    }
+
     /// A view goes from one row to another, and its row to another width.
     func testAFitIsOnlyUsedForItsOwnTextAndWidth() throws {
         var random = Seeded(state: 11)

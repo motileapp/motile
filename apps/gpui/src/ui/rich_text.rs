@@ -312,6 +312,14 @@ impl RichText {
         self
     }
 
+    /// How wide it is when it is `fitted`, its letters `size` big and its lines wrapping at `width`.
+    pub fn fitted_width(&self, size: Pixels, width: Pixels, window: &Window) -> Pixels {
+        let system = window.text_system();
+        let (runs, spacing, kept) = (self.runs.as_deref().unwrap_or_default(), self.tint_room(), self.kept_chips());
+        let lines = system.shape_text_spaced(self.text.clone(), size, runs, &spacing, &kept, Some(width), None);
+        lines.unwrap_or_default().iter().map(|line| line.fitted_width(system).0.ceil()).fold(px(0.), Pixels::max)
+    }
+
     /// Keeps room after its last line for what is drawn at its end, as a chat's time.
     pub fn trailing(mut self, trailing: Option<TrailingRoom>) -> Self {
         self.trailing = trailing;
