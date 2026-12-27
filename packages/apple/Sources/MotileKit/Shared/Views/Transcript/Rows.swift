@@ -903,6 +903,9 @@ extension NSAttributedString.Key {
     /// The marker and the tab a list's item that reads from right to left starts with, which are drawn
     /// at the left rather than laid out before its text; the value is how far from the text's left.
     static let motileMarker = NSAttributedString.Key("motile.marker")
+    /// The text is of a list's item with lines that read from right to left, which `Typesetter.turn` set;
+    /// the value is the paragraph style it had, as other apps expect it.
+    static let motileTurned = NSAttributedString.Key("motile.turned")
     /// The text is a shell command, whose lines break between its words.
     static let motileShellWords = NSAttributedString.Key("motile.shellWords")
     /// Finding in the thread matched the text; the value says whether it is the current match.
@@ -1234,7 +1237,8 @@ enum Typesetter {
     /// Sets a list's item with lines that read from right to left, whose head the text system has at
     /// the right: the list's indent goes to their tail, and the `marker` the item starts with is drawn.
     /// Every line broken in the item becomes a paragraph, as each reads its own way.
-    private static func turn(_ item: NSRange, of string: NSString, marker: Int, style: NSParagraphStyle, in text: NSMutableAttributedString) {
+    private static func turn(_ item: NSRange, of string: NSString, marker: Int, in text: NSMutableAttributedString) {
+        guard let style = text.attribute(.paragraphStyle, at: item.location, effectiveRange: nil) as? NSParagraphStyle else { return }
         var lines: [NSRange] = []
         while case let start = lines.last.map(NSMaxRange) ?? item.location, start < NSMaxRange(item) {
             let rest = NSRange(location: start, length: NSMaxRange(item) - start)
@@ -1243,9 +1247,10 @@ enum Typesetter {
         }
         let turned = lines.map(string.readsRightToLeft)
         guard turned.contains(true) else { return }
+        text.addAttribute(.motileTurned, value: style, range: item)
         for (index, line) in lines.enumerated() {
             guard let own = style.mutableCopy() as? NSMutableParagraphStyle else { continue }
-            if index > 0 { own.firstLineHeadIndent = style.headIndent }
+            if index > 0 { (own.firstLineHeadIndent, own.paragraphSpacingBefore) = (style.headIndent, 0) }
             if string.character(at: NSMaxRange(line) - 1) == 0x2028 {
                 own.paragraphSpacing = 0
                 text.replaceCharacters(in: NSRange(location: NSMaxRange(line) - 1, length: 1), with: "\n")
@@ -1262,14 +1267,42 @@ enum Typesetter {
         }
     }
 
+    /// The text for another app, when `turn` set any of it: with the paragraphs as they were.
+    static func unturned(_ text: NSAttributedString) -> NSAttributedString? {
+        let result = NSMutableAttributedString(attributedString: text)
+        var turned = false
+        text.enumerateAttribute(.motileTurned, in: NSRange(location: 0, length: text.length)) { value, item, _ in
+            guard let style = value as? NSParagraphStyle else { return }
+            turned = true
+            text.enumerateAttribute(.paragraphStyle, in: item) { own, line, _ in
+                guard (own as? NSParagraphStyle)?.paragraphSpacing == 0 else { return }
+                result.mutableString.replaceOccurrences(of: "\n", with: "\u{2028}", options: .literal, range: line)
+            }
+            result.addAttribute(.paragraphStyle, value: style, range: item)
+        }
+        return turned ? result : nil
+    }
+
     /// Whether code inside the prose still waits for highlighting.
     static func isUncoloured(_ json: JSON) -> Bool {
         json.objects("paras").contains { $0.string("kind") == "pre" && $0["spans"] as? [NSNumber] == nil }
     }
 
-    /// `shown` is the same text as it shows, when its fonts are changed once it is set, which the
-    /// markers of its lists are then measured in.
-    static func prose(_ json: JSON, look: ProseLook = .reply, shownAs shown: NSAttributedString? = nil) -> NSAttributedString {
+    static func prose(_ json: JSON, look: ProseLook = .reply) -> NSAttributedString {
+        set(json, look: look).text
+    }
+
+    /// A reply's text with its fonts changed by `change`, set once more when it has markers to measure
+    /// in the fonts they show in.
+    static func prose(_ json: JSON, changedBy change: (NSAttributedString) -> NSAttributedString) -> NSAttributedString {
+        let (text, measured) = set(json, look: .reply)
+        guard measured else { return change(text) }
+        return change(set(json, look: .reply, shownAs: change(text)).text)
+    }
+
+    /// The text, and whether any of its lists' markers was measured: in the fonts of `shown`, the same
+    /// text as it shows, when there is one.
+    private static func set(_ json: JSON, look: ProseLook, shownAs shown: NSAttributedString? = nil) -> (text: NSAttributedString, measured: Bool) {
         let (lineSpacing, blockGap) = (look.lineSpacing, look.blockGap)
         let result = NSMutableAttributedString(
             string: json.string("text"),
@@ -1286,6 +1319,8 @@ enum Typesetter {
 
         var tables = TableSetter()
         var codeBlocks = 0
+        var measured = false
+        var items: [(range: NSRange, marker: Int)] = []
         var headingRanges: [(NSRange, PlatformFont)] = []
         for para in json.objects("paras") {
             // The last paragraph has no line break; its style still has to reach the end.
@@ -1316,6 +1351,7 @@ enum Typesetter {
                     marker = tab.map { $0 + 1 - range.location } ?? 0
                     // A bullet, a checkbox and a number of one digit always end before the indent.
                     if marker > 3 {
+                        measured = true
                         let text = string.substring(with: NSRange(location: range.location, length: marker - 1))
                         let font = shown?.attribute(.font, at: range.location + tables.shift, effectiveRange: nil)
                         let width = font.map { (text as NSString).size(withAttributes: [.font: $0]).width } ?? look.width(ofMarker: text)
@@ -1325,7 +1361,7 @@ enum Typesetter {
                 style.tabStops = [NSTextTab(textAlignment: .left, location: style.headIndent)]
                 style.defaultTabInterval = listIndent
                 result.addAttribute(.paragraphStyle, value: style, range: range)
-                if turns { turn(range, of: string, marker: marker, style: style, in: result) }
+                if turns { items.append((range, marker)) }
                 if para.int("quote") > 0 {
                     result.addAttribute(.motileQuote, value: NSNumber(value: para.int("quote")), range: range)
                 }
@@ -1387,13 +1423,14 @@ enum Typesetter {
             guard !ended.isEmpty, ended != block(para),
                 let range = clamp(para.int("start"), para.int("len")),
                 let last = clamp(paras[index - 1].int("start"), paras[index - 1].int("len")),
-                let above = result.attribute(.paragraphStyle, at: NSMaxRange(last) - 1, effectiveRange: nil) as? NSParagraphStyle,
+                let above = result.attribute(.paragraphStyle, at: last.location, effectiveRange: nil) as? NSParagraphStyle,
                 let current = result.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle,
                 let style = current.mutableCopy() as? NSMutableParagraphStyle
             else { continue }
             style.paragraphSpacingBefore += blockGap - above.paragraphSpacing
-            result.addAttribute(.paragraphStyle, value: style, range: NSIntersectionRange(range, result.mutableString.paragraphRange(for: NSRange(location: range.location, length: 0))))
+            result.addAttribute(.paragraphStyle, value: style, range: range)
         }
+        for item in items { turn(item.range, of: string, marker: item.marker, in: result) }
 
         for run in json["runs"] as? [[NSNumber]] ?? [] {
             guard run.count == 3, let range = clamp(run[0].intValue, run[1].intValue) else { continue }
@@ -1418,7 +1455,7 @@ enum Typesetter {
 
         SkillChip.mark(json.objects("chips").map(SkillSpan.init(json:)), in: result)
         link(result, json)
-        return tables.finished(result, paras: paras)
+        return (tables.finished(result, paras: paras), measured)
     }
 
     /// The text with what finding in the thread found set off: each match on its box, the

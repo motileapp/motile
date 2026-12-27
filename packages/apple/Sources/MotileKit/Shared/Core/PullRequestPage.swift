@@ -386,7 +386,7 @@ enum PullRequestText {
                 }
                 return .code(code)
             }
-            return .prose(resized(Typesetter.prose(block, shownAs: resized(Typesetter.prose(block)))))
+            return .prose(Typesetter.prose(block, changedBy: resized))
         }
     }
 

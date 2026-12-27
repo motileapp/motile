@@ -102,6 +102,18 @@ final class ListItemTests: XCTestCase {
         }
     }
 
+    /// Another app gets the item as a paragraph that hangs on its marker, whichever way it reads.
+    func testARightToLeftItemIsCopiedAsAnyOther() throws {
+        let json = list(["•\tשלום\u{2028}server\u{2028}עולם", "•\tשלום", "•\twords\u{2028}more"])
+        let copied = try XCTUnwrap(Typesetter.unturned(Typesetter.prose(json)))
+        XCTAssertEqual(copied.string, json.string("text"))
+        copied.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: copied.length)) { value, range, _ in
+            let style = value as? NSParagraphStyle
+            XCTAssertEqual([style?.firstLineHeadIndent, style?.headIndent, style?.tailIndent], [4, 22, 0], "\(range)")
+        }
+        XCTAssertNil(Typesetter.unturned(Typesetter.prose(list(["•\twords"]))))
+    }
+
     /// A chat's bubble is as wide as the item's lines, no wider.
     func testARightToLeftItemIsAsWideAsItsLines() throws {
         let text = Array(repeating: "שלום עולם זה ארוך", count: 9).joined(separator: " ")
