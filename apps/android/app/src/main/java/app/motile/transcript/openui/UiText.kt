@@ -3,7 +3,6 @@ package app.motile.transcript.openui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -84,7 +83,9 @@ import app.motile.transcript.TextMarks
 import app.motile.transcript.Typesetter
 import app.motile.ui.Chip
 import app.motile.ui.Icon
+import app.motile.ui.TallColumn
 import app.motile.ui.Text
+import app.motile.ui.held
 import app.motile.ui.lined
 
 private object Runs {
@@ -209,7 +210,8 @@ private class InlineMeasure(val inlines: List<UiNode>, val measured: (List<Inlin
         val sizes = measurables.dropLast(1).mapIndexed { index, measurable ->
             val placeable = measurable.measure(Constraints(maxWidth = constraints.maxWidth))
             val baseline = placeable[FirstBaseline].takeIf { it != AlignmentLine.Unspecified && inlines[index].kind is UiKind.Math }
-            InlineSize(placeable.width, placeable.height, baseline)
+            val held = held(placeable.width, placeable.height)
+            InlineSize(held.maxWidth, held.maxHeight, baseline)
         }
         measured(sizes)
         val text = measurables.last().measure(constraints)
@@ -295,7 +297,7 @@ private const val LINK_ARROW = "arrow"
 @Composable
 fun UiQuote(node: UiNode, kind: UiKind.Quote) {
     val palette = LocalPalette.current
-    Column(
+    TallColumn(
         Modifier.uiNode(node).fillMaxWidth().drawBehind {
             drawRect(palette.border, Offset(1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
         }.padding(start = 14.dp),
@@ -320,7 +322,7 @@ fun UiMarkdown(node: UiNode, kind: UiKind.Markdown) {
     val prose = remember(kind, palette) {
         kind.blocks.map { block -> (block as? UiMarkdownBlock.Prose)?.let { Typesetter.prose(ProseSource(it.prose), palette) } }
     }
-    Column(Modifier.uiNode(node).fillMaxWidth()) {
+    TallColumn(Modifier.uiNode(node).fillMaxWidth()) {
         kind.blocks.forEachIndexed { index, block ->
             val top = if (index == 0) 0.dp else 12.dp
             when (block) {
@@ -328,7 +330,7 @@ fun UiMarkdown(node: UiNode, kind: UiKind.Markdown) {
                     val code = remember(block, palette) { Typesetter.code(block.code, block.spans?.toIntArray() ?: IntArray(0), palette) }
                     CodeBox(block.language, block.code, code, Modifier.padding(top = top), wraps = true)
                 }
-                is UiMarkdownBlock.Prose -> Column(Modifier.padding(top = top)) {
+                is UiMarkdownBlock.Prose -> TallColumn(Modifier.padding(top = top)) {
                     for (paragraph in prose[index].orEmpty()) ProseBlockView(paragraph)
                 }
             }
@@ -340,7 +342,7 @@ fun UiMarkdown(node: UiNode, kind: UiKind.Markdown) {
 @Composable
 fun UiList(node: UiNode, kind: UiKind.List) {
     val gap = if (kind.timeline) 0.dp else 10.dp
-    Column(Modifier.uiNode(node).fillMaxWidth()) {
+    TallColumn(Modifier.uiNode(node).fillMaxWidth()) {
         kind.items.forEachIndexed { index, item ->
             val listItem = item.kind as? UiKind.ListItem ?: return@forEachIndexed UiNodeView(item)
             val last = index == kind.items.lastIndex
@@ -426,13 +428,13 @@ private fun UiListItem(node: UiNode, item: UiKind.ListItem, list: UiKind.List, l
                 )
             }
         }
-        Column(Modifier.padding(start = inset.dp)) {
+        TallColumn(Modifier.padding(start = inset.dp)) {
             UiRichText(item.title, style, palette.foreground)
             item.description?.let {
                 UiRichText(it, UiStyle.text(UiTextStyle.Small), palette.mutedForeground, Modifier.padding(top = 2.dp))
             }
             if (item.children.isNotEmpty()) {
-                Column(Modifier.padding(top = 8.dp)) { for (child in item.children) UiNodeView(child) }
+                TallColumn(Modifier.padding(top = 8.dp)) { for (child in item.children) UiNodeView(child) }
             }
         }
     }

@@ -37,6 +37,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -58,6 +59,7 @@ import app.motile.theme.Theme
 import app.motile.ui.DropdownCard
 import app.motile.ui.Text
 import app.motile.ui.lined
+import app.motile.ui.sizeWithinReach
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -231,10 +233,11 @@ private fun ScenePlot(
     var bounds by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(canvas) { SceneTaps.taps.collect { if (!bounds.contains(it)) lit = null } }
     if (shown != null) LaunchedEffect(canvas) { snapshotFlow { shown() }.drop(1).collect { lit = null } }
-    Box(modifier.size(scene.width.dp, scene.height.dp).onGloballyPositioned { bounds = it.boundsInRoot() }) {
+    val size = LocalDensity.current.sizeWithinReach(scene.width, scene.height)
+    Box(modifier.size(size).onGloballyPositioned { bounds = it.boundsInRoot() }) {
         Canvas(
             Modifier
-                .size(scene.width.dp, scene.height.dp)
+                .size(size)
                 .then(if (scene.hits.isEmpty()) Modifier else Modifier.pointerInput(canvas, scrubs) {
                     fun at(position: Offset) = scene.hit(position.x / density, position.y / density)
                     awaitEachGesture {

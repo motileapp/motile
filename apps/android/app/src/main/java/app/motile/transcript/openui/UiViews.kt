@@ -63,10 +63,12 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.motile.LocalStore
 import app.motile.core.UiAlign
+import app.motile.core.UiBasis
 import app.motile.core.UiKind
 import app.motile.core.UiNode
 import app.motile.core.UiRadiusKind
 import app.motile.core.UiRole
+import app.motile.core.UiSizing
 import app.motile.core.UiSlot
 import app.motile.core.UiTextStyle
 import app.motile.platform.scaled
@@ -86,6 +88,11 @@ import app.motile.ui.DropdownColumn
 import app.motile.ui.LocalDropdownColumn
 import app.motile.ui.dropdownLeft
 import app.motile.ui.lined
+import app.motile.ui.reach
+import app.motile.ui.reachDp
+import app.motile.ui.reachPx
+import app.motile.ui.total
+import app.motile.ui.withinReach
 import androidx.compose.ui.unit.sp
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -145,7 +152,7 @@ fun UiProgram(tree: UiNode, width: Float) {
 @Composable
 fun UiNodeView(node: UiNode) {
     when (val kind = node.kind) {
-        is UiKind.Col -> UiColumnLayout(kind.spacing, kind.align, kind.children.map(::keepsWidth), Modifier.uiNode(node)) {
+        is UiKind.Col -> UiColumnLayout(kind.spacing, kind.align, kind.children.map(::keepsWidth), Modifier.uiNode(node), fills = fillers(kind.align, kind.children)) {
             Aligned(kind.align) { kind.children.forEach { UiNodeView(it) } }
         }
         is UiKind.Row -> UiRowLayout(kind.gap, kind.align, kind.justify, kind.wrap, kind.sizing, LocalUiExtent.current, Modifier.uiNode(node)) {
@@ -216,6 +223,31 @@ fun keepsWidth(node: UiNode): Boolean = when (val kind = node.kind) {
     else -> false
 }
 
+/** A child that takes its column's width however the column aligns it: it has no width of its own, or holds one that hasn't. */
+private fun fillsColumn(node: UiNode): Boolean = when (val kind = node.kind) {
+    is UiKind.Col -> kind.children.any(::fillsColumn)
+    is UiKind.Form -> kind.children.any(::fillsColumn)
+    is UiKind.Row -> takesRow(kind.sizing)
+    is UiKind.Box -> when {
+        kind.width != null -> false
+        kind.direction == app.motile.core.UiDirection.Row -> takesRow(kind.sizing)
+        else -> kind.children.any(::fillsColumn)
+    }
+    is UiKind.Pressable -> kind.card != null || kind.children.any(::fillsColumn)
+    is UiKind.Card, is UiKind.Grid, is UiKind.Carousel, UiKind.Divider, is UiKind.List, is UiKind.ListItem, is UiKind.Markdown,
+    is UiKind.Quote, is UiKind.Code, is UiKind.Math, is UiKind.Input, is UiKind.TextArea, is UiKind.Select, is UiKind.Slider,
+    is UiKind.RadioGroup, is UiKind.DatePicker, is UiKind.Timer, is UiKind.SearchImage, is UiKind.Image, is UiKind.Table,
+    is UiKind.Chart, is UiKind.Diagram, is UiKind.Heatmap, is UiKind.Map, is UiKind.YouTube, is UiKind.Flashcard, is UiKind.Svg,
+    is UiKind.HtmlView -> true
+    else -> false
+}
+
+/** A row is as wide as its column when one of its children asks for the row's whole width. */
+private fun takesRow(sizing: List<UiSizing>): Boolean = sizing.any { it.basis == UiBasis.Row }
+
+private fun fillers(align: UiAlign, children: List<UiNode>): List<Boolean> =
+    if (align == UiAlign.Stretch) emptyList() else children.map(::fillsColumn)
+
 /** The share of a fixed height a child of a column takes: its `flex`, if it is a Box with one. */
 private fun flexOf(node: UiNode): Float = (node.kind as? UiKind.Box)?.flex?.coerceAtLeast(0f) ?: 0f
 
@@ -237,7 +269,7 @@ private fun Aligned(align: UiAlign, content: @Composable () -> Unit) {
 /** The node's frame for the dumps, and what accessibility is told of it. */
 @Composable
 fun Modifier.uiNode(node: UiNode): Modifier {
-    val framed = uiFrame(node.id, node.a11y?.label)
+    val framed = withinReach().uiFrame(node.id, node.a11y?.label)
     val a11y = node.a11y ?: return framed
     return when (a11y.role) {
         UiRole.Hidden -> framed.clearAndSetSemantics {}
@@ -263,6 +295,7 @@ private fun UiBox(node: UiNode, kind: UiKind.Box) {
     val surface = LocalSurface.current
     val extent = LocalUiExtent.current
     val shape = uiShape(kind.radius)
+    val density = LocalDensity.current
     val around = LocalUiParentHeight.current
     val fixed = kind.height?.let { height ->
         when (height.unit) {
@@ -272,17 +305,17 @@ private fun UiBox(node: UiNode, kind: UiKind.Box) {
             app.motile.core.UiLengthUnit.Window -> extent.window * height.value
         }
     }
-    var box = Modifier.uiNode(node).uiSize(kind.width, kind.height, extent, around, clips = kind.radius != null)
+    var box = Modifier.uiNode(node).uiSize(kind.width, kind.height, extent, around, clips = kind.radius != null, longest = density.reachDp(Float.MAX_VALUE))
     if (kind.radius != null) box = box.clip(shape)
     kind.background?.let { box = box.background(it.color(), shape) }
     if (kind.border) box = box.border(1.dp, surface.border, shape)
-    box = box.padding(kind.padding.dp)
+    box = box.padding(density.reachDp(kind.padding))
     val inner = if (kind.innerSurface) surface.inBox else surface
     CompositionLocalProvider(LocalSurface provides inner, LocalUiParentHeight provides fixed?.let { it - 2 * kind.padding }) {
         if (kind.direction == app.motile.core.UiDirection.Row) {
             UiRowLayout(kind.gap, kind.align, kind.justify, kind.wrap, kind.sizing, extent, box) { kind.children.forEach { UiNodeView(it) } }
         } else {
-            UiColumnLayout(kind.spacing, kind.align, kind.children.map(::keepsWidth), box, kind.children.map(::flexOf), kind.justify) {
+            UiColumnLayout(kind.spacing, kind.align, kind.children.map(::keepsWidth), box, kind.children.map(::flexOf), kind.justify, fillers(kind.align, kind.children)) {
                 Aligned(kind.align) { kind.children.forEach { UiNodeView(it) } }
             }
         }
@@ -305,7 +338,7 @@ private fun UiCard(node: UiNode, kind: UiKind.Card) {
     }
     val inner = if (kind.soft) surface.inBox else Surface.Card
     CompositionLocalProvider(LocalSurface provides inner) {
-        UiColumnLayout(kind.spacing, UiAlign.Stretch, kind.children.map(::keepsWidth), Modifier.uiNode(node).then(frame).padding(padding.dp)) {
+        UiColumnLayout(kind.spacing, UiAlign.Stretch, kind.children.map(::keepsWidth), Modifier.uiNode(node).then(frame).padding(LocalDensity.current.reachDp(padding))) {
             kind.children.forEach { UiNodeView(it) }
         }
     }
@@ -357,12 +390,12 @@ private fun UiCarousel(node: UiNode, kind: UiKind.Carousel) {
 private class CarouselPolicy(val width: Float, val gap: Float, val fill: List<Boolean>) : MeasurePolicy {
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
         val item = (width * density).roundToInt()
-        val gapPx = (gap * density).roundToInt()
+        val gapPx = reachPx(gap).roundToInt()
         val tallest = measurables.maxOfOrNull { it.maxIntrinsicHeight(item) } ?: 0
         val placeables = measurables.mapIndexed { index, measurable ->
-            measurable.measure(if (fill.getOrNull(index) == true) Constraints.fixed(item, tallest) else Constraints(item, item, 0, tallest))
+            measurable.measure(reach(item, item, if (fill.getOrNull(index) == true) tallest else 0, tallest))
         }
-        val total = placeables.size * item + max(0, placeables.size - 1) * gapPx
+        val total = List(placeables.size) { item }.total(gapPx)
         return layout(total, tallest) {
             placeables.forEachIndexed { index, placeable -> placeable.place(index * (item + gapPx), 0) }
         }

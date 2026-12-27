@@ -124,6 +124,7 @@ private fun Segment(title: String, symbol: Symbol?, selected: Boolean, size: Con
     }
     Box(
         modifier
+            .withinReach()
             .arrowPointer()
             .pressesAtOnce(interaction, enabled)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)

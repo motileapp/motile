@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -39,9 +40,9 @@ fun Text(
     val base = style ?: Theme.ui(size, weight)
     BasicText(
         text = text,
-        modifier = modifier,
+        modifier = if (text.length < LONG_LINE) modifier else Modifier.withinReach().then(modifier),
         style = base.copy(color = color, textAlign = align ?: base.textAlign, lineHeightStyle = base.lineHeightStyle ?: CentredLines),
-        maxLines = maxLines,
+        maxLines = linesWithinReach(text.length, base, maxLines),
         overflow = overflow,
         onTextLayout = onTextLayout,
     )
@@ -64,14 +65,26 @@ fun Text(
     val base = style ?: Theme.ui(size, weight)
     BasicText(
         text = text,
-        modifier = modifier,
+        modifier = if (text.length < LONG_LINE) modifier else Modifier.withinReach().then(modifier),
         style = base.copy(color = color, textAlign = align ?: base.textAlign, lineHeightStyle = base.lineHeightStyle ?: CentredLines),
-        maxLines = maxLines,
+        maxLines = linesWithinReach(text.length, base, maxLines),
         overflow = overflow,
         inlineContent = inlineContent,
         onTextLayout = onTextLayout,
     )
 }
+
+/** The lines shown of a text that may be longer than a layout can be tall. */
+@Composable
+fun linesWithinReach(length: Int, style: TextStyle, maxLines: Int = Int.MAX_VALUE): Int {
+    if (length < LONG_TEXT) return maxLines
+    val line = with(LocalDensity.current) { if (style.lineHeight.isSp) style.lineHeight.toPx() else style.fontSize.toPx() * 2 }
+    return minOf(maxLines, (LARGEST_SIZE / line).toInt())
+}
+
+/** The characters a text has before its one line, or all its lines, could be past what Compose holds. */
+private const val LONG_LINE = 2_000
+private const val LONG_TEXT = 50_000
 
 /**
  * How text sits on lines taller than it, unless its style says otherwise: in their middle, without the room over the

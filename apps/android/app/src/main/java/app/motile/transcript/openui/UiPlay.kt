@@ -51,8 +51,12 @@ import app.motile.transcript.canvas.Confetti
 import app.motile.transcript.canvas.Flip
 import app.motile.transcript.canvas.FlipLook
 import app.motile.transcript.canvas.rememberFlip
+import app.motile.ui.LONGEST_SIDE
 import app.motile.ui.Text
+import app.motile.ui.held
+import app.motile.ui.withinReach
 import kotlin.math.max
+import kotlin.math.min
 
 /** A flip that swaps the faces at once, until core's comes. */
 private val instantFlip = Flip(0f, FloatArray(0), 0f, emptyList())
@@ -98,9 +102,9 @@ fun UiFlashcard(node: UiNode, kind: UiKind.Flashcard) {
 /** Lays out the face that shows. Without a limit to its width, a card is as wide as its wider face on one line. */
 private class FlashcardPolicy(val look: State<FlipLook>) : MeasurePolicy {
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
-        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else maxIntrinsicWidth(measurables, Constraints.Infinity)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else min(maxIntrinsicWidth(measurables, Constraints.Infinity), LONGEST_SIDE)
         val height = max(constraints.minHeight, maxIntrinsicHeight(measurables, width))
-        val face = measurables[if (look.value.back) 1 else 0].measure(Constraints.fixed(width, height))
+        val face = measurables[if (look.value.back) 1 else 0].measure(held(width, height))
         return layout(width, height.coerceAtMost(constraints.maxHeight)) { face.place(0, 0) }
     }
 
@@ -122,7 +126,7 @@ private class FlashcardPolicy(val look: State<FlipLook>) : MeasurePolicy {
 private fun FlashcardFace(slot: UiSlot, hint: String?, fill: Color, border: Color, radius: Dp) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(radius)
-    Box(Modifier.background(fill, shape).border(1.dp, border, shape)) {
+    Box(Modifier.withinReach().background(fill, shape).border(1.dp, border, shape)) {
         CompositionLocalProvider(LocalUiTextAlign provides TextAlign.Center) {
             Column(
                 Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 30.dp),
