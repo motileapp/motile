@@ -28,6 +28,19 @@ final class ProgramRowsTests: XCTestCase {
         XCTAssertEqual(Self.widths([column, Self.text("Hi")], in: 390)[0], Self.widest(Self.text("A title")))
     }
 
+    /// Boxes with `flex` start at nothing in the row that holds them, but it is as wide as what they hold.
+    func testARowOfFlexBoxesIsAsWideAsWhatTheyHoldTogether() {
+        let (one, two) = (Self.text("Some words here"), Self.text("Two"))
+        let own = Self.widest(one) + Self.widest(two) + 8
+        let boxes = [Self.box(one, ["flex": 1]), Self.box(two, ["flex": 1])]
+        let rows = [("a row", Self.row(boxes, gap: 8)), ("a box", Self.box(boxes, ["direction": "row", "gap": 8]))]
+        for (name, held) in rows {
+            XCTAssertEqual(Self.widths([held, Self.text("Hi")], in: 390)[0], own, "\(name) in a row")
+        }
+        let centered = Self.node("Col", ["children": [rows[0].1], "align": "center", "spacing": [0]])
+        XCTAssertEqual(ProgramFrames.frames(tree: Self.numbered(centered), width: 390)["children/0"]?[2], own, "a row in a centred column")
+    }
+
     /// A row asks for its table's width at every layout, which must not measure the table's cells again.
     func testATablesColumnsAreMeasuredOnceUntilItChanges() throws {
         let cache = ProgramCache()
@@ -77,8 +90,26 @@ final class ProgramRowsTests: XCTestCase {
         node("ListItem", ["title": rich(title), "style": "body", "medium": false, "marker": ["kind": "dot"], "children": []])
     }
 
-    private static func row(_ children: [JSON]) -> JSON {
-        node("Row", ["children": children, "gap": 0, "align": "start", "justify": "start", "wrap": false, "sizing": []])
+    private static func row(_ children: [JSON], gap: Double = 0) -> JSON {
+        node("Row", ["children": children, "gap": gap, "align": "start", "justify": "start", "wrap": false, "sizing": sizing(children)])
+    }
+
+    private static func box(_ child: JSON, _ props: JSON) -> JSON { box([child], props) }
+
+    private static func box(_ children: [JSON], _ props: JSON) -> JSON {
+        let own: JSON = [
+            "children": children, "direction": "col", "gap": 0, "spacing": [0], "sizing": sizing(children), "padding": 0, "align": "stretch",
+            "justify": "start", "wrap": false,
+        ]
+        return node("Box", own.merging(props) { $1 })
+    }
+
+    /// How the core sizes a row's children: a Box with `flex` starts at nothing and grows.
+    private static func sizing(_ children: [JSON]) -> [JSON] {
+        children.map { child in
+            guard let flex = child["flex"] else { return ["basis": "content", "grow": 0, "shrink": true] }
+            return ["basis": "zero", "grow": flex, "shrink": false]
+        }
     }
 
     /// The width of the node alone in a row with room to spare.
