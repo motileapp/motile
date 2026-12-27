@@ -10,7 +10,7 @@ use super::style::{self, BODY, LABEL, Look, SMALL, Type};
 use super::{UiCx, framed, node};
 use crate::theme::{Colors, TextSize, colors};
 use crate::transcript::prose::{self, CodeBox};
-use crate::transcript::rows::{self, code_box, open_link};
+use crate::transcript::rows::{self, ProseLook, code_box, open_link};
 use crate::ui::rich_text::RichText;
 use crate::ui::{Chip, CopyButton};
 
@@ -605,8 +605,20 @@ fn markdown(
                     let copy = |id: &str, code: &SharedString| copy(id, code, cx);
                     let ground = cx.ground.unwrap_or_else(|| cx.surface.color(colors(app)));
                     rows::prose_blocks(
-                        &key, &prepared, false, None, None, cx.key, &copy, None, cx.surface, ground, cx.width, None,
-                        window, app,
+                        &key,
+                        &prepared,
+                        ProseLook::Reply,
+                        None,
+                        None,
+                        cx.key,
+                        &copy,
+                        None,
+                        cx.surface,
+                        ground,
+                        cx.width,
+                        None,
+                        window,
+                        app,
                     )
                     .into_any_element()
                 }

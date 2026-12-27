@@ -164,7 +164,8 @@ pub fn set_text(
 ) -> Set {
     let Look { ty, color, italic, strike } = look;
     let family = if ty.mono { theme::mono_font() } else { theme::UI_FONT };
-    let plain = Plain { family, size: ty.size, color, weight: ty.weight, heading: false };
+    let plain =
+        Plain { family, size: ty.size, color, strong: colors(app).foreground, weight: ty.weight, heading: false };
     let mut runs = rows::text_runs(&text, styled, &links, plain, app);
     if runs.is_empty() {
         runs.push(TextRun {

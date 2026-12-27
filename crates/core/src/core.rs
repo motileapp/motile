@@ -5319,7 +5319,13 @@ impl Core {
         };
         let (Some(thread), Some(link)) = (server.threads.get(thread_id), server.link.clone()) else { return };
         let mut keys: Vec<read_ahead::Key> = Vec::new();
-        let shown = open.transcript.rows().iter().rev().filter(|row| open.in_view.contains(&row.id));
+        // A thought is seldom opened, so its files don't take the place of a reply's.
+        let shown = open
+            .transcript
+            .rows()
+            .iter()
+            .rev()
+            .filter(|row| open.in_view.contains(&row.id) && !matches!(row.kind, RowKind::Thinking { .. }));
         let named = shown.filter_map(|row| open.transcript.item(&row.item)).flat_map(|item| &item.files);
         for file in named.filter(|file| FileKind::shown(&file.path).is_none()) {
             if keys.len() == read_ahead::MAX_FILES || keys.iter().any(|key| key.path == file.path) {

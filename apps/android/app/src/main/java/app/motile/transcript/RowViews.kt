@@ -112,6 +112,7 @@ import app.motile.theme.LocalSurface
 import app.motile.theme.Opacity
 import app.motile.theme.Palette
 import app.motile.theme.Radius
+import app.motile.theme.OnSurface
 import app.motile.theme.Surface
 import app.motile.theme.SurfaceBox
 import app.motile.theme.TextSize
@@ -860,6 +861,18 @@ private fun CodeRow(row: RowModel, content: CodeContent) {
     }
 }
 
+@Composable
+private fun Thought(thought: ProseContent) {
+    val palette = LocalPalette.current
+    val blocks = remember(thought, palette) { thought.blocks.get(palette) }
+    val selection = rememberSelectionState()
+    OnSurface(Surface.Secondary) {
+        SelectionContainer(selection, Modifier.copiesWritten(selection, "\n")) {
+            Column { for (block in blocks) ProseBlockView(block) }
+        }
+    }
+}
+
 /** A tool call, the agent's thinking, a group of calls or a finished turn's fold: one line, which opens. */
 @Composable
 private fun ToolRow(row: RowModel) {
@@ -869,7 +882,7 @@ private fun ToolRow(row: RowModel) {
     val tool = (kind as? RowModel.Kind.Tool)?.content
     val group = (kind as? RowModel.Kind.Group)?.content
     val fold = (kind as? RowModel.Kind.Fold)?.content
-    val thought = (kind as? RowModel.Kind.Thinking)?.text
+    val thought = (kind as? RowModel.Kind.Thinking)?.content
     /** None for a fold, which heads its turn, so its words start where the icons of the turn's work do. */
     val symbol = when {
         tool != null -> tool.symbol
@@ -882,7 +895,7 @@ private fun ToolRow(row: RowModel) {
     val startedAt = tool?.startedAt ?: group?.startedAt
     val hasDetail = when {
         tool != null -> tool.hasDetail
-        thought != null -> thought.isNotEmpty()
+        thought != null -> thought.blocks.get(palette).isNotEmpty()
         else -> true
     }
     /** For a group or a fold: whether it is open. Their rows are the core's, not a detail here. */
@@ -965,7 +978,7 @@ private fun ToolRow(row: RowModel) {
         if (expanded && tool != null && tool.asked.isNotEmpty()) {
             Answers(tool, Modifier.padding(start = detailStart, top = 3.dp, bottom = detailBottom))
         } else if (expanded) {
-            val detail = remember(row, palette) { tool?.detail?.get(palette) ?: AnnotatedString(thought.orEmpty(), SpanStyle(color = palette.mutedForeground)) }
+            val detail = tool?.detail?.get(palette)
             val shape = RoundedCornerShape(Radius.md)
             val images = tool?.images.orEmpty()
             Column(
@@ -977,8 +990,8 @@ private fun ToolRow(row: RowModel) {
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val style = if (tool != null) Theme.smallMono.copy(lineHeight = Theme.codeLineHeight) else Theme.ui(TextSize.Sm).copy(lineHeight = (13f * Platform.scale * 1.2f + 5).sp)
-                if (detail.isNotEmpty()) SelectionContainer { Text(detail, style = style) }
+                if (thought != null) Thought(thought)
+                if (!detail.isNullOrEmpty()) SelectionContainer { Text(detail, style = Theme.smallMono.copy(lineHeight = Theme.codeLineHeight)) }
                 images.forEach { MediaBox(it, Radius.sm) }
             }
         }

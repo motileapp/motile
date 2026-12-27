@@ -43,4 +43,20 @@ final class CodeBoxTests: XCTestCase {
         let code = "~/.local/bin/motile status"
         try check(system("Then check:\n\(code)\nAnd go on.", code: code), code: code, "middle")
     }
+
+    func testAThoughtsCodeWaitsForItsHighlightingInABox() throws {
+        let code = "ls -la"
+        func thought(_ extra: JSON) throws -> RowModel {
+            let paras: [JSON] = [["start": 0, "len": 11, "kind": "body"], ["start": 11, "len": 6, "kind": "pre", "depth": 0, "language": "sh"].merging(extra) { $1 }]
+            let json: JSON = ["id": "t/0", "item": "t", "kind": "thinking", "text": "Like this:\n\(code)", "paras": paras, "runs": [], "links": []]
+            return try XCTUnwrap(RowModel(json: json, chat: false))
+        }
+        XCTAssertTrue(try thought([:]).needsHighlight)
+        let coloured = try thought(["spans": [NSNumber]()])
+        XCTAssertFalse(coloured.needsHighlight)
+        guard case .thinking(let text, _) = coloured.kind else { return XCTFail("a thought") }
+        let system = TextSystem()
+        system.update(to: text)
+        try check(system, code: code, "thought")
+    }
 }

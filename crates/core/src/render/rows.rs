@@ -239,7 +239,8 @@ pub enum RowKind {
         tool: Tool,
     },
     Thinking {
-        text: String,
+        #[serde(flatten)]
+        prose: Prose,
     },
     /// A program the reply shows, which the core runs. Its tree comes with the row and changes
     /// through `ui_patch` events.
@@ -325,15 +326,10 @@ pub enum RowKind {
         at: f64,
     },
     /// The thread went on with another agent or account from the next turn.
-    Handoff {
-        from: HandoffLabel,
-        to: HandoffLabel,
-    },
+    Handoff { from: HandoffLabel, to: HandoffLabel },
     /// A line across the transcript that says what happened: "Context compacted · 21k → 2.9k
     /// tokens", "Memory saved · New session", or a bot's routine made, "Created routine · Check the deploys".
-    Compaction {
-        label: String,
-    },
+    Compaction { label: String },
     /// A bot's routine ran from here. A quiet run, one that found nothing new, folds what the bot
     /// did under the row, which opens it.
     Routine {
@@ -380,13 +376,7 @@ pub enum RowKind {
     },
     /// A message the server sent the agent by itself, as a line across the transcript that opens
     /// onto what the agent read: "Server restarted". `opens_screen` when it is of the server's screen.
-    ServerNote {
-        label: String,
-        icon: &'static str,
-        tone: NoteTone,
-        opens_screen: bool,
-        open: bool,
-    },
+    ServerNote { label: String, icon: &'static str, tone: NoteTone, opens_screen: bool, open: bool },
     /// The button at the top of an open note of the server's screen, which shows the screen.
     ShowScreen,
     /// An agent the thread's agent started, or what it was told of one, which opens from the row.
@@ -1585,7 +1575,7 @@ impl Transcript {
                     language: language.clone(),
                     code: code.clone(),
                 }),
-                RowKind::Prose { prose, .. } => {
+                RowKind::Prose { prose } | RowKind::Thinking { prose } => {
                     for (index, para) in prose.paras.iter().enumerate() {
                         let ParaKind::Pre { language, code, spans: None, .. } = &para.kind else { continue };
                         found.push(Uncoloured {
@@ -1620,7 +1610,7 @@ impl Transcript {
     /// Stores the highlighting of code inside prose, and returns the row to show again.
     pub fn set_para_spans(&mut self, row_id: &str, para: usize, code: &str, spans: Spans) -> Option<Splice> {
         let row = self.rendered.iter_mut().flatten().find(|row| row.id == row_id)?;
-        let RowKind::Prose { prose, .. } = &mut row.kind else { return None };
+        let (RowKind::Prose { prose } | RowKind::Thinking { prose }) = &mut row.kind else { return None };
         let ParaKind::Pre { code: current, spans: slot, .. } = &mut prose.paras.get_mut(para)?.kind else {
             return None;
         };
@@ -2559,7 +2549,11 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             }
             rows
         }
-        ItemKind::Thinking { text } => vec![row(0, RowKind::Thinking { text: text.clone() })],
+        ItemKind::Thinking { text } => {
+            let mut prose = markdown::parse_whole(text, &item.files);
+            colour_paras(&item.id, &mut prose, &mut None);
+            vec![row(0, RowKind::Thinking { prose })]
+        }
         // A plan is read like a reply, not opened like a tool call.
         ItemKind::Tool { call } if call.name == PLAN_TOOL => {
             let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
@@ -3428,10 +3422,7 @@ fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<S
         let id = format!("{}/{index}", item.id);
         let kind = match block {
             Block::Prose(mut prose) => {
-                for (para_index, para) in prose.paras.iter_mut().enumerate() {
-                    let ParaKind::Pre { language, code, spans, .. } = &mut para.kind else { continue };
-                    *spans = colour(&format!("{id}/{para_index}"), language, code, &mut streaming);
-                }
+                colour_paras(&id, &mut prose, &mut streaming);
                 RowKind::Prose { prose }
             }
             Block::Code { language, code } => {
@@ -3473,6 +3464,13 @@ fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<S
         });
     }
     rows
+}
+
+fn colour_paras(id: &str, prose: &mut Prose, streaming: &mut Option<&mut HashMap<String, Incremental>>) {
+    for (index, para) in prose.paras.iter_mut().enumerate() {
+        let ParaKind::Pre { language, code, spans, .. } = &mut para.kind else { continue };
+        *spans = colour(&format!("{id}/{index}"), language, code, streaming);
+    }
 }
 
 /// Highlights streaming code as it grows; other code only if it has been highlighted before.
@@ -4251,7 +4249,7 @@ mod tests {
     }
 
     fn pre_spans(row: &Row) -> Vec<Option<Spans>> {
-        let RowKind::Prose { prose, .. } = &row.kind else { panic!("expected prose") };
+        let (RowKind::Prose { prose } | RowKind::Thinking { prose }) = &row.kind else { panic!("expected prose") };
         let spans = prose.paras.iter().filter_map(|para| match &para.kind {
             ParaKind::Pre { spans, .. } => Some(spans.clone()),
             _ => None,
@@ -4278,6 +4276,20 @@ mod tests {
         assert_eq!((splice.start, splice.remove), (0, 1));
         assert!(matches!(&pre_spans(&splice.rows[0])[..], [Some(spans)] if !spans.is_empty()));
         assert!(stored.unhighlighted(&["b/0".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn code_in_a_thought_is_highlighted_when_asked() {
+        let text = "Like this:\n\n```rust\nfn thought_and_never_seen() {}\n```\n\n".to_string();
+        let mut stored = Transcript::new("");
+        stored.load(vec![item("t", 0, ItemKind::Thinking { text })]);
+        let row_id = stored.rows()[0].id.clone();
+        let wanted = stored.unhighlighted(std::slice::from_ref(&row_id));
+        let [Uncoloured { para: Some(para), language, code, .. }] = &wanted[..] else { panic!("one paragraph") };
+        assert_eq!(code, "fn thought_and_never_seen() {}");
+
+        let splice = stored.set_para_spans(&row_id, *para, code, highlight::highlight(language, code)).unwrap();
+        assert!(matches!(&pre_spans(&splice.rows[0])[..], [Some(spans)] if !spans.is_empty()));
     }
 
     #[test]

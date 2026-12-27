@@ -209,6 +209,8 @@ pub struct Plain<'a> {
     pub family: &'a str,
     pub size: TextSize,
     pub color: Hsla,
+    /// Its bold text's and its inline code's.
+    pub strong: Hsla,
     pub weight: FontWeight,
     pub heading: bool,
 }
@@ -222,7 +224,7 @@ pub fn text_runs(
     plain: Plain,
     cx: &App,
 ) -> Vec<TextRun> {
-    let Plain { family, size, color, weight, heading } = plain;
+    let Plain { family, size, color, strong, weight, heading } = plain;
     let c = colors(cx);
     let mut cuts: Vec<usize> = vec![0, text.len()];
     for (range, _) in runs {
@@ -252,7 +254,7 @@ pub fn text_runs(
             let run_color = if link {
                 c.primary
             } else if code || bold {
-                c.foreground
+                strong
             } else {
                 color
             };
@@ -298,6 +300,7 @@ struct ParaLook {
     size: TextSize,
     weight: FontWeight,
     color: Hsla,
+    strong: Hsla,
     heading: bool,
     key: u64,
     quote: Option<Quoting>,
@@ -312,12 +315,12 @@ struct ParaLook {
 /// A paragraph of prose, selectable, its links opening in the browser.
 fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Marks>, cx: &App) -> AnyElement {
     let c = colors(cx);
-    let ParaLook { size, weight, color, heading, key, quote, fitted, trailing, member } = look;
+    let ParaLook { size, weight, color, strong, heading, key, quote, fitted, trailing, member } = look;
     if para.text.is_empty() {
         let runs = vec![run(1, font(theme::UI_FONT, weight, false), color)];
         return crate::ui::rich_text::RichText::with_runs(id, " ", runs).row(key).trailing(trailing).into_any_element();
     }
-    let plain = Plain { family: theme::UI_FONT, size, color, weight, heading };
+    let plain = Plain { family: theme::UI_FONT, size, color, strong, weight, heading };
     let found = marks.map(|marks| marks.in_text(&para.text, para.source)).unwrap_or_default();
     let (shown, styled, runs) = shown_para(para, plain, cx);
     let found: Vec<(Range<usize>, bool)> =
@@ -424,6 +427,7 @@ fn plain(
             family: theme::UI_FONT,
             size: theme::PROSE_SIZE,
             color,
+            strong: colors(cx).foreground,
             weight: FontWeight::NORMAL,
             heading: false,
         };
@@ -808,7 +812,7 @@ fn prose_row(model: &RowModel, ctx: &RowContext, window: &Window, cx: &App) -> A
     let column = prose_blocks(
         &row_id,
         prepared,
-        chat,
+        if chat { ProseLook::Bubble } else { ProseLook::Reply },
         member,
         trailing,
         key,
@@ -1011,22 +1015,42 @@ fn bubble_inside(ctx: &RowContext, cx: &App) -> f32 {
     (ctx.width - chat_face_room(ctx, cx) - CHAT_BESIDE - BUBBLE_PADDING * 2.).max(0.)
 }
 
-/// How a reply's text is set, and the text of every chat bubble alike: the lines of its
-/// paragraphs, and the room under a paragraph, a list's item and a quote.
+/// The size and the lines of prose, and the room under a paragraph, a list's item and a quote.
 struct ProseSet {
+    size: TextSize,
     line: f32,
+    /// What a paragraph, a list, a quote and a table keep from what follows them.
+    block: f32,
     paragraph: f32,
     item: f32,
     quote: f32,
 }
 
+/// How prose is set: a reply's, a chat bubble's in the text's colour, or a thought's, small and
+/// muted, its headings too.
+#[derive(Clone, Copy, PartialEq)]
+pub enum ProseLook {
+    Reply,
+    Bubble,
+    Thought,
+}
+
 impl ProseSet {
     const REPLY: Self = Self {
+        size: theme::PROSE_SIZE,
         line: theme::PROSE_LINE_HEIGHT,
+        block: prose::BLOCK_GAP,
         paragraph: prose::BLOCK_GAP + prose::LINE_SPACING,
         item: 6. + prose::LINE_SPACING,
         quote: 8. + prose::LINE_SPACING,
     };
+    const THOUGHT: Self =
+        Self { size: TextSize::Sm, line: 20.5, block: 8., paragraph: 8. + 5., item: 6. + 5., quote: 8. + 5. };
+
+    /// The room above what follows a list, a quote or a table, which `prepare` works out for a reply.
+    fn extra_above(&self, reply: f32) -> f32 {
+        (reply - (prose::BLOCK_GAP - self.block)).max(0.)
+    }
 
     /// How far a paragraph's box is pulled in at its top and at its bottom, as layout rounds it
     /// to whole pixels.
@@ -1037,14 +1061,13 @@ impl ProseSet {
 
 /// Prose's blocks as a column, its code boxes with the copy buttons `copy` makes, its words quoted
 /// with `quote` where they can be, on `surface`, its tables scrolling past `width` into `ground`. A
-/// `chat`'s, in a bubble, is in the text's colour and as wide as its widest line, and keeps the
-/// `trailing` room its message's time takes. Its file chips open in the home folder of the group
-/// chat's `member` that wrote it.
+/// bubble's is as wide as its widest line, and keeps the `trailing` room its message's time takes.
+/// Its file chips open in the home folder of the group chat's `member` that wrote it.
 #[allow(clippy::too_many_arguments)]
 pub fn prose_blocks(
     row_id: &str,
     prepared: &prose::PreparedProse,
-    chat: bool,
+    look: ProseLook,
     member: Option<&str>,
     trailing: Option<TrailingRoom>,
     key: u64,
@@ -1058,8 +1081,15 @@ pub fn prose_blocks(
     cx: &App,
 ) -> Div {
     let c = colors(cx);
-    let set = ProseSet::REPLY;
-    let body = if chat { c.foreground } else { c.prose_foreground };
+    let chat = look == ProseLook::Bubble;
+    let thought = look == ProseLook::Thought;
+    let set = if thought { ProseSet::THOUGHT } else { ProseSet::REPLY };
+    let strong = if thought { c.muted_foreground } else { c.foreground };
+    let body = match look {
+        ProseLook::Reply => c.prose_foreground,
+        ProseLook::Bubble => c.foreground,
+        ProseLook::Thought => c.muted_foreground,
+    };
     let count = prepared.blocks.len();
     let mut column = div().flex().flex_col();
     let mut code_index = 0;
@@ -1071,19 +1101,14 @@ pub fn prose_blocks(
                 // The Mac keeps a paragraph's line spacing under its last line too, unless it
                 // is the last of the row.
                 let (size, line, weight, color, before, after) = match &para.style {
-                    ParaStyle::Heading(level) => (
-                        theme::heading_size(*level),
-                        theme::heading_size(*level).points() * 1.2 + 3.,
-                        FontWeight::SEMIBOLD,
-                        c.foreground,
-                        if index == 0 { 0. } else { prose::HEADING_GAP },
-                        8. + 3.,
-                    ),
-                    ParaStyle::Body => (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, body, 0., set.paragraph),
-                    ParaStyle::ListItem { .. } => (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, body, 0., set.item),
-                    ParaStyle::Quote(_) => {
-                        (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, c.muted_foreground, 0., set.quote)
+                    ParaStyle::Heading(level) => {
+                        let size = if thought { set.size } else { theme::heading_size(*level) };
+                        let before = if index == 0 { 0. } else { prose::HEADING_GAP };
+                        (size, size.points() * 1.2 + 3., FontWeight::SEMIBOLD, strong, before, 8. + 3.)
                     }
+                    ParaStyle::Body => (set.size, set.line, FontWeight::NORMAL, body, 0., set.paragraph),
+                    ParaStyle::ListItem { .. } => (set.size, set.line, FontWeight::NORMAL, body, 0., set.item),
+                    ParaStyle::Quote(_) => (set.size, set.line, FontWeight::NORMAL, c.muted_foreground, 0., set.quote),
                 };
                 let heading = matches!(para.style, ParaStyle::Heading(_));
                 let trailing = trailing.filter(|_| last);
@@ -1091,6 +1116,7 @@ pub fn prose_blocks(
                     size,
                     weight,
                     color,
+                    strong,
                     heading,
                     key,
                     quote: quote.clone(),
@@ -1132,7 +1158,7 @@ pub fn prose_blocks(
                     _ => body.into_any_element(),
                 };
                 div()
-                    .pt(px(before + para.extra_above))
+                    .pt(px(before + set.extra_above(para.extra_above)))
                     .when(!last, |paragraph| paragraph.pb(px(after)))
                     .child(element)
                     .into_any_element()
@@ -1153,8 +1179,21 @@ pub fn prose_blocks(
             ProseBlock::Table { columns, rows, extra_above } => {
                 let place =
                     TablePlace { row_id, index, key, quote: quote.clone(), member: member.map(SharedString::new) };
-                table(place, *columns, rows, body, *extra_above, last, width, ground, marks, window, cx)
-                    .into_any_element()
+                table(
+                    place,
+                    *columns,
+                    rows,
+                    body,
+                    strong,
+                    set.extra_above(*extra_above),
+                    last,
+                    width,
+                    ground,
+                    marks,
+                    window,
+                    cx,
+                )
+                .into_any_element()
             }
         };
         column = column.child(element);
@@ -1193,6 +1232,7 @@ fn table(
     columns: usize,
     rows: &[Vec<TableCell>],
     body: Hsla,
+    strong: Hsla,
     extra_above: f32,
     last: bool,
     width: f32,
@@ -1209,7 +1249,8 @@ fn table(
         let plain = Plain {
             family: theme::UI_FONT,
             size: TextSize::Sm,
-            color: c.foreground,
+            color: strong,
+            strong,
             weight: weight(cell.header),
             heading: cell.header,
         };
@@ -1223,12 +1264,13 @@ fn table(
         div().flex().border_b_1().border_color(c.border).children(widths.iter().enumerate().map(|(column, width)| {
             let slot = div().w(px(*width)).flex_none().px(px(SIDE)).pt(px(6.)).pb(px(6. + 3.));
             let Some(cell) = cells.get(column) else { return slot };
-            let color = if cell.header { c.foreground } else { body };
+            let color = if cell.header { strong } else { body };
             let id = SharedString::from(format!("{row_id}-cell-{index}-{row_index}-{column}"));
             let look = ParaLook {
                 size: TextSize::Sm,
                 weight: weight(cell.header),
                 color,
+                strong,
                 heading: cell.header,
                 key,
                 quote: quote.clone(),
@@ -2140,28 +2182,26 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
                 open: false,
             }
         }
-        RowKind::Thinking { text } => {
-            if expanded_here {
-                let id = format!("{row_id}-detail");
-                let thought = plain(
-                    &id,
-                    text,
-                    &[],
-                    &[],
-                    &[],
-                    &[],
+        RowKind::Thinking { prose } => {
+            if let Some(prepared) = model.prose.as_ref().filter(|_| expanded_here) {
+                let copy = |id: &str, code: &SharedString| copy_code(id, code, ctx);
+                let thought = prose_blocks(
+                    &format!("{row_id}-detail"),
+                    prepared,
+                    ProseLook::Thought,
                     None,
-                    c.muted_foreground,
-                    Breaks::Lines(PLAIN_PARAGRAPH_GAP),
+                    None,
                     row_key(&row_id),
+                    &copy,
                     None,
+                    Surface::Secondary,
+                    c.background_secondary,
+                    ctx.width - inset - IconSize::Md.side() - TOOL_ICON_GAP - 24.,
+                    None,
+                    window,
                     cx,
                 );
-                detail = Some(detail_box(
-                    inset,
-                    text_box(TextSize::Sm, 20.5).text_color(c.muted_foreground).child(thought),
-                    cx,
-                ));
+                detail = Some(detail_box(inset, thought, cx));
             }
             ToolLine {
                 symbol: Some("brain"),
@@ -2171,7 +2211,7 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
                 failed: false,
                 running: false,
                 started_at: None,
-                opens: !text.is_empty(),
+                opens: !prose.text.is_empty(),
                 open: false,
             }
         }

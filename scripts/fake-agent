@@ -15,6 +15,7 @@ reply made up on the spot instead:
 - "long reply with a lot of code": steps with code inside a list, then ten large code blocks,
   streamed in small pieces.
 - "rate limiter": a turn with thinking, tool calls and a reply that uses most of Markdown.
+- "think it over": a turn whose thoughts are written in Markdown and end in blank lines, as Claude's do.
 - "huge transcript": four hundred messages with code and tool calls, for a very long thread.
 - "watch the deploy": a turn that starts a monitor. The process then stays, as Claude Code's does:
   it answers the prompts it is given, "ask agents in the background" too, and FAKE_AGENT_WATCH
@@ -964,11 +965,13 @@ class Turn:
         emit({"type": "stream_event", "event": {"type": "message_start", "message": {"id": message_id}}})
         return message_id
 
-    def thinking(self, seconds):
+    def thinking(self, seconds, thought=""):
         message_id = self._start()
         block = {"type": "thinking", "thinking": ""}
         emit({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": block}})
         time.sleep(seconds)
+        if thought:
+            emit({"type": "assistant", "message": {"id": message_id, "content": [{"type": "thinking", "thinking": thought}]}})
         emit({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
         return message_id
 
@@ -1193,6 +1196,36 @@ def rate_limiter():
     tests = "running 14 tests\ntest rate_limit::tests::burst_is_allowed ... ok\ntest rate_limit::tests::refills_over_time ... ok\ntest rate_limit::tests::says_how_long_to_wait ... ok\n\ntest result: ok. 14 passed; 0 failed; finished in 0.42s"
     turn.tool("Bash", {"command": "cargo test --quiet", "description": "Run the tests"}, tests, seconds=0.8)
     turn.text(RATE_LIMITER_REPLY)
+    turn.done()
+
+
+THOUGHTS = [
+    "The user wants the greeting to take a name. I'll read `greet.py` first, then change `greet()` and run the tests.\n\n",
+    '''Two ways to do it:
+
+- Add a `name` argument to `greet()`, with **a default** so that no caller breaks
+- Read it from `sys.argv`, as the [docs](https://docs.python.org/3/library/sys.html) show
+
+The first one is easier to test:
+
+```python
+def greet(name="world"):
+    return f"Hello, {name}!"
+```
+
+So I'll do that,
+and leave the command line alone.
+
+''',
+]
+
+
+def think_it_over():
+    turn = Turn("00000000-0000-4000-8000-0000000071de")
+    turn.thinking(0.3, THOUGHTS[0])
+    turn.tool("Read", {"file_path": "/srv/api/greet.py"}, '1\tdef greet():\n2\t    return "Hello!"\n')
+    turn.thinking(0.3, THOUGHTS[1])
+    turn.text("`greet()` can take a name with a default, so nothing that calls it has to change.")
     turn.done()
 
 
@@ -2903,6 +2936,7 @@ SCRIPTED = {
     "huge transcript": huge_transcript,
     "long reply with a lot of code": long_reply,
     "rate limiter": rate_limiter,
+    "think it over": think_it_over,
     "agents hit the limit": agents_hit_the_limit,
     "hit the limit": hit_the_limit,
     "lose the sign-in": lose_the_sign_in,

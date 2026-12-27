@@ -97,7 +97,7 @@ pub enum ParaKind {
     Quote {
         depth: u8,
     },
-    /// A code block inside a list or a quote. Its lines are joined by line separators.
+    /// A code block inside a list, a quote or a thought. Its lines are joined by line separators.
     Pre {
         depth: u8,
         language: String,
@@ -186,6 +186,8 @@ struct Builder<'a> {
     links: Vec<OpenLink>,
     /// It is a bot's memory, whose links to its other files open them.
     memory: bool,
+    /// It all goes in one box, so it is one prose block with its code inside.
+    whole: bool,
 }
 
 pub(super) const OPTIONS: Options =
@@ -211,11 +213,22 @@ pub fn parse_memory(markdown: &str) -> Vec<Block> {
 /// Like `parse`, for a thread's reply: the images that point at one of `shown` are blocks of their
 /// own, and the links and code that point at one of the `files` the server found are chips.
 pub fn parse_in(markdown: &str, shown: &[&str], files: &[PointedFile]) -> Vec<Block> {
-    let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
-    let parents = file_links::parents(&paths);
+    read(markdown, Builder { shown, files, ..Builder::default() })
+}
+
+/// Like `parse_in`, for a thought, which shows in one box: all of it is one prose, its code too.
+pub fn parse_whole(markdown: &str, files: &[PointedFile]) -> Prose {
+    match read(markdown, Builder { files, whole: true, ..Builder::default() }).pop() {
+        Some(Block::Prose(prose)) => prose,
+        _ => Prose::default(),
+    }
+}
+
+fn read(markdown: &str, mut builder: Builder) -> Vec<Block> {
+    let paths: Vec<String> = builder.files.iter().map(|file| file.path.clone()).collect();
+    builder.parents = file_links::parents(&paths);
     let markdown = motile_protocol::media::bracket_spaced_images(markdown);
     let markdown = markdown.as_ref();
-    let mut builder = Builder { shown, files, parents, ..Builder::default() };
     for (event, range) in TextMergeWithOffset::new(Parser::new_ext(markdown, OPTIONS).into_offset_iter()) {
         if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) = &event {
             builder.fence_closed = has_closing_fence(&markdown[range.clone()]);
@@ -290,7 +303,7 @@ pub fn mark_mentions(prose: &mut Prose, members: &[MemberView]) {
 
 impl Builder<'_> {
     fn top_level(&self) -> bool {
-        self.lists.is_empty() && self.quotes == 0 && self.table.is_none()
+        !self.whole && self.lists.is_empty() && self.quotes == 0 && self.table.is_none()
     }
 
     fn push_text(&mut self, text: &str, extra_style: u32) {
@@ -1025,6 +1038,24 @@ mod tests {
         );
         assert!(prose.text.ends_with("ls -la"));
         assert_eq!(blocks.len(), 1, "code inside a list stays in the prose");
+    }
+
+    #[test]
+    fn a_thought_is_one_prose_without_the_blank_lines_it_ends_in() {
+        let thought = parse_whole("Read `greet.py` first.\nThen the tests.\n\n", &[]);
+        assert_eq!(thought.text, "Read greet.py first.\u{2028}Then the tests.");
+        assert_eq!(thought.runs, vec![[5, 8, CODE]]);
+
+        let long = "A long paragraph. ".repeat(400);
+        let thought = parse_whole(&format!("{long}\n\n```sh\nls\npwd\n```\n\n- One\n"), &[]);
+        let kinds: Vec<&ParaKind> = thought.paras.iter().map(|para| &para.kind).collect();
+        assert!(matches!(
+            kinds[..],
+            [ParaKind::Body, ParaKind::Pre { depth: 0, language, .. }, ParaKind::ListItem { .. }] if language == "sh"
+        ));
+        assert!(thought.text.ends_with("ls\u{2028}pwd\n•\tOne"));
+
+        assert_eq!(parse_whole("\n\n", &[]), Prose::default());
     }
 
     #[test]

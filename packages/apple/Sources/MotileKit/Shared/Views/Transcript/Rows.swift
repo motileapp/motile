@@ -157,7 +157,7 @@ final class RowModel {
         /// A program the core runs, drawn from the tree it resolved.
         case ui(UiContent)
         case tool(ToolContent)
-        case thinking(NSAttributedString)
+        case thinking(NSAttributedString, uncoloured: Bool)
         case media(MediaContent)
         case file(SentFile)
         case group(GroupContent)
@@ -298,8 +298,7 @@ final class RowModel {
             let sender = MessageSender(json: json.object("sender") ?? [:], bot: json.object("sender_bot"))
             kind = .user(text: Typesetter.message(json), attachments: attachments, at: json.double("at"), collapsible: json.bool("collapsible"), avatar: avatar, sender: sender)
         case "prose":
-            let uncoloured = json.objects("paras").contains { $0.string("kind") == "pre" && $0["spans"] as? [NSNumber] == nil }
-            kind = .prose(Typesetter.prose(json, chat: bubble != nil), uncoloured: uncoloured)
+            kind = .prose(Typesetter.prose(json, look: bubble != nil ? .bubble : .reply), uncoloured: Typesetter.isUncoloured(json))
         case "code":
             kind = .code(CodeContent(language: json.string("language"), code: json.string("code"), spans: json["spans"] as? [NSNumber]))
         case "ui":
@@ -307,7 +306,7 @@ final class RowModel {
         case "tool":
             kind = .tool(ToolContent(json: json))
         case "thinking":
-            kind = .thinking(Typesetter.plain(json.string("text"), color: Theme.mutedForeground, size: .sm))
+            kind = .thinking(Typesetter.prose(json, look: .thought), uncoloured: Typesetter.isUncoloured(json))
         case "media":
             kind = .media(MediaContent(json: json))
         case "file":
@@ -395,7 +394,7 @@ final class RowModel {
     var needsHighlight: Bool {
         switch kind {
         case .code(let content): !content.highlighted
-        case .prose(_, let uncoloured): uncoloured
+        case .prose(_, let uncoloured), .thinking(_, let uncoloured): uncoloured
         default: false
         }
     }
@@ -979,6 +978,48 @@ enum ChatText {
     }
 }
 
+/// How prose is set: its fonts and colours, and the room between its lines and paragraphs.
+struct ProseLook {
+    let font: PlatformFont
+    let bold: PlatformFont
+    let italic: PlatformFont
+    let boldItalic: PlatformFont
+    let color: PlatformColor
+    /// Bold text's, inline code's and headings'.
+    let strong: PlatformColor
+    let lineSpacing: CGFloat
+    let blockGap: CGFloat
+    /// Whether headings are larger than the text.
+    let headings: Bool
+    let codeFill: PlatformColor
+    let inBubble: Bool
+
+    private init(
+        size: TextSize, color: PlatformColor, strong: PlatformColor = Theme.foreground, lineSpacing: CGFloat = Typesetter.proseLineSpacing,
+        blockGap: CGFloat = Typesetter.blockGap, headings: Bool = true, codeFill: PlatformColor = Theme.backgroundSecondary, inBubble: Bool = false
+    ) {
+        font = .ui(size)
+        bold = .ui(size, weight: .semibold)
+        italic = font.italicised
+        boldItalic = bold.italicised
+        self.color = color
+        self.strong = strong
+        self.lineSpacing = lineSpacing
+        self.blockGap = blockGap
+        self.headings = headings
+        self.codeFill = codeFill
+        self.inBubble = inBubble
+    }
+
+    static let reply = ProseLook(size: .md, color: Theme.proseForeground)
+    static let bubble = ProseLook(size: .md, color: Theme.foreground, inBubble: true)
+    /// Small and muted, in the box under its row.
+    static let thought = ProseLook(
+        size: .sm, color: Theme.mutedForeground, strong: Theme.mutedForeground, lineSpacing: 5, blockGap: 8, headings: false,
+        codeFill: Theme.backgroundSecondaryAccent
+    )
+}
+
 enum Typesetter {
     static let inlineCodeBackground = Theme.inlineCode
 
@@ -994,12 +1035,10 @@ enum Typesetter {
         }
     }
 
-    private static let italicFont = Theme.proseFont.italicised
-    private static let boldItalicFont = Theme.proseBold.italicised
     private static let inlineCodeBold = PlatformFont.uiMono(.xs, weight: .semibold)
 
     /// What a paragraph, a list, a quote and a table keep from what follows them.
-    private static let blockGap: CGFloat = 12
+    fileprivate static let blockGap: CGFloat = 12
     private static let headingGap: CGFloat = 14
 
     static let proseLineSpacing: CGFloat = 7
@@ -1172,15 +1211,19 @@ enum Typesetter {
         }
     }
 
-    /// A reply's text, spaced alike in a `chat`'s bubble.
-    static func prose(_ json: JSON, chat: Bool = false) -> NSAttributedString {
-        let lineSpacing = proseLineSpacing
+    /// Whether code inside the prose still waits for highlighting.
+    static func isUncoloured(_ json: JSON) -> Bool {
+        json.objects("paras").contains { $0.string("kind") == "pre" && $0["spans"] as? [NSNumber] == nil }
+    }
+
+    static func prose(_ json: JSON, look: ProseLook = .reply) -> NSAttributedString {
+        let (lineSpacing, blockGap) = (look.lineSpacing, look.blockGap)
         let result = NSMutableAttributedString(
             string: json.string("text"),
-            attributes: [.font: Theme.proseFont, .foregroundColor: chat ? Theme.foreground : Theme.proseForeground, .paragraphStyle: bodyStyle(lineSpacing: lineSpacing, paragraphSpacing: blockGap)]
+            attributes: [.font: look.font, .foregroundColor: look.color, .paragraphStyle: bodyStyle(lineSpacing: lineSpacing, paragraphSpacing: blockGap)]
         )
         let length = result.length
-        if chat { result.addAttribute(.motileChatLine, value: true, range: NSRange(location: 0, length: length)) }
+        if look.inBubble { result.addAttribute(.motileChatLine, value: true, range: NSRange(location: 0, length: length)) }
         func clamp(_ start: Int, _ len: Int) -> NSRange? {
             guard start >= 0, len > 0, start + len <= length else { return nil }
             return NSRange(location: start, length: len)
@@ -1195,12 +1238,12 @@ enum Typesetter {
             let kind = para.string("kind")
             switch kind {
             case "heading":
-                let font = Theme.heading(para.int("level"))
+                let font = look.headings ? Theme.heading(para.int("level")) : look.bold
                 let style = NSMutableParagraphStyle()
                 style.lineSpacing = 3
                 style.paragraphSpacingBefore = range.location == 0 ? 0 : headingGap
                 style.paragraphSpacing = 8
-                result.addAttributes([.font: font, .foregroundColor: Theme.foreground, .paragraphStyle: style], range: range)
+                result.addAttributes([.font: font, .foregroundColor: look.strong, .paragraphStyle: style], range: range)
                 result.removeAttribute(.motileChatLine, range: range)
                 headingRanges.append((range, font))
             case "list_item":
@@ -1236,7 +1279,7 @@ enum Typesetter {
                 style.lineBreakMode = .byCharWrapping
                 style.defaultTabInterval = 4 * 7.5
                 style.tabStops = []
-                let block = CodeBoxes.make(language: para.string("language"), index: codeBlocks, indent: indent, style: style)
+                let block = CodeBoxes.make(language: para.string("language"), index: codeBlocks, indent: indent, fill: look.codeFill, style: style)
                 codeBlocks += 1
                 result.addAttributes(
                     [.paragraphStyle: style, .font: Theme.codeFont, .foregroundColor: Theme.foreground, .motileCode: block],
@@ -1259,7 +1302,7 @@ enum Typesetter {
                 result.removeAttribute(.motileChatLine, range: range)
                 if para.bool("header") {
                     let bold = PlatformFont.ui(.sm, weight: .semibold)
-                    result.addAttributes([.font: bold, .foregroundColor: Theme.foreground], range: range)
+                    result.addAttributes([.font: bold, .foregroundColor: look.strong], range: range)
                     headingRanges.append((range, bold))
                 }
             default:
@@ -1290,14 +1333,14 @@ enum Typesetter {
             let heading = headingRanges.first { NSLocationInRange(range.location, $0.0) }?.1
             if code {
                 let font = bold || heading != nil ? inlineCodeBold : Theme.inlineCodeFont
-                result.addAttributes([.font: font, .foregroundColor: Theme.foreground, .backgroundColor: inlineCodeBackground], range: range)
+                result.addAttributes([.font: font, .foregroundColor: look.strong, .backgroundColor: inlineCodeBackground], range: range)
                 makeRoom(aroundCode: range, in: result)
             } else if let heading {
                 if italic { result.addAttribute(.font, value: heading.italicised, range: range) }
             } else if bold || italic {
-                let font = bold && italic ? boldItalicFont : bold ? Theme.proseBold : italicFont
+                let font = bold && italic ? look.boldItalic : bold ? look.bold : look.italic
                 result.addAttribute(.font, value: font, range: range)
-                if bold { result.addAttribute(.foregroundColor, value: Theme.foreground, range: range) }
+                if bold { result.addAttribute(.foregroundColor, value: look.strong, range: range) }
             }
             if style & 8 != 0 {
                 result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
