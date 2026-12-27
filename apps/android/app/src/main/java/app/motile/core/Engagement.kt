@@ -5,6 +5,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.inspector.WindowInspector
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
@@ -132,7 +133,8 @@ class Engagement {
 
 /**
  * A window of the client's own other than the activity's, a sheet or a dialog, whose touches and
- * keys count as the user's, as the activity's do, and whose focus counts as the client's.
+ * keys count as the user's, as the activity's do, and whose focus counts as the client's. Its words
+ * stay out of the selection of what it opens from, which can't reach into another window.
  */
 @Composable
 fun EngagedWindow(content: @Composable () -> Unit) {
@@ -152,5 +154,5 @@ fun EngagedWindow(content: @Composable () -> Unit) {
                 Engagement.shared?.interacted()
                 false
             },
-    ) { content() }
+    ) { DisableSelection(content) }
 }

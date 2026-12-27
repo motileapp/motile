@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -829,6 +830,39 @@ class GestureTests {
         assertTrue(shown(copy))
         Thread.sleep(1_000)
         assertTrue(device.hasObject(copy))
+    }
+
+    /**
+     * A hold on a word of a table's cell selects it under the table's menu, a finger slid on from it selects over the cells, and
+     * once the menu is put away the selection is there to copy.
+     */
+    @Test
+    fun aHoldOnACellSelectsItsWordsUnderTheTablesMenu() {
+        openThread("Add API Rate Limiting")
+        val from = lastShown(By.text("60 at once, then nothing for 3 s")) ?: return fail("no table")
+        settled(from)
+        val to = device.findObject(By.text("All pass, bucket refills")).visibleBounds
+        val (x, y) = from.visibleBounds.left + 10 to from.visibleBounds.top + to.height() / 2
+        val held = listOf(Touch(x, y, 0), Touch(x, y, 900))
+        drag(held + (1..20).map { Touch(x + (to.right - 5 - x) * it / 20, y, 900 + it * 20L) } + Touch(to.right - 5, y, 1_500))
+        val copyTable = By.text("Copy Table")
+        assertTrue(shown(copyTable))
+        device.pressBack()
+        assertTrue(gone(copyTable))
+        press(By.text("Copy"))
+        // Android's preview of what was copied lies over the message field for a while.
+        val preview = By.res("com.android.systemui", "clipboard_ui")
+        assertTrue(shown(preview))
+        assertTrue(gone(preview, 20_000))
+        press(By.clazz("android.widget.EditText"))
+        assertTrue(waitForKeyboard(true))
+        val field = By.clazz("android.widget.EditText").focused(true)
+        device.pressKeyCode(KeyEvent.KEYCODE_PASTE)
+        try {
+            assertTrue(within(5_000) { device.findObject(field)?.text == "60 at once, then nothing for 3 s\nAll pass, bucket refills" })
+        } finally {
+            device.findObject(field)?.clear()
+        }
     }
 
     /**
