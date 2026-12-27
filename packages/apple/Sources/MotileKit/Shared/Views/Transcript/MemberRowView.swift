@@ -216,6 +216,16 @@ struct BubbleStamp {
         if grows && needs <= widest { return (needs, 0) }
         return (max(inner, min(widest, width)), Self.belowText)
     }
+
+    /// How it fits beside the button of a cut message in a bubble's inside `inner` wide: a bubble that
+    /// has it clear of the button stays as it is, and another widens up to `widest` for both, or has it
+    /// on a line of its own under the button.
+    func fit(besideButton open: Bool, inner: CGFloat, widest: CGFloat) -> (inner: CGFloat, below: CGFloat) {
+        let least = ExpandButton.reach(open: open) + width
+        if least <= inner { return (inner, 0) }
+        if least > widest { return (inner, Self.belowText) }
+        return (min(widest, ceil(UserRowView.moreWidth) + Self.gap + width), 0)
+    }
 }
 
 /// A row's part of a chat message's bubble: its outline, open where the bubble goes on above or

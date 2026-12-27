@@ -471,14 +471,14 @@ struct BubbleFit {
 
     let hasText: Bool
     let files: CGSize
-    let innerWidth: CGFloat
+    private(set) var innerWidth: CGFloat
     /// What the text is laid out in: as wide as the bubble, or the little wider its last letters'
     /// advance needs.
-    let textWidth: CGFloat
+    private(set) var textWidth: CGFloat
     let top: CGFloat
     let between: CGFloat
-    /// The room a chat's message's time adds under it, unless the button of a cut message has room for it.
-    let stampBelow: CGFloat
+    /// The room a chat's message's time adds under it, or under the button of a cut message.
+    private(set) var stampBelow: CGFloat
     /// Whether the bubble is one line of text, its time beside it, which keeps less room around it.
     let oneLine: Bool
 
@@ -531,12 +531,24 @@ struct BubbleFit {
 
     /// From the text's last line to the bubble's bottom.
     var textBottom: CGFloat { ChatText.bottom(oneLine: oneLine) }
+
+    /// The bubble of a cut message, or of one that is `open`, with room for the time beside its button.
+    fileprivate func holding(_ stamp: BubbleStamp, besideButton open: Bool, widest: CGFloat) -> BubbleFit {
+        let beside = stamp.fit(besideButton: open, inner: innerWidth, widest: widest)
+        var fit = self
+        fit.innerWidth = beside.inner
+        fit.textWidth = max(textWidth, beside.inner)
+        fit.stampBelow = beside.below
+        return fit
+    }
 }
 
 /// How a message the user sent fits its bubble and where it is cut. It is worked out when its row is
 /// measured and kept on the row, so that its view needn't lay out all of the text again.
 struct MessageFit {
     let bubble: BubbleFit
+    /// The bubble once a cut message is open, whose button is narrower.
+    let opened: BubbleFit
     /// Where the text is cut and how tall all of it is, when it is long enough to be cut.
     let cut: (height: CGFloat, whole: CGFloat)?
     /// What it was worked out for, beside the row's own text and files.
@@ -565,14 +577,18 @@ struct MessageFit {
             let fits = stamps.map { stamp in
                 let bubble = BubbleFit(text: text, natural: natural, files: files, widest: inside, least: least, stamp: stamp, footed: false)
                 let cut = collapsible ? text.flatMap { UserRowView.cut($0, width: bubble.textWidth) } : nil
-                return MessageFit(bubble: bubble, cut: cut, widest: widest, stamp: stamp?.words)
+                guard cut != nil, let stamp else { return MessageFit(bubble: bubble, opened: bubble, cut: cut, widest: widest, stamp: stamp?.words) }
+                let closed = bubble.holding(stamp, besideButton: false, widest: inside)
+                let opened = bubble.holding(stamp, besideButton: true, widest: inside)
+                return MessageFit(bubble: closed, opened: opened, cut: cut, widest: widest, stamp: stamp.words)
             }
             return work(fits, text)
         }
     }
 
-    private init(bubble: BubbleFit, cut: (height: CGFloat, whole: CGFloat)?, widest: CGFloat, stamp: String?) {
+    private init(bubble: BubbleFit, opened: BubbleFit, cut: (height: CGFloat, whole: CGFloat)?, widest: CGFloat, stamp: String?) {
         self.bubble = bubble
+        self.opened = opened
         self.cut = cut
         self.widest = widest
         self.stamp = stamp
@@ -750,8 +766,7 @@ final class UserRowView: RowView {
     private static func bubbleHeight(_ fit: BubbleFit, shown: Shown) -> CGFloat {
         let more = shown.more ? moreHeight : 0
         let bottom: CGFloat = if shown.more { ExpandButton.below } else if fit.hasText { fit.textBottom } else { BubbleFit.verticalPadding }
-        let stampBelow = shown.more ? 0 : fit.stampBelow
-        return fit.top + fit.files.height + fit.between + shown.textHeight + more + bottom + stampBelow
+        return fit.top + fit.files.height + fit.between + shown.textHeight + more + bottom + fit.stampBelow
     }
 
     /// The text as the bubble shows it: a long message cut, unless it is open, with the button that
@@ -811,9 +826,9 @@ final class UserRowView: RowView {
         let chat = owner?.chat == true
         let sent = chat ? BubbleStamp(sentAt) : nil
         let message = messageFit(width: width, stamp: sent)
-        let fit = message.bubble
         let open = owner?.isExpanded(id: rowID) ?? false
-        let textHeight = layOutText(message, open: open)
+        let fit = open ? message.opened : message.bubble
+        let textHeight = layOutText(message, fit: fit, open: open)
         let shown = Shown(textHeight: textHeight, cutHeight: message.cut?.height, open: open)
         let bubbleSize = CGSize(width: fit.innerWidth + padding * 2, height: Self.bubbleHeight(fit, shown: shown))
         let chatAbove = chat ? (underLine ? 0 : above) : nil
@@ -827,7 +842,7 @@ final class UserRowView: RowView {
         clip.frame = CGRect(x: padding - RowTextView.overhang, y: fit.top + fit.files.height + fit.between, width: fit.textWidth + 2 * RowTextView.overhang, height: shown.textHeight)
         text.place(CGRect(x: RowTextView.overhang, y: 0, width: fit.textWidth, height: textHeight))
         layoutMore(shown, open: open)
-        layoutStamp(sent, shown: shown, oneLine: fit.oneLine)
+        layoutStamp(sent, shown: shown, fit: fit)
         meta.frame = CGRect(x: 0, y: bubble.frame.maxY + Self.metaGap, width: width, height: MessageMeta.height)
         return Self.height(fit, shown: shown, chatAbove: chatAbove) + below
     }
@@ -844,24 +859,25 @@ final class UserRowView: RowView {
 
     /// Lays out as much of the text as shows, and says how tall all of it is. UIKit lays out all of
     /// a text view's text whatever it is asked for.
-    private func layOutText(_ message: MessageFit, open: Bool) -> CGFloat {
-        let width = message.bubble.textWidth
+    private func layOutText(_ message: MessageFit, fit: BubbleFit, open: Bool) -> CGFloat {
+        let width = fit.textWidth
         #if os(macOS)
         if let cut = message.cut, !open {
             text.layOut(downTo: cut.height, forWidth: width)
             return cut.whole
         }
         #endif
-        return message.bubble.hasText ? text.height(forWidth: width) : 0
+        return fit.hasText ? text.height(forWidth: width) : 0
     }
 
-    /// The time at the bubble's bottom end, on the line of a cut message's button when it has one.
-    private func layoutStamp(_ sent: BubbleStamp?, shown: Shown, oneLine: Bool) {
+    /// The time at the bubble's bottom end, on the line of a cut message's button where that has room.
+    private func layoutStamp(_ sent: BubbleStamp?, shown: Shown, fit: BubbleFit) {
         stamp.isHidden = sent == nil
         guard let sent else { return }
         stamp.string = sent.words
         let height = bubble.frame.height
-        let baseline = shown.more ? height - ExpandButton.below - ExpandButton.size.height + ExpandButton.baseline : height - BubbleStamp.baselineAbove(oneLine: oneLine)
+        let besideButton = shown.more && fit.stampBelow == 0
+        let baseline = besideButton ? height - ExpandButton.below - ExpandButton.size.height + ExpandButton.baseline : height - BubbleStamp.baselineAbove(oneLine: fit.oneLine)
         sent.place(stamp, end: bubble.frame.width - BubbleFit.padding, baseline: baseline)
     }
 
