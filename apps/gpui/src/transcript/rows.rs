@@ -3461,7 +3461,8 @@ fn server_note_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
 
 /// A line across, broken by a symbol, a label and a chevron, which light together as a tool call's
 /// line does and take the pointer. A link's stand in a box of its colour, as a thread's chip does,
-/// with an arrow for the chevron. Its label wraps rather than push the line off either side.
+/// with an arrow for the chevron, and the line keeps as far from that box as from the words of the
+/// others. Its label wraps rather than push the line off either side.
 /// Without a chevron it is only a line, which nothing presses.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn note_line(
@@ -3484,10 +3485,9 @@ pub(super) fn note_line(
     let rule = || div().flex_1().min_w(px(SHORTEST_NOTE_LINE)).h(px(1.)).bg(c.border);
     let symbols = if chevron.is_some() { 2. } else { 1. };
     let border = if link { 2. } else { 0. };
-    let room = ctx.width
-        - (SHORTEST_NOTE_LINE + ControlSize::Regular.padding()) * 2.
-        - (size.side() + ControlSize::Regular.gap()) * symbols
-        - border;
+    let reach = ControlSize::Regular.padding() + if link { bleed } else { 0. };
+    let room =
+        ctx.width - (SHORTEST_NOTE_LINE + reach) * 2. - (size.side() + ControlSize::Regular.gap()) * symbols - border;
     let lit = if link { c.at(color, Opacity::ColorTintChart) } else { c.background_accent_larger };
     let wraps = {
         let mut wrapper = cx.text_system().line_wrapper(plain.clone(), TextSize::Xs.into());
@@ -3510,7 +3510,7 @@ pub(super) fn note_line(
         .min_h(px(line_row_height(&model.row)))
         .flex()
         .items_center()
-        .gap(px(ControlSize::Regular.padding() - bleed))
+        .gap(px(reach - bleed))
         .text_color(color)
         .child(rule())
         .child(

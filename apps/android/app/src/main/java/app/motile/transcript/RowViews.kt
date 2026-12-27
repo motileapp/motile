@@ -1495,7 +1495,7 @@ private fun ServerNoteRow(row: RowModel, note: ServerNote) {
     NoteLine(row, note.label, note.symbol, chevron, color, words, link = false) { actions.toggleRow(row.id) }
 }
 
-/** A line across, broken by a symbol, a label and a chevron, which light together as a tool call's line does and take the finger. A link's stand in a box of its colour, as a thread's chip does, with an arrow for the chevron. Its label is one line, cut short rather than push the line off either side. */
+/** A line across, broken by a symbol, a label and a chevron, which light together as a tool call's line does and take the finger. A link's stand in a box of its colour, as a thread's chip does, with an arrow for the chevron, and the line keeps as far from that box as from the words of the others. Its label wraps rather than push the line off either side. */
 @Composable
 internal fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbol?, color: Color, words: String, link: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
@@ -1506,11 +1506,12 @@ internal fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbo
     val symbol = ControlSize.Regular.symbol
     val light = ToolRow.height - 2.dp
     val bleed = (light - symbolSide(symbol)) / 2
+    val reach = if (link) lineGap + bleed else lineGap
     val shape = RoundedCornerShape(Radius.sm)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = row.lineHeight), contentAlignment = Alignment.Center) {
-        val room = (maxWidth - (shortestNoteLine + lineGap) * 2 - (symbolSide(symbol) + symbolGap) * (if (chevron != null) 2 else 1)).coerceAtLeast(0.dp)
+        val room = (maxWidth - (shortestNoteLine + reach) * 2 - (symbolSide(symbol) + symbolGap) * (if (chevron != null) 2 else 1)).coerceAtLeast(0.dp)
         val fit = remember(label, room, density) { NoteLabelFit.of(measurer, label, room, density) }
         // A label that wraps starts its lines at its start, with the symbols beside its first line.
         val style = Theme.smallFont.copy(textAlign = if (fit.wraps) TextAlign.Start else TextAlign.Center)
@@ -1523,7 +1524,7 @@ internal fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbo
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).height(1.dp).background(palette.border))
-            Spacer(Modifier.width(lineGap - bleed))
+            Spacer(Modifier.width(reach - bleed))
             HighlightButton(
                 onClick = onClick,
                 modifier = Modifier.heightIn(min = light).semantics { contentDescription = words }.then(
@@ -1547,7 +1548,7 @@ internal fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbo
                     }
                 }
             }
-            Spacer(Modifier.width(lineGap - bleed))
+            Spacer(Modifier.width(reach - bleed))
             Box(Modifier.weight(1f).height(1.dp).background(palette.border))
         }
     }
