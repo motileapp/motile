@@ -773,6 +773,8 @@ final class RowTextView: PointerTextView {
         guard types.contains(where: \.isPlainText), let storage = textStorage else { return true }
         let selected = selectedRanges.map { Typesetter.words(of: storage.attributedSubstring(from: $0.rangeValue).skillsWritten) }
         pboard.setString(TextSystem.withLineBreaks(selected.joined(separator: "\n")), forType: .string)
+        guard selectedRanges.count == 1, let rich = Typesetter.unturned(storage.attributedSubstring(from: selectedRange())) else { return true }
+        pboard.setData(rich.rtf(from: NSRange(location: 0, length: rich.length)), forType: .rtf)
         return true
     }
 
