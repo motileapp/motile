@@ -7,7 +7,7 @@ import AppKit
 import UIKit
 #endif
 
-/// The box around code inside a list or a quote. Its paragraph leaves the room the box and its
+/// The box around code inside a list, a quote or a thought. Its paragraph leaves the room the box and its
 /// header take; the layout manager draws the box.
 final class CodeBox: NSObject {
     static let marginBottom: CGFloat = 12
@@ -18,11 +18,13 @@ final class CodeBox: NSObject {
     /// Which code block of the row it is, so that two in a row stay two boxes.
     let index: Int
     let indent: CGFloat
+    let fill: PlatformColor
 
-    init(language: String, index: Int, indent: CGFloat) {
+    init(language: String, index: Int, indent: CGFloat, fill: PlatformColor) {
         self.language = language
         self.index = index
         self.indent = indent
+        self.fill = fill
     }
 
     // The same block typeset again is equal, so streamed text keeps the layout before it.
@@ -50,13 +52,13 @@ final class CodeBox: NSObject {
 }
 
 enum CodeBoxes {
-    static func make(language: String, index: Int, indent: CGFloat, style: NSMutableParagraphStyle) -> CodeBox {
+    static func make(language: String, index: Int, indent: CGFloat, fill: PlatformColor = Theme.backgroundSecondary, style: NSMutableParagraphStyle) -> CodeBox {
         style.firstLineHeadIndent = indent + CodeBox.padding
         style.headIndent = indent + CodeBox.padding
         style.tailIndent = -CodeBox.padding
         style.paragraphSpacingBefore = CodeHeader.height
         style.paragraphSpacing = CodeBox.paddingBottom + CodeBox.marginBottom
-        return CodeBox(language: language, index: index, indent: indent)
+        return CodeBox(language: language, index: index, indent: indent, fill: fill)
     }
 }
 
@@ -333,7 +335,7 @@ final class DecoratingLayoutManager: NSLayoutManager {
             let frame = box.frame(of: glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: self)
                 .offsetBy(dx: origin.x, dy: origin.y)
                 .insetBy(dx: 0.5, dy: 0.5)
-            Theme.backgroundSecondary.setFill()
+            box.fill.setFill()
             RoundedBox.fill(frame, radius: Radius.lg)
             Theme.border.setStroke()
             RoundedBox.stroke(frame, radius: Radius.lg)

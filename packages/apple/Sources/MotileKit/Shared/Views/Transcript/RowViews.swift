@@ -1170,7 +1170,7 @@ final class ProseRowView: RowView {
     /// The room the message's time adds under the text in its bubble.
     private var stampRoom: CGFloat = 0
     private var oneLine = false
-    private var headers: [CodeHeader] = []
+    private let headers = CodeHeaders()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1252,7 +1252,7 @@ final class ProseRowView: RowView {
         let before = CGSize(width: text.frame.width - 2 * RowTextView.overhang, height: text.frame.height)
         let height = text.height(forWidth: width)
         text.place(CGRect(x: 0, y: 3 + above, width: width, height: height))
-        placeHeaders()
+        headers.place(in: text)
         if fadesGrowth, before.width == width, before.height > 0, height > before.height + 1 {
             text.fadeIn(below: before.height)
         }
@@ -1273,13 +1273,19 @@ final class ProseRowView: RowView {
     private func layoutInBubble(width: CGFloat) -> CGFloat {
         let height = text.height(forWidth: width)
         text.place(CGRect(x: 0, y: 0, width: width, height: height))
-        placeHeaders()
+        headers.place(in: text)
         fadesGrowth = false
         return height
     }
 
-    /// Puts the language and a copy button in the top of every code box.
-    private func placeHeaders() {
+    override func clearSelection() { text.clearSelection() }
+}
+
+/// The language and the copy button in the top of every code box inside a text.
+final class CodeHeaders {
+    private var headers: [CodeHeader] = []
+
+    func place(in text: RowTextView) {
         let boxes = text.codeBoxes()
         while headers.count < boxes.count {
             let header = CodeHeader()
@@ -1294,8 +1300,6 @@ final class ProseRowView: RowView {
             header.place(CGRect(x: box.frame.minX, y: box.frame.minY, width: box.frame.width, height: CodeHeader.height))
         }
     }
-
-    override func clearSelection() { text.clearSelection() }
 }
 
 /// The top of a code box: the language, and a button that copies the code.
@@ -1529,6 +1533,7 @@ final class ToolRowView: RowView {
     private var timer: Timer?
     private let detailSurface = SurfaceView()
     private let detail = RowTextView.make()
+    private let detailHeaders = CodeHeaders()
     private var detailText: (() -> NSAttributedString)?
     private var imageBoxes: [MediaBox] = []
     private var shownImages: [MediaContent] = []
@@ -1568,6 +1573,8 @@ final class ToolRowView: RowView {
             guard let self else { return }
             self.owner?.rowWillSelect(self)
         }
+        detail.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
+        detail.onFileLink = { [weak self] link in self?.owner?.openFileLink(link, botID: self?.chatBubble?.member?.botID) }
         header.onHover = { [weak self] point in
             guard let self else { return }
             self.highlight.fill = point != nil && self.hasDetail ? Theme.backgroundAccentLarger : .clear
@@ -1608,7 +1615,7 @@ final class ToolRowView: RowView {
             hasDetail = tool.hasDetail
             detailText = { tool.detail() }
             shownImages = tool.images
-        case .thinking(let thought):
+        case .thinking(let thought, _):
             icon.show(.brain, size: Self.iconSize)
             running = false
             setTitle("Thought")
@@ -1741,6 +1748,7 @@ final class ToolRowView: RowView {
         guard expanded else { return Self.rowHeight + above + closedCloser + (rule.isHidden ? 0 : FoldRule.height) }
         if !loadedDetail {
             detail.content = detailText?() ?? NSAttributedString()
+            detail.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
             showImages()
             loadedDetail = true
         }
@@ -1750,6 +1758,7 @@ final class ToolRowView: RowView {
         let textHeight = detail.content.length > 0 ? detail.height(forWidth: inner) : 0
         let padding = Self.detailPadding
         detail.place(CGRect(x: 12, y: padding, width: inner, height: textHeight))
+        detailHeaders.place(in: detail)
         var bottom = padding + textHeight
         for (box, image) in zip(imageBoxes, shownImages) {
             let size = image.box(width: inner)

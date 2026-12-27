@@ -20,7 +20,7 @@ use crate::models::{Activity, AttachedFile};
 /// One row of the transcript, with what drawing it needs worked out.
 pub struct RowModel {
     pub row: Row,
-    /// A prose row's blocks.
+    /// A prose row's or a thought's blocks.
     pub prose: Option<PreparedProse>,
     /// A code row's colours, by byte range of its code.
     pub code_spans: Option<Vec<(Range<usize>, u32)>>,
@@ -29,7 +29,7 @@ pub struct RowModel {
 impl RowModel {
     pub fn new(row: Row) -> Self {
         let prose = match &row.kind {
-            RowKind::Prose { prose, .. } => Some(prose::prepare(prose)),
+            RowKind::Prose { prose } | RowKind::Thinking { prose } => Some(prose::prepare(prose)),
             _ => None,
         };
         let code_spans = match &row.kind {
@@ -174,7 +174,7 @@ impl RowModel {
     pub fn needs_highlight(&self) -> bool {
         match &self.row.kind {
             RowKind::Code { spans, .. } => spans.is_none(),
-            RowKind::Prose { prose, .. } => prose
+            RowKind::Prose { prose } | RowKind::Thinking { prose } => prose
                 .paras
                 .iter()
                 .any(|para| matches!(&para.kind, motile_core::render::markdown::ParaKind::Pre { spans: None, .. })),

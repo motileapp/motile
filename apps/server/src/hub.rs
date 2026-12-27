@@ -8277,8 +8277,9 @@ impl Live {
         Ok(true)
     }
 
-    /// Notes where the files are that a reply, a message sent to the user or a plan names and its
-    /// item doesn't hold yet, of those that are there now. `true` when the item holds more now.
+    /// Notes where the files are that a reply, a thought, a message sent to the user or a plan
+    /// names and its item doesn't hold yet, of those that are there now. `true` when the item holds
+    /// more now.
     fn keep_files(&mut self, id: &str) -> bool {
         let Some(item) = self.open.get(id) else { return false };
         let Some(text) = pointing_text(&item.kind) else { return false };
@@ -8687,10 +8688,10 @@ fn ensure_no_project(store: &Store, projects: &mut Vec<StoredProject>, folder: &
 
 /// Has git stop looking for a repository at the server's own folder, so that a thread without a
 /// project never works in one its folder happens to be inside, like a home folder kept in git.
-/// The text of a reply, a message sent to the user or a plan, which may point at files.
+/// The text of a reply, a thought, a message sent to the user or a plan, which may point at files.
 fn pointing_text(kind: &ItemKind) -> Option<String> {
     match kind {
-        ItemKind::Assistant { text } => Some(text.clone()),
+        ItemKind::Assistant { text } | ItemKind::Thinking { text } => Some(text.clone()),
         ItemKind::Tool { call } if call.name == PLAN_TOOL => {
             let input: Value = serde_json::from_str(&call.input).ok()?;
             input["plan"].as_str().map(str::to_string)

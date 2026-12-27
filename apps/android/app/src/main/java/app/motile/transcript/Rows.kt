@@ -106,7 +106,7 @@ class RowModel(
         /** A program the core runs, drawn from the tree it resolves. */
         class Ui(val content: UiContent) : Kind
         class Tool(val content: ToolContent) : Kind
-        class Thinking(val text: String) : Kind
+        class Thinking(val content: ProseContent) : Kind
         class Media(val content: MediaContent) : Kind
         class File(val content: SentFile) : Kind
         class Group(val content: GroupContent) : Kind
@@ -168,6 +168,7 @@ class RowModel(
         get() = when (kind) {
             is Kind.Code -> kind.content.spans == null
             is Kind.Prose -> kind.content.uncoloured
+            is Kind.Thinking -> kind.content.uncoloured
             else -> false
         }
 
@@ -204,11 +205,11 @@ class RowModel(
                     MessageSender(json.obj("sender")), json.obj("sender_bot")?.let(GroupFace::of), json.bool("work_below"),
                     json.bool("after_own"),
                 )
-                "prose" -> Kind.Prose(ProseContent(json, bubbled = bubble != null, botID = bubble?.member?.botID))
+                "prose" -> Kind.Prose(ProseContent(json, if (bubble != null) ProseLook.Bubble else ProseLook.Reply, botID = bubble?.member?.botID))
                 "code" -> Kind.Code(CodeContent(json.string("language"), json.string("code"), json.optionalInts("spans")))
                 "ui" -> Kind.Ui(UiContent(json))
                 "tool" -> Kind.Tool(ToolContent(json))
-                "thinking" -> Kind.Thinking(json.string("text"))
+                "thinking" -> Kind.Thinking(ProseContent(json, ProseLook.Thought))
                 "media" -> Kind.Media(MediaContent(json))
                 "file" -> Kind.File(SentFile(json))
                 "group" -> Kind.Group(GroupContent(json))
@@ -366,15 +367,15 @@ class MessageText(val text: String, val links: List<TextLink>, val skills: List<
     }.warm()
 }
 
-/** A reply's prose; one `bubbled` in a chat's bubble has its text in the foreground's colour. In a group chat, `botID` is the member that wrote it. */
-class ProseContent(json: JSON, bubbled: Boolean = false, botID: String? = null) {
+/** A reply's prose or a thought. In a group chat, `botID` is the member that wrote it. */
+class ProseContent(json: JSON, look: ProseLook = ProseLook.Reply, botID: String? = null) {
     val source = ProseSource(json)
     /** Code inside it still waits for highlighting. */
     val uncoloured: Boolean = source.paras.any { it.kind == "pre" && it.spans == null }
     /** The text as it is copied: what a table stands for instead of its cells one under another. */
     val plain: String = source.plain()
     val blocks = Typeset { palette ->
-        Typesetter.prose(source, palette, chat = bubbled, botID = botID)
+        Typesetter.prose(source, palette, look, botID)
     }.warm()
 }
 

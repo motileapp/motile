@@ -2,10 +2,12 @@ package app.motile.transcript
 
 import app.motile.composer.SkillChip
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -85,6 +87,26 @@ class TableBlock(
     override val joined: Boolean get() = false
 }
 
+/** How prose is set: a reply's, a chat bubble's in the foreground's full colour, or a thought's, small and muted, its headings too. */
+enum class ProseLook {
+    Reply, Bubble, Thought;
+
+    val size: TextUnit get() = if (this == Thought) TextSize.Sm.fontSize else Theme.proseSize
+    val lineHeight: TextUnit get() = if (this == Thought) (TextSize.Sm.fontSize.value * 1.2f + 5).sp else Theme.proseLineHeight
+    val blockGap: Float get() = if (this == Thought) 8f else Typesetter.BLOCK_GAP
+
+    fun color(palette: Palette): Color = when (this) {
+        Reply -> palette.proseForeground
+        Bubble -> palette.foreground
+        Thought -> palette.mutedForeground
+    }
+
+    /** Bold text's, inline code's and headings'. */
+    fun strong(palette: Palette): Color = if (this == Thought) palette.mutedForeground else palette.foreground
+
+    fun heading(level: Int): TextStyle = if (this == Thought) TextStyle(fontSize = size, fontWeight = FontWeight.SemiBold) else Theme.heading(level)
+}
+
 /** Turns the core's rows into typeset text. Safe to call from any thread. */
 object Typesetter {
     /** What a paragraph, a list, a quote and a table keep from what follows them. */
@@ -119,7 +141,7 @@ object Typesetter {
     }
 
     /** A message's text with its links, and its skills' `$name`s and its threads' links as chips that the transcript draws behind their names. A thread's chip opens it. */
-    fun message(message: MessageText, color: androidx.compose.ui.graphics.Color, palette: Palette): AnnotatedString {
+    fun message(message: MessageText, color: Color, palette: Palette): AnnotatedString {
         val text = message.text
         val chips = message.skills.filter { it.start >= 0 && it.length > 0 && it.end <= text.length }.sortedBy { it.start }
         val builder = AnnotatedString.Builder()
@@ -236,7 +258,7 @@ object Typesetter {
         return builder.toAnnotatedString()
     }
 
-    private fun AnnotatedString.Builder.withColor(color: androidx.compose.ui.graphics.Color, text: () -> String) {
+    private fun AnnotatedString.Builder.withColor(color: Color, text: () -> String) {
         pushStyle(SpanStyle(color = color))
         append(text())
         pop()
@@ -271,14 +293,14 @@ object Typesetter {
         else -> ""
     }
 
-    private fun after(para: Para): Float = when (para.kind) {
+    private fun after(para: Para, look: ProseLook): Float = when (para.kind) {
         "heading" -> AFTER_HEADING
         "list_item" -> 6f
         "quote" -> 8f
         "pre" -> 12f
         "rule" -> 10f
         "cell" -> 0f
-        else -> BLOCK_GAP
+        else -> look.blockGap
     }
 
     private fun before(para: Para, first: Boolean): Float = when (para.kind) {
@@ -293,21 +315,21 @@ object Typesetter {
         else -> 0
     }
 
-    /** A reply's paragraphs as blocks, with their runs, links and code coloured; a chat bubble's text is in the foreground's full colour. */
-    fun prose(source: ProseSource, palette: Palette, chat: Boolean = false, botID: String? = null): List<ProseBlock> {
+    /** Paragraphs as blocks, with their runs, links and code coloured. */
+    fun prose(source: ProseSource, palette: Palette, look: ProseLook = ProseLook.Reply, botID: String? = null): List<ProseBlock> {
         val text = source.text
         val length = text.length
         fun valid(start: Int, len: Int) = start >= 0 && len > 0 && start + len <= length
         val builder = AnnotatedString.Builder(text)
-        builder.addStyle(SpanStyle(color = if (chat) palette.foreground else palette.proseForeground, fontSize = Theme.proseSize), 0, length)
+        builder.addStyle(SpanStyle(color = look.color(palette), fontSize = look.size), 0, length)
 
         val headings = mutableListOf<IntRange>()
         for (para in source.paras) {
             if (!valid(para.start, para.length)) continue
             when (para.kind) {
                 "heading" -> {
-                    val font = Theme.heading(para.level)
-                    builder.addStyle(SpanStyle(fontSize = font.fontSize, fontWeight = font.fontWeight, color = palette.foreground), para.start, para.end)
+                    val font = look.heading(para.level)
+                    builder.addStyle(SpanStyle(fontSize = font.fontSize, fontWeight = font.fontWeight, color = look.strong(palette)), para.start, para.end)
                     headings += para.start until para.end
                 }
                 "quote" -> builder.addStyle(SpanStyle(color = palette.mutedForeground), para.start, para.end)
@@ -318,7 +340,7 @@ object Typesetter {
                 "cell" -> {
                     val header = para.header
                     val style = if (header) {
-                        SpanStyle(fontSize = TextSize.Sm.fontSize, fontWeight = FontWeight.SemiBold, color = palette.foreground)
+                        SpanStyle(fontSize = TextSize.Sm.fontSize, fontWeight = FontWeight.SemiBold, color = look.strong(palette))
                     } else {
                         SpanStyle(fontSize = TextSize.Sm.fontSize)
                     }
@@ -338,7 +360,7 @@ object Typesetter {
             when {
                 code -> {
                     val weight = if (bold || heading) FontWeight.SemiBold else FontWeight.Normal
-                    builder.addStyle(SpanStyle(fontFamily = Theme.mono, fontSize = Theme.codeSize, fontWeight = weight, color = palette.foreground), start, end)
+                    builder.addStyle(SpanStyle(fontFamily = Theme.mono, fontSize = Theme.codeSize, fontWeight = weight, color = look.strong(palette)), start, end)
                     builder.addStringAnnotation(TextMarks.code, "", start, end)
                     TextMarks.makeRoomAroundCode(builder, source.text, start, end)
                 }
@@ -347,7 +369,7 @@ object Typesetter {
                     SpanStyle(
                         fontWeight = if (bold) FontWeight.SemiBold else null,
                         fontStyle = if (italic) FontStyle.Italic else null,
-                        color = if (bold) palette.foreground else androidx.compose.ui.graphics.Color.Unspecified,
+                        color = if (bold) look.strong(palette) else Color.Unspecified,
                     ),
                     start, end,
                 )
@@ -362,11 +384,11 @@ object Typesetter {
             if (!valid(chip.start, chip.length)) continue
             styleChip(builder, chip, chip.start, palette, botID)
         }
-        return blocks(source, builder.toAnnotatedString())
+        return blocks(source, builder.toAnnotatedString(), look)
     }
 
-    private fun blocks(source: ProseSource, whole: AnnotatedString): List<ProseBlock> {
-        val lineHeight = Theme.proseLineHeight
+    private fun blocks(source: ProseSource, whole: AnnotatedString, look: ProseLook): List<ProseBlock> {
+        val lineHeight = look.lineHeight
         val text = source.text
         fun piece(start: Int, end: Int): AnnotatedString {
             val from = start.coerceIn(0, text.length)
@@ -387,8 +409,8 @@ object Typesetter {
             val ended = previous?.let(::block).orEmpty()
             val top = when {
                 previous == null -> before(para, true)
-                ended.isNotEmpty() && ended != block(para) && para.kind != "pre" -> BLOCK_GAP + before(para, false)
-                else -> after(previous) + before(para, false)
+                ended.isNotEmpty() && ended != block(para) && para.kind != "pre" -> look.blockGap + before(para, false)
+                else -> after(previous, look) + before(para, false)
             }
             val quote = quoteOf(para)
             val joined = quote > 0 && previousQuote > 0
@@ -411,7 +433,7 @@ object Typesetter {
                 }
                 "quote" -> TextBlock(piece(para.start, para.end), lineHeight, para.depth * QUOTE_INDENT, null, 0f, top, quote, joined, offset = para.start)
                 "heading" -> {
-                    val size = Theme.heading(para.level).fontSize.value
+                    val size = look.heading(para.level).fontSize.value
                     TextBlock(piece(para.start, para.end), (size * 1.2f + 3).sp, 0f, null, 0f, top, 0, false, offset = para.start)
                 }
                 "pre" -> {
