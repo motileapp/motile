@@ -38,6 +38,7 @@ class ChipRoomTest {
     @get:Rule val compose = createComposeRule()
 
     private var row by mutableStateOf<RowModel?>(null)
+    private var width by mutableStateOf(600.dp)
 
     @Before
     fun start() {
@@ -48,7 +49,7 @@ class ChipRoomTest {
         val actions = TranscriptActions(store, TranscriptModel(), ofAgent = false)
         compose.setContent {
             CompositionLocalProvider(LocalStore provides store, LocalTranscript provides actions) {
-                Box(Modifier.width(600.dp)) { row?.let { TranscriptRow(it) } }
+                Box(Modifier.width(width)) { row?.let { TranscriptRow(it) } }
             }
         }
     }
@@ -83,6 +84,13 @@ class ChipRoomTest {
     @Test
     fun aChipThatEndsTheWidestLineStaysOnIt() {
         assertEquals(2, laidOut("first \$x\nsecond").lineCount)
+    }
+
+    @Test
+    fun aChipThatWrapsAfterAHyphenKeepsTheRoomOfItsIcon() {
+        val before = rooms("see \$x now").first
+        width = 240.dp
+        assertEquals(before, rooms("it says so in well-\$x").first, 0.5f)
     }
 
     @Test

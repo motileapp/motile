@@ -101,8 +101,8 @@ object SkillChip {
         return shown(chip.label, kind, readsRightToLeft)
     }
 
-    /** A mark a line can break before, as it can before a letter, and that reads no way. */
-    private const val edgeMark = '\u200c'
+    /** A mark a line breaks beside exactly where it does beside the narrow space. */
+    private const val edgeMark = '\u034f'
     private const val isolate = '\u2068'
     private const val neutralMark = '\u2060'
     private const val leftToRightMark = '\u200e'
@@ -219,10 +219,11 @@ object SkillChip {
         return Lead(room, layout.getBidiRunDirection(at) == ResolvedTextDirection.Rtl)
     }
 
-    /** The chip from `start` to `end` of the text, a piece on each line it lies on, or more where text that reads the other way parts it. */
-    fun pieces(layout: TextLayoutResult, start: Int, shownEnd: Int): List<Piece> {
+    /** The chip from `shownStart` to `shownEnd` of the text, a piece on each line it lies on, or more where text that reads the other way parts it. */
+    fun pieces(layout: TextLayoutResult, shownStart: Int, shownEnd: Int): List<Piece> {
         val text = layout.layoutInput.text
-        if (shownEnd <= start || shownEnd > text.length) return emptyList()
+        if (shownEnd <= shownStart || shownEnd > text.length) return emptyList()
+        val start = if (text[shownStart] == edgeMark) shownStart + 1 else shownStart
         val end = if (text[shownEnd - 1] == edgeMark) shownEnd - 1 else shownEnd
         val firstLine = layout.getLineForOffset(start)
         val lastLine = layout.getLineForOffset(end - 1)

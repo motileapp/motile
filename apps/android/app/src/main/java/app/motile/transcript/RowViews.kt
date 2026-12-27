@@ -536,7 +536,7 @@ private fun MessageWithMore(more: Boolean, stamp: String?, content: @Composable 
         val text = measurables[0].measure(constraints.copy(minWidth = 0))
         val inner = maxOf(text.width, least).coerceAtMost(constraints.maxWidth)
         val ink = stamp?.takeIf { button != null }?.let { BubbleStamp.ink(it, this) }
-        val fit = ink?.let {
+        val fit = ink?.takeIf { least + it.width > inner }?.let {
             val gap = BubbleStamp.gap.roundToPx().coerceAtMost((constraints.maxWidth - least - it.width).coerceAtLeast(0))
             BubbleStamp.fit(least.toFloat(), it.width, gap, inner, constraints.maxWidth, grows = true)
         }
