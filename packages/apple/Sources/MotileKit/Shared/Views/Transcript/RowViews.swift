@@ -574,12 +574,16 @@ struct MessageFit {
         let least = max(12, collapsible ? UserRowView.moreWidth : 0)
         return BubbleFit.read(text) { text in
             let natural = text?.usedWidths(forWidth: inside)
+            let plain = BubbleFit(text: text, natural: natural, files: files, widest: inside, least: least, stamp: nil, footed: false)
+            let cut = collapsible ? text.flatMap { UserRowView.cut($0, width: plain.textWidth) } : nil
             let fits = stamps.map { stamp in
-                let bubble = BubbleFit(text: text, natural: natural, files: files, widest: inside, least: least, stamp: stamp, footed: false)
-                let cut = collapsible ? text.flatMap { UserRowView.cut($0, width: bubble.textWidth) } : nil
-                guard cut != nil, let stamp else { return MessageFit(bubble: bubble, opened: bubble, cut: cut, widest: widest, stamp: stamp?.words) }
-                let closed = bubble.holding(stamp, besideButton: false, widest: inside)
-                let opened = bubble.holding(stamp, besideButton: true, widest: inside)
+                guard let stamp else { return MessageFit(bubble: plain, opened: plain, cut: cut, widest: widest, stamp: nil) }
+                guard cut != nil else {
+                    let bubble = BubbleFit(text: text, natural: natural, files: files, widest: inside, least: least, stamp: stamp, footed: false)
+                    return MessageFit(bubble: bubble, opened: bubble, cut: nil, widest: widest, stamp: stamp.words)
+                }
+                let closed = plain.holding(stamp, besideButton: false, widest: inside)
+                let opened = plain.holding(stamp, besideButton: true, widest: inside)
                 return MessageFit(bubble: closed, opened: opened, cut: cut, widest: widest, stamp: stamp.words)
             }
             return work(fits, text)

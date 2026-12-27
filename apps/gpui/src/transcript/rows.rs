@@ -1531,7 +1531,7 @@ impl BesideButton {
 
 /// The room between a long message's text and the button under it.
 const MORE_GAP: f32 = 8.;
-/// The button's light is this far from the bubble's side, so that its words start where the
+/// The button's light is this far from the bubble's sides, so that its words start where the
 /// text's do.
 const MORE_INSET: f32 = 6.;
 /// The room between the button's light and the bubble's bottom.
@@ -1615,12 +1615,23 @@ fn bubble_content(
             ));
             let fade = || cut_fade(surface.color(colors(cx)));
             let body = match cut.filter(|_| !ctx.expanded.contains(&model.row.id)) {
-                Some(height) => body.relative().max_h(px(height)).overflow_hidden().child(fade()),
+                Some(height) => {
+                    let over = if shown.labels.is_empty() { 0. } else { chip_over_text() };
+                    body.relative().mt(px(-over)).pt(px(over)).max_h(px(over + height)).overflow_hidden().child(fade())
+                }
                 None => body,
             };
             bubble.child(body)
         });
     (bubble, more, one_line, shown)
+}
+
+/// How far a chip on a message's first line reaches over the text's top, in whole pixels, as layout
+/// rounds to them.
+fn chip_over_text() -> f32 {
+    let line = ProseSet::REPLY.line;
+    let (top, _) = crate::ui::skill_chip::box_span(px(-trim(theme::PROSE_SIZE, line)), px(line));
+    f32::from(-top).max(0.).ceil()
 }
 
 /// Whether a line of a message's text is `width` wide or wider in a bubble's inside `widest` wide.
@@ -1716,7 +1727,7 @@ fn more_button(model: &RowModel, ctx: &RowContext) -> ActionButton {
         .padding(BUBBLE_PADDING - MORE_INSET)
         .surface(Surface::Bubble)
         .stretches()
-        .margin(Edges { top: MORE_GAP, left: MORE_INSET, bottom: MORE_BELOW, right: 0. })
+        .margin(Edges { top: MORE_GAP, left: MORE_INSET, bottom: MORE_BELOW, right: MORE_INSET })
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |view, cx| view.toggle_expanded(&row_id, cx));
         })
@@ -1775,7 +1786,7 @@ fn user_row(
     let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx));
     let button = more.then(|| more_button(model, ctx));
     let beside = button.as_ref().zip(sent.as_ref()).map_or_else(BesideButton::default, |(button, sent)| {
-        let end = button.natural_width(window, cx) + MORE_INSET - BUBBLE_PADDING * 2.;
+        let end = button.natural_width(window, cx) - BUBBLE_PADDING * 2.;
         let inside = widest - BUBBLE_PADDING * 2.;
         BesideButton::new(end, sent, inside, |width| {
             crate::media::attached_files_width(attachments, inside) >= width
@@ -3741,6 +3752,19 @@ mod tests {
         }
 
         fn picture(&mut self, row: RowModel, width: f32, height: f32, open: bool, chat: bool) -> RgbaImage {
+            self.pictures(row, width, height, open, chat, None).0
+        }
+
+        /// The row's picture, and another once the pointer is at `pointer`.
+        fn pictures(
+            &mut self,
+            row: RowModel,
+            width: f32,
+            height: f32,
+            open: bool,
+            chat: bool,
+            pointer: Option<Point<Pixels>>,
+        ) -> (RgbaImage, Option<RgbaImage>) {
             let (store, thread) = (self.store.clone(), chat.then(|| CHAT.to_string()));
             let window = self
                 .cx
@@ -3756,9 +3780,20 @@ mod tests {
                 })
                 .expect("a frame");
             let shot = self.cx.capture_screenshot(window.into()).expect("a picture");
+            let pointed = pointer.map(|position| {
+                self.cx
+                    .update_window(window.into(), |_, window, cx| {
+                        let event = MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() };
+                        window.dispatch_event(PlatformInput::MouseMove(event), cx);
+                        window.refresh();
+                        window.draw(cx).clear(cx);
+                    })
+                    .expect("a frame");
+                self.cx.capture_screenshot(window.into()).expect("a picture")
+            });
             self.cx.update_window(window.into(), |_, window, _| window.remove_window()).expect("a window");
             self.cx.run_until_parked();
-            shot
+            (shot, pointed)
         }
     }
 
@@ -3852,6 +3887,52 @@ mod tests {
             }
         }
         assert!(tight > 0, "none with less than the usual gap");
+    }
+
+    /// In a thread, and in a chat where the time goes under the button.
+    #[test]
+    fn a_cut_messages_button_lights_as_far_from_its_bubbles_right_as_from_its_left() {
+        let Some(mut drawing) = Drawing::new() else { return };
+        for (width, chat) in [(400., false), (176., true)] {
+            for open in [false, true] {
+                let row = || sent(&["No"; 13].join("\n"));
+                let bubble = Bubbled::new(drawing.picture(row(), width, 480., open, chat), width);
+                let below =
+                    MORE_BELOW + ControlSize::Regular.height() / 2. + if chat { ProseSet::REPLY.line } else { 0. };
+                let pointer = point(px(width - 40.), px(bubble.bottom as f32 / bubble.scale - below));
+                let lit = drawing.pictures(row(), width, 480., open, chat, Some(pointer)).1.expect("a picture");
+                let y = (f32::from(pointer.y) * bubble.scale) as u32;
+                let changed = |x: &u32| lit.get_pixel(*x, y) != bubble.picture.get_pixel(*x, y);
+                let first = (0..lit.width()).find(changed).expect("a light");
+                let last = (0..lit.width()).rev().find(changed).expect("a light");
+                let sides = [first - bubble.left, lit.width() - 1 - last].map(|side| side as f32 / bubble.scale);
+                assert_eq!(sides, [MORE_INSET; 2], "chat {chat}, open {open}");
+            }
+        }
+    }
+
+    /// Open and cut, a message is drawn alike down to where the cut one fades.
+    #[test]
+    fn a_file_chip_on_a_cut_messages_first_line_shows_whole() {
+        let Some(mut drawing) = Drawing::new() else { return };
+        for chat in [false, true] {
+            let [cut, open] = [false, true].map(|open| {
+                let file: AttachedFile = serde_json::from_value(
+                    json!({"name": "notes.txt", "media": "b", "video": false, "poster": null, "file": true}),
+                )
+                .unwrap();
+                let text = format!("[File #1] {}", ["says what to do about it, line by line"; 13].join("\n"));
+                let mut row = RowModel::pending(text, vec![file], None, Vec::new()).row;
+                (row.id, row.item) = ("a".into(), "a".into());
+                Bubbled::new(drawing.picture(RowModel::new(row), 400., 640., open, chat), 400.)
+            });
+            let (across, down) = cut.picture.dimensions();
+            let alike = |y: &u32| (0..across).all(|x| cut.picture.get_pixel(x, *y) == open.picture.get_pixel(x, *y));
+            let differs = (0..down).find(|y| !alike(y)).expect("a cut message");
+            let under = MORE_BELOW + ControlSize::Regular.height() + MORE_GAP;
+            let fades = cut.bottom as f32 / cut.scale - under - (CUT_FADE_LINES + 0.5) * ProseSet::REPLY.line;
+            assert!(differs as f32 / cut.scale >= fades, "chat {chat}: differs at {differs}, fades at {fades}");
+        }
     }
 
     #[test]
