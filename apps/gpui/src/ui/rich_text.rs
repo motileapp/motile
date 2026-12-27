@@ -1623,7 +1623,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Text in a column of a width, with a link and the ranges finding found in it.
+    /// Text in a column of a width, with a link in it.
     struct Column {
         text: &'static str,
         width: f32,
@@ -1828,7 +1828,9 @@ pub(crate) mod tests {
                 window.text_system().shape_line(text.into(), px(14.), &[run], None)
             };
             let start = TURNED.find("server").expect("the word");
-            let row = shape(TURNED).order_row(start..TURNED.len(), shape(&TURNED[start..]));
+            let mut rows = [shape(&TURNED[..start]), shape(&TURNED[start..])];
+            shape(TURNED).order_rows(&[0..start, start..TURNED.len()], &mut rows);
+            let [_, row] = rows;
             let server = row.spans(0.."server".len());
             assert!(server.len() == 1 && server[0].end == row.width, "{server:?} of {:?}", row.width);
             assert_eq!(row.x_for_index(row.len()), px(0.));

@@ -1,5 +1,5 @@
 diff --git a/src/input/base/element.rs b/src/input/base/element.rs
-index 2e23301..63cae7a 100644
+index 2e23301..2719f14 100644
 --- a/src/input/base/element.rs
 +++ b/src/input/base/element.rs
 @@ -732,9 +732,21 @@ impl<M: InputModeKind> TextElement<M> {
@@ -68,17 +68,16 @@ index 2e23301..63cae7a 100644
  
              for range in &line_item.wrapped_lines {
                  let line_runs = runs_for_range(runs, run_offset, &range);
-@@ -2086,6 +2127,10 @@ impl<M: InputModeKind> TextElement<M> {
-                 let shaped_line = window
-                     .text_system()
-                     .shape_line(sub_line, font_size, &line_runs, None);
-+                let shaped_line = match &paragraph {
-+                    Some(paragraph) => paragraph.order_row(range.clone(), shaped_line),
-+                    None => shaped_line,
-+                };
- 
+@@ -2090,6 +2131,9 @@ impl<M: InputModeKind> TextElement<M> {
                  line_has_background |= has_background(&line_runs);
                  wrapped_lines.push(shaped_line);
+             }
++            if let Some(paragraph) = paragraph {
++                paragraph.order_rows(&line_item.wrapped_lines, &mut wrapped_lines);
++            }
+ 
+             // Use the first visual line's indentation width for continuation lines.
+             let wrap_indent = if line_item.indent > 0 && wrapped_lines.len() > 1 {
 diff --git a/src/input/editor/display_map/inline_line.rs b/src/input/editor/display_map/inline_line.rs
 index b45fd3b..c748154 100644
 --- a/src/input/editor/display_map/inline_line.rs

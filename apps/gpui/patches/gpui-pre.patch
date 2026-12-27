@@ -82,7 +82,7 @@ index fa21d10..2edbdd5 100644
          cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
          for (ix, item) in cursor.by_ref().enumerate() {
 diff --git a/src/elements/text.rs b/src/elements/text.rs
-index d1896ad..78e233a 100644
+index d1896ad..5bf48d5 100644
 --- a/src/elements/text.rs
 +++ b/src/elements/text.rs
 @@ -2,8 +2,8 @@ use crate::{
@@ -353,7 +353,7 @@ index d1896ad..78e233a 100644
  
                  size
              }
-@@ -893,6 +1040,50 @@ impl TextLayout {
+@@ -893,6 +1040,53 @@ impl TextLayout {
          Err(line_start_ix.saturating_sub(1))
      }
  
@@ -365,6 +365,9 @@ index d1896ad..78e233a 100644
 +        let element_state = element_state.as_ref()?;
 +        if element_state.lines.iter().all(|line| line.reading_order.is_none()) {
 +            return None;
++        }
++        if from == to {
++            return Some(0..0);
 +        }
 +        let bounds = element_state.bounds?;
 +        let line_height = element_state.line_height;
@@ -404,7 +407,7 @@ index d1896ad..78e233a 100644
      /// Get the pixel position for the given byte index.
      pub fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
          let element_state = self.0.borrow();
-@@ -992,11 +1183,7 @@ impl TextLayout {
+@@ -992,11 +1186,7 @@ impl TextLayout {
  
          for wrapped in self.0.borrow().as_ref().unwrap().lines.iter() {
              let mut seen = 0;
@@ -859,7 +862,7 @@ index cf6bb10..9651f73 100644
              )
              .width
 diff --git a/src/text_system/line.rs b/src/text_system/line.rs
-index f521005..7b78e13 100644
+index f521005..a9e62ca 100644
 --- a/src/text_system/line.rs
 +++ b/src/text_system/line.rs
 @@ -1,7 +1,7 @@
@@ -873,7 +876,7 @@ index f521005..7b78e13 100644
  };
  use derive_more::{Deref, DerefMut};
  use smallvec::SmallVec;
-@@ -104,6 +104,71 @@ impl ShapedLine {
+@@ -104,6 +104,74 @@ impl ShapedLine {
          self
      }
  
@@ -937,15 +940,18 @@ index f521005..7b78e13 100644
 +        self.layout.x_for_index(range.end) - self.layout.x_for_index(range.start)
 +    }
 +
-+    /// Gives `row`, a stretch of this line shaped by itself, the order its words have in this line.
-+    pub fn order_row(&self, range: Range<usize>, row: ShapedLine) -> ShapedLine {
-+        ShapedLine { layout: Arc::new(self.layout.row(&self.text, range)), ..row }
++    /// Gives `rows`, the text of this line in `ranges` one after the other and shaped by
++    /// themselves, the order their words have in this line.
++    pub fn order_rows(&self, ranges: &[Range<usize>], rows: &mut [ShapedLine]) {
++        for (row, layout) in rows.iter_mut().zip(self.layout.rows(&self.text, ranges)) {
++            row.layout = Arc::new(layout);
++        }
 +    }
 +
      /// Paint the line of text to the window.
      pub fn paint(
          &self,
-@@ -449,7 +514,110 @@ pub struct WrappedLine {
+@@ -449,7 +517,110 @@ pub struct WrappedLine {
      pub(crate) decoration_runs: Vec<DecorationRun>,
  }
  
@@ -1056,7 +1062,7 @@ index f521005..7b78e13 100644
      /// The length of the underlying, unwrapped layout, in utf-8 bytes.
      #[allow(clippy::len_without_is_empty)]
      pub fn len(&self) -> usize {
-@@ -548,8 +716,10 @@ fn paint_line(
+@@ -548,8 +719,10 @@ fn paint_line(
          let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
          let baseline_offset = point(px(0.), padding_top + layout.ascent);
          let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
@@ -1068,7 +1074,7 @@ index f521005..7b78e13 100644
          let mut run_end = 0;
          let mut color = black();
          let mut current_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> = None;
-@@ -634,6 +804,11 @@ fn paint_line(
+@@ -634,6 +807,11 @@ fn paint_line(
                  let mut finished_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> =
                      None;
                  let mut finished_strikethrough: Option<(Point<Pixels>, StrikethroughStyle)> = None;
@@ -1080,7 +1086,7 @@ index f521005..7b78e13 100644
                  if glyph.index >= run_end {
                      let mut style_run = decoration_runs.next();
  
-@@ -653,7 +828,10 @@ fn paint_line(
+@@ -653,7 +831,10 @@ fn paint_line(
                              if style_run.underline.as_ref() != Some(underline_style) {
                                  finished_underline = current_underline.take();
                              } else {
@@ -1092,7 +1098,7 @@ index f521005..7b78e13 100644
                              }
                          }
                          if let Some(run_underline) = style_run.underline.as_ref() {
-@@ -686,6 +864,7 @@ fn paint_line(
+@@ -686,6 +867,7 @@ fn paint_line(
                              ));
                          }
  
@@ -1100,7 +1106,7 @@ index f521005..7b78e13 100644
                          run_end += style_run.len as usize;
                          color = style_run.color;
                      } else {
-@@ -808,8 +987,10 @@ fn paint_line_background(
+@@ -808,8 +990,10 @@ fn paint_line_background(
          wrap_boundaries,
      );
      window.paint_layer(line_bounds, |window| {
@@ -1112,7 +1118,7 @@ index f521005..7b78e13 100644
          let mut run_end = 0;
          let mut current_background: Option<(Point<Pixels>, Hsla)> = None;
          let text_system = cx.text_system().clone();
-@@ -867,6 +1048,10 @@ fn paint_line_background(
+@@ -867,6 +1051,10 @@ fn paint_line_background(
                  prev_glyph_position = glyph.position;
  
                  let mut finished_background: Option<(Point<Pixels>, Hsla)> = None;
@@ -1123,7 +1129,7 @@ index f521005..7b78e13 100644
                  if glyph.index >= run_end {
                      let mut style_run = decoration_runs.next();
  
-@@ -891,6 +1076,7 @@ fn paint_line_background(
+@@ -891,6 +1079,7 @@ fn paint_line_background(
                                  run_background,
                              ));
                          }
@@ -1131,7 +1137,7 @@ index f521005..7b78e13 100644
                          run_end += style_run.len as usize;
                      } else {
                          run_end = layout.len;
-@@ -1377,6 +1563,7 @@ mod tests {
+@@ -1377,6 +1566,7 @@ mod tests {
                              glyph_ix: 2,
                          }]),
                          wrap_width: Some(px(16.)),
@@ -1537,10 +1543,10 @@ index ca821bb..5859bb9 100644
          assert_not_word("()[]{}<>");
 diff --git a/src/text_system/reading_order.rs b/src/text_system/reading_order.rs
 new file mode 100644
-index 0000000..f8aa2d7
+index 0000000..66bbb0f
 --- /dev/null
 +++ b/src/text_system/reading_order.rs
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,433 @@
 +//! Lines with letters that read from right to left, whose glyphs stand in another order than their
 +//! letters are written in. Wrapping goes by the order they are written in, and each wrapped line
 +//! keeps the order the platform gave its letters, as UAX #9's rule L2 orders every line by itself.
@@ -1772,19 +1778,28 @@ index 0000000..f8aa2d7
 +    letters
 +}
 +
++/// The letters of each row, which start at `starts`, in the order the line has them.
++fn letters_by_row<'a, 'b>(letters: &'b [Shaped<'a>], starts: &[usize]) -> Vec<Vec<&'b Shaped<'a>>> {
++    let mut rows = vec![Vec::new(); starts.len()];
++    for letter in letters {
++        let row = starts.partition_point(|start| *start <= letter.index).saturating_sub(1);
++        rows[row].push(letter);
++    }
++    rows
++}
++
 +/// The letters `range` of the text has, as one line of their own. The spaces before a wrap hang
 +/// past its end, where they take no room.
 +fn lay_out(
 +    text: &str,
-+    letters: &[Shaped],
++    mut line: Vec<&Shaped>,
 +    range: Range<usize>,
 +    wraps: bool,
 +    spacing: &[(usize, Pixels)],
 +    kept: &[Range<usize>],
 +) -> (Vec<ShapedRun>, Pixels, ReadingOrder) {
 +    let words = if wraps { text[range.clone()].trim_end_matches(' ').len() } else { range.len() };
-+    let mut line: Vec<&Shaped> = letters.iter().filter(|letter| range.contains(&letter.index)).collect();
-+    for kept in kept {
++    for kept in kept.iter().filter(|kept| kept.start < range.end && range.start < kept.end) {
 +        put_icon_first(text, &mut line, kept);
 +    }
 +    let mut width = Pixels::ZERO;
@@ -1794,8 +1809,8 @@ index 0000000..f8aa2d7
 +        Letter { index: letter.index, left, right: width, right_to_left: false }
 +    });
 +    let placed = placed.collect();
-+    let mut order = ReadingOrder::new(text, placed, range);
-+    for (at, room) in spacing {
++    let mut order = ReadingOrder::new(text, placed, range.clone());
++    for (at, room) in spacing.iter().filter(|(at, _)| range.contains(at)) {
 +        let Some(left_of_it) = order.letters_left_of_room(*at) else {
 +            continue;
 +        };
@@ -1874,10 +1889,11 @@ index 0000000..f8aa2d7
 +        let mut layout = LineLayout { width: Pixels::ZERO, runs: Vec::new(), ..self.like() };
 +        let mut boundaries = SmallVec::new();
 +        let mut rows = Vec::with_capacity(wraps.len() + 1);
-+        let starts = std::iter::once(0).chain(wraps.iter().copied());
++        let starts: Vec<usize> = std::iter::once(0).chain(wraps.iter().copied()).collect();
 +        let ends = wraps.iter().copied().chain(std::iter::once(text.len()));
-+        for (nth, (start, end)) in starts.zip(ends).enumerate() {
-+            let (runs, width, order) = lay_out(text, &letters, start..end, nth < wraps.len(), spacing, kept);
++        let lines = letters_by_row(&letters, &starts).into_iter().zip(starts.iter().copied().zip(ends));
++        for (nth, (line, (start, end))) in lines.enumerate() {
++            let (runs, width, order) = lay_out(text, line, start..end, nth < wraps.len(), spacing, kept);
 +            if nth > 0 {
 +                boundaries.push(WrapBoundary { run_ix: layout.runs.len(), glyph_ix: 0 });
 +            }
@@ -1896,12 +1912,18 @@ index 0000000..f8aa2d7
 +        }
 +    }
 +
-+    /// A stretch of the text as a line of its own, its words in the order the whole line has them.
-+    pub(crate) fn row(&self, text: &str, range: Range<usize>) -> LineLayout {
-+        let wraps = range.end < text.len();
-+        let (mut runs, width, _) = lay_out(text, &shaped_letters(self, text), range.clone(), wraps, &[], &[]);
-+        runs.iter_mut().flat_map(|run| &mut run.glyphs).for_each(|glyph| glyph.index -= range.start);
-+        LineLayout { width, runs, len: range.len(), ..self.like() }
++    /// The rows of the text, one after the other, as lines of their own, their words in the order the
++    /// whole line has them.
++    pub(crate) fn rows(&self, text: &str, rows: &[Range<usize>]) -> Vec<LineLayout> {
++        let letters = shaped_letters(self, text);
++        let starts: Vec<usize> = rows.iter().map(|row| row.start).collect();
++        let lines = letters_by_row(&letters, &starts).into_iter().zip(rows);
++        let laid_out = lines.map(|(line, row)| {
++            let (mut runs, width, _) = lay_out(text, line, row.clone(), row.end < text.len(), &[], &[]);
++            runs.iter_mut().flat_map(|run| &mut run.glyphs).for_each(|glyph| glyph.index -= row.start);
++            LineLayout { width, runs, len: row.len(), ..self.like() }
++        });
++        laid_out.collect()
 +    }
 +
 +    /// Where its letters stand, for a line that isn't wrapped.
