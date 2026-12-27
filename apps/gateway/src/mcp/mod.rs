@@ -2,6 +2,7 @@
 //! is given, each by its slug. An agent's MCP requests pass through to the MCP server with its login
 //! (`gateway.rs`); the gateway itself only asks one for its tools and for a tool the user tries.
 
+mod asked;
 pub mod client;
 pub mod listings;
 pub mod passthrough;
@@ -82,19 +83,32 @@ impl Permissions {
 
     /// What agents may do with a tool whose kind isn't known: only what they may whatever it is.
     fn of_unknown(&self, name: &str) -> ToolPermission {
-        let any = [ToolKind::Read, ToolKind::Write, ToolKind::Other].map(|kind| self.of(name, kind));
-        let strictest = [ToolPermission::Block, ToolPermission::Ask].into_iter().find(|strict| any.contains(strict));
-        strictest.unwrap_or(ToolPermission::Allow)
+        strictest(&[ToolKind::Read, ToolKind::Write, ToolKind::Other].map(|kind| self.of(name, kind)))
     }
 }
 
+fn strictest(any: &[ToolPermission]) -> ToolPermission {
+    let strictest = [ToolPermission::Block, ToolPermission::Ask].into_iter().find(|strict| any.contains(strict));
+    strictest.unwrap_or(ToolPermission::Allow)
+}
+
+/// The text without what a careless MCP server may leave out when it compares: case and space around it.
+fn folded(text: &str) -> String {
+    text.trim().to_lowercase().to_uppercase()
+}
+
 impl McpEntry {
-    /// What agents may do with the tool `name`.
+    /// What agents may do with the tool `name`. One that isn't known may do no more than those whose
+    /// names differ from it only in case or space.
     pub fn permission(&self, name: &str) -> ToolPermission {
-        match self.tools.iter().find(|tool| tool.name == name) {
-            Some(tool) => self.permissions.of(name, tool.kind()),
-            None => self.permissions.of_unknown(name),
+        if let Some(tool) = self.tools.iter().find(|tool| tool.name == name) {
+            return self.permissions.of(name, tool.kind());
         }
+        let known = self.tools.iter().map(|tool| (&tool.name, self.permissions.of(&tool.name, tool.kind())));
+        let set = self.permissions.tools.iter().map(|(name, permission)| (name, *permission));
+        let alike = known.chain(set).filter(|(other, _)| folded(other) == folded(name));
+        let alike = alike.map(|(_, permission)| permission);
+        strictest(&alike.chain([self.permissions.of_unknown(name)]).collect::<Vec<_>>())
     }
 
     /// Whether what agents may do with the tool `name` hangs on a kind that isn't known.

@@ -18,6 +18,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -44,6 +45,8 @@ import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.theme.at
 import app.motile.theme.fontSize
+import app.motile.transcript.Stretch
+import app.motile.transcript.stretches
 import app.motile.ui.ImageFiles
 import app.motile.ui.color
 import app.motile.ui.drawFace
@@ -77,12 +80,37 @@ object SkillChip {
 
     /**
      * What the chip shows in place of its `$name`: the room before its symbol, the symbol, the name
-     * and the room after it, on one line.
+     * and the room after it, on one line. In a line that has letters that read from right to left, marks that no one sees
+     * keep the rooms beside the name, and the symbol from saying which way the line reads.
      */
-    fun shown(label: String, kind: ChipKind = ChipKind.Skill): String {
+    fun shown(label: String, kind: ChipKind = ChipKind.Skill, readsRightToLeft: Boolean = false): String {
         // A symbol drawn rather than set from the font, as a member's face, keeps its character's place, which no one sees.
         val mark = symbol(kind).character ?: noBreakSpace.toString()
-        return "$narrowSpace$mark$noBreakSpace${label.replace(' ', noBreakSpace)}$narrowSpace"
+        val name = label.replace(' ', noBreakSpace)
+        if (!readsRightToLeft) return "$narrowSpace$mark$noBreakSpace$name$narrowSpace"
+        val marks = label.mapNotNull(::directionMark).ifEmpty { listOf(neutralMark) }
+        return "${marks.first()}$narrowSpace\u2068$mark\u2069$noBreakSpace$name$narrowSpace${marks.last()}"
+    }
+
+    /** What the chip shows in the `text` it stands in. */
+    fun shown(chip: SkillSpan, text: String, kind: ChipKind = chip.kind): String {
+        val start = text.lastIndexOf('\n', chip.start - 1) + 1
+        val end = text.indexOf('\n', chip.start).takeIf { it >= 0 } ?: text.length
+        val readsRightToLeft = (text.substring(start, end) + chip.label).any { directionMark(it) in listOf(rightToLeftMark, arabicMark) }
+        return shown(chip.label, kind, readsRightToLeft)
+    }
+
+    private const val neutralMark = '\u2060'
+    private const val leftToRightMark = '\u200e'
+    private const val rightToLeftMark = '\u200f'
+    private const val arabicMark = '\u061c'
+
+    /** The mark that reads the way the letter does, or none for what isn't a letter. */
+    private fun directionMark(letter: Char): Char? = when (Character.getDirectionality(letter)) {
+        Character.DIRECTIONALITY_LEFT_TO_RIGHT -> leftToRightMark
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT -> rightToLeftMark
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> arabicMark
+        else -> null
     }
 
     fun symbol(kind: ChipKind): Symbol = when (kind) {
@@ -150,8 +178,12 @@ object SkillChip {
      * before and after it, and the symbol's character and the space after it are set so small that they take next to none and
      * the line keeps the text's height. The narrow space at its end is the padding after the name.
      */
-    fun rooms(shownLength: Int): List<Triple<SpanStyle, Int, Int>> =
-        listOf(Triple(leadRoom, 0, 1), Triple(tiny, 1, 3), Triple(endRoom, shownLength - 1, shownLength))
+    fun rooms(shown: String): List<Triple<SpanStyle, Int, Int>> {
+        val lead = shown.indexOf(narrowSpace)
+        val end = shown.lastIndexOf(narrowSpace)
+        if (lead == 0) return listOf(Triple(leadRoom, 0, 1), Triple(tiny, 1, 3), Triple(endRoom, end, end + 1))
+        return listOf(Triple(tiny, 0, lead), Triple(leadRoom, lead, lead + 1), Triple(tiny, lead + 1, lead + 5), Triple(endRoom, end, end + 1), Triple(tiny, end + 1, shown.length))
+    }
 
     private val leadRoom by lazy {
         val tinyAdvance = TINY_SIZE + Paint().apply { textSize = 100f }.measureText(noBreakSpace.toString()) / 100f * TINY_SIZE
@@ -167,19 +199,37 @@ object SkillChip {
     fun style(palette: Palette, kind: ChipKind = ChipKind.Skill, mention: ChipMention? = null): SpanStyle =
         SpanStyle(color = palette.chipColor(kind, mention), fontSize = textSize.fontSize, fontWeight = FontWeight.Normal)
 
-    /** The part of a chip on one line: from `left` to `right` on `line`, with the chip's real start or end, or a side a line break cut open. */
-    data class Piece(val line: Int, val left: Float, val right: Float, val starts: Boolean, val ends: Boolean)
+    /** A part of a chip: from `left` to `right` on `line`, a side a line break cut open, and the `lead` its icon stands in, if it has it. */
+    data class Piece(val line: Int, val left: Float, val right: Float, val openLeft: Boolean, val openRight: Boolean, val lead: Lead?)
 
-    /** The chip from `start` to `end` of the text, a piece on each line it lies on. */
+    /** The room the icon stands in, at the name's left, or `mirrored` at its right. */
+    data class Lead(val room: Stretch, val mirrored: Boolean)
+
+    private fun lead(layout: TextLayoutResult, start: Int): Lead? {
+        val at = layout.layoutInput.text.indexOf(narrowSpace, start)
+        if (at < 0) return null
+        val room = layout.stretches(at, at + 1).firstOrNull() ?: return null
+        return Lead(room, layout.getBidiRunDirection(at) == ResolvedTextDirection.Rtl)
+    }
+
+    /** The chip from `start` to `end` of the text, a piece on each line it lies on, or more where text that reads the other way parts it. */
     fun pieces(layout: TextLayoutResult, start: Int, end: Int): List<Piece> {
         if (end <= start || end > layout.layoutInput.text.length) return emptyList()
         val firstLine = layout.getLineForOffset(start)
         val lastLine = layout.getLineForOffset(end - 1)
-        return (firstLine..lastLine).mapNotNull { line ->
+        val lead = lead(layout, start)
+        return (firstLine..lastLine).flatMap { line ->
             val from = max(start, layout.getLineStart(line))
             val to = if (line == lastLine) end else min(end, layout.getLineEnd(line, visibleEnd = true))
-            if (to <= from) return@mapNotNull null
-            Piece(line, layout.getBoundingBox(from).left, layout.getBoundingBox(to - 1).right, line == firstLine, line == lastLine)
+            if (to <= from) return@flatMap emptyList()
+            val leftToRight = layout.getParagraphDirection(from) == ResolvedTextDirection.Ltr
+            val cutLeft = if (leftToRight) line > firstLine else line < lastLine
+            val cutRight = if (leftToRight) line < lastLine else line > firstLine
+            val stretches = layout.stretches(from, to)
+            stretches.mapIndexed { index, (left, right) ->
+                val starts = line == firstLine && lead != null && lead.room.left >= left - 0.5f && lead.room.right <= right + 0.5f
+                Piece(line, left, right, cutLeft && index == 0, cutRight && index == stretches.lastIndex, lead.takeIf { starts })
+            }
         }
     }
 
@@ -187,7 +237,7 @@ object SkillChip {
      * Draws the chip's box behind what it shows, from `start` to `end` of the shown text: from the ascent of the text's font to its
      * descent, as inline code's box is. A chip wider than its line is a piece on each line it lies on: only its real start and end are
      * rounded and edged, and a side a line break cuts is open, its room past the glyphs. Its icon is in a square [iconInset] from its
-     * start's left, top and bottom. A thread's, by its id as `name`, has its project's icon, a model's its agent's logo and a server's
+     * start's side, top and bottom. A thread's, by its id as `name`, has its project's icon, a model's its agent's logo and a server's
      * the server's icon, by their `mention`. A thread's, a quote's, a file's, a model's or a server's chip under the finger or the
      * pointer is `lit`.
      */
@@ -210,10 +260,10 @@ object SkillChip {
             val top = (baseline + font.ascent).roundToInt().toFloat()
             val bottom = top + ceil(font.descent - font.ascent)
             if (piece.right <= piece.left || bottom <= top) continue
-            val shownLeft = (if (piece.starts) piece.left else piece.left - room).roundToInt().toFloat()
-            val shownRight = (if (piece.ends) piece.right else piece.right + room).roundToInt().toFloat()
-            val left = if (piece.starts) shownLeft else shownLeft - open
-            val right = if (piece.ends) shownRight else shownRight + open
+            val shownLeft = (if (piece.openLeft) piece.left - room else piece.left).roundToInt().toFloat()
+            val shownRight = (if (piece.openRight) piece.right + room else piece.right).roundToInt().toFloat()
+            val left = if (piece.openLeft) shownLeft - open else shownLeft
+            val right = if (piece.openRight) shownRight + open else shownRight
             clipRect(shownLeft, top, shownRight, bottom) {
                 drawRoundRect(wash, Offset(left, top), Size(right - left, bottom - top), CornerRadius(corner))
                 drawRoundRect(
@@ -221,10 +271,11 @@ object SkillChip {
                     style = Stroke(stroke),
                 )
             }
-            if (!piece.starts || start + 1 >= end) continue
+            val lead = piece.lead ?: continue
             val inset = iconInset.dp.toPx()
-            val origin = Offset(shownLeft + inset, top + inset)
             val side = bottom - top - inset * 2
+            val iconLeft = if (lead.mirrored) lead.room.right.roundToInt() - inset - side else lead.room.left.roundToInt() + inset
+            val origin = Offset(iconLeft, top + inset)
             when (mention) {
                 is ModelMention -> translate(origin.x, origin.y) { drawSymbol(mention.agent.symbol, side, mention.agent.color(palette), dark) }
                 is MemberMention -> drawFace(mention.face.drawing, color, origin, side)

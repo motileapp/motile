@@ -337,7 +337,7 @@ class MessageText(val text: String, val links: List<TextLink>, val skills: List<
     /** Finding's matches in the message, where they are in its text as it shows: past every chip before them, which is longer than its `$name`. */
     fun found(marks: FoundMarks?): List<FoundSpan> {
         marks ?: return emptyList()
-        val moves = chips().map { chip -> chip.end to (SkillChip.shown(chip.label).length - chip.length) }
+        val moves = chips().map { chip -> chip.end to (SkillChip.shown(chip, text).length - chip.length) }
         fun moved(index: Int) = index + moves.filter { it.first <= index }.sumOf { it.second }
         return marks.ranges.mapIndexed { index, range -> FoundSpan(moved(range.first), moved(range.last + 1), index == marks.current) }
     }
@@ -348,8 +348,8 @@ class MessageText(val text: String, val links: List<TextLink>, val skills: List<
         for (chip in chips()) {
             val start = chip.start + shift
             if (shown < start) break
-            if (shown < start + SkillChip.shown(chip.label).length) return chip.start
-            shift += SkillChip.shown(chip.label).length - chip.length
+            if (shown < start + SkillChip.shown(chip, text).length) return chip.start
+            shift += SkillChip.shown(chip, text).length - chip.length
         }
         return shown - shift
     }
@@ -421,8 +421,8 @@ class ProseSource(json: JSON) {
         for (chip in found) {
             if (chip.start < at) continue
             shown.append(written, at, chip.start)
-            val chipText = SkillChip.shown(chip.label, chip.kind)
-            kept += chip to shown.length
+            val chipText = SkillChip.shown(chip, written)
+            kept += chip.copy(length = chipText.length, written = chip.written ?: written.substring(chip.start, chip.end)) to shown.length
             shown.append(chipText)
             moved += chip.end to (chipText.length - chip.length)
             at = chip.end
@@ -430,9 +430,7 @@ class ProseSource(json: JSON) {
         shown.append(written, at, written.length)
         moves = moved
         text = shown.toString()
-        chips = kept.map { (chip, start) ->
-            chip.copy(start = start, length = SkillChip.shown(chip.label, chip.kind).length, written = chip.written ?: written.substring(chip.start, chip.end))
-        }
+        chips = kept.map { (chip, start) -> chip.copy(start = start) }
     }
 
     private val writtenParas: List<Para> = json.objects("paras").map(::Para)
