@@ -3815,8 +3815,11 @@ mod tests {
         }
     }
 
+    /// Sent at a fixed time: how wide a chat's bubble is depends on the digits it shows.
     fn sent(text: &str) -> RowModel {
         let mut row = RowModel::pending(text.into(), Vec::new(), None, Vec::new()).row;
+        let RowKind::User { at, .. } = &mut row.kind else { unreachable!("a message that isn't queued") };
+        *at = 0.;
         (row.id, row.item) = ("a".into(), "a".into());
         RowModel::new(row)
     }
