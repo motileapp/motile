@@ -111,7 +111,11 @@ pub fn column(
             };
             let own = (align != Align::Stretch && widths::shares_out(child))
                 .then(|| widths::widest(child, cx, window, app).min(cx.width));
-            let laid = node(child, cx, window, app).when_some(own, |child, own| child.w(px(own))).max_w_full();
+            let laid = match own {
+                Some(own) => node(child, &cx.within(own), window, app).w(px(own)),
+                None => node(child, cx, window, app),
+            };
+            let laid = laid.max_w_full();
             let laid = match flex {
                 Some(flex) => shared(laid, cx.id(&child.id, "share"), flex, clips),
                 None => laid,

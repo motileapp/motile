@@ -117,9 +117,11 @@ pub fn shares_out(node: &UiNode) -> bool {
         UiKind::Box { width: None, children, direction, .. } => {
             (*direction == Direction::Row && flexes(children)) || children.iter().any(|child| shares_out(child))
         }
-        UiKind::Col { children, .. } | UiKind::Pressable { card: None, children, .. } => {
-            children.iter().any(|child| shares_out(child))
-        }
+        UiKind::Col { children, .. }
+        | UiKind::Form { children, .. }
+        | UiKind::ListItem { children, .. }
+        | UiKind::List { items: children, .. }
+        | UiKind::Pressable { card: None, children, .. } => children.iter().any(|child| shares_out(child)),
         _ => false,
     }
 }

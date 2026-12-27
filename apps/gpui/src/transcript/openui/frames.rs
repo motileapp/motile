@@ -464,11 +464,31 @@ mod tests {
         };
         let mut around = serde_json::to_value(row(vec![held(), text("after", "After")])).unwrap();
         around["id"] = "around".into();
-        for (name, tree) in [("a row", column(around, "stretch")), ("a centred column", column(held(), "center"))] {
+        let form = node("form", "Form", json!({"children": [held()], "spacing": [0.]}));
+        let places = [
+            ("a row", column(around, "stretch")),
+            ("a centred column", column(held(), "center")),
+            ("a form in a centred column", column(form, "center")),
+        ];
+        for (name, tree) in places {
             let frames = frame_dump(&mut cx, tree, 390.);
             assert!((frame(&frames, "held")[2] - own).abs() <= 1., "{} of {own} in {name}", frame(&frames, "held")[2]);
             assert_eq!(frame(&frames, "a")[2], frame(&frames, "b")[2], "in {name}");
         }
+    }
+
+    /// A centred row is narrower than its column, and so is the share a table in it is drawn for.
+    #[test]
+    fn a_table_in_a_centred_row_of_flex_boxes_is_as_wide_as_its_box() {
+        let Some(mut cx) = headless() else {
+            eprintln!("skipped: GPUI has no text system here");
+            return;
+        };
+        let held = serde_json::to_value(row(vec![flex("a", 1., table("table")), flex("b", 1., text("b/0", "Two"))]));
+        let column = node("", "Col", json!({"children": [held.unwrap()], "align": "center", "spacing": [0.]}));
+        let frames = frame_dump(&mut cx, serde_json::from_value(column).unwrap(), 390.);
+        let [last, held] = ["table/0/1", "a"].map(|id| frame(&frames, id)).map(|frame| frame[0] + frame[2]);
+        assert!(held < 390. / 2. + 1. && (last - held).abs() <= 1., "the table ends at {last}, its box at {held}");
     }
 
     /// The row gave the box its share, or its `flex` did: what it holds is as wide as the box, not a share of it again.
