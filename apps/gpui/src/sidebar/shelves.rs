@@ -18,7 +18,10 @@ use super::{BUTTON_OUTSET, DONE_ROW_HEIGHT, ROW_GAP, ROW_PADDING, SIDEBAR_EDGE, 
 use crate::format::capitalized;
 use crate::models::{Server, ThreadInfo, section_label};
 use crate::prefs::Prefs;
-use crate::store::{BOTS_EXPANDED, SidebarList, Store, THREADS_EXPANDED, UndoNotice};
+use crate::store::{
+    ARCHIVED_EXPANDED, BOTS_EXPANDED, SLEEPING_EXPANDED, SNOOZED_EXPANDED, SidebarList, Store, THREADS_EXPANDED,
+    UndoNotice, WORKING_EXPANDED, shelf_expanded,
+};
 use crate::theme::{self, IconSize, Opacity, TextSize, colors};
 use crate::ui::{Highlight, divider, ease_out, icons, tabular_numbers, tooltip};
 
@@ -51,19 +54,16 @@ impl Shelf {
         match self {
             Shelf::Bots => BOTS_EXPANDED,
             Shelf::Threads => THREADS_EXPANDED,
-            Shelf::Working => "sidebar.workingExpanded",
-            Shelf::Sleeping => "sidebar.sleepingExpanded",
-            Shelf::Snoozed => "sidebar.snoozedExpanded",
-            Shelf::Archived => "sidebar.doneExpanded",
+            Shelf::Working => WORKING_EXPANDED,
+            Shelf::Sleeping => SLEEPING_EXPANDED,
+            Shelf::Snoozed => SNOOZED_EXPANDED,
+            Shelf::Archived => ARCHIVED_EXPANDED,
             Shelf::Servers => "sidebar.serversExpanded",
         }
     }
 
-    /// Whether the part is open. The awake bots, the active and the working threads and the
-    /// sleeping bots are, until the user closes them.
     pub fn expanded(self, prefs: &Prefs) -> bool {
-        let open = matches!(self, Shelf::Bots | Shelf::Threads | Shelf::Working | Shelf::Sleeping);
-        prefs.get(self.expanded_key()).unwrap_or(open)
+        shelf_expanded(prefs, self.expanded_key())
     }
 
     pub fn open(self, prefs: &mut Prefs, open: bool) {

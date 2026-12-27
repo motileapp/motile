@@ -184,10 +184,10 @@ struct MotileApp: App {
                     .disabled(!menu.busy || menu.removedServer)
                 Button("Previous Thread") { _ = store.perform("thread.previous") }
                     .shortcut("thread.previous", in: keys)
-                    .disabled(!menu.hasJumps)
+                    .disabled(!menu.hasSteps)
                 Button("Next Thread") { _ = store.perform("thread.next") }
                     .shortcut("thread.next", in: keys)
-                    .disabled(!menu.hasJumps)
+                    .disabled(!menu.hasSteps)
                 Button("Go Back") { _ = store.go(back: true) }
                     .shortcut("navigation.back", in: keys)
                     .disabled(!menu.canGoBack)

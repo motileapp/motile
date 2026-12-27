@@ -649,6 +649,8 @@ class AppStore(private val context: Context) {
         private set
     /** The thread the sidebar brings into sight, opening its shelf if it is on one: the one its pull request's end last archived, the one opened from the search, or the one just started. It stays until another is opened. */
     var revealedThreadID by mutableStateOf<String?>(null)
+    /** The row the keys last opened, which the sidebar keeps in sight until another is opened. */
+    var steppedTo by mutableStateOf<Selection?>(null)
     /** Unknown until Settings asks for it. */
     var mediaStorage by mutableStateOf<MediaStorage?>(null)
         private set
@@ -1456,9 +1458,8 @@ class AppStore(private val context: Context) {
     /** Whether working threads have a shelf of their own, or stay among the active ones. */
     val workingShelf: Boolean get() = preferences.bool(AccountPreferences.WORKING_SHELF, true)
 
-    /** Whether the Bots and the Threads shelves at the top are open, as the sidebar keeps them. */
-    val botsShelfExpanded: Boolean get() = Preferences.optionalBool(BOTS_EXPANDED_KEY) ?: true
-    val threadsShelfExpanded: Boolean get() = Preferences.optionalBool(THREADS_EXPANDED_KEY) ?: true
+    /** Whether a shelf is open, by its key, as the sidebar keeps it. The snoozed and the archived threads' are closed until the user opens them. */
+    fun shelfExpanded(key: String): Boolean = Preferences.optionalBool(key) ?: (key != SNOOZED_EXPANDED_KEY && key != ARCHIVED_EXPANDED_KEY)
 
     fun changeWorkingShelf(on: Boolean) {
         preferences.set(AccountPreferences.WORKING_SHELF, on)
@@ -3439,6 +3440,7 @@ class AppStore(private val context: Context) {
         val left = selectedDraft
         selection = new
         if (new != revealedThreadID?.let { Selection.Thread(it) }) revealedThreadID = null
+        steppedTo = null
         // A draft that only has a terminal open keeps it, for the next new thread to take up.
         if (left != null && preview(left) == null && !isSending(left) && rightPanel.terminals(left.id).isEmpty()) removeDraft(left.id)
         openedDraftPreview = selectedDraft?.let(::preview)
@@ -3774,7 +3776,7 @@ class AppStore(private val context: Context) {
         val open = selectedThread
         val sent = selectedDraft
         val project = if (open != null && isChat(open.id)) null else composerProject?.let { preferredCopy(it.key) }
-        val following = if (next == AfterSending.NextThread) ThreadInfo.following(open?.id, jumpThreads) else emptyList()
+        val following = if (next == AfterSending.NextThread) ThreadInfo.following(open?.id, nextThreads) else emptyList()
         return fun() {
             val thread = following.firstNotNullOfOrNull { id -> anyThread(id)?.takeIf { it.isAwake } }
             if (thread != null) return show(Selection.Thread(thread.id))
@@ -4780,6 +4782,10 @@ class AppStore(private val context: Context) {
         private const val PUSH_REGISTERED_KEY = "push.registered"
         const val BOTS_EXPANDED_KEY = "sidebar.botsExpanded"
         const val THREADS_EXPANDED_KEY = "sidebar.threadsExpanded"
+        const val WORKING_EXPANDED_KEY = "sidebar.workingExpanded"
+        const val SLEEPING_EXPANDED_KEY = "sidebar.sleepingExpanded"
+        const val SNOOZED_EXPANDED_KEY = "sidebar.snoozedExpanded"
+        const val ARCHIVED_EXPANDED_KEY = "sidebar.doneExpanded"
         /** How long the offer to undo lasts, in milliseconds. */
         private const val UNDO_FOR = 10_000L
         /** How long switching to a thread waits for its rows from the cache, so that the screen never shows its header over the rows of the thread before. */

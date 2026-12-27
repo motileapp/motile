@@ -73,7 +73,10 @@ pub use self::projects::RepoListing;
 pub use self::pull_requests::PullRequests;
 pub use self::settings::{SettingsState, ThreadSignIn};
 pub use self::shortcuts::Shortcuts;
-pub use self::sidebar::{BOTS_EXPANDED, SearchResult, SidebarList, SidebarState, THREADS_EXPANDED};
+pub use self::sidebar::{
+    ARCHIVED_EXPANDED, BOTS_EXPANDED, SLEEPING_EXPANDED, SNOOZED_EXPANDED, SearchResult, SidebarList, SidebarState,
+    THREADS_EXPANDED, WORKING_EXPANDED, shelf_expanded,
+};
 pub use crate::bridge::CoreError;
 use crate::bridge::{Bridge, Incoming, Read};
 use crate::models::*;

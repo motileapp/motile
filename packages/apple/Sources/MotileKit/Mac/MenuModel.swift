@@ -36,7 +36,7 @@ struct MenuState: Equatable {
     var removedServer = false
     var threadDeleting = false
     var busy = false
-    var hasJumps = false
+    var hasSteps = false
     var canGoBack = false
     var canGoForward = false
     var hasServers = false
@@ -75,7 +75,7 @@ struct MenuState: Equatable {
         removedServer = store.openThreadRemovedServer != nil
         threadDeleting = store.selectedThread?.deleting == true
         busy = store.activity.busy
-        hasJumps = !store.jumpThreads.isEmpty
+        hasSteps = store.hasSteps
         canGoBack = store.canGo(back: true)
         canGoForward = store.canGo(back: false)
         hasServers = !store.servers.isEmpty

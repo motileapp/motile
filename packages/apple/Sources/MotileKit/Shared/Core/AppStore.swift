@@ -586,11 +586,17 @@ final class AppStore {
         }
     }
     static let workingShelfKey = "sidebar.workingShelf"
-    /// Whether the Bots and the Threads shelves at the top are open, as the sidebar keeps them.
-    var botsShelfExpanded: Bool { defaults.object(forKey: AppStore.botsExpandedKey) as? Bool ?? true }
-    var threadsShelfExpanded: Bool { defaults.object(forKey: AppStore.threadsExpandedKey) as? Bool ?? true }
+    /// Whether a shelf is open, by its key, as the sidebar keeps it. The snoozed and the archived
+    /// threads' are closed until the user opens them.
+    func shelfExpanded(_ key: String) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? ![AppStore.snoozedExpandedKey, AppStore.archivedExpandedKey].contains(key)
+    }
     static let botsExpandedKey = "sidebar.botsExpanded"
     static let threadsExpandedKey = "sidebar.threadsExpanded"
+    static let workingExpandedKey = "sidebar.workingExpanded"
+    static let sleepingExpandedKey = "sidebar.sleepingExpanded"
+    static let snoozedExpandedKey = "sidebar.snoozedExpanded"
+    static let archivedExpandedKey = "sidebar.doneExpanded"
     /// After how many days of quiet a thread the user read is archived, 0 never. The core archives them.
     var autoArchiveDays: Int {
         get { preferences.int(AppStore.autoArchiveDaysKey) ?? 7 }
@@ -699,6 +705,8 @@ final class AppStore {
     /// pull request's end last archived, the one opened from the search, or the one just started.
     /// It stays until another is opened.
     var revealedThreadID: String?
+    /// The row the keys last opened, which the sidebar keeps in sight until another is opened.
+    var steppedTo: Selection?
     /// Unknown until Settings asks for it.
     private(set) var mediaStorage: MediaStorage?
     /// The core's log, `client.log` in the data folder.
@@ -3624,6 +3632,7 @@ final class AppStore {
         switch new { case .draft(let id), .thread(let id): takeLatest(id) }
         selection = new
         if new != revealedThreadID.map(Selection.thread) { revealedThreadID = nil }
+        steppedTo = nil
         if let left, isLeftEmpty(left) { removeDraft(left.id) }
         openedDraftPreview = selectedDraft.flatMap { preview(of: $0) }
         activity = Activity()
@@ -3968,7 +3977,7 @@ final class AppStore {
         let open = selectedThread
         let sent = selectedDraft
         let project = open.map { isChat($0.id) } == true ? nil : composerProject.flatMap { preferredCopy(of: $0.key) }
-        let following = next == .nextThread ? ThreadInfo.following(open?.id, in: jumpThreads) : []
+        let following = next == .nextThread ? ThreadInfo.following(open?.id, in: nextThreads) : []
         return { [weak self] in
             guard let self else { return }
             if let thread = following.lazy.compactMap({ self.anyThread($0) }).first(where: \.isAwake) { return self.show(.thread(thread.id)) }

@@ -108,9 +108,9 @@ impl Sidebar {
                 None => self.thread_row_content(&thread, selected, hovered, None, cx).into_any_element(),
             }
         } else {
-            match self.slim_chat_content(&thread, selected, hovered, cx) {
+            match self.slim_chat_content(&thread, selected, hovered, None, cx) {
                 Some(content) => content,
-                None => self.slim_row_content(&thread, selected, hovered, cx),
+                None => self.slim_row_content(&thread, selected, hovered, None, cx),
             }
         };
         let row = div()

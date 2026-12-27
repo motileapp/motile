@@ -168,7 +168,7 @@ private fun ResultStatus(result: SearchResult, jump: String?) {
     val store = LocalStore.current
     val palette = Theme.colors
     when (result) {
-        is SearchResult.Draft -> CompositionLocalProvider(LocalForeground provides palette.mutedForeground) {
+        is SearchResult.Draft -> if (jump != null) CompositionLocalProvider(LocalForeground provides palette.foreground) { KeyCaps(listOf(jump)) } else CompositionLocalProvider(LocalForeground provides palette.mutedForeground) {
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Symbol.File, iconSize(text = TextSize.Xs))
                 Text("Draft", size = TextSize.Xs, weight = FontWeight.Medium)
