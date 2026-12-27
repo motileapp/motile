@@ -376,6 +376,11 @@ fn mcp_tools() -> Value {
 async fn mcp_answer(fake: &Fake, path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
     fake.see(path, headers, body);
     let message: Value = serde_json::from_slice(body).unwrap_or_default();
+    if let Value::Array(batch) = &message {
+        let asked = batch.iter().filter(|message| message.get("id").is_some());
+        let answers = asked.map(|message| json!({"jsonrpc": "2.0", "id": message["id"], "result": {}}));
+        return Json(answers.collect::<Vec<_>>()).into_response();
+    }
     let id = message["id"].clone();
     let result = match message["method"].as_str() {
         Some("initialize") => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
@@ -1345,6 +1350,16 @@ async fn mcp_body(
     message: Value,
     extra: &[(&str, &str)],
 ) -> (u16, Vec<(String, String)>, String) {
+    mcp_raw(connection, slug, message.to_string().as_bytes(), extra).await
+}
+
+/// The answer's body as it came, to a request whose body is `sent`.
+async fn mcp_raw(
+    connection: &Connection,
+    slug: &str,
+    sent: &[u8],
+    extra: &[(&str, &str)],
+) -> (u16, Vec<(String, String)>, String) {
     let (mut send, mut recv) = connection.open_bi().await.unwrap();
     let mut headers = vec![
         ("authorization".to_string(), "Bearer thread-token".to_string()),
@@ -1354,7 +1369,7 @@ async fn mcp_body(
     headers.extend(extra.iter().map(|(name, value)| (name.to_string(), value.to_string())));
     let request = GatewayRequest::Mcp { thread: "t1".into(), mcp_server: slug.into(), method: "POST".into(), headers };
     write_frame(&mut send, &request).await.unwrap();
-    send.write_all(message.to_string().as_bytes()).await.unwrap();
+    send.write_all(sent).await.unwrap();
     send.finish().unwrap();
     let head: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
     let GatewayReply::HttpHead { status, headers, .. } = head else { panic!("an answer, not {head:?}") };
@@ -1915,4 +1930,115 @@ async fn a_list_that_lost_its_earlier_pages_is_whole_again_before_a_lost_tool_is
     assert!(!runs(&harness, &server, "create_issue").await, "a tool of an unknown kind may do what every kind may");
     harness.manage(permit(&id, "create_issue", ToolPermission::Allow)).await;
     assert!(runs(&harness, &server, "create_issue").await, "but one the user allowed by name runs");
+}
+
+/// Sends `body` as an agent, and says how it was answered and whether it reached the MCP server as it is.
+async fn sent(harness: &Harness, connection: &Connection, body: &str, extra: &[(&str, &str)]) -> (u16, String, bool) {
+    let before = harness.fake.seen("/mcp/key").len();
+    let (status, _, answer) = mcp_raw(connection, "Tracker", body.as_bytes(), extra).await;
+    (status, answer, harness.fake.seen("/mcp/key")[before..].iter().any(|seen| seen.body == body))
+}
+
+async fn logged(harness: &Harness) -> Vec<(String, bool)> {
+    let log = Manage::McpCalls { before: None, errors_only: false, limit: 100 };
+    let GatewayReply::McpCalls { calls } = harness.manage(log).await else { panic!("calls") };
+    calls.into_iter().rev().map(|call| (call.tool, call.error.is_some())).collect()
+}
+
+const PING: &str = r#"{"jsonrpc":"2.0","id":"p","method":"ping"}"#;
+
+#[tokio::test]
+async fn a_batch_with_a_tool_call_is_refused_and_any_other_goes_on_as_it_came() {
+    let harness = Harness::start().await;
+    add_guarded_mcp_server(&harness).await;
+    let server = harness.server().await;
+    let (allowed, blocked) = (call(1, "list_issues"), call(2, "create_issue"));
+
+    for extra in [&[] as &[_], &[(MCP_APPROVED, "1")]] {
+        let batch = format!("[{PING},{allowed},{PROGRESS},{blocked}]");
+        let (status, answer, reached) = sent(&harness, &server, &batch, extra).await;
+        assert!(!reached);
+        assert_eq!(status, 200);
+        let answers: Vec<Value> = serde_json::from_str(&answer).unwrap();
+        let ids: Vec<&Value> = answers.iter().map(|answer| &answer["id"]).collect();
+        assert_eq!(ids, [&json!("p"), &json!(1), &json!(2)], "each request has its answer");
+        assert!(answers.iter().all(|answer| answer["error"]["code"] == -32600), "{answer}");
+        assert!(!sent(&harness, &server, &format!("[{blocked}]"), extra).await.2, "a batch of one");
+    }
+    let refused = ["list_issues", "create_issue", "create_issue"].map(|tool| (tool.to_string(), true));
+    assert_eq!(logged(&harness).await, [refused.clone(), refused].concat());
+
+    let without_id = format!("[{}]", json!({"method": "tools/call", "params": {"name": "create_issue"}}));
+    let (status, _, reached) = sent(&harness, &server, &without_id, &[]).await;
+    assert_eq!((status, reached), (400, false));
+
+    let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    for batch in [format!("[{PING}]"), format!("[{list}, {PING},{PROGRESS}]"), format!("[{PROGRESS}]"), "[]".into()] {
+        assert!(sent(&harness, &server, &batch, &[]).await.2, "{batch}");
+    }
+}
+
+#[tokio::test]
+async fn a_tool_call_the_mcp_server_may_read_differently_is_never_passed_on() {
+    let harness = Harness::start().await;
+    let id = add_guarded_mcp_server(&harness).await;
+    let server = harness.server().await;
+    let written = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_issue","arguments":{}}}"#;
+    let with = |from: &str, to: &str| written.replace(from, to);
+    let method = r#""method":"tools/call""#;
+    let shapes = [
+        format!("[[{written}]]"),
+        format!("[{PING},[]]"),
+        with(method, r#""method":"tools/call","method":"ping""#),
+        with(method, r#""method":"ping","Method":"tools/call""#),
+        with("method", "METHOD"),
+        with("tools/call", "Tools/Call"),
+        with("tools/call", "tools/call "),
+        with(r#""name""#, r#""name":"list_issues","name""#),
+        with(r#""name":"create_issue""#, r#""name":"create_issue","name":"list_issues""#),
+        with(r#""name":"create_issue""#, r#""name":"list_issues","NAME":"create_issue""#),
+        with(r#""params""#, r#""params":{"name":"list_issues"},"params""#),
+        with("create_issue", "Create_Issue"),
+        with("create_issue", " create_issue"),
+        with(r#""create_issue""#, r#"["create_issue"]"#),
+        with(r#""name":"create_issue","#, ""),
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":["create_issue",{}]}"#.to_string(),
+        with("{}", r#"{"title":"\ud83d"}"#),
+        with("{}", &format!("{}{}", "[".repeat(200), "]".repeat(200))),
+        with("{}", "{},"),
+        format!("{written}//"),
+        format!("{PING}\n{written}"),
+        format!("\u{feff}{written}"),
+    ];
+    let change = McpChange::GroupPermission { kind: ToolKind::Write, permission: ToolPermission::Allow };
+    harness.manage(Manage::UpdateMcpServer { id: id.clone(), change }).await;
+    for permission in [ToolPermission::Block, ToolPermission::Ask] {
+        harness.manage(permit(&id, "create_issue", permission)).await;
+        for shape in &shapes {
+            let (_, answer, reached) = sent(&harness, &server, shape, &[]).await;
+            assert!(!reached, "{shape}");
+            assert!(answer.contains("error") || answer.contains("isError"), "{shape} is answered {answer}");
+        }
+    }
+    let allowed = call(1, "list_issues").to_string();
+    let read_otherwise = [("content-type", "application/json; charset=utf-7")];
+    assert!(sent(&harness, &server, &allowed, &[]).await.2);
+    assert!(!sent(&harness, &server, &allowed, &read_otherwise).await.2);
+}
+
+#[tokio::test]
+async fn a_call_whose_arguments_cant_be_read_has_its_permission_and_is_logged() {
+    let harness = Harness::start().await;
+    let id = add_guarded_mcp_server(&harness).await;
+    let server = harness.server().await;
+    harness.manage(permit(&id, "create_issue", ToolPermission::Ask)).await;
+    let half_an_emoji = |tool: &str| call(1, tool).to_string().replace("Hi", "\\ud83d");
+
+    assert!(sent(&harness, &server, &half_an_emoji("list_issues"), &[]).await.2, "an allowed tool runs");
+    let (_, head, answer) = mcp_raw(&server, "Tracker", half_an_emoji("create_issue").as_bytes(), &[]).await;
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    assert!(head.iter().all(|(name, _)| name != MCP_NEEDS_APPROVAL), "the server couldn't show what it asks for");
+    assert_eq!((&answer["id"], &answer["result"]["isError"]), (&json!(1), &json!(true)));
+    assert_eq!(logged(&harness).await, [("list_issues".into(), false), ("create_issue".into(), true)]);
 }
