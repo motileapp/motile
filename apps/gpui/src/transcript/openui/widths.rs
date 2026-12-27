@@ -72,11 +72,9 @@ pub fn of_row(
     window: &mut Window,
     app: &mut App,
 ) -> Option<Vec<(f32, f32)>> {
-    if !children
-        .iter()
-        .enumerate()
-        .any(|(index, child)| told(child) || holds_its_base(child, &layout::sizing_at(sizing, index)))
-    {
+    if !children.iter().enumerate().any(|(index, child)| {
+        told(child) || shares_out(child) || holds_its_base(child, &layout::sizing_at(sizing, index))
+    }) {
         return None;
     }
     let shares: Vec<Share> = children
@@ -107,6 +105,23 @@ fn holds_its_base(child: &UiNode, sizing: &Sizing) -> bool {
         UiKind::Map { .. } | UiKind::HtmlView { .. } | UiKind::Divider {} | UiKind::SegmentedControl { .. }
     );
     steady || sizing.basis == Basis::Row || (sizing.basis == Basis::Length && sizing.shrink)
+}
+
+/// Whether the node is as wide as a row of Boxes with `flex`, which start at nothing in it, so that
+/// the row seems to need no width of its own.
+pub fn shares_out(node: &UiNode) -> bool {
+    let flexes =
+        |children: &[Arc<UiNode>]| children.iter().any(|child| matches!(child.kind, UiKind::Box { flex: Some(_), .. }));
+    match &node.kind {
+        UiKind::Row { children, .. } => flexes(children) || children.iter().any(|child| shares_out(child)),
+        UiKind::Box { width: None, children, direction, .. } => {
+            (*direction == Direction::Row && flexes(children)) || children.iter().any(|child| shares_out(child))
+        }
+        UiKind::Col { children, .. } | UiKind::Pressable { card: None, children, .. } => {
+            children.iter().any(|child| shares_out(child))
+        }
+        _ => false,
+    }
 }
 
 /// Whether the node is drawn from the width it is told, or never wraps, as code, or holds what is.

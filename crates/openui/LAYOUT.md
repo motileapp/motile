@@ -199,6 +199,8 @@ the column (`min-width: 0` everywhere): what is too wide shrinks, wraps or scrol
   - Flashcard: its wider face with its padding, at least its hint. Timer: with its buttons beside it.
   - Quote, Code, Markdown: their longest line with their insets. A formula and an Svg: their own.
   - Col, Box: the widest child and the padding; a Divider in them counts for nothing.
+  - Row, Box with `direction: row`: their children's widest widths together, of those with `flex` too,
+    and the gaps between them.
   - What has no width of its own counts the row's width: Chart, Diagram, Heatmap, Grid, Map,
     YouTube, HtmlView, RadioGroup's cards.
 - Layout: free = row width − base widths − gaps. Free ≥ 0: growing children share it by weight;

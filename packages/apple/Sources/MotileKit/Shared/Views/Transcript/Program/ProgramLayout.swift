@@ -396,8 +396,7 @@ enum ProgramLayout {
         for (index, child) in children.enumerated() {
             let size = index < sizing.count ? sizing[index] : nil
             switch size?.basis ?? .content {
-            case .content, .row: total += natural(child, row: row, env: env.inner)
-            case .zero: break
+            case .content, .zero, .row: total += natural(child, row: row, env: env.inner)
             case .length: total += size?.length?.unit == .points ? CGFloat(size?.length?.value ?? 0) : natural(child, row: row, env: env.inner)
             case .media: total += 200
             }

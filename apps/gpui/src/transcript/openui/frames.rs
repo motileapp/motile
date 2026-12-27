@@ -411,28 +411,82 @@ mod tests {
         node(id, "Code", json!({"language": "sh", "code": "cargo build --release", "spans": null, "radius": radius}))
     }
 
+    /// The child in a Box with these props.
+    fn boxed(id: &str, child: Value, props: Value) -> Value {
+        let mut own = json!({"children": [child], "direction": "col", "gap": 0., "spacing": [0.], "sizing": [], "padding": 0.,
+            "background": null, "inner_surface": false, "radius": null, "border": false, "width": null, "height": null,
+            "flex": null, "align": "stretch", "justify": "start", "wrap": false});
+        own.as_object_mut().unwrap().extend(props.as_object().unwrap().clone());
+        node(id, "Box", own)
+    }
+
     /// The child in a Box with `flex`.
     fn flex(id: &str, flex: f32, child: Value) -> Value {
-        node(
-            id,
-            "Box",
-            json!({"children": [child], "direction": "col", "gap": 0., "spacing": [0.], "sizing": [], "padding": 0.,
-                "background": null, "inner_surface": false, "radius": null, "border": false, "width": null, "height": null,
-                "flex": flex, "align": "stretch", "justify": "start", "wrap": false}),
-        )
+        boxed(id, child, json!({"flex": flex}))
     }
 
     fn row(children: Vec<Value>) -> UiNode {
         let sizing: Vec<Value> = children
             .iter()
-            .map(|child| match (child["component"].as_str(), child["flex"].as_f64()) {
-                (_, Some(flex)) => json!({"basis": "zero", "length": null, "grow": flex, "shrink": false}),
-                (Some("Card"), _) => json!({"basis": "row", "length": null, "grow": 0., "shrink": true}),
+            .map(|child| match (child["component"].as_str(), child["flex"].as_f64(), &child["width"]) {
+                (_, Some(flex), _) => json!({"basis": "zero", "length": null, "grow": flex, "shrink": false}),
+                (_, _, width @ Value::Object(_)) => {
+                    json!({"basis": "length", "length": width, "grow": 0., "shrink": true})
+                }
+                (Some("Card"), ..) => json!({"basis": "row", "length": null, "grow": 0., "shrink": true}),
                 _ => json!({"basis": "content", "length": null, "grow": 0., "shrink": true}),
             })
             .collect();
         let props = json!({"children": children, "gap": 0., "align": "start", "justify": "start", "wrap": false, "sizing": sizing});
         serde_json::from_value(node("", "Row", props)).unwrap()
+    }
+
+    /// Boxes with `flex` start at nothing in the row that holds them, but it is as wide as what they hold.
+    #[test]
+    fn a_row_of_flex_boxes_is_as_wide_as_what_they_hold_together() {
+        let Some(mut cx) = headless() else {
+            eprintln!("skipped: GPUI has no text system here");
+            return;
+        };
+        let words = |id: &str| [text(&format!("{id}/one"), "Some words here"), text(&format!("{id}/two"), "Two")];
+        let frames = frame_dump(&mut cx, row(words("alone").to_vec()), 2000.);
+        let own = frame(&frames, "alone/one")[2] + frame(&frames, "alone/two")[2] + 40.;
+        let held = || {
+            let [one, two] = words("held");
+            let boxed = |id: &str, child: Value| boxed(id, child, json!({"flex": 1., "padding": 10.}));
+            let mut held = serde_json::to_value(row(vec![boxed("a", one), boxed("b", two)])).unwrap();
+            held["id"] = "held".into();
+            held
+        };
+        let column = |child: Value, align: &str| {
+            serde_json::from_value(node("", "Col", json!({"children": [child], "align": align, "spacing": [0.]})))
+                .unwrap()
+        };
+        let mut around = serde_json::to_value(row(vec![held(), text("after", "After")])).unwrap();
+        around["id"] = "around".into();
+        for (name, tree) in [("a row", column(around, "stretch")), ("a centred column", column(held(), "center"))] {
+            let frames = frame_dump(&mut cx, tree, 390.);
+            assert!((frame(&frames, "held")[2] - own).abs() <= 1., "{} of {own} in {name}", frame(&frames, "held")[2]);
+            assert_eq!(frame(&frames, "a")[2], frame(&frames, "b")[2], "in {name}");
+        }
+    }
+
+    /// The row gave the box its share, or its `flex` did: what it holds is as wide as the box, not a share of it again.
+    #[test]
+    fn a_box_with_a_width_in_a_row_lays_out_what_it_holds_as_wide_as_itself() {
+        let Some(mut cx) = headless() else {
+            eprintln!("skipped: GPUI has no text system here");
+            return;
+        };
+        let half = json!({"unit": "fraction", "value": 0.5});
+        for (props, width) in [(json!({"width": half}), 195.), (json!({"width": half, "flex": 1.}), 390.)] {
+            let cells = json!([text("held/0", "One"), text("held/1", "Two")]);
+            let held =
+                node("held", "Grid", json!({"children": cells, "columns": 2, "min_child_width": null, "gap": 0.}));
+            let frames = frame_dump(&mut cx, row(vec![boxed("box", held, props)]), 390.);
+            let [box_width, first, second] = ["box", "held/0", "held/1"].map(|id| frame(&frames, id)[2]);
+            assert_eq!((box_width, first, second), (width, width / 2., width / 2.));
+        }
     }
 
     #[test]

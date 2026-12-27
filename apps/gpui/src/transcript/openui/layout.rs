@@ -12,7 +12,7 @@ use motile_core::render::openui::tree::{
 };
 
 use super::style::{self, Look};
-use super::{UiCx, framed, node, widths};
+use super::{UiCx, accessible, framed, node, widths};
 use crate::theme::{Layer, Surface, colors};
 use crate::ui::GlassButton;
 
@@ -34,7 +34,10 @@ pub fn layout(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> S
             let line = Line { gap: *gap, align: *align, justify: *justify, wrap: *wrap };
             row(element, children, sizing, line, cx, window, app)
         }
-        UiKind::Box { .. } => boxed(element, node, cx, window, app),
+        UiKind::Box { width, .. } => {
+            let own_width = width.map_or(cx.width, |width| points(width, cx).min(cx.width));
+            boxed(element, node, own_width, cx, window, app)
+        }
         UiKind::Grid { children, columns, min_child_width, gap } => {
             grid(element, children, *columns, *min_child_width, *gap, cx, window, app)
         }
@@ -106,7 +109,9 @@ pub fn column(
                 UiKind::Box { flex: Some(flex), .. } if fixed_height => Some(*flex),
                 _ => None,
             };
-            let laid = node(child, cx, window, app).max_w_full();
+            let own = (align != Align::Stretch && widths::shares_out(child))
+                .then(|| widths::widest(child, cx, window, app).min(cx.width));
+            let laid = node(child, cx, window, app).when_some(own, |child, own| child.w(px(own))).max_w_full();
             let laid = match flex {
                 Some(flex) => shared(laid, cx.id(&child.id, "share"), flex, clips),
                 None => laid,
@@ -165,11 +170,18 @@ pub fn row(
                     (base, base.unwrap_or(cx.width))
                 }
             };
-            let laid = sized(node(child, &cx.within(width), window, app), &sizing, base);
+            let laid = sized(in_row(child, &cx.within(width), window, app), &sizing, base);
             framed(&child.id, laid)
         })
         .collect();
     element.children(laid)
+}
+
+/// A row's child as wide as `cx`, the width the row gave it, which a Box's own `width` already decided.
+fn in_row(child: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Stateful<Div> {
+    let UiKind::Box { .. } = child.kind else { return node(child, cx, window, app) };
+    let element = div().id(cx.id(&child.id, "node"));
+    accessible(boxed(element, child, cx.width, cx, window, app), child.a11y.as_ref())
 }
 
 pub(super) fn sizing_at(sizing: &[Sizing], index: usize) -> Sizing {
@@ -230,7 +242,15 @@ fn points(length: Length, cx: &UiCx) -> f32 {
     }
 }
 
-fn boxed(element: Stateful<Div>, node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Stateful<Div> {
+/// A Box `own_width` wide, for which it lays out what it holds.
+fn boxed(
+    element: Stateful<Div>,
+    node: &UiNode,
+    own_width: f32,
+    cx: &UiCx,
+    window: &mut Window,
+    app: &mut App,
+) -> Stateful<Div> {
     let UiKind::Box {
         children,
         direction,
@@ -253,7 +273,6 @@ fn boxed(element: Stateful<Div>, node: &UiNode, cx: &UiCx, window: &mut Window, 
         return element;
     };
     let c = colors(app);
-    let own_width = width.map(|width| points(width, cx)).unwrap_or(cx.width).min(cx.width);
     let edge = if *border { 1. } else { 0. };
     let inner = if *inner_surface { cx.surface.in_box() } else { cx.surface };
     let fill = background.as_ref().map(|background| style::color(background, cx, app));
