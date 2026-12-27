@@ -68,6 +68,9 @@ class ProviderSignInTest {
         assertFalse(link("ends_with" to "address").finishesItself)
         assertEquals(SignInEnd.Address, link("ends_with" to "address").end)
         assertTrue(link("ends_with" to "nothing").finishesItself)
+        assertTrue(link("ends_with" to "address").opensItself)
+        assertFalse(link("code" to "AB-12").opensItself)
+        assertFalse(link("notice" to "Read this").opensItself)
         assertNull(Waiting.of(json("type" to "sign_in_link", "id" to "1")))
     }
 }

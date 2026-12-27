@@ -3,6 +3,7 @@ package app.motile.core
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.motile.platform.Platform
 
 /** What the page of a sign-in ends with, which finishes it. */
 enum class SignInEnd(val raw: String) {
@@ -33,6 +34,8 @@ class AccountSignIn {
             val id: String, val url: String, val deviceCode: String?, val end: SignInEnd = SignInEnd.Code, val notice: String? = null,
         ) : Step {
             val finishesItself: Boolean get() = deviceCode != null || end == SignInEnd.Nothing
+            /** The page opens as soon as it is known, unless the user has something to read or copy first. */
+            val opensItself: Boolean get() = deviceCode == null && notice == null
 
             companion object {
                 /** The page a `sign_in_link` gives, if it gives one. */
@@ -100,6 +103,7 @@ class AccountSignIn {
             if (answer.string("type") == SIGNED_IN) return@send signedIn(answer, account, saved)
             val waiting = Step.Waiting.of(answer) ?: return@send fail("${account.agent.title} didn't give a page to sign in on.")
             step = waiting
+            if (waiting.opensItself) Platform.open(waiting.url)
             if (waiting.finishesItself) finish(account, store, saved)
             else if (waiting.end == SignInEnd.Address) watch(waiting, account, store, saved)
         }
