@@ -192,7 +192,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         val word = skillWord(masked(text), state.selection.start) ?: return
         val written = when (pick.kind) {
             ChipKind.Thread, ChipKind.Quote, ChipKind.Reply -> pick.link ?: return
-            ChipKind.Command -> "/" + pick.name
+            ChipKind.Command, ChipKind.Fork -> "/" + pick.name
             ChipKind.Skill, ChipKind.File -> "$" + pick.name
             ChipKind.Model, ChipKind.Server, ChipKind.Member -> pick.mention?.written ?: return
         }

@@ -13,6 +13,7 @@ mod countdown;
 pub mod dictation;
 pub mod engaged;
 pub mod find;
+mod forks;
 pub mod gallery;
 pub mod gateway;
 mod git;
@@ -578,6 +579,8 @@ pub struct Store {
     /// The side chat the right panel shows, and its transcript.
     pub side_chat: Option<side_chats::SideChat>,
     pub side_transcript: Entity<Transcript>,
+    /// A fork that is shown as soon as its server told of it.
+    fork_to_open: Option<String>,
     /// The side chats each composer's message points at, by what the composer's text is kept under.
     open_thread_id: Option<String>,
     /// The thread that was open when the app was last closed, until it has been opened again.
@@ -811,6 +814,7 @@ impl Store {
             transcript: cx.new(|_| Transcript::new()),
             agent_transcript: cx.new(|_| Transcript::new()),
             side_chat: None,
+            fork_to_open: None,
             side_transcript: cx.new(|_| Transcript::new()),
             open_thread_id: None,
             last_selection: None,
@@ -843,7 +847,10 @@ impl Store {
             _page_watch: Self::watch_page(cx),
             _gateway_views: cx.observe_self(|store, _| store.follow_gateway_views()),
             _focus_watch: cx.observe_self(|store, cx| store.follow_focus(cx)),
-            _side_chat_watch: cx.observe_self(|store, cx| store.follow_side_chat(cx)),
+            _side_chat_watch: cx.observe_self(|store, cx| {
+                store.follow_side_chat(cx);
+                store.open_fork_once_here(cx);
+            }),
         };
         store.load_preferences(restoring);
         store.resume_deletion_offer(cx);

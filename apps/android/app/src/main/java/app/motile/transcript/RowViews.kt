@@ -181,6 +181,7 @@ private fun RowOfKind(row: RowModel) {
         is RowModel.Kind.TurnEnd -> TurnEndRow(row, kind.content)
         is RowModel.Kind.Handoff -> HandoffRow(row, kind.content)
         is RowModel.Kind.Compaction -> CompactionRow(row, kind.label)
+        is RowModel.Kind.Fork -> ForkRow(row, kind)
         is RowModel.Kind.ServerNote -> ServerNoteRow(row, kind.note)
         RowModel.Kind.ShowScreen -> ShowScreenRow()
         is RowModel.Kind.Moved -> MovedRow(row, kind.moved)
@@ -1333,17 +1334,21 @@ object ChangesRow {
     val entryHeight = ControlSize.Regular.height
 }
 
-/** Closes a turn: a way to copy the reply, in the open thread one to answer it, and when it ended. */
+/** Closes a turn: a way to copy the reply, in the open thread one to answer it, one to fork the thread after it, and when it ended. */
 @Composable
 private fun TurnEndRow(row: RowModel, end: TurnEndContent) {
     val actions = LocalTranscript.current
     val reply = if (actions.ofThread) ({ actions.reply(row.id) }) else null
-    MessageMeta(end.stamp, trailing = false, help = "Copy reply", Modifier.padding(bottom = 10.dp), reply = reply) { actions.copyReply(row.id) }
+    val fork = if (actions.forks) ({ actions.fork(row.itemID) }) else null
+    MessageMeta(end.stamp, trailing = false, help = "Copy reply", Modifier.padding(bottom = 10.dp), reply = reply, fork = fork) { actions.copyReply(row.id) }
 }
 
-/** Under a message or a reply: a button that copies it, one that answers it where it can be answered, and when it was sent, in that order from the side the message is on. */
+/** Under a message or a reply: a button that copies it, one that answers it and one that forks the thread after it where they can be, and when it was sent, in that order from the side the message is on. */
 @Composable
-fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifier = Modifier, reply: (() -> Unit)? = null, copy: () -> Unit) {
+fun MessageMeta(
+    stamp: String, trailing: Boolean, help: String, modifier: Modifier = Modifier,
+    reply: (() -> Unit)? = null, fork: (() -> Unit)? = null, copy: () -> Unit,
+) {
     val palette = LocalPalette.current
     Row(
         modifier.fillMaxWidth().height(MessageMeta.height),
@@ -1355,6 +1360,7 @@ fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifi
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!trailing) CopyButton(help, quiet = true, copy = copy)
             if (reply != null) ActionButton(icon = Symbol.Reply, help = "Reply", quiet = true, onClick = reply)
+            if (fork != null) ActionButton(icon = Symbol.GitFork, help = "Fork from here", quiet = true, onClick = fork)
             if (trailing) CopyButton(help, quiet = true, copy = copy)
         }
         if (!trailing) time()
@@ -1548,6 +1554,16 @@ private fun MovedRow(row: RowModel, moved: MovedThread) {
     val actions = LocalTranscript.current
     NoteLine(row, moved.label, Symbol.ArrowRightLeft, Symbol.ArrowUpRight, LocalPalette.current.process, "${moved.label}. Open it there", link = true) {
         actions.openThread(moved.serverID, moved.threadID)
+    }
+}
+
+/** Which thread this one was forked from, or which fork of it was merged back. It opens that thread. */
+@Composable
+private fun ForkRow(row: RowModel, fork: RowModel.Kind.Fork) {
+    val actions = LocalTranscript.current
+    val symbol = if (fork.merged) Symbol.GitMerge else Symbol.GitFork
+    NoteLine(row, fork.label, symbol, Symbol.ArrowUpRight, LocalPalette.current.process, "${fork.label}. Open that thread", link = true) {
+        actions.openLinkedThread(fork.url)
     }
 }
 

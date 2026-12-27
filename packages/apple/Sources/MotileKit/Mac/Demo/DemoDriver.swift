@@ -784,6 +784,7 @@ extension RowModel {
         case .member: "member"
         case .time: "time"
         case .moved: "moved"
+        case .fork: "fork"
         case .agent: "agent"
         case .agents: "agents"
         case .queued: "queued"

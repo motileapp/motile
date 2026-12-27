@@ -1,6 +1,6 @@
 //! Threads, their transcripts and the projects, in SQLite.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -12,6 +12,7 @@ use motile_protocol::wire::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::agents::ModelUsage;
+use crate::forks::{self, SessionFork};
 
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
@@ -72,6 +73,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0055_items_sent_media.sql"),
     include_str!("../migrations/0056_moved_media.sql"),
     include_str!("../migrations/0057_item_media.sql"),
+    include_str!("../migrations/0058_forks.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -217,6 +219,9 @@ pub struct Session {
     pub memory_seen: Option<i64>,
     /// It asked for the computer use driver's tools, which OpenCode's sessions start without.
     pub uses_screen: bool,
+    /// The session of the thread this one was forked from that it goes on from, until a turn of its
+    /// own was taken.
+    pub fork: Option<SessionFork>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -344,9 +349,9 @@ impl Store {
                                   interruption, agent_account, parent_thread, parent_tool, reports, snoozed_until,
                                   woke_at, started_by, working_position, parent_side, worktree_setup_due, parent_server,
                                   started_on, moved_to, moved_from, bot_id, group_id, worktree_last_branch, server_group,
-                                  last_run)
+                                  last_run, forked_from, merging)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41)
+                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  title_source = excluded.title_source,
@@ -375,7 +380,8 @@ impl Store {
                  reports = excluded.reports,
                  snoozed_until = excluded.snoozed_until,
                  woke_at = excluded.woke_at,
-                 moved_to = excluded.moved_to",
+                 moved_to = excluded.moved_to,
+                 merging = excluded.merging",
             params![
                 thread.id,
                 thread.title,
@@ -418,6 +424,8 @@ impl Store {
                 stored.worktree.as_ref().and_then(|worktree| worktree.last_branch.as_ref()),
                 thread.server_group,
                 thread.last_run.as_ref().and_then(|run| serde_json::to_string(run).ok()),
+                thread.forked_from.as_ref().and_then(|forked| serde_json::to_string(forked).ok()),
+                thread.merging.as_ref().and_then(|merging| serde_json::to_string(merging).ok()),
             ],
         )?;
         Ok(())
@@ -428,7 +436,7 @@ impl Store {
         let connection = self.reader();
         let mut statement = connection.prepare(
             "SELECT agent, sessions_folder, session_id, model, seen_through_seq, pending_through_seq, context_used,
-                    context_window, last_turn_at, account, member, memory_seen, uses_screen
+                    context_window, last_turn_at, account, member, memory_seen, uses_screen, fork
              FROM thread_sessions WHERE thread_id = ?1",
         )?;
         let count = |row: &rusqlite::Row, index| row.get::<_, Option<i64>>(index).map(|count| count.map(|n| n as u64));
@@ -449,6 +457,7 @@ impl Store {
                 account: row.get(9)?,
                 memory_seen: row.get(11)?,
                 uses_screen: row.get(12)?,
+                fork: row.get::<_, Option<String>>(13)?.and_then(|json| serde_json::from_str(&json).ok()),
             };
             Ok((continuation, session))
         })?;
@@ -469,8 +478,8 @@ impl Store {
         self.connection().execute(
             "INSERT OR REPLACE INTO thread_sessions (thread_id, agent, sessions_folder, session_id, model,
                  seen_through_seq, pending_through_seq, context_used, context_window, last_turn_at, account, member,
-                 memory_seen, uses_screen)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                 memory_seen, uses_screen, fork)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 thread_id,
                 as_text(&continuation.agent),
@@ -486,6 +495,7 @@ impl Store {
                 continuation.member,
                 session.memory_seen,
                 session.uses_screen,
+                session.fork.as_ref().and_then(|fork| serde_json::to_string(fork).ok()),
             ],
         )?;
         Ok(())
@@ -494,7 +504,7 @@ impl Store {
     /// Forgets the thread's sessions, so that its next turn starts a new one, told everything.
     pub fn forget_sessions(&self, thread_id: &str) -> rusqlite::Result<()> {
         self.connection().execute(
-            "UPDATE thread_sessions SET session_id = NULL, pending_through_seq = NULL, context_used = NULL
+            "UPDATE thread_sessions SET session_id = NULL, pending_through_seq = NULL, context_used = NULL, fork = NULL
              WHERE thread_id = ?1",
             [thread_id],
         )?;
@@ -545,6 +555,7 @@ impl Store {
     pub fn delete_thread(&self, thread_id: &str) -> rusqlite::Result<()> {
         let connection = self.connection();
         connection.execute("DELETE FROM threads WHERE id = ?1", [thread_id])?;
+        connection.execute("DELETE FROM turn_marks WHERE thread_id = ?1", [thread_id])?;
         connection.execute("DELETE FROM journaled_turns WHERE thread_id = ?1", [thread_id])?;
         connection.execute("DELETE FROM journal_outbox WHERE thread_id = ?1", [thread_id])?;
         Ok(())
@@ -892,13 +903,20 @@ impl Store {
     /// The thread's own items that show images or videos, in transcript order: each one's id,
     /// how many it shows and how many of those are videos, plain files not counted.
     pub fn media_counts(&self, thread_id: &str, sent: bool) -> rusqlite::Result<Vec<(String, u32, u32)>> {
-        let connection = self.reader();
-        let mut statement = connection.prepare(
-            "SELECT id, media_count, video_count FROM items
-             WHERE thread_id = ?1 AND media_count > 0 AND (?2 OR NOT media_sent) ORDER BY seq",
+        let filter = if sent { "media_count > 0" } else { "media_count > 0 AND NOT media_sent" };
+        let mut counts = Vec::new();
+        forks::walk(
+            &self.reader(),
+            thread_id,
+            ("id, media_count, video_count", filter),
+            (0, u64::MAX),
+            false,
+            &mut |row, _| {
+                counts.push((row.get(0)?, row.get(1)?, row.get(2)?));
+                Ok(true)
+            },
         )?;
-        let rows = statement.query_map(params![thread_id, sent], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-        rows.collect()
+        Ok(counts)
     }
 
     /// The items changed after revision `since`, in transcript order.
@@ -909,35 +927,62 @@ impl Store {
     /// `items_since`, or `None` when more than `most` items changed.
     pub fn items_since_at_most(&self, thread_id: &str, since: u64, most: usize) -> rusqlite::Result<Option<Vec<Item>>> {
         let connection = self.reader();
-        let mut statement = connection.prepare(
-            "SELECT payload FROM (SELECT payload, seq FROM items WHERE thread_id = ?1 AND rev > ?2 LIMIT ?3) ORDER BY seq",
-        )?;
-        let limit = i64::try_from(most.saturating_add(1)).unwrap_or(i64::MAX);
-        let payloads = statement.query_map(params![thread_id, since as i64, limit], |row| row.get::<_, String>(0))?;
-        let mut items = Vec::new();
-        for payload in payloads {
-            let payload = payload?;
-            if items.len() == most {
-                return Ok(None);
+        let connection = connection.unchecked_transaction()?;
+        let spans = forks::spans(&connection, thread_id)?;
+        let mut items: Vec<Item> = Vec::new();
+        // Its own first: what a fork changed of an item before them is read in that one's place.
+        let mut changed: HashSet<String> = HashSet::new();
+        for span in spans.iter().rev() {
+            if span.rev.is_some_and(|rev| rev <= since) {
+                continue;
             }
-            if let Ok(item) = serde_json::from_str(&payload) {
+            let own = span.rev.is_none();
+            let mut statement = connection.prepare(match own {
+                true => "SELECT payload FROM items WHERE thread_id = ?1 AND rev > ?2 LIMIT ?3",
+                false => {
+                    "SELECT payload FROM items WHERE thread_id = ?1 AND rev > ?2 AND +seq BETWEEN ?4 AND ?5 LIMIT ?3"
+                }
+            })?;
+            let limit = i64::try_from(most.saturating_add(1)).unwrap_or(i64::MAX);
+            let mut rows = match own {
+                true => statement.query(params![thread_id, since as i64, limit])?,
+                false => {
+                    let (from, through) = span.range();
+                    statement.query(params![span.holder, since as i64, limit, from, through])?
+                }
+            };
+            while let Some(row) = rows.next()? {
+                let Some(item) = forks::read(row.get_ref(0)?.as_str()?, span) else { continue };
+                if own && spans.len() > 1 {
+                    changed.insert(item.id.clone());
+                } else if changed.contains(&item.id) {
+                    continue;
+                }
                 items.push(item);
+                if items.len() > most {
+                    return Ok(None);
+                }
             }
         }
+        items.sort_by_key(|item| item.seq);
         Ok(Some(items))
+    }
+
+    /// The thread's items `filter` picks, in transcript order.
+    fn picked_items(&self, thread_id: &str, filter: &str, before: u64) -> rusqlite::Result<Vec<Item>> {
+        let Some(through) = before.checked_sub(1) else { return Ok(Vec::new()) };
+        let mut items = Vec::new();
+        forks::walk(&self.reader(), thread_id, ("payload", filter), (0, through), false, &mut |row, span| {
+            items.extend(forks::read(row.get_ref(0)?.as_str()?, span));
+            Ok(true)
+        })?;
+        Ok(items)
     }
 
     /// The tool calls before `seq` that started agents, in transcript order.
     pub fn agent_calls_before(&self, thread_id: &str, seq: u64) -> rusqlite::Result<Vec<Item>> {
-        let connection = self.reader();
         // Written as `items_starting_agents` is, so that it reads only those.
-        let mut statement = connection.prepare(
-            "SELECT payload FROM items WHERE thread_id = ?1 AND seq < ?2
-             AND json_extract(payload, '$.call.agent') IS NOT NULL ORDER BY seq",
-        )?;
-        let payloads =
-            statement.query_map(params![thread_id, seq.min(i64::MAX as u64) as i64], |row| row.get::<_, String>(0))?;
-        Ok(payloads.flatten().filter_map(|payload| serde_json::from_str(&payload).ok()).collect())
+        self.picked_items(thread_id, "json_extract(payload, '$.call.agent') IS NOT NULL", seq)
     }
 
     /// Hands `each` the thread's items from the one at `seq` on, going back when `back`, until it
@@ -949,60 +994,38 @@ impl Store {
         back: bool,
         mut each: impl FnMut(Item) -> bool,
     ) -> rusqlite::Result<()> {
-        let connection = self.reader();
-        let query = match back {
-            true => "SELECT payload FROM items WHERE thread_id = ?1 AND seq <= ?2 ORDER BY seq DESC",
-            false => "SELECT payload FROM items WHERE thread_id = ?1 AND seq >= ?2 ORDER BY seq",
-        };
-        let mut statement = connection.prepare(query)?;
-        let mut rows = statement.query(params![thread_id, seq.min(i64::MAX as u64) as i64])?;
-        while let Some(row) = rows.next()? {
-            let Ok(item) = serde_json::from_str(&row.get::<_, String>(0)?) else { continue };
-            if !each(item) {
-                break;
-            }
-        }
-        Ok(())
+        let range = if back { (0, seq) } else { (seq, u64::MAX) };
+        forks::walk(&self.reader(), thread_id, ("payload", "TRUE"), range, back, &mut |row, span| {
+            Ok(forks::read(row.get_ref(0)?.as_str()?, span).is_none_or(&mut each))
+        })
     }
 
     /// The thread's items, the newest first, as they are stored.
     pub fn walk_payloads(&self, thread_id: &str, mut each: impl FnMut(&str) -> bool) -> rusqlite::Result<()> {
-        let connection = self.reader();
-        let mut statement = connection.prepare("SELECT payload FROM items WHERE thread_id = ?1 ORDER BY seq DESC")?;
-        let mut rows = statement.query([thread_id])?;
-        while let Some(row) = rows.next()? {
-            if !each(row.get_ref(0)?.as_str()?) {
-                break;
-            }
-        }
-        Ok(())
+        forks::walk(&self.reader(), thread_id, ("payload", "TRUE"), (0, u64::MAX), true, &mut |row, _| {
+            Ok(each(row.get_ref(0)?.as_str()?))
+        })
     }
 
     /// The thread's own items from its last message on: what its last turn did. The messages
     /// `later` start the turn after it.
     pub fn last_turn(&self, thread_id: &str, later: &[String]) -> rusqlite::Result<Vec<Item>> {
-        let connection = self.reader();
-        let mut statement = connection.prepare("SELECT payload FROM items WHERE thread_id = ?1 ORDER BY seq DESC")?;
-        let mut rows = statement.query([thread_id])?;
         let mut items: Vec<Item> = Vec::new();
-        while let Some(row) = rows.next()? {
-            let Ok(item) = serde_json::from_str::<Item>(&row.get::<_, String>(0)?) else { continue };
+        self.walk_items(thread_id, u64::MAX, true, |item| {
             let starts = matches!(item.kind, ItemKind::User { .. } | ItemKind::Notice { .. });
             if starts && later.contains(&item.id) {
-                continue;
+                return true;
             }
             // The turn before ended here, after a message given too late for it.
             let ends = |item: &Item| matches!(item.kind, ItemKind::TurnEnd { .. });
             if ends(&item) && items.iter().any(ends) {
-                break;
+                return false;
             }
             if item.parent.is_none() {
                 items.push(item);
             }
-            if starts {
-                break;
-            }
-        }
+            !starts
+        })?;
         items.reverse();
         Ok(items)
     }
@@ -1024,28 +1047,22 @@ impl Store {
     /// The thread's own messages, notices, turn ends and replies with a program in them: what its
     /// programs and the turns that showed them are read from.
     pub fn program_items(&self, thread_id: &str) -> rusqlite::Result<Vec<Item>> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(
-            "SELECT payload FROM items WHERE thread_id = ?1 AND json_extract(payload, '$.parent') IS NULL
-                 AND (json_extract(payload, '$.type') IN ('user', 'notice', 'turn_end')
-                      OR (json_extract(payload, '$.type') = 'assistant'
-                          AND instr(json_extract(payload, '$.text'), '```openui') > 0))
-             ORDER BY seq",
-        )?;
-        let payloads = statement.query_map([thread_id], |row| row.get::<_, String>(0))?;
-        Ok(payloads.filter_map(|payload| serde_json::from_str(&payload.ok()?).ok()).collect())
+        let filter = "json_extract(payload, '$.parent') IS NULL
+             AND (json_extract(payload, '$.type') IN ('user', 'notice', 'turn_end')
+                  OR (json_extract(payload, '$.type') = 'assistant'
+                      AND instr(json_extract(payload, '$.text'), '```openui') > 0))";
+        self.picked_items(thread_id, filter, u64::MAX)
     }
 
     /// How many tools the thread's own agent called.
     pub fn tool_count(&self, thread_id: &str) -> rusqlite::Result<u64> {
-        let connection = self.reader();
-        let tools: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM items WHERE thread_id = ?1 AND json_extract(payload, '$.type') = 'tool'
-                 AND json_extract(payload, '$.parent') IS NULL",
-            [thread_id],
-            |row| row.get(0),
-        )?;
-        Ok(tools as u64)
+        let filter = "json_extract(payload, '$.type') = 'tool' AND json_extract(payload, '$.parent') IS NULL";
+        let mut tools = 0;
+        forks::walk(&self.reader(), thread_id, ("1", filter), (0, u64::MAX), false, &mut |_, _| {
+            tools += 1;
+            Ok(true)
+        })?;
+        Ok(tools)
     }
 
     /// The thread and id of each message whose attached files aren't all kept as media.
@@ -1066,13 +1083,19 @@ impl Store {
     }
 
     pub fn item(&self, thread_id: &str, item_id: &str) -> rusqlite::Result<Option<Item>> {
-        let payload: Option<String> = self
-            .reader()
-            .query_row("SELECT payload FROM items WHERE thread_id = ?1 AND id = ?2", [thread_id, item_id], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        Ok(payload.and_then(|payload| serde_json::from_str(&payload).ok()))
+        let connection = self.reader();
+        let connection = connection.unchecked_transaction()?;
+        for span in forks::spans(&connection, thread_id)?.iter().rev() {
+            let payload: Option<String> = connection
+                .prepare_cached("SELECT payload FROM items WHERE thread_id = ?1 AND id = ?2")?
+                .query_row([&span.holder, item_id], |row| row.get(0))
+                .optional()?;
+            let item = payload.and_then(|payload| forks::read(&payload, span));
+            if let Some(item) = item.filter(|item| span.rev.is_none() || span.holds(item.seq)) {
+                return Ok(Some(item));
+            }
+        }
+        Ok(None)
     }
 
     /// The messages that wait, by thread, in their order.
@@ -1235,7 +1258,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 (SELECT COUNT(*) FROM items
                  WHERE thread_id = t.id AND json_extract(payload, '$.type') = 'user'
                      AND json_extract(payload, '$.parent') IS NULL),
-                t.server_group, t.last_run
+                t.server_group, t.last_run, t.forked_from, t.merging
          FROM threads t
          {filter}
          {tail}"
@@ -1247,6 +1270,8 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
         let pull_request: Option<String> = row.get(20)?;
         let interruption: Option<String> = row.get(24)?;
         let last_run: Option<String> = row.get(45)?;
+        let forked_from: Option<String> = row.get(46)?;
+        let merging: Option<String> = row.get(47)?;
         let change: i64 = row.get(26)?;
         let parent: Option<String> = row.get(27)?;
         let at = |index| -> rusqlite::Result<Option<ThreadAt>> {
@@ -1291,6 +1316,8 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 }),
                 moved_to: at(38)?,
                 moved_from: at(39)?,
+                forked_from: forked_from.and_then(|json| serde_json::from_str(&json).ok()),
+                merging: merging.and_then(|json| serde_json::from_str(&json).ok()),
                 server_group: row.get(44)?,
                 terminals: Vec::new(),
                 dialogs: Vec::new(),

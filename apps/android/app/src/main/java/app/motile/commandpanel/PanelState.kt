@@ -971,9 +971,22 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             val thread = store.selectedThread
             val find = if (thread == null || store.shownAgent != null || store.selectedChat) emptyList() else listOf(
                 PanelItem("find", "Search in Thread", thread.title, PanelIcon.Glyph(Symbol.Search)) { store.openFind() }.keyed("find.open"),
-            ) + moveItems(thread) + projectItems(thread)
+            ) + forkItems(thread) + moveItems(thread) + projectItems(thread)
             return find + serverUpdates + always + settings + usage
         }
+
+    /** Forking the thread from its last reply, and merging it back into the one it was forked from. */
+    private fun forkItems(thread: ThreadInfo): List<PanelItem> {
+        val source = thread.mergesInto?.let(store::anyThread)
+        return listOfNotNull(
+            if (!thread.canFork) null else PanelItem("fork", "Fork", "Go on from the last reply in a new thread", PanelIcon.Glyph(Symbol.GitFork)) {
+                store.forks.fork(thread)
+            },
+            if (source == null) null else PanelItem("merge-back", "Merge Back", source.title, PanelIcon.Glyph(Symbol.GitMerge)) {
+                store.forks.mergeBack(thread)
+            },
+        )
+    }
 
     /** A move of the thread to each server it can go to; one that can't be reached is shown, and can't be chosen. */
     private fun moveItems(thread: ThreadInfo): List<PanelItem> {

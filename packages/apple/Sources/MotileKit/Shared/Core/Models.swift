@@ -693,6 +693,8 @@ struct Server: Equatable, Identifiable {
 
     /// Whether its threads can have side chats.
     var sideChats: Bool { protocolVersion >= 44 }
+    /// It forks threads and merges the forks back.
+    var forks: Bool { protocolVersion >= 68 }
 
     /// Whether its threads can be snoozed.
     var snoozes: Bool { protocolVersion >= 38 }
@@ -1373,6 +1375,10 @@ struct ThreadInfo: Equatable, Identifiable {
     let outOfReach: Bool
     /// It holds so many of the user's messages that deleting it asks for words to be typed.
     let long: Bool
+    /// Its replies can be forked. It can be forked from its last one while its agent rests.
+    let forks: Bool
+    /// The thread it was forked from, while it has something new to merge back there.
+    let mergesInto: String?
     /// The system dialogs open on its server's screen that may hold up its agent's commands.
     var dialogs: [ScreenDialog]
 
@@ -1424,6 +1430,8 @@ struct ThreadInfo: Equatable, Identifiable {
         readOnly = json.bool("read_only")
         outOfReach = json.bool("out_of_reach")
         long = json.bool("long")
+        forks = json.bool("forks")
+        mergesInto = json.optionalString("merges_into")
         dialogs = json.objects("dialogs").map(ScreenDialog.init(json:))
     }
 

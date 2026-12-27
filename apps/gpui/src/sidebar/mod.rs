@@ -163,6 +163,15 @@ pub fn thread_menu(store: &Entity<Store>, prompts: &Entity<ThreadPrompts>, threa
     } else {
         menu
     };
+    let (fork, merge) = (store.clone(), store.clone());
+    let (fork_id, merge_id) = (thread_id.to_string(), thread_id.to_string());
+    let menu = menu
+        .when(thread.can_fork(), |menu| {
+            menu.item("Fork", move |_, cx| fork.update(cx, |store, _| store.fork(&fork_id, None)))
+        })
+        .when(thread.merges_into.is_some(), |menu| {
+            menu.item("Merge Back", move |_, cx| merge.update(cx, |store, _| store.merge_back(&merge_id)))
+        });
     let (rename, delete) = (prompts.downgrade(), prompts.downgrade());
     let (rename_id, delete_id) = (thread_id.to_string(), thread_id.to_string());
     let targets = state.move_targets(thread);

@@ -14,6 +14,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use iroh::Endpoint;
 use motile_openui::ToolError;
+use motile_protocol::FORKS_PROTOCOL;
 use motile_protocol::auth_api::{
     DEFAULT_SERVER_ICON, Device, DeviceKind, Me, PushRegistration, ServerLink, device_name, server_icon,
 };
@@ -28,10 +29,10 @@ use motile_protocol::terminal::TerminalInput;
 use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
     Access, AccountSkills, AccountSwitching, Activity, Actor, Agent, AgentLimits, AllServers, Bot, BotFile, Bucket,
-    ComputerUse, ComputerUseState, ContinueSettings, CopiedBot, EveryServerSetting, FileKind, GroupChat, Item,
-    ItemKind, MachineStats, Media, Message, NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings,
-    Request, RunSettings, ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree,
-    WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, bot_project_id, group_of_project,
+    ComputerUse, ComputerUseState, ContinueSettings, CopiedBot, EveryServerSetting, FileKind, ForkPoint, GroupChat,
+    Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Preference, Preferences, Project,
+    PullRequestSettings, Request, RunSettings, ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch,
+    ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, bot_project_id, group_of_project,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -139,6 +140,17 @@ const SEARCH_PROTOCOL: u32 = 26;
 const UI_PROTOCOL: u32 = 34;
 /// The first protocol whose servers know side chats.
 const SIDE_CHAT_PROTOCOL: u32 = 44;
+
+/// A fork made on a server that the core waits to hear of, and then answers with.
+struct Forking {
+    id: u64,
+    server_id: String,
+    source_id: String,
+    thread_id: String,
+    /// Its first message.
+    message: Option<Outgoing>,
+}
+
 /// The first protocol whose servers find in a thread for a client that lacks some of it.
 const FIND_PROTOCOL: u32 = 64;
 /// How long the search has to stay as it is before the servers are asked.
@@ -248,6 +260,11 @@ enum Input {
     DeleteFailed {
         server_id: String,
         thread_ids: Vec<String>,
+    },
+    /// A server forked a thread, or refused to.
+    Forked {
+        forking: Forking,
+        result: Result<(), String>,
     },
     /// The server refused what a client shows already, which the client takes back.
     ThreadRefused {
@@ -908,6 +925,7 @@ struct Core {
     icons_asked: HashSet<String>,
     /// The threads asked to be deleted, until their servers say they are.
     deleting: HashSet<String>,
+    forking: Vec<Forking>,
     /// The threads this client asked to archive, with when they had gone quiet then, so a thread
     /// is asked once until something happens in it again.
     auto_archived: HashMap<String, f64>,
@@ -1175,6 +1193,7 @@ fn load(
         ticks: 0,
         icons_asked: HashSet::new(),
         deleting: HashSet::new(),
+        forking: Vec::new(),
         auto_archived: HashMap::new(),
         deleting_servers: HashSet::new(),
         search: Search::default(),
@@ -1347,6 +1366,69 @@ impl Core {
         let protocol = server.info.as_ref().map_or(0, |info| info.protocol);
         let thread = server.threads.get(thread_id);
         protocol >= SIDE_CHAT_PROTOCOL && thread.is_some_and(|thread| thread.parent.is_none() && !is_chat(thread))
+    }
+
+    fn commands_of(&self, server_id: &str, thread_id: Option<&str>) -> skills::Commands {
+        let Some(thread_id) = thread_id else { return skills::Commands::default() };
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        let thread = server.and_then(|server| server.threads.get(thread_id));
+        skills::Commands {
+            side_chats: self.can_have_side_chats(server_id, thread_id),
+            forks: thread.is_some_and(|thread| !thread.running && has_replies_to_fork(server, thread)),
+        }
+    }
+
+    /// Has the server fork the thread, and sends the fork its first message once it is there.
+    fn fork(&mut self, id: u64, server_id: String, source_id: String, turn: Option<String>, first: Option<Outgoing>) {
+        let link = match self.link(&server_id) {
+            Ok(link) => link,
+            Err(error) => return self.reply(id, Err(error)),
+        };
+        let thread_id = uuid::Uuid::new_v4().to_string();
+        let message = first.map(|first| Outgoing { thread_id: thread_id.clone(), ..first });
+        let at = ForkPoint { thread_id: source_id.clone(), turn };
+        let request = Request::Fork { id: thread_id.clone(), at };
+        let forking = Forking { id, server_id, source_id, thread_id, message };
+        let inputs = self.inputs.clone();
+        tokio::spawn(async move {
+            let result = link.request(&request).await.map_err(error_text);
+            let result = match result {
+                Ok(Message::Sent { .. }) => Ok(()),
+                Ok(other) => Err(unexpected(&other)),
+                Err(error) => Err(error),
+            };
+            let _ = inputs.send(Input::Forked { forking, result });
+        });
+    }
+
+    fn forked(&mut self, forking: Forking, result: Result<(), String>) {
+        if let Err(error) = result {
+            return self.reply(forking.id, Err(error));
+        }
+        self.forking.push(forking);
+        self.answer_forks();
+    }
+
+    /// Answers with the forks whose servers have told of them by now.
+    fn answer_forks(&mut self) {
+        let servers = &self.servers;
+        let told_of = |forking: &Forking| {
+            let server = servers.iter().find(|server| server.device.public_key == forking.server_id);
+            server.is_none_or(|server| server.threads.contains_key(&forking.thread_id))
+        };
+        let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.forking).into_iter().partition(told_of);
+        self.forking = waiting;
+        for forking in ready {
+            let message_id = forking.message.as_ref().map(|message| message.id.clone());
+            let answer =
+                json!({ "message_id": message_id, "thread_id": forking.thread_id, "fork_of": forking.source_id });
+            self.reply(forking.id, Ok(answer));
+            if let Some(message) = forking.message {
+                self.outbox.add(&self.cache, message);
+                self.emit_outbox();
+                self.send_outbox();
+            }
+        }
     }
 
     /// The threads the agent of a composer on the server can read, for its `@` menu: those of the
@@ -1712,6 +1794,7 @@ impl Core {
                 self.emit_projects(&server_id, projects);
             }
             Input::DeleteFailed { server_id, thread_ids } => self.set_deleting(&server_id, &thread_ids, false),
+            Input::Forked { forking, result } => self.forked(forking, result),
             Input::ThreadRefused { server_id, thread_id } => self.tell_again(&server_id, &thread_id),
             Input::ServerDeleteFailed { server_id } => {
                 self.deleting_servers.remove(&server_id);
@@ -3856,6 +3939,17 @@ impl Core {
         threads.into_iter().map(view).collect()
     }
 
+    /// Tells the clients of the forks of a thread that is gone, which can't be merged back any more.
+    fn emit_forks_of(&self, server_id: &str, source_id: &str) {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else { return };
+        let is_fork = |thread: &&Thread| {
+            thread.forked_from.as_ref().is_some_and(|forked| forked.unmerged && forked.thread_id == source_id)
+        };
+        for view in self.thread_views(server_id, server.threads.values().filter(is_fork)) {
+            self.emit(Event::ThreadUpsert { thread: Box::new(view) });
+        }
+    }
+
     fn view_with(
         &self,
         server: Option<&Server>,
@@ -3875,7 +3969,17 @@ impl Core {
             settings: picked.clone(),
             switches_to: picked.switches_from(&running).then(|| settings_label(server, picked)),
         });
-        ThreadView { deleting: self.deleting.contains(&thread.id), pick, ..view }
+        let forks = has_replies_to_fork(server, thread);
+        let merges_into = thread.forked_from.as_ref().filter(|forked| forks && forked.unmerged && !thread.running);
+        let is_here = |id: &str| server.is_some_and(|server| server.threads.contains_key(id));
+        let merges_into = merges_into.filter(|forked| forked.server.is_none() && is_here(&forked.thread_id));
+        ThreadView {
+            deleting: self.deleting.contains(&thread.id),
+            pick,
+            forks,
+            merges_into: merges_into.map(|forked| forked.thread_id.clone()),
+            ..view
+        }
     }
 
     /// Keeps what the user picked for the thread's next message, and shows it.
@@ -4913,6 +5017,7 @@ impl Core {
                     self.emit_projects(server_id, projects);
                 }
                 self.refollow(server_id, &thread_id);
+                self.answer_forks();
                 self.schedule_relay(RELAY_AFTER_CHANGE);
             }
             Message::ThreadDeleted { thread_id } => {
@@ -4922,7 +5027,8 @@ impl Core {
                 self.open.remove(&thread_id);
                 self.followed.remove(&thread_id);
                 let removed = self.server_mut(server_id).and_then(|server| server.threads.remove(&thread_id));
-                self.emit(Event::ThreadDeleted { thread_id });
+                self.emit(Event::ThreadDeleted { thread_id: thread_id.clone() });
+                self.emit_forks_of(server_id, &thread_id);
                 let parent = removed.and_then(|thread| thread.parent).map(|parent| parent.thread_id);
                 self.emit_ancestors(server_id, parent.as_deref());
                 if let Some(parent) = &parent {
@@ -6879,9 +6985,9 @@ impl Core {
                 let Some(of) = of.filter(|_| skills::typed(&before_cursor).is_some()) else {
                     return self.reply(id, Ok(serde_json::to_value(skills::Menu::default()).unwrap_or_default()));
                 };
-                let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
+                let commands = self.commands_of(&server_id, thread_id.as_deref());
                 self.answer_with_offers(id, server_id, of, true, move |offered, _| {
-                    let menu = skills::menu(&before_cursor, offered, side_chats);
+                    let menu = skills::menu(&before_cursor, offered, commands);
                     serde_json::to_value(menu.unwrap_or_default()).unwrap_or_default()
                 });
             }
@@ -6891,24 +6997,36 @@ impl Core {
             }
             Command::SkillChips { server_id, project_id, account, text, thread_id, wait } => {
                 let members = thread_id.as_deref().and_then(|thread| self.chat_of(thread)).unwrap_or_default();
-                let side_chats = thread_id.as_ref().is_some_and(|thread| self.can_have_side_chats(&server_id, thread));
+                let commands = self.commands_of(&server_id, thread_id.as_deref());
                 let named = self.named();
                 let of = self.skills_of(&server_id, project_id, account, thread_id.as_deref());
                 let of = of.filter(|_| !motile_protocol::skills::mentions(&text).is_empty());
                 let waiting = !wait && of.as_ref().is_some_and(|of| self.lacks_skills(&server_id, of));
                 let Some(of) = of.filter(|_| !waiting) else {
-                    let chips = with_mentions(skills::chips(&text, &[], &named, side_chats), &text, &members);
+                    let chips = with_mentions(skills::chips(&text, &[], &named, commands), &text, &members);
                     return self.reply(id, Ok(json!({ "chips": chips, "waiting": waiting })));
                 };
                 self.answer_with_offers(id, server_id, of, false, move |offered, listed| {
                     let skills: Vec<Skill> = offered.iter().map(|offer| offer.skill.clone()).collect();
-                    let chips = with_mentions(skills::chips(&text, &skills, &named, side_chats), &text, &members);
+                    let chips = with_mentions(skills::chips(&text, &skills, &named, commands), &text, &members);
                     json!({ "chips": chips, "answering": skills::answering_view(&text, listed) })
                 });
             }
             Command::Send { server_id, thread_id, new_thread, text, attachments, now, shown, side_chat_of } => {
                 if let Err(error) = self.link(&server_id) {
                     return self.reply(id, Err(error));
+                }
+                let forked = thread_id.as_ref().filter(|_| side_chat_of.is_none() && new_thread.is_none());
+                if let Some(source_id) = forked
+                    && let Some(message) = skills::fork_message(&text)
+                    && self.commands_of(&server_id, Some(source_id)).forks
+                {
+                    let message = (!message.is_empty() || !attachments.is_empty()).then(|| message.to_string());
+                    let source_id = source_id.clone();
+                    let runs_with = self.picks.of(&source_id).cloned();
+                    let first = message
+                        .map(|text| Outgoing { runs_with, ..outgoing(&server_id, "", text, attachments, now, shown) });
+                    return self.fork(id, server_id, source_id, None, first);
                 }
                 let asked = thread_id.as_deref().and_then(|parent| Some((parent, skills::side_question(&text)?)));
                 let (thread_id, mut new_thread, text, side_chat_of) = match (asked, side_chat_of, new_thread) {
@@ -6950,31 +7068,17 @@ impl Core {
                 let Some(thread_id) = thread_id.or(draft_id) else {
                     return self.reply(id, Err("No thread was given.".to_string()));
                 };
-                let message_id = uuid::Uuid::new_v4().to_string();
                 let runs_with = self.picks.of(&thread_id).filter(|_| new_thread.is_none()).cloned();
-                let message = Outgoing {
-                    id: message_id.clone(),
-                    server_id,
-                    thread_id: thread_id.clone(),
-                    new_thread,
-                    text,
-                    attachments,
-                    now,
-                    side_chats: Vec::new(),
-                    time_zone: crate::outbox::device_time_zone(),
-                    runs_with,
-                    shown,
-                    sent_at: motile_protocol::now(),
-                    tries: 0,
-                    error: None,
-                    on_the_way: false,
-                };
+                let sent = outgoing(&server_id, &thread_id, text, attachments, now, shown);
+                let message = Outgoing { new_thread, runs_with, ..sent };
+                let message_id = message.id.clone();
                 self.outbox.add(&self.cache, message);
                 let answer = json!({ "message_id": message_id, "thread_id": thread_id, "side_chat_of": side_chat_of });
                 self.reply(id, Ok(answer));
                 self.emit_outbox();
                 self.send_outbox();
             }
+            Command::Fork { server_id, thread_id, turn } => self.fork(id, server_id, thread_id, turn, None),
             Command::UpdateServer { server_id, when } => {
                 let link = match self.link(&server_id) {
                     Ok(link) => link,
@@ -9796,6 +9900,8 @@ fn view_of(
         deleting: false,
         long: thread.is_long(),
         pick: None,
+        forks: false,
+        merges_into: None,
         thread: thread.clone(),
         server_id: server_id.to_string(),
         children,
@@ -9808,6 +9914,44 @@ fn chat_names(server: &Server) -> impl Iterator<Item = (String, String)> + '_ {
     let groups =
         server.groups.values().map(|group| (motile_protocol::wire::group_project_id(&group.id), group.title.clone()));
     bots.chain(groups)
+}
+
+/// Whether the thread has a finished reply a fork can go on from, on a server that knows forks.
+fn has_replies_to_fork(server: Option<&Server>, thread: &Thread) -> bool {
+    let knows_forks =
+        |server: &Server| !server.removed && server.info.as_ref().is_some_and(|info| info.protocol >= FORKS_PROTOCOL);
+    server.is_some_and(knows_forks)
+        && (thread.turn_ended_at.is_some() || thread.forked_from.is_some())
+        && thread.moved_to.is_none()
+        && !is_chat(thread)
+}
+
+/// A message on its way to the server, which hasn't been sent yet.
+fn outgoing(
+    server_id: &str,
+    thread_id: &str,
+    text: String,
+    attachments: Vec<String>,
+    now: bool,
+    shown: Value,
+) -> Outgoing {
+    Outgoing {
+        id: uuid::Uuid::new_v4().to_string(),
+        server_id: server_id.to_string(),
+        thread_id: thread_id.to_string(),
+        new_thread: None,
+        text,
+        attachments,
+        now,
+        side_chats: Vec::new(),
+        time_zone: crate::outbox::device_time_zone(),
+        runs_with: None,
+        shown,
+        sent_at: motile_protocol::now(),
+        tries: 0,
+        error: None,
+        on_the_way: false,
+    }
 }
 
 /// A bot's chat, which is never listed as a thread.
@@ -10409,6 +10553,8 @@ mod tests {
             parent: None,
             moved_to: None,
             moved_from: None,
+            forked_from: None,
+            merging: None,
             server_group: None,
             terminals: Vec::new(),
             dialogs: Vec::new(),

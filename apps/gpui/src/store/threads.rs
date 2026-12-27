@@ -481,6 +481,7 @@ impl Store {
         let switches_to = existing.as_ref().and_then(|thread| thread.switches_to().cloned());
         let steers = existing.is_some() && self.steers() != alternate && switches_to.is_none();
         let asks_on_the_side = self.asks_on_the_side(&text);
+        let forks = existing.as_ref().is_some_and(|thread| self.asks_to_fork(thread, &text));
         let command = if let Some(thread) = &existing {
             Command::Send {
                 server_id: thread.server_id.clone(),
@@ -560,6 +561,9 @@ impl Store {
         if asks_on_the_side {
             let question = motile_core::skills::side_question(&text).unwrap_or_default().to_string();
             return self.ask_on_the_side(command, key, text, question, attached);
+        }
+        if forks {
+            return self.send_fork(command, key, text, attached);
         }
         // The server queues what is sent while the agent works, unless the message steers it.
         let queued = existing.is_some() && self.activity.running && !steers;
@@ -1533,6 +1537,8 @@ mod tests {
             moved: None,
             read_only: false,
             out_of_reach: false,
+            forks: false,
+            merges_into: None,
             long: false,
             pick: None,
         }

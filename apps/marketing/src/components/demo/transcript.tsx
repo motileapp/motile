@@ -4,6 +4,7 @@ import {
   ChevronRightIcon,
   CopyIcon,
   FileTextIcon,
+  GitForkIcon,
   GlobeIcon,
   PencilIcon,
   ReplyIcon,
@@ -266,6 +267,7 @@ function TurnEnd({ worked }: { worked?: string }) {
       {worked}
       <CopyIcon className="size-4" />
       <ReplyIcon className="size-4" />
+      <GitForkIcon className="size-4" />
     </div>
   )
 }

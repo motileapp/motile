@@ -1121,6 +1121,16 @@ struct CommandPanel: View {
                 store.startSideChat()
             })
         }
+        if store.forks(thread) {
+            items.append(PanelItem(id: "fork", title: "Fork", detail: "Go on from the last reply in a new thread", icon: .symbol(.gitFork)) {
+                store.fork(thread)
+            })
+        }
+        if let source = thread.mergesInto.flatMap(store.anyThread) {
+            items.append(PanelItem(id: "merge-back", title: "Merge Back", detail: source.title, icon: .symbol(.gitMerge)) {
+                store.mergeBack(thread)
+            })
+        }
         if thread.busy {
             var stop = PanelItem(id: "stop", title: "Stop the Agent", detail: "", icon: .symbol(.circleStop)) { store.stop() }
             stop.keys = store.shortcuts.label("thread.stop")

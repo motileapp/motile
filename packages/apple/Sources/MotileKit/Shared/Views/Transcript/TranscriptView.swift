@@ -59,6 +59,9 @@ final class TranscriptView: FlippedView, RowOwner {
     /// replies can't be quoted.
     var onQuote: ((String, String) -> Void)?
     var onReply: ((String) -> Void)?
+    /// Forks the thread after the turn that ended with the item, while `offersForks` says it can.
+    var onFork: ((String) -> Void)?
+    var offersForks: () -> Bool = { false }
     /// Starts a side chat that quotes the words of a row's reply, while `startsSideChats` says it can.
     var onSideChat: ((String, String) -> Void)?
     var startsSideChats: () -> Bool = { false }
@@ -1842,6 +1845,8 @@ final class TranscriptView: FlippedView, RowOwner {
     var quotesReplies: Bool { onQuote != nil }
     func quote(_ words: String, rowID: String) { onQuote?(words, rowID) }
     func reply(to rowID: String) { onReply?(rowID) }
+    var forksReplies: Bool { offersForks() }
+    func fork(after itemID: String) { onFork?(itemID) }
     var quotesInSideChats: Bool { onSideChat != nil && startsSideChats() }
     func sideChat(quoting words: String, rowID: String) { onSideChat?(words, rowID) }
 

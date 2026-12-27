@@ -405,7 +405,7 @@ fn span_token(span: SkillSpan) -> InlineToken {
 fn skill_chip(text: &str, range: Range<usize>, token: &InlineToken, cx: &App) -> Option<SkillChip> {
     let command = match kind_of(token, cx) {
         skill_chip::Kind::Skill => false,
-        skill_chip::Kind::Command => true,
+        skill_chip::Kind::Command | skill_chip::Kind::Fork => true,
         _ => return None,
     };
     Some(SkillChip {
@@ -475,7 +475,7 @@ pub(super) fn kind_of(token: &InlineToken, cx: &App) -> skill_chip::Kind {
         return skill_chip::Kind::Server(server_icon(mention.key, mention.group, cx));
     }
     match text.chars().next() {
-        Some('/') => skill_chip::Kind::Command,
+        Some('/') => skill_chip::Kind::command(&text[1..]),
         Some('[') if text.contains(&format!("]({}", motile_protocol::quotes::QUOTE)) => skill_chip::Kind::Quote,
         Some('[') if text.contains(&format!("]({}", motile_protocol::quotes::REPLY)) => skill_chip::Kind::Reply,
         Some('[') => skill_chip::Kind::Thread,

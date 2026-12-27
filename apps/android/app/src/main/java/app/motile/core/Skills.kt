@@ -45,14 +45,19 @@ data class GroupAnswering(
 }
 
 /**
- * What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, a file
+ * What a chip stands for: a skill by its `$name`, Motile's own side chat or fork command, a thread a link names, a reply a link quotes or answers, a file
  * of the thread's folder a reply points at, a model or a server a message names, or a bot an @mention or its link names.
  */
 enum class ChipKind {
-    Skill, Command, Thread, Quote, Reply, File, Model, Server, Member;
+    Skill, Command, Fork, Thread, Quote, Reply, File, Model, Server, Member;
 
     /** A link's chip, which is one as soon as the link is whole. */
     val isLink: Boolean get() = this == Thread || this == Quote || this == Reply || this == Server
+
+    companion object {
+        /** The kind of the chip of one of Motile's own commands. */
+        fun command(name: String): ChipKind = if (name == "fork") Fork else Command
+    }
 }
 
 /** The file a reply's chip opens: its path in the thread's folder, the lines it points at, counted from 1, and the path as the reply writes it. */
@@ -61,7 +66,7 @@ data class ChipFile(val path: String, val line: Int? = null, val endLine: Int? =
 }
 
 /**
- * A chip of a text, in UTF-16 units as Kotlin's strings count: a skill it starts by its `$name`, the side chat command it starts with,
+ * A chip of a text, in UTF-16 units as Kotlin's strings count: a skill it starts by its `$name`, the command of Motile's own it starts with,
  * a thread it links to, with the `url` that opens it, a reply it quotes or answers, a file a reply points at, or a model or a server it
  * names. `written` is what a thread's, a quote's, a file's, a model's or a server's chip stands for in the text, which copying gives.
  */
@@ -78,7 +83,7 @@ data class SkillSpan(
             json.obj("thread") != null -> ChipKind.Thread
             json.obj("file") != null -> ChipKind.File
             mention != null -> mention.kind
-            json.bool("command") -> ChipKind.Command
+            json.bool("command") -> ChipKind.command(json.string("name"))
             else -> ChipKind.Skill
         },
         json.obj("thread")?.string("url"),
@@ -247,7 +252,7 @@ fun AppStore.pickSkill(row: SkillRow? = null) {
     val kind = when {
         picked.mention != null -> picked.mention.kind
         picked.link != null -> ChipKind.Thread
-        picked.command -> ChipKind.Command
+        picked.command -> ChipKind.command(picked.name)
         else -> ChipKind.Skill
     }
     skillPick = SkillPick((skillPick?.id ?: 0) + 1, picked.name, picked.label, kind, picked.link, picked.mention)

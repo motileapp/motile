@@ -141,6 +141,12 @@ impl RowContext {
         !self.agent && self.side_chat.is_none()
     }
 
+    /// The thread, where its replies offer to fork it after them.
+    fn forked_thread(&self, cx: &App) -> Option<String> {
+        let thread_id = self.thread_id.clone().filter(|_| !self.agent)?;
+        self.store.read(cx).forks_replies(&thread_id).then_some(thread_id)
+    }
+
     /// Since when Show in Chat lit the image or the video `media` of the row. While it waits for the
     /// picture, it lights once the picture is `shown`.
     pub fn media_lit_at(&self, row_id: &str, media: &str, shown: bool, cx: &mut App) -> Option<Instant> {
@@ -2945,8 +2951,8 @@ fn change_entry(
         })
 }
 
-/// Closes a turn: a way to copy the reply and, in the thread's own transcript, one to answer it,
-/// when it ended and, unless its fold says so, how long it took.
+/// Closes a turn: a way to copy the reply and, in the thread's own transcript, one to answer it, one to
+/// fork the thread after it, when it ended and, unless its fold says so, how long it took.
 fn turn_end_row(
     model: &RowModel,
     stopped: bool,
@@ -2965,7 +2971,7 @@ fn turn_end_row(
     let copy = meta_copy_button(&model.row.id, "Copy reply", ctx, move |cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(reply_text(&rows, &row_id)));
     });
-    let buttons = std::iter::once(copy).chain(reply_button(model, ctx)).collect();
+    let buttons = std::iter::once(copy).chain(reply_button(model, ctx)).chain(fork_button(model, ctx, cx)).collect();
     div().h(px(TURN_END_HEIGHT)).child(message_meta(&model.row.id, stamp, false, buttons, ctx, cx)).into_any_element()
 }
 
@@ -2978,6 +2984,16 @@ fn reply_button(model: &RowModel, ctx: &RowContext) -> Option<ActionButton> {
             .surface(Surface::Background)
             .on_click(move |_, _, cx| store.update(cx, |store, cx| store.reply_to(&row_id, cx)))
     })
+}
+
+/// The button that forks the thread after the turn the row ends.
+fn fork_button(model: &RowModel, ctx: &RowContext, cx: &App) -> Option<ActionButton> {
+    let thread_id = ctx.forked_thread(cx)?;
+    let (store, turn) = (ctx.store.clone(), model.row.item.clone());
+    let button = ActionButton::icon(SharedString::from(format!("fork-{}", model.row.id)), "git-fork", "Fork from here")
+        .surface(Surface::Background)
+        .on_click(move |_, _, cx| store.update(cx, |store, _| store.fork(&thread_id, Some(turn.clone()))));
+    Some(button)
 }
 
 /// The reply that ends at the row: every stretch of prose and code back to the user's message.
@@ -3459,6 +3475,18 @@ fn moved_row(model: &RowModel, moved: &Moved, ctx: &RowContext, cx: &App) -> Any
     })
 }
 
+/// Which thread this one was forked from, or which fork of it was merged back. It opens that thread.
+fn fork_row(model: &RowModel, label: &str, url: &str, merged: bool, ctx: &RowContext, cx: &App) -> AnyElement {
+    let (store, url) = (ctx.store.clone(), url.to_string());
+    let symbols = (if merged { "git-merge" } else { "git-fork" }, Some("arrow-up-right"));
+    note_line(model, ctx, label, symbols, colors(cx).process, true, cx, move |cx| {
+        store.update(cx, |store, cx| {
+            store.open_thread_link(&url, cx);
+            cx.notify();
+        })
+    })
+}
+
 /// The widths of the two labels: as wide as they are where they fit, else the shorter one whole
 /// and the other what is left, or each half.
 fn fitted(from: f32, to: f32, room: f32) -> (f32, f32) {
@@ -3504,6 +3532,7 @@ fn beside_bubbles(model: &RowModel) -> bool {
             | RowKind::Gap
             | RowKind::Time { .. }
             | RowKind::Moved { .. }
+            | RowKind::Fork { .. }
     )
 }
 
@@ -3543,6 +3572,7 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
         RowKind::ShowScreen => show_screen_row(model, ctx, cx),
         RowKind::Gap => gap_row(model, ctx, cx),
         RowKind::Moved { moved } => moved_row(model, moved, ctx, cx),
+        RowKind::Fork { label, url, merged } => fork_row(model, label, url, *merged, ctx, cx),
         RowKind::Queued { text, skills, attachments, status, switches_to, sends, .. } => {
             let files: Vec<AttachedFile> = attachments.iter().map(AttachedFile::from).collect();
             let message = Message { text, links: Vec::new(), skills: prose::skill_ranges(text, skills) };

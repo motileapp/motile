@@ -24,8 +24,8 @@ use super::routines::RoutineTurn;
 use super::{Hub, LINK_USE_TOLD_AFTER, Live, file_name};
 use crate::links::Links;
 use crate::mcp::{
-    AgentStatus, AnswerAgent, ApproveAgent, CompactAgent, GitStatusOf, LinkPullRequest, MessageAgent, ReadPullRequest,
-    ReadThread, StopAgent, ThreadQueue, UpdateThread,
+    AgentStatus, AnswerAgent, ApproveAgent, CompactAgent, ForkThread, GitStatusOf, LinkPullRequest, MergeBack,
+    MessageAgent, ReadPullRequest, ReadThread, StopAgent, ThreadQueue, UpdateThread,
 };
 use crate::store::Store;
 
@@ -338,6 +338,15 @@ impl Hub {
                 serde_json::to_value(self.stop_child(caller, &self.thread_id_of(&request.id)?).await?)?
             }
             "create_thread" => self.create_thread(caller, read(arguments)?).await?,
+            "fork_thread" => {
+                let mut request: ForkThread = read(arguments)?;
+                request.thread_id = thread_id(request.thread_id.take())?;
+                self.fork_thread(caller, request).await?
+            }
+            "merge_back" => {
+                let request: MergeBack = read(arguments)?;
+                self.merge_thread_back(caller, &self.thread_id_of(&request.thread_id)?).await?
+            }
             "list_threads" => self.list_threads(read(arguments)?).await?,
             "update_thread" => {
                 let mut request: UpdateThread = read(arguments)?;
@@ -1258,6 +1267,8 @@ fn stand_in(remote: &RemoteCaller, project: Option<Project>) -> Thread {
         parent: None,
         moved_to: None,
         moved_from: None,
+        forked_from: None,
+        merging: None,
         server_group: None,
         terminals: Vec::new(),
         dialogs: Vec::new(),

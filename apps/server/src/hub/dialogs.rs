@@ -141,6 +141,7 @@ impl Hub {
             side_chats: Vec::new(),
             runs_with: None,
             switches_to: None,
+            merged: None,
         });
         let index = live.queued.len() - 1;
         let steered = live.steer(&self.store, index)?;

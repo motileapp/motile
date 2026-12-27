@@ -102,13 +102,13 @@ struct SkillSpan {
         quote = json.object("quote").flatMap(QuoteLink.init(json:))
         mention = ChipMention(json: json)
         kind = quote.map { $0.isReply ? .reply : .quote }
-            ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? (json.bool("command") ? .command : .skill))
+            ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? (json.bool("command") ? .command(json.string("name")) : .skill))
         switch kind {
         case .thread: written = thread?.string("written") ?? ""
         case .quote, .reply: written = quote?.written ?? ""
         case .file: written = file?.string("written") ?? ""
         case .model, .server, .member: written = mention?.written ?? ""
-        case .command: written = "/" + json.string("name")
+        case .command, .fork: written = "/" + json.string("name")
         case .skill: written = "$" + json.string("name")
         }
     }
@@ -179,6 +179,7 @@ extension Symbol {
         case "message-square": self = .messageSquare
         case "message-square-text": self = .messageSquareText
         case "messages-square": self = .messagesSquare
+        case "git-fork": self = .gitFork
         case "link": self = .link
         case "link-2": self = .link2
         case "unlink": self = .unlink
@@ -364,7 +365,7 @@ extension AppStore {
         skillPick = switch (row.mention, row.link, row.source == "Motile") {
         case (let mention?, _, _): SkillPick(id: id, label: row.label, kind: mention.kind, written: mention.written, mention: mention)
         case (nil, let link?, _): SkillPick(id: id, label: row.label, kind: .thread, written: link)
-        case (nil, nil, true): SkillPick(id: id, label: row.label, kind: .command, written: "/" + row.name)
+        case (nil, nil, true): SkillPick(id: id, label: row.label, kind: .command(row.name), written: "/" + row.name)
         case (nil, nil, false): SkillPick(id: id, label: row.label, kind: .skill, written: "$" + row.name)
         }
         closeSkillMenu()

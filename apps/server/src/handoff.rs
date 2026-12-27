@@ -1,7 +1,7 @@
 //! What an agent is told of a thread that went on without it: the items it didn't see, each
 //! whole or not at all, as many as its context has room for, and how to read the rest.
 
-use motile_protocol::wire::{Actor, Item, ItemKind, ToolCall, ToolStatus};
+use motile_protocol::wire::{Actor, ForkSource, ForkedFrom, Item, ItemKind, ToolCall, ToolStatus};
 use serde_json::{Value, json};
 
 use crate::agents::PLAN_TOOL;
@@ -157,6 +157,68 @@ pub fn side_chat(parent_id: &str, parent_items: Option<&[Item]>, budget: usize) 
     })
 }
 
+/// What the first turn of a fork is told before the user's message: `framing`, and as many of `items` in
+/// `range` as there is room for. Its session goes on from the other thread's when they are left out.
+pub fn fork(
+    thread_id: &str,
+    framing: &str,
+    history: Option<(Range, &[Item])>,
+    message_seq: u64,
+    budget: usize,
+) -> Result<Handoff, NoRoom> {
+    let room = budget.checked_sub(framing.len() + 2).ok_or(NoRoom)?;
+    let opening = "Here is what was said before.";
+    let digest = match history {
+        Some((range, items)) => select(thread_id, items, range, message_seq, room, opening)?,
+        None => None,
+    };
+    Ok(match digest {
+        Some(digest) => Handoff { header: format!("{framing}\n\n{}", digest.header), ..digest },
+        None => Handoff { header: framing.to_string(), items: vec![], covered: vec![], omitted: vec![], through: 0 },
+    })
+}
+
+pub fn fork_framing(forked: &ForkedFrom, title: &str, folder: &str) -> String {
+    let id = &forked.thread_id;
+    let was = match forked.was {
+        ForkSource::SideChat => {
+            " That one is a side chat, and this one isn't: do what the user asks here as in any thread."
+        }
+        ForkSource::Agent => {
+            " An agent started that one for a task of its own. This one is the user's: nothing you say here is \
+             reported to that agent."
+        }
+        ForkSource::Thread => "",
+    };
+    format!(
+        "This thread was forked from the thread \"{title}\" ({id}). It goes on from that conversation up to the \
+         reply it was forked at, and what is said in either from here on doesn't reach the other.{was} Both work in \
+         the same folder, {folder}. Its files may have changed since that reply, and the other thread's agent may be \
+         changing them now, so read a file again before you rely on it or edit it."
+    )
+}
+
+/// What the agent of a thread is told of its fork `thread_id` that was merged back, with the user's
+/// message: what was said there after `after` up to `through`, as much of it as there is room for.
+/// `None` when nothing was.
+pub fn merged_back(
+    thread_id: &str,
+    title: &str,
+    items: &[Item],
+    after: u64,
+    through: u64,
+    budget: usize,
+) -> Option<String> {
+    let opening = format!(
+        "The user merged the fork \"{title}\" of this thread back into it. This is what was said and done there \
+         since, in the same folder, so its changes to files are there already."
+    );
+    let told = select(thread_id, items, Range::After(after), through + 1, budget, &opening).ok()??;
+    let items = told.items.iter().map(HistoricalItem::rendered);
+    let parts: Vec<String> = std::iter::once(told.header.clone()).chain(items).collect();
+    Some(format!("<merged_fork>\n{}\n</merged_fork>", parts.join("\n\n")))
+}
+
 fn side_chat_framing(parent_id: &str) -> String {
     format!(
         "You are in a side chat beside the main thread {parent_id}. The user opened it to ask about that \
@@ -179,10 +241,17 @@ fn select(
         Range::After(seen) => item.seq > seen && item.seq < message_seq,
     };
     let quiet = quiet_turns(items);
+    // The message this comes with tells of what was merged back right before it.
+    let last_message = items
+        .iter()
+        .filter(|item| item.seq < message_seq && matches!(item.kind, ItemKind::User { .. }))
+        .map(|item| item.seq)
+        .max();
+    let told_later = |item: &&Item| matches!(item.kind, ItemKind::MergedBack { told, .. } if !told || last_message.is_none_or(|last| item.seq > last));
     let covered: Vec<HistoricalItem> = items
         .iter()
         .filter(|item| item.parent.is_none() && !quiet.contains(&item.seq))
-        .filter(in_range)
+        .filter(|item| in_range(item) && !told_later(item))
         .filter_map(historical)
         .collect();
     let (Some(first), Some(last)) = (covered.first(), covered.last()) else { return Ok(None) };
@@ -286,6 +355,7 @@ fn historical(item: &Item) -> Option<HistoricalItem> {
             let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
             ("plan", Role::Assistant, "done".to_string(), input["plan"].as_str().unwrap_or_default().to_string())
         }
+        ItemKind::MergedBack { text, .. } => ("merged_fork", Role::User, "done".to_string(), text.clone()),
         ItemKind::Error { message, .. } => ("error", Role::Assistant, "done".to_string(), message.clone()),
         ItemKind::TurnEnd { summary } if summary.stopped => {
             ("interrupt", Role::Assistant, "done".to_string(), "The user stopped this turn.".to_string())

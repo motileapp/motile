@@ -334,6 +334,7 @@ fn kinds(client: &Client) -> Vec<&'static str> {
         RowKind::Agent { .. } => "agent",
         RowKind::Agents { .. } => "agents",
         RowKind::Moved { .. } => "moved",
+        RowKind::Fork { .. } => "fork",
     });
     kinds.collect()
 }

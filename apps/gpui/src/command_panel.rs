@@ -1282,6 +1282,26 @@ impl CommandPanel {
                 },
             ));
         }
+        if thread.can_fork() {
+            let thread_id = thread.id.clone();
+            items.push(Item::new(
+                "fork",
+                "Fork",
+                "Go on from the last reply in a new thread".to_string(),
+                ItemIcon::Symbol("git-fork"),
+                move |this, _, cx| this.store.update(cx, |store, _| store.fork(&thread_id, None)),
+            ));
+        }
+        if let Some(source) = thread.merges_into.as_ref().and_then(|id| store.threads.get(id)) {
+            let thread_id = thread.id.clone();
+            items.push(Item::new(
+                "merge-back",
+                "Merge Back",
+                source.title.clone(),
+                ItemIcon::Symbol("git-merge"),
+                move |this, _, cx| this.store.update(cx, |store, _| store.merge_back(&thread_id)),
+            ));
+        }
         if thread.busy() {
             let stop =
                 Item::new("stop", "Stop the Agent", String::new(), ItemIcon::Symbol("circle-stop"), |this, _, cx| {

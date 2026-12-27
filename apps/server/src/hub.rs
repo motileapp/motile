@@ -51,6 +51,7 @@ use crate::agents::{
 };
 use crate::computer_use::{BotScreens, ComputerUse};
 use crate::files::{FileBytes, Readable};
+use crate::forks::{ForkAt, SessionFork};
 use crate::generate::{self, Writer};
 use crate::handoff::{self, Range};
 use crate::history;
@@ -76,6 +77,7 @@ mod asks;
 mod bots;
 mod children;
 mod dialogs;
+mod forks;
 mod groups;
 mod linked;
 mod list;
@@ -541,6 +543,10 @@ struct Live {
     /// The parent's session a new side chat's first turn goes on from, when the parent rested as it
     /// started. Without it, the side chat is told what the parent said.
     fork_from: Option<String>,
+    /// The end of the last turn, until where it is in the agent's session is kept.
+    unmarked: Option<String>,
+    /// How far the turn that runs, or ended last, has come in the agent's session.
+    mark: Option<String>,
     /// What the thread's agents read threads with.
     mcp_token: Option<String>,
     /// The model the agent's session runs, as it said.
@@ -2788,7 +2794,12 @@ impl Hub {
         let runs_with = runs_with.filter(|_| !chat).map(|picked| self.checked_settings(picked)).transpose()?;
         // A message goes on with the thread, so it no longer waits to be continued.
         live.stored.thread.interruption = None;
+        let merged = if compacts { None } else { live.carry_merged(&self.store)? };
+        if merged.is_some() {
+            self.announce(&live.stored.thread);
+        }
         let message = Queued {
+            merged,
             id: message_id.unwrap_or_else(new_id),
             media: self.keep_attached(&thread_id, &attachments, captured)?,
             skills: match &live.stored.group_id {
@@ -2838,8 +2849,11 @@ impl Hub {
                 self.go_on_with(live, &message)?;
             }
             live.note_skills(&message.skills);
-            let (sent, memory) =
-                if idle { live.give_memory(&self.store, &prompt(&message)) } else { (String::new(), None) };
+            let (sent, memory) = if idle {
+                live.give_memory(&self.store, &prompt(&self.store, &thread_id, &message))
+            } else {
+                (String::new(), None)
+            };
             if !idle || !live.write_prompt(&sent, &message.id) {
                 live.queued.push(message);
                 if now && !idle && live.quiet.is_none() && live.steer(&self.store, live.queued.len() - 1)? {
@@ -2856,7 +2870,7 @@ impl Hub {
         }
         self.go_on_with(live, &message)?;
         self.note_handoff(live)?;
-        let prompt = prompt(&message);
+        let prompt = prompt(&self.store, &thread_id, &message);
         live.append_queued(&self.store, message)?;
         self.start_turn(live, prompt)?;
         if is_new {
@@ -3080,6 +3094,8 @@ impl Hub {
             parent: None,
             moved_to: None,
             moved_from: None,
+            forked_from: None,
+            merging: None,
             server_group: new_thread.server_group.clone(),
             terminals,
             dialogs: Vec::new(),
@@ -3387,7 +3403,11 @@ impl Hub {
     pub async fn cancel_queued(self: &Arc<Self>, thread_id: &str, message_id: &str) -> anyhow::Result<()> {
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
         let index = live.queued_index(message_id)?;
-        live.queued.remove(index);
+        let taken_back = live.queued.remove(index);
+        if let Some(merged) = taken_back.merged {
+            live.keep_merged(&self.store, merged)?;
+            self.announce(&live.stored.thread);
+        }
         live.take_back_asked(message_id);
         self.answer_askers(&mut live);
         live.save_queued(&self.store)?;
@@ -3866,7 +3886,9 @@ impl Hub {
             let (environment, name) = (self.environment.clone(), thread_id.to_string());
             tokio::spawn(async move { git::forget_snapshots(&repository, &environment, &name).await });
         }
-        if self.lock_worktrees().remove(thread_id).is_some() {
+        let worktree = self.lock_worktrees().remove(thread_id);
+        let shared = |own: &ThreadWorktree| self.lock_worktrees().values().any(|other| other.path == own.path);
+        if worktree.is_some_and(|own| !shared(&own)) {
             self.discard_worktree(&mut live).await;
             self.lock_git().remove(&live.stored.thread.cwd);
             self.announce_projects(&self.projects.lock().await);
@@ -3874,6 +3896,7 @@ impl Hub {
         self.mcp_tokens.forget(thread_id);
         let shown = self.store.media_of(thread_id)?;
         let attached = self.store.attachments(Some(thread_id))?;
+        let forks = self.store.hand_on_history(thread_id)?;
         self.store.delete_thread(thread_id)?;
         let kept = self.store.attachments(None)?;
         for path in attached.iter().filter(|path| !kept.contains(path)) {
@@ -3884,9 +3907,12 @@ impl Hub {
                 self.media.remove(&media_id);
             }
         }
-        if !live.stored.is_chat() {
+        let is_chat = live.stored.is_chat();
+        drop(live);
+        if !is_chat {
             self.send_list(Message::ThreadDeleted { thread_id: thread_id.to_string() });
         }
+        self.read_forks_elsewhere(forks).await;
         Ok(())
     }
 
@@ -5274,16 +5300,22 @@ impl Hub {
         let due =
             self.each_thread(|live| merged_cleanup_due(live, cleanup).then(|| live.stored.thread.id.clone())).await;
         let mut settled = true;
+        // A fork works in the worktree of the thread it was forked from, which is due once both are.
+        let used = |live: &mut Live| {
+            let thread = &live.stored.thread;
+            (live.stored.worktree.is_some() && thread.archived_at.is_none()).then(|| thread.cwd.clone())
+        };
+        let used: HashSet<String> = self.each_thread(used).await.into_iter().collect();
         for thread_id in due {
             // It may have been brought back meanwhile.
             let Some(live) = self.live(&thread_id).await else { continue };
-            if !merged_cleanup_due(&live, cleanup) {
+            if !merged_cleanup_due(&live, cleanup) || used.contains(&live.stored.thread.cwd) {
                 continue;
             }
             let (path, project_id) = (live.stored.thread.cwd.clone(), live.stored.thread.project_id.clone());
             drop(live);
             match cleanup {
-                WorktreeCleanup::BuildFiles => self.clear_build_files(&thread_id, &path).await,
+                WorktreeCleanup::BuildFiles => self.clear_build_files(&path).await,
                 WorktreeCleanup::Delete => settled &= self.remove_merged_worktree(&path, &project_id).await,
                 WorktreeCleanup::Off => {}
             }
@@ -5331,7 +5363,7 @@ impl Hub {
 
     /// Deletes the build output and installed dependencies in the worktree of a thread whose pull
     /// request merged. Its next turn runs the setup script again.
-    async fn clear_build_files(&self, thread_id: &str, path: &str) {
+    async fn clear_build_files(&self, path: &str) {
         let cleared = match git::clear_build_files(path, &self.environment).await {
             Ok(cleared) => cleared,
             Err(error) => return tracing::warn!(path, "couldn't clear the merged worktree's build files: {error:#}"),
@@ -5339,11 +5371,18 @@ impl Hub {
         if cleared == 0 {
             return;
         }
-        let Some(mut live) = self.live(thread_id).await else { return };
-        let Some(worktree) = live.stored.worktree.as_mut() else { return };
-        worktree.setup_due = true;
-        if let Err(error) = self.store.save_thread(&live.stored) {
-            tracing::error!(thread_id, "couldn't save a thread: {error:#}");
+        self.change_worktree(path, |worktree| worktree.setup_due = true).await;
+    }
+
+    /// Changes what is kept of the worktree at `path` in each thread that works in it.
+    async fn change_worktree(&self, path: &str, change: impl Fn(&mut StoredWorktree)) {
+        let saved = self.each_thread(|live| {
+            let worktree = live.stored.worktree.as_mut().filter(|_| live.stored.thread.cwd == path)?;
+            change(worktree);
+            Some(self.store.save_thread(&live.stored))
+        });
+        for error in saved.await.into_iter().filter_map(Result::err) {
+            tracing::error!(path, "couldn't save a thread: {error:#}");
         }
     }
 
@@ -5889,6 +5928,7 @@ impl Hub {
                 })
                 .collect();
             list.sort_by(|a, b| a.path.cmp(&b.path));
+            list.dedup_by(|a, b| a.path == b.path);
             list
         };
         let project = |stored: &StoredProject| Project {
@@ -6139,16 +6179,14 @@ impl Hub {
         if let Err(error) = git::rename_branch(&repository, &self.environment, &worktree.branch, &name).await {
             return tracing::warn!(thread_id, "couldn't rename a branch: {error:#}");
         }
-        if let Some(own) = self.lock_worktrees().get_mut(&thread_id) {
+        for own in self.lock_worktrees().values_mut().filter(|own| own.path == path) {
             own.branch = name.clone();
             own.last_branch = name.clone();
         }
-        let Some(mut live) = self.live(&thread_id).await else { return };
-        live.stored.worktree = Some(StoredWorktree { branch: name, last_branch: None, ..worktree });
-        if let Err(error) = self.store.save_thread(&live.stored) {
-            tracing::error!(thread_id, "couldn't save a thread: {error:#}");
-        }
-        drop(live);
+        let renamed = |kept: &mut StoredWorktree| {
+            *kept = StoredWorktree { branch: name.clone(), last_branch: None, ..kept.clone() };
+        };
+        self.change_worktree(&path, renamed).await;
         self.read_git(&path, false).await;
         self.announce_projects(&self.projects.lock().await);
     }
@@ -6321,10 +6359,11 @@ impl Hub {
             session.session_id = None;
         }
         let message_seq = live.last_message_seq.unwrap_or(live.stored.next_seq);
-        let range = match (&session.session_id, others_ran) {
-            (Some(_), false) => None,
-            (Some(_), true) => Some(Range::After(session.seen_through)),
-            (None, _) => Some(Range::Full),
+        let mut source = session.fork.clone().filter(|_| session.session_id.is_none());
+        let range = match (session.session_id.is_some() || source.is_some(), others_ran) {
+            (true, false) => None,
+            (true, true) => Some(Range::After(session.seen_through)),
+            (false, _) => Some(Range::Full),
         };
         let fork_from = live.fork_from.take();
         let repeated = std::mem::take(&mut live.repeated);
@@ -6337,6 +6376,10 @@ impl Hub {
             _ => None,
         };
         let fork_from = fork_from.filter(|_| side_chat.is_some());
+        let forked = match session.session_id {
+            None => self.fork_told(thread, message_seq)?,
+            Some(_) => None,
+        };
         let handoff = match (side_chat, range) {
             (Some((parent_id, items)), _) => {
                 let parent_items = match fork_from {
@@ -6349,12 +6392,21 @@ impl Hub {
                     Err(handoff::NoRoom) => return self.end_without_agent(live, Some(NO_ROOM_FOR_HANDOFF.to_string())),
                 }
             }
+            (None, range) if let Some(told) = &forked => {
+                let items = self.store.items_since(&thread.id, 0)?;
+                let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt);
+                match handoff::fork(&thread.id, told, range.map(|range| (range, &items[..])), message_seq, budget) {
+                    Ok(handoff) => Some(handoff),
+                    Err(handoff::NoRoom) => return self.end_without_agent(live, Some(NO_ROOM_FOR_HANDOFF.to_string())),
+                }
+            }
             (None, Some(range)) => {
                 let items = self.store.items_since(&thread.id, 0)?;
                 let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt);
                 let mut built = handoff::build(&thread.id, &items, range, message_seq, budget);
                 // A session too full to be told what it missed is left for a new one, told everything.
-                if built.is_err() && session.session_id.take().is_some() {
+                if built.is_err() && (session.session_id.take().is_some() || source.take().is_some()) {
+                    session.fork = None;
                     let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt);
                     built = handoff::build(&thread.id, &items, Range::Full, message_seq, budget);
                 }
@@ -6367,7 +6419,8 @@ impl Hub {
         };
         live.stored.session_id = session.session_id.clone();
         // A new session reads the bot's memory itself; one resumed is told what changed of it.
-        let resumes = fork_from.is_some() || live.stored.session_id.is_some();
+        let source = fork_from.map(|session_id| SessionFork { session_id, at: ForkAt::Latest }).or(source);
+        let resumes = source.is_some() || live.stored.session_id.is_some();
         let (sent, memory) = live.memory_prompt(&self.store, &prompt, resumes);
         let thread = &live.stored.thread;
         let agent = thread.agent;
@@ -6379,8 +6432,8 @@ impl Hub {
             model: thread.model.as_deref(),
             effort: thread.effort.as_deref(),
             access: thread.access,
-            session_id: fork_from.as_deref().or(live.stored.session_id.as_deref()),
-            fork: fork_from.is_some(),
+            session_id: source.as_ref().map(|source| &*source.session_id).or(live.stored.session_id.as_deref()),
+            fork: source.as_ref().map(|source| &source.at),
             handoff: handoff.as_ref(),
             mcp: mcp.as_ref(),
             bot: bot.as_ref(),
@@ -6841,6 +6894,8 @@ impl Hub {
             event,
             AgentEvent::Session { .. }
                 | AgentEvent::Background(_)
+                | AgentEvent::Mark { .. }
+                | AgentEvent::Began { .. }
                 | AgentEvent::Sub { .. }
                 | AgentEvent::Task { .. }
                 | AgentEvent::TextStarted { .. }
@@ -6865,6 +6920,12 @@ impl Hub {
                     self.name_handoff(live, &model)?;
                     self.learn_model(live, &model)?;
                     live.session_model = Some(model);
+                }
+            }
+            AgentEvent::Mark { id } => live.mark = Some(id),
+            AgentEvent::Began { id } => {
+                if let Some(session_id) = &live.stored.session_id {
+                    store.mark_next_turn(session_id, &id)?;
                 }
             }
             AgentEvent::Accepted => self.accept(live)?,
@@ -7000,6 +7061,7 @@ impl Hub {
                 summary.cost_usd = live.cost_usd.take();
                 live.end_turn(store, summary)?;
                 self.note_seen(live)?;
+                self.mark_turn(live)?;
             }
             AgentEvent::Approval(approval) => {
                 if self.approve_at_once(live, &approval)? {
@@ -7022,24 +7084,27 @@ impl Hub {
                 }
             }
             AgentEvent::Woke => {
+                self.turn_begins(live)?;
                 live.untold_memory_turn();
                 self.resume(live)?
             }
             AgentEvent::TooLate { id } => {
                 let Some(message) = live.given.iter().find(|given| given.id == id) else { return Ok(()) };
-                let prompt = prompt(message);
+                let prompt = prompt(store, &live.stored.thread.id, message);
                 let (prompt, memory) = live.give_memory(store, &prompt);
                 if live.write_prompt(&prompt, &id) && memory.is_some() {
                     live.begin_memory_turn(memory);
                 }
             }
             AgentEvent::Taken { id } => {
+                self.turn_begins(live)?;
                 live.given.retain(|given| given.id != id);
                 if live.turn.as_ref().is_some_and(|turn| turn.prompt_id == id) {
                     self.accept(live)?;
                 }
             }
             AgentEvent::Turn { id } => {
+                live.mark = Some(id.clone());
                 if let Some(run) = &mut live.run {
                     run.turn_id = Some(id);
                 }
@@ -7128,8 +7193,9 @@ impl Hub {
             session.pending_through = None;
             session.last_turn_at = Some(now());
             session.account = Some(account);
+            session.fork = None;
         })?;
-        Ok(())
+        self.turn_begins(live)
     }
 
     /// Everything in the transcript happened in the session of the turn that ended.
@@ -7165,6 +7231,7 @@ impl Hub {
             session.session_id = None;
             session.pending_through = None;
             session.context_used = None;
+            session.fork = None;
         })?;
         live.stored.session_id = None;
         self.refresh_context(live)
@@ -7225,7 +7292,7 @@ impl Hub {
         let settled = live.settle(&self.store, run.as_ref(), exit_code, stderr, interrupted);
         // The process is gone with any turn of it: what that changed is found as the next starts.
         live.memory_turn = None;
-        if let Err(error) = settled.and_then(|_| self.note_seen(live)) {
+        if let Err(error) = settled.and_then(|_| self.note_seen(live)).and_then(|_| self.mark_turn(live)) {
             tracing::error!(thread_id, "couldn't save the end of a turn: {error:#}");
         }
         live.turn = None;
@@ -7257,7 +7324,7 @@ impl Hub {
         let group = live.stored.group_id.is_some();
         if !interrupted && !given.is_empty() && !group {
             live.tally = Some(Tally::new(starter_of(&given[0]), given[0].by.device_key(), now()));
-            let prompts: Vec<String> = given.iter().map(prompt).collect();
+            let prompts: Vec<String> = given.iter().map(|given| prompt(&self.store, thread_id, given)).collect();
             live.repeated = given.into_iter().map(|given| given.id).collect();
             if let Err(error) = self.start_turn(live, prompts.join("\n\n")) {
                 tracing::error!(thread_id, "couldn't start the next turn: {error:#}");
@@ -7282,7 +7349,7 @@ impl Hub {
     }
 
     fn start_next_turn(self: &Arc<Self>, live: &mut Live, queued: Queued) -> anyhow::Result<()> {
-        let prompt = prompt(&queued);
+        let prompt = prompt(&self.store, &live.stored.thread.id, &queued);
         live.save_queued(&self.store)?;
         if let Err(error) = self.go_on_with(live, &queued) {
             tracing::warn!("a thread goes on with what it ran, not what was picked: {error:#}");
@@ -7513,6 +7580,8 @@ impl Live {
             preparing: None,
             ended: None,
             reading_changes: None,
+            unmarked: None,
+            mark: None,
             stopped_by: Actor::Unknown,
             moved_by: Actor::Unknown,
             queued: Vec::new(),
@@ -7772,7 +7841,8 @@ impl Live {
     /// `false` when it takes no more.
     fn give(&mut self, store: &Store, index: usize) -> anyhow::Result<bool> {
         self.note_skills(&self.queued[index].skills.clone());
-        let (prompt, id) = (prompt(&self.queued[index]), self.queued[index].id.clone());
+        let queued = &self.queued[index];
+        let (prompt, id) = (prompt(store, &self.stored.thread.id, queued), queued.id.clone());
         let (prompt, memory) = self.give_memory(store, &prompt);
         if !self.write_prompt(&prompt, &id) {
             return Ok(false);
@@ -7791,7 +7861,7 @@ impl Live {
         }
         self.note_skills(&self.queued[index].skills.clone());
         let queued = &self.queued[index];
-        let (prompt, id) = (prompt(queued), queued.id.clone());
+        let (prompt, id) = (prompt(store, &self.stored.thread.id, queued), queued.id.clone());
         let prompt = self.noted(&prompt);
         let thread = &self.stored.thread;
         let turn_id = self.run.as_ref().and_then(|run| run.turn_id.as_deref());
@@ -8018,6 +8088,8 @@ impl Live {
         let item = self.new_item(new_id(), ItemKind::TurnEnd { summary });
         store.save_item(&self.stored.thread.id, &item)?;
         self.ended = Some(item.id.clone());
+        self.unmarked = Some(item.id.clone());
+        self.note_unmerged(store)?;
         self.keep_turn(store, item.id.clone(), outcome);
         self.publish(Message::Items { items: vec![item] });
         Ok(())
@@ -8476,26 +8548,15 @@ impl Live {
 
     /// Fails the tools and agents that never reported back: they were cut off.
     fn cut_off_tools(&mut self, store: &Store, interrupted: bool) -> anyhow::Result<()> {
-        let cut_off: Vec<Item> = self
+        let working: Vec<Item> = self
             .open
             .values()
             .filter(|item| matches!(&item.kind, ItemKind::Tool { call } if works(call)))
             .cloned()
             .collect();
-        for item in cut_off {
+        for item in working {
             let ItemKind::Tool { mut call } = item.kind else { continue };
-            if call.status == ToolStatus::Running {
-                call.status = ToolStatus::Failed;
-                if interrupted {
-                    call.output.get_or_insert_with(|| "Interrupted".to_string());
-                }
-            }
-            // An agent that works in a thread of its own goes on without the turn that started it.
-            let own_thread = |agent: &Subagent| agent.runs_on.as_ref().is_some_and(|on| on.thread_id.is_some());
-            if let Some(agent) = call.agent.as_mut().filter(|agent| !own_thread(agent)) {
-                agent.status = ToolStatus::Failed;
-                agent.stopped = interrupted;
-            }
+            cut_off(&mut call, interrupted);
             self.upsert(store, item.id, ItemKind::Tool { call })?;
         }
         Ok(())
@@ -8818,6 +8879,22 @@ fn with_decision(mut kind: ItemKind, before: &ItemKind) -> ItemKind {
     kind
 }
 
+/// Ends a tool call its agent will say no more of.
+fn cut_off(call: &mut ToolCall, interrupted: bool) {
+    if call.status == ToolStatus::Running {
+        call.status = ToolStatus::Failed;
+        if interrupted {
+            call.output.get_or_insert_with(|| "Interrupted".to_string());
+        }
+    }
+    // An agent that works in a thread of its own goes on without the turn that started it.
+    let own_thread = |agent: &Subagent| agent.runs_on.as_ref().is_some_and(|on| on.thread_id.is_some());
+    if let Some(agent) = call.agent.as_mut().filter(|agent| !own_thread(agent)) {
+        agent.status = ToolStatus::Failed;
+        agent.stopped = interrupted;
+    }
+}
+
 /// The tool call, or the agent it started, hasn't reported back yet.
 fn works(call: &ToolCall) -> bool {
     let agent_works = call.agent.as_ref().is_some_and(|agent| agent.status == ToolStatus::Running);
@@ -9022,6 +9099,7 @@ fn plain_message(text: String, by: Actor) -> Queued {
         side_chats: Vec::new(),
         runs_with: None,
         switches_to: None,
+        merged: None,
     }
 }
 
@@ -9059,12 +9137,16 @@ fn activity_uses(
     })
 }
 
-fn prompt(message: &Queued) -> String {
+fn prompt(store: &Store, thread_id: &str, message: &Queued) -> String {
     if agents::compacts(&message.text, &message.attachments) {
         return agents::COMPACT.to_string();
     }
     let told = ui::told(&message.text, message.context.as_ref(), &message.programs);
-    with_attachments(&crate::thread_links::told(told, &message.side_chats), &message.attachments)
+    let told = with_attachments(&crate::thread_links::told(told, &message.side_chats), &message.attachments);
+    match message.merged.as_ref().and_then(|merged| forks::merged_text(store, thread_id, merged)) {
+        Some(merged) => format!("{told}\n\n{merged}"),
+        None => told,
+    }
 }
 
 fn with_attachments(text: &str, attachments: &[String]) -> String {
@@ -9427,10 +9509,13 @@ mod tests {
             side_chats: Vec::new(),
             runs_with: None,
             switches_to: None,
+            merged: None,
         };
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
 
         assert_eq!(
-            prompt(&message),
+            prompt(&store, "t", &message),
             "Book it\ncontext and form values = [\"User clicked: Book it\",{\"people\":4}]\n\nAttached files:\n- /a"
         );
     }

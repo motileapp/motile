@@ -684,6 +684,24 @@ class ModelsTest {
     }
 
     @Test
+    fun aForkStartsFromForkAtTheStartOfAMessage() {
+        assertTrue(Forks.asks("/fork"))
+        assertTrue(Forks.asks("  /fork try it with a queue"))
+        assertTrue(Forks.asks("\$fork and go on"))
+        assertFalse(Forks.asks("/forklift is broken"))
+        assertFalse(Forks.asks("see /fork"))
+    }
+
+    @Test
+    fun aThreadForksWhileItRestsAndMergesBackWhileThereIsSomethingNew() {
+        val thread = ThreadInfo(json("id" to "f", "forks" to true, "merges_into" to "t"))
+        assertTrue(thread.canFork)
+        assertEquals("t", thread.mergesInto)
+        assertFalse(ThreadInfo(json("id" to "f", "forks" to true, "running" to true)).canFork)
+        assertFalse(ThreadInfo(json("id" to "f")).canFork)
+    }
+
+    @Test
     fun anAgentsRowSaysWhatItRunsOnThenWhatItDoesOrElseItsWord() {
         fun agent(vararg extra: Pair<String, Any?>) = RowModel.parse(
             json("id" to "t1", "item" to "t1", "kind" to "agent", "title" to "Review", "state" to "waiting", "label" to "Needs approval", "flagged" to true, "started_at" to 1.0, *extra),

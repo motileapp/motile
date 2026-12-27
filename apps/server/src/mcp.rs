@@ -42,7 +42,7 @@ use crate::ui;
 
 pub const SERVER_NAME: &str = "motile";
 /// The tools as the agents name them.
-pub const TOOLS: [&str; 24] = [
+pub const TOOLS: [&str; 26] = [
     "mcp__motile__read_thread",
     "mcp__motile__list_accounts",
     "mcp__motile__start_agent",
@@ -54,6 +54,8 @@ pub const TOOLS: [&str; 24] = [
     "mcp__motile__stop_agent",
     "mcp__motile__compact_agent",
     "mcp__motile__create_thread",
+    "mcp__motile__fork_thread",
+    "mcp__motile__merge_back",
     "mcp__motile__list_threads",
     "mcp__motile__update_thread",
     "mcp__motile__thread_queue",
@@ -69,7 +71,7 @@ pub const TOOLS: [&str; 24] = [
     "mcp__motile__send_to_user",
 ];
 /// The tools a bot's agent has, as it names them: the threads' but `move_thread`, and its own.
-pub const BOT_TOOLS: [&str; 33] = [
+pub const BOT_TOOLS: [&str; 35] = [
     "mcp__motile__read_thread",
     "mcp__motile__list_accounts",
     "mcp__motile__start_agent",
@@ -81,6 +83,8 @@ pub const BOT_TOOLS: [&str; 33] = [
     "mcp__motile__stop_agent",
     "mcp__motile__compact_agent",
     "mcp__motile__create_thread",
+    "mcp__motile__fork_thread",
+    "mcp__motile__merge_back",
     "mcp__motile__list_threads",
     "mcp__motile__update_thread",
     "mcp__motile__thread_queue",
@@ -556,6 +560,31 @@ impl Tools {
             self.call(&parts, "create_thread", request.server.clone(), &request).await
         };
         answered(created.await)
+    }
+
+    /// Forks a thread, yours or one of your server's with no more access than you: a thread of its own,
+    /// which the user's sidebar lists, that goes on from its conversation up to the end of a turn, on
+    /// the same account and in the same folder. What is said there doesn't reach the thread it is
+    /// from until it is merged back. You aren't told how it does: follow it with agent_status.
+    #[tool(name = "fork_thread", annotations(title = "Fork a thread"))]
+    async fn fork_thread(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<ForkThread>,
+    ) -> CallToolResult {
+        answered(self.call(&parts, "fork_thread", request.server.clone(), &request).await)
+    }
+
+    /// Merges a fork back into the thread it was forked from: that thread's agent is told what was
+    /// said and done in the fork with its next message, and starts no turn before. Both must be idle.
+    /// The fork stays, and can be merged back again once more was said in it.
+    #[tool(name = "merge_back", annotations(title = "Merge a fork back"))]
+    async fn merge_back(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<MergeBack>,
+    ) -> CallToolResult {
+        answered(self.call(&parts, "merge_back", request.server.clone(), &request).await)
     }
 
     /// Lists your server's threads, the last active first, or searches them with `query`, by their
@@ -1262,6 +1291,33 @@ pub struct CreateThread {
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ForkThread {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// The thread's id, or its first 8 characters or more. Yours when not given.
+    pub thread_id: Option<String>,
+    /// An item of the turn to fork it after, by its `item_id` from read_thread. The last finished turn
+    /// when not given.
+    pub item_id: Option<String>,
+    /// The fork's first message. Without it, the fork waits for the user's.
+    pub prompt: Option<String>,
+    /// What the fork is called. "<the thread's title> fork" when not given.
+    pub title: Option<String>,
+    /// The same id for each retry of one request, so that a retry doesn't fork it twice.
+    pub request_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct MergeBack {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// The fork's id, or its first 8 characters or more.
+    pub thread_id: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct ListThreads {
     /// Another server of your account, by its name or key from list_servers, to do this there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1593,6 +1649,12 @@ fn described(item: &Item) -> (&'static str, &'static str, String) {
         ItemKind::TurnEnd { summary } if summary.stopped => ("turn_end", "done", "Turn stopped".to_string()),
         ItemKind::TurnEnd { .. } => ("turn_end", "done", "Turn ended".to_string()),
         ItemKind::Handoff { from, to, .. } => ("handoff", "done", format!("{} → {}", end_name(from), end_name(to))),
+        ItemKind::Forked { thread_id, title, .. } => {
+            ("forked", "done", format!("Forked from the thread \"{title}\" ({thread_id})"))
+        }
+        ItemKind::MergedBack { thread_id, title, .. } => {
+            ("merged_back", "done", format!("The fork \"{title}\" ({thread_id}) was merged back"))
+        }
         ItemKind::Notice { text, .. } => ("notice", "done", text.clone()),
         ItemKind::Compaction { before, after } => {
             let tokens = |count: &Option<u64>| count.map_or("?".to_string(), |count| count.to_string());
@@ -1682,6 +1744,8 @@ mod tests {
             parent: None,
             moved_to: None,
             moved_from: None,
+            forked_from: None,
+            merging: None,
             server_group: None,
             terminals: Vec::new(),
             dialogs: Vec::new(),

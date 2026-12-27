@@ -256,6 +256,15 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     }
 
     /** Answers the message the row shows, or the reply of the turn it ends, in the thread's draft. */
+    /** Whether a turn's reply offers to fork the thread after it. */
+    val forks: Boolean get() = !ofAgent && store.forks.offered(model.threadID)
+
+    fun fork(itemID: String) {
+        store.forks.fork(model.threadID?.let(store::anyThread) ?: return, itemID)
+    }
+
+    fun openLinkedThread(url: String) = store.openLinkedThread(url)
+
     fun reply(rowID: String) {
         if (ofThread) store.reply(rowID)
     }

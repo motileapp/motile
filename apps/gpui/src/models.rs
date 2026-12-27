@@ -1054,6 +1054,10 @@ pub struct ThreadInfo {
     pub read_only: bool,
     /// Its server is out of reach: this is how it was when the client last reached it.
     pub out_of_reach: bool,
+    /// Its replies can be forked.
+    pub forks: bool,
+    /// The thread it was forked from, while it has something new to merge back there.
+    pub merges_into: Option<String>,
     /// When the bot or the group chat whose chat it is fell asleep, while it sleeps.
     pub asleep: Option<f64>,
 }
@@ -1087,6 +1091,8 @@ impl From<ThreadView> for ThreadInfo {
             moved: view.moved,
             read_only: view.read_only,
             out_of_reach: view.out_of_reach,
+            forks: view.forks,
+            merges_into: view.merges_into,
             asleep: None,
         }
     }
@@ -1101,6 +1107,11 @@ impl std::ops::Deref for ThreadInfo {
 }
 
 impl ThreadInfo {
+    /// Whether it can be forked from its last reply.
+    pub fn can_fork(&self) -> bool {
+        self.forks && !self.running && !self.deleting
+    }
+
     pub fn is_archived(&self) -> bool {
         self.archived_at.is_some()
     }
@@ -2237,6 +2248,8 @@ pub(crate) mod tests {
             read_only: false,
             out_of_reach: false,
             long: false,
+            forks: false,
+            merges_into: None,
             pick: None,
         })
     }

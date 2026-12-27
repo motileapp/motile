@@ -49,6 +49,8 @@ pub const FEATURES: &[Feature] = &[
     feature(MESSAGE, "Messages sent", Group::Threads),
     feature("thread.new", "Threads started", Group::Threads),
     feature("thread.side_chat", "Side chats started", Group::Threads),
+    feature("thread.fork", "Threads forked", Group::Threads),
+    feature("thread.merge_back", "Forks merged back", Group::Threads),
     feature("message.threads", "Threads added to a message", Group::Threads),
     feature("thread.archive", "Threads archived", Group::Threads),
     feature("thread.unarchive", "Threads brought back", Group::Threads),
@@ -116,6 +118,8 @@ pub const FEATURES: &[Feature] = &[
     feature("agent.stop_agent", "Agents stopped", Group::Agents),
     feature("agent.list_accounts", "Accounts listed", Group::Agents),
     feature("agent.create_thread", "Threads created", Group::Agents),
+    feature("agent.fork_thread", "Threads forked", Group::Agents),
+    feature("agent.merge_back", "Forks merged back", Group::Agents),
     feature("agent.list_threads", "Threads listed", Group::Agents),
     feature("agent.update_thread", "Threads updated", Group::Agents),
     feature("agent.thread_queue", "Queues managed", Group::Agents),
@@ -208,6 +212,8 @@ pub fn uses(request: &Request) -> Vec<Use> {
             one(Use::of("approval").variant(variant).thread(Some(thread_id)))
         }
         Request::Stop { thread_id } => one(Use::of("turn.stop").thread(Some(thread_id))),
+        Request::Fork { at, .. } => one(Use::of("thread.fork").thread(Some(&at.thread_id))),
+        Request::MergeBack { thread_id } => one(Use::of("thread.merge_back").thread(Some(thread_id))),
         Request::Continue { thread_id, .. } => one(Use::of("thread.continue").thread(Some(thread_id))),
         Request::Delete { thread_id } => one(Use::of("thread.delete").thread(Some(thread_id))),
         Request::SendQueued { thread_id, .. } => one(Use::of("queue.send_now").thread(Some(thread_id))),

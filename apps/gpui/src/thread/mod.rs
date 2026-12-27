@@ -200,6 +200,7 @@ impl ThreadPane {
                 .draft_base_to_pull()
                 .map(|base| crate::git::pull_base_button(&self.store, &base, cx).into_any_element())
         };
+        let merge = self.merge_button(cx);
         div()
             .absolute()
             .top_0()
@@ -262,7 +263,18 @@ impl ThreadPane {
                             ),
                     ),
             )
+            .children(merge)
             .children(control)
+    }
+
+    /// Merges a fork back, while there is something new in it to merge.
+    fn merge_button(&self, cx: &App) -> Option<ActionButton> {
+        let store = self.store.read(cx);
+        let fork = store.selected_thread().filter(|_| store.shown_agent().is_none())?;
+        let source = store.threads.get(fork.merges_into.as_ref()?)?;
+        let (store, fork_id) = (self.store.clone(), fork.id.clone());
+        let button = toolbar_button("merge-back", "git-merge", format!("Merge back into {}", source.title));
+        Some(button.on_click(move |_, _, cx| store.update(cx, |store, _| store.merge_back(&fork_id))))
     }
 
     /// A bot's face, its name, and what it is for on its server; a group chat's faces, its title,

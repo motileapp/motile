@@ -418,6 +418,6 @@ fun TimeRow(label: String) {
 val RowModel.spansFaces: Boolean
     get() = when (kind) {
         is RowModel.Kind.TimeLine, is RowModel.Kind.Handoff, is RowModel.Kind.Compaction, is RowModel.Kind.ServerNote,
-        is RowModel.Kind.Moved, is RowModel.Kind.Routine, RowModel.Kind.Gap -> true
+        is RowModel.Kind.Moved, is RowModel.Kind.Fork, is RowModel.Kind.Routine, RowModel.Kind.Gap -> true
         else -> false
     }

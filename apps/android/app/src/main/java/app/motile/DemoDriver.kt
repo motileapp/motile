@@ -348,6 +348,15 @@ object DemoDriver {
                 val row = store.transcript.rows.lastOrNull { it.kind is RowModel.Kind.TurnEnd } ?: return
                 store.reply(row.id)
             }
+            // From the last reply, or from the first one that says the words.
+            "fork" -> {
+                if (rest.isEmpty()) return store.selectedThread?.takeIf { it.canFork }?.let { store.forks.fork(it) } ?: Unit
+                val rows = store.transcript.rows
+                val said = rows.indexOfFirst { (it.kind as? RowModel.Kind.Prose)?.content?.source?.text?.contains(rest, ignoreCase = true) == true }
+                val end = rows.drop(said.coerceAtLeast(0)).firstOrNull { it.kind is RowModel.Kind.TurnEnd } ?: return
+                store.forks.fork(store.selectedThread ?: return, end.itemID)
+            }
+            "merge" -> store.selectedThread?.let { store.forks.mergeBack(it) }
             "follow" -> {
                 // "follow reply" opens the last answer's chip, "follow quote" the last quote's.
                 val quote = store.transcript.rows.asReversed().firstNotNullOfOrNull { row ->

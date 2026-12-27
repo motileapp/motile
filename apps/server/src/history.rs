@@ -35,8 +35,10 @@ pub struct Page {
 
 /// The item as clients are sent it.
 pub fn for_client(mut item: Item) -> Item {
-    if let ItemKind::Tool { call } = &mut item.kind {
-        cut(call);
+    match &mut item.kind {
+        ItemKind::Tool { call } => cut(call),
+        ItemKind::MergedBack { text, .. } => text.clear(),
+        _ => {}
     }
     item
 }

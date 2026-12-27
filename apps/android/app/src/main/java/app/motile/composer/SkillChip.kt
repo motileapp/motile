@@ -60,8 +60,8 @@ import kotlin.math.roundToInt
 /**
  * A skill a message starts, drawn as a chip in the composer: the skill's symbol and its name in the
  * skill colour, on its wash. In the text it stays its `$name`; only what is shown is the chip. The
- * side chat command a message starts with is one in the working colour, with the side chat's symbol,
- * and a thread it links to one in the working colour too, with its project's icon and its title. A
+ * command of Motile's own a message starts with is one in the working colour, with the side chat's or
+ * the fork's symbol, and a thread it links to one in the working colour too, with its project's icon and its title. A
  * reply it quotes or answers is one like a thread's, with the quote's or the reply's symbol, a
  * file a reply points at one with the file symbol, a model a message names one in the text's
  * colour, with its agent's logo, and so is a server it names, with the server's icon. A group chat's
@@ -116,6 +116,7 @@ object SkillChip {
     fun symbol(kind: ChipKind): Symbol = when (kind) {
         ChipKind.Skill -> symbol
         ChipKind.Command -> Symbol.MessagesSquare
+        ChipKind.Fork -> Symbol.GitFork
         ChipKind.Thread -> Symbol.MessageSquare
         ChipKind.Quote -> Symbol.Quote
         ChipKind.Reply -> Symbol.Reply

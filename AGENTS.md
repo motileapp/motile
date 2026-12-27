@@ -144,7 +144,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   follow, only what changed for one that comes back. `hub/children.rs` is the agents an agent
   starts, `hub/asks.rs` the bots and the threads it didn't start that an agent asks, whose replies
   come back to it, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
-  side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
+  side chats the user starts beside a thread, `hub/forks.rs` the forks of a thread and merging them back, and
+  `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
   one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server, its
   files and links as `hub/moved_work.rs` gathers and places them, which
@@ -174,6 +175,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `handoff.rs`: what an agent is told of a thread that went on without it, and what a side chat
   is told of its thread when it doesn't go on from the thread's session.
 - `actors.rs`: who took each action in a thread, and labelling the ones from before.
+- `forks.rs`: what a fork shows of the threads it was forked from, read from them rather than copied, who
+  takes it over once one of them is deleted, and where each turn ended in its agent's session.
 - `store.rs`: SQLite. `sync.rs`: the change log and the copies of other servers' logs.
 - `bot_memory.rs`: a bot's memory: every version of `MEMORY.md` and `memory/<topic>.md`, which
   the user can restore, what a session is told changed since its last turn, and the journal in

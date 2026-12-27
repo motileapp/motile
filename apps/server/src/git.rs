@@ -823,6 +823,12 @@ pub async fn snapshot(folder: &str, environment: &Environment, name: &str) -> an
     Ok((commit, before))
 }
 
+/// Has the snapshots of `to` go on from those of `from`, which stay for as long as either does.
+pub async fn share_snapshots(folder: &str, environment: &Environment, from: &str, to: &str) {
+    let Some(latest) = commit_named(folder, environment, &format!("{SNAPSHOTS}/{from}")).await else { return };
+    let _ = git(folder, environment, &["update-ref", &format!("{SNAPSHOTS}/{to}"), &latest]).await;
+}
+
 /// Lets go of the snapshots named `name`.
 pub async fn forget_snapshots(folder: &str, environment: &Environment, name: &str) {
     let _ = git(folder, environment, &["update-ref", "-d", &format!("{SNAPSHOTS}/{name}")]).await;
