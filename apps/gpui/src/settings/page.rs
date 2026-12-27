@@ -1160,7 +1160,7 @@ impl SettingsPage {
             .map(|(index, server)| div().flex().flex_col().gap(px(8.)).children(self.agents_of(index, server, cx)));
         let cards = vec![div().flex().flex_col().gap(px(24.)).children(servers).into_any_element()];
         let caption = "New threads sign in with each agent's default account. Running threads keep the version they started with.";
-        vec![group("agent-accounts", "Agents", Some(caption), false, cards, cx)]
+        vec![group("agent-accounts", "Agent Providers", Some(caption), false, cards, cx)]
     }
 
     fn agents_of(&self, index: usize, server: &Server, cx: &mut Context<Self>) -> Vec<AnyElement> {
