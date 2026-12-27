@@ -116,12 +116,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # Robolectric fetches Android's jars from Maven Central itself, which fails now and then.
-      - uses: actions/cache@v4
+      # Robolectric fetches the Android jar of each sdk the tests run on from Maven Central, which
+      # fails now and then.
+      - uses: actions/cache/restore@v4
+        id: robolectric
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ hashFiles('apps/android/gradle/libs.versions.toml') }}
-          restore-keys: robolectric-
+          key: robolectric-${{ hashFiles('apps/android/gradle/libs.versions.toml') }}-
+          restore-keys: robolectric-${{ hashFiles('apps/android/gradle/libs.versions.toml') }}-
 
       - name: Give Gradle the runner's memory
         run: printf 'org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8\nkotlin.daemon.jvmargs=-Xmx3g\n' >> ~/.gradle/gradle.properties
@@ -132,6 +134,18 @@ jobs:
 
       - name: Test
         run: ./gradlew -Pmotile.skipCore testDebugUnitTest
+
+      # A saved cache never changes, so its key names the Android versions in it: a test on another
+      # one saves it again. Only after the tests passed, when every jar is whole.
+      - name: Name Robolectric's jars
+        id: jars
+        run: echo "key=${{ steps.robolectric.outputs.cache-primary-key }}$(ls ~/.m2/repository/org/robolectric/android-all-instrumented | cut -d- -f1 | paste -sd- -)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/save@v4
+        if: steps.jars.outputs.key != steps.robolectric.outputs.cache-matched-key
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.jars.outputs.key }}
 
       # The tests laid the corpus out (ProgramFramesTest): its frames against iOS's.
       - name: Compare the frames with iOS's
