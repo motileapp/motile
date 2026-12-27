@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Command;
+use motile_core::attachment_marks::{FileMark, file_marks};
 use motile_protocol::attachment_marks;
 
 use super::{ComposerScope, MediaStorage, Store};
@@ -68,13 +69,13 @@ impl Store {
         for file in files {
             let attached = self.attachments(scope);
             if let Some(index) = attached.iter().position(|attachment| attachment.file.as_ref() == Some(&file)) {
-                self.added_marks.push(attached[index].id.clone());
+                self.add_mark(&attached[index].id, &key);
                 continue;
             }
             let attachment = Attachment::from_file(file, &server_id);
             let id = attachment.id.clone();
             self.attachments_by_key.entry(key.clone()).or_default().push(attachment);
-            self.added_marks.push(id.clone());
+            self.add_mark(&id, &key);
             self.upload(&id);
         }
         self.focus_composer(scope);
@@ -123,8 +124,8 @@ impl Store {
                 self.attachments_by_key.entry(key).or_default()[index] = attachment;
             }
             None => {
-                self.attachments_by_key.entry(key).or_default().push(attachment);
-                self.added_marks.push(id.clone());
+                self.attachments_by_key.entry(key.clone()).or_default().push(attachment);
+                self.add_mark(&id, &key);
             }
         }
         self.upload(&id);
@@ -140,19 +141,28 @@ impl Store {
         self.attachments_by_key.get(key).into_iter().flatten().map(|attachment| attachment.name.clone()).collect()
     }
 
+    /// Has the file marked in what is written with it. A message with nothing written has no place
+    /// to mark.
+    fn add_mark(&mut self, id: &str, key: &str) {
+        if attachment_marks::plain(&self.text(key), &self.attachment_names(key)).is_empty() {
+            return;
+        }
+        self.added_marks.push(id.to_string());
+    }
+
     /// Whether the composer has marks to put in. One that writes an answer to a question has none:
     /// they wait for its message.
     pub fn has_added_marks(&self, scope: &ComposerScope) -> bool {
         self.asking(scope).is_none() && self.attachments(scope).iter().any(|it| self.added_marks.contains(&it.id))
     }
 
-    /// The marks the composer is to put in, by their labels, once.
-    pub fn take_added_marks(&mut self, scope: &ComposerScope) -> Vec<String> {
+    /// The marks the composer is to put in, once.
+    pub fn take_added_marks(&mut self, scope: &ComposerScope) -> Vec<FileMark> {
         let attached = self.attachments(scope);
-        let labels = attachment_marks::labels(&self.attachment_names(&self.composer_key(scope)));
+        let marks = file_marks(&self.attachment_names(&self.composer_key(scope)));
         let place = |id: &String| attached.iter().position(|attachment| attachment.id == *id);
         let added: Vec<String> = self.added_marks.extract_if(.., |id| place(id).is_some()).collect();
-        added.iter().filter_map(|id| labels.get(place(id)?).cloned()).collect()
+        added.iter().filter_map(|id| marks.get(place(id)?).cloned()).collect()
     }
 
     /// Takes the file's marks out of what is written with it, where the others count anew.
@@ -176,9 +186,13 @@ impl Store {
     /// Attaches the servers' files to what is written, as if they were just uploaded.
     #[cfg(test)]
     pub(crate) fn attach_uploaded(&mut self, paths: &[&str], scope: &ComposerScope) {
-        let attached: Vec<_> = paths.iter().map(|path| Attachment::from_server(path, None, "studio")).collect();
-        self.added_marks.extend(attached.iter().map(|attachment| attachment.id.clone()));
-        self.attachments_by_key.entry(self.composer_key(scope)).or_default().extend(attached);
+        let key = self.composer_key(scope);
+        for path in paths {
+            let attachment = Attachment::from_server(path, None, "studio");
+            let id = attachment.id.clone();
+            self.attachments_by_key.entry(key.clone()).or_default().push(attachment);
+            self.add_mark(&id, &key);
+        }
     }
 
     fn cancel_upload(&mut self, attachment: &Attachment) {
@@ -393,11 +407,30 @@ mod tests {
     fn an_attached_file_is_marked_once_as_it_counts_when_the_composer_takes_its_mark() {
         after("", &[], |store, _| {
             let scope = ComposerScope::Main;
+            store.set_draft(&scope, "Make it like".into());
             store.attach_uploaded(&["/up/a.png", "/up/b.png", "/up/notes.txt"], &scope);
             let first = store.attachments(&scope)[0].id.clone();
             store.remove_attachment(&first);
-            assert_eq!(store.take_added_marks(&scope), ["Image #1", "File #1"]);
+            let marks = store.take_added_marks(&scope).into_iter().map(|mark| (mark.written, mark.label));
+            let expected = [("[Image #1]", "b.png"), ("[File #1]", "notes.txt")];
+            assert_eq!(marks.collect::<Vec<_>>(), expected.map(|(written, label)| (written.into(), label.into())));
             assert!(!store.has_added_marks(&scope));
+        });
+    }
+
+    #[test]
+    fn a_file_is_marked_only_in_a_message_with_something_written() {
+        after("", &[], |store, _| {
+            let scope = ComposerScope::Main;
+            for (written, marks) in [("", false), (" \n", false), ("[Image #1] ", false), ("Make it like", true)] {
+                for file in ["/up/a.png", "/up/demo.mov", "/up/notes.pdf"] {
+                    let key = store.composer_key(&scope);
+                    store.attachments_by_key.remove(&key);
+                    store.set_draft(&scope, written.into());
+                    store.attach_uploaded(&["/up/first.png", file], &scope);
+                    assert_eq!(store.has_added_marks(&scope), marks, "{file} in {written:?}");
+                }
+            }
         });
     }
 

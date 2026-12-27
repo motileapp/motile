@@ -4597,12 +4597,12 @@ class AppStore(private val context: Context) {
         for (file in files) {
             val attached = attachments(scope).firstOrNull { it.file == file }
             if (attached != null) {
-                addedMarks = addedMarks + attached.id
+                addMark(attached.id, key)
                 continue
             }
             val attachment = Attachment.of(file, server.id)
             attachmentsByKey = attachmentsByKey + (key to (attachmentsByKey[key] ?: emptyList()) + attachment)
-            addedMarks = addedMarks + attachment.id
+            addMark(attachment.id, key)
             upload(attachment.id)
         }
         focusAfterAttaching(scope)
@@ -4630,7 +4630,7 @@ class AppStore(private val context: Context) {
             attached[replaced] = attachment
         } else {
             attached += attachment
-            addedMarks = addedMarks + attachment.id
+            addMark(attachment.id, key)
         }
         attachmentsByKey = attachmentsByKey + (key to attached)
         upload(attachment.id)
@@ -4645,7 +4645,7 @@ class AppStore(private val context: Context) {
         val key = composerKey(scope)
         val attachment = Attachment.preparing(video, server.id)
         attachmentsByKey = attachmentsByKey + (key to (attachmentsByKey[key] ?: emptyList()) + attachment)
-        addedMarks = addedMarks + attachment.id
+        addMark(attachment.id, key)
         focusAfterAttaching(scope)
         return attachment.id
     }
@@ -4664,16 +4664,22 @@ class AppStore(private val context: Context) {
     /** The names of the files attached to what is written under `key`, by which its marks count them. */
     fun attachmentNames(key: String): List<String> = attachmentsByKey[key].orEmpty().map { it.markedName }
 
+    /** Has the file marked in what is written with it. A message with nothing written has no place to mark. */
+    private fun addMark(id: String, key: String) {
+        if (AttachmentMarks.plain(written(key), attachmentNames(key)).isBlank()) return
+        addedMarks = addedMarks + id
+    }
+
     /** Whether the composer has marks to put in. One that writes an answer to a question has none: they wait for its message. */
     fun hasAddedMarks(scope: ComposerScope): Boolean =
         addedMarks.isNotEmpty() && asking(scope) == null && attachments(scope).any { it.id in addedMarks }
 
-    /** What the files whose marks the composer is to put in are called, once. */
-    fun takeAddedMarks(scope: ComposerScope): List<String> {
+    /** The marks the composer is to put in, once. */
+    fun takeAddedMarks(scope: ComposerScope): List<FileMark> {
         if (!hasAddedMarks(scope)) return emptyList()
-        val added = attachments(scope).zip(AttachmentMarks.labels(attachmentNames(composerKey(scope)))).filter { (attachment, _) -> attachment.id in addedMarks }
+        val added = attachments(scope).zip(AttachmentMarks.of(attachmentNames(composerKey(scope)))).filter { (attachment, _) -> attachment.id in addedMarks }
         addedMarks = addedMarks - added.map { (attachment, _) -> attachment.id }.toSet()
-        return added.map { (_, label) -> label }
+        return added.map { (_, mark) -> mark }
     }
 
     private fun cancelUpload(attachment: Attachment) {

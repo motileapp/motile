@@ -187,15 +187,21 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
     /** Puts the marks of the files just attached at the cursor, each as its chip apart from the words around it, once the text is the one they are for. */
     fun putMarks() {
         if (key != store.composerKey(scope) || state.text.toString() != store.draft(scope)) return
-        for (label in store.takeAddedMarks(scope)) {
+        for ((written, label) in store.takeAddedMarks(scope)) {
             val text = state.text
             val at = state.selection.max
-            val written = AttachmentMarks.written(label)
             val before = if (at > 0 && !text[at - 1].isWhitespace()) " " else ""
             val after = if (at < text.length && text[at].isWhitespace()) "" else " "
             replace(at, at, "$before$written$after")
             chips = chips + ChipRange(at + before.length, written, label, label, AttachmentMarks.kind(written))
         }
+    }
+
+    /** Has the chips of attached files show the names their files have now, as one marked up or named late has another. */
+    fun nameAttachedFiles(names: List<String>) {
+        if (chips.none { it.kind.marksAttachment }) return
+        val labels = AttachmentMarks.of(names).associate { it.written to it.label }
+        chips = chips.map { chip -> labels[chip.written]?.let { chip.copy(name = it, label = it) } ?: chip }
     }
 
     /** Puts the picked skill, command, thread, model or server in place of the word typed before the cursor, as its chip. */
@@ -367,6 +373,8 @@ fun ComposerTextField(model: ComposerTextModel, placeholder: String, focusReques
         // What is typed reaches the store a moment later, and another draft's text the model.
         snapshotFlow { Triple(store.composerKey(model.scope), store.draft(model.scope), model.state.text.toString()) }.collect { model.putMarks() }
     }
+    val attached = store.attachmentNames(store.composerKey(model.scope))
+    LaunchedEffect(model, attached) { model.nameAttachedFiles(attached) }
     LaunchedEffect(heard) { model.pending.show(heard) }
 
     BasicTextField(

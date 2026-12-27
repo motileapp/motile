@@ -4740,12 +4740,12 @@ final class AppStore {
         let key = composerKey(scope)
         for url in urls where url.isFileURL {
             if let attached = attachments(scope).first(where: { $0.file == url }) {
-                addedMarks.insert(attached.id)
+                addMark(attached.id, to: key)
                 continue
             }
             let attachment = Attachment(file: url, serverID: server.id)
             attachmentsByKey[key, default: []].append(attachment)
-            addedMarks.insert(attachment.id)
+            addMark(attachment.id, to: key)
             upload(attachment.id)
         }
         focusComposer(scope)
@@ -4766,7 +4766,7 @@ final class AppStore {
             attachmentsByKey[key]?[replaced] = attachment
         } else {
             attachmentsByKey[key, default: []].append(attachment)
-            addedMarks.insert(attachment.id)
+            addMark(attachment.id, to: key)
         }
         upload(attachment.id)
         draft = MarkupSession.placingNotes(result.notes, over: earlier, in: draft)
@@ -4776,9 +4776,10 @@ final class AppStore {
     /// Shows a picked photo or video at once, before the photo library has written its file.
     func prepareAttachment(in scope: ComposerScope = .main, video: Bool) -> String? {
         guard let server = composerServer(scope), !server.removed else { return nil }
+        let key = composerKey(scope)
         let attachment = Attachment(preparing: video, serverID: server.id)
-        attachmentsByKey[composerKey(scope), default: []].append(attachment)
-        addedMarks.insert(attachment.id)
+        attachmentsByKey[key, default: []].append(attachment)
+        addMark(attachment.id, to: key)
         focusComposer(scope)
         return attachment.id
     }
@@ -4803,17 +4804,24 @@ final class AppStore {
         (attachmentsByKey[key] ?? []).map(\.markedName)
     }
 
+    /// Has the file marked in what is written with it. A message with nothing written has no place to mark.
+    private func addMark(_ id: String, to key: String) {
+        let written = AttachmentMarks.plain(drafts[key] ?? "", files: attachmentNames(key))
+        guard !written.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        addedMarks.insert(id)
+    }
+
     /// Whether the composer has marks to put in. One that writes an answer to a question has none: they
     /// wait for its message.
     func hasAddedMarks(_ scope: ComposerScope) -> Bool {
         !addedMarks.isEmpty && asking(scope) == nil && attachments(scope).contains { addedMarks.contains($0.id) }
     }
 
-    /// What the files whose marks the composer is to put in are called, once.
-    func takeAddedMarks(_ scope: ComposerScope) -> [String] {
+    /// The marks the composer is to put in, once.
+    func takeAddedMarks(_ scope: ComposerScope) -> [FileMark] {
         guard hasAddedMarks(scope) else { return [] }
-        let labels = AttachmentMarks.labels(attachmentNames(composerKey(scope)))
-        let added = zip(attachments(scope), labels).filter { attachment, _ in addedMarks.contains(attachment.id) }
+        let marks = AttachmentMarks.of(attachmentNames(composerKey(scope)))
+        let added = zip(attachments(scope), marks).filter { attachment, _ in addedMarks.contains(attachment.id) }
         for (attachment, _) in added { addedMarks.remove(attachment.id) }
         return added.map { $0.1 }
     }

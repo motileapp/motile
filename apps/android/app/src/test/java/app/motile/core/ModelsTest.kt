@@ -622,17 +622,18 @@ class ModelsTest {
 
     @Test
     fun aMessagesMarkOfAnAttachedFileIsAChipOfItsKindThatOpensIt() {
-        fun chip(start: Int, label: String, index: Int, kind: String) = mapOf(
-            "start" to start, "len" to label.length + 2, "name" to label, "label" to label,
-            "attachment" to mapOf("index" to index, "kind" to kind, "written" to "[$label]"),
+        fun chip(start: Int, written: String, name: String, index: Int, kind: String) = mapOf(
+            "start" to start, "len" to written.length, "name" to name, "label" to name,
+            "attachment" to mapOf("index" to index, "kind" to kind, "written" to written),
         )
-        val chips = listOf(chip(5, "Image #1", 1, "image"), chip(20, "File #1", 0, "file"))
+        val chips = listOf(chip(5, "[Image #1]", "a.png", 1, "image"), chip(19, "[File #1]", "notes.txt", 0, "file"))
         val text = "Make [Image #1] as [File #1] says"
         val user = RowModel.parse(json("id" to "u", "item" to "u", "kind" to "user", "text" to text, "skills" to chips))?.kind as? RowModel.Kind.User
         val spans = user?.text?.skills.orEmpty()
         assertEquals(listOf(ChipKind.AttachedImage, ChipKind.AttachedFile), spans.map { it.kind })
         assertEquals(listOf<Int?>(1, 0), spans.map { it.attachment })
         assertEquals(listOf("[Image #1]", "[File #1]"), spans.map { it.written })
+        assertEquals(listOf("a.png", "notes.txt"), spans.map { it.label })
         assertTrue("a mark is whole without a space after it", spans[0].ended("[Image #1]", atEnd = false))
         assertTrue(SkillSpan.mayBeIn("like [Video #2]"))
     }

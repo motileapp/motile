@@ -355,18 +355,16 @@ struct ComposerView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .bottom, spacing: 8) {
                 let attached = store.attachments(scope)
-                let labels = AttachmentMarks.labels(attached.map(\.markedName))
-                let numbers = Dictionary(zip(attached.map(\.id), labels.map { String($0.drop { $0 != "#" }) })) { first, _ in first }
                 let pictured = attached.filter(\.pictured)
                 ForEach(pictured) { attachment in
-                    AttachmentTile(attachment: attachment, number: numbers[attachment.id] ?? "") {
+                    AttachmentTile(attachment: attachment) {
                         let viewable = pictured.filter { $0.viewed != nil }
                         guard let index = viewable.firstIndex(of: attachment) else { return }
                         store.view(viewable.compactMap(\.viewed), at: index)
                     }
                 }
                 ForEach(attached.filter { !$0.pictured }) { attachment in
-                    AttachmentFileTile(attachment: attachment, number: numbers[attachment.id] ?? "")
+                    AttachmentFileTile(attachment: attachment)
                 }
             }
             .padding(.horizontal, 14)

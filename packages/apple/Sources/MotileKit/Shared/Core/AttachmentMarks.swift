@@ -8,13 +8,10 @@ enum AttachmentMarks {
         text.contains("[Image #") || text.contains("[Video #") || text.contains("[File #")
     }
 
-    /// What each file is called: `Image #1`, `File #1`, `Image #2`.
-    static func labels(_ files: [String]) -> [String] {
+    static func of(_ files: [String]) -> [FileMark] {
         guard !files.isEmpty else { return [] }
-        return ask(["op": "labels", "files": files]).strings("labels")
+        return ask(["op": "marks", "files": files]).objects("marks").map { FileMark(written: $0.string("written"), label: $0.string("label")) }
     }
-
-    static func written(_ label: String) -> String { "[\(label)]" }
 
     /// The text once the file at `removed` is gone from `files`.
     static func without(_ removed: Int, in text: String, files: [String]) -> String {
@@ -48,6 +45,12 @@ enum AttachmentMarks {
         defer { motile_free_string(answer) }
         return (try? JSONSerialization.jsonObject(with: Data(String(cString: answer).utf8)) as? JSON) ?? [:]
     }
+}
+
+/// An attached file's mark as the text writes it, and its name as the mark's chip shows it.
+struct FileMark: Equatable {
+    let written: String
+    let label: String
 }
 
 /// The attached file a mark's chip opens: its place among its message's.

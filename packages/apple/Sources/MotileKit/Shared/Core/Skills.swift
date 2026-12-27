@@ -169,9 +169,11 @@ struct SkillTyping {
     /// The composer's text as it is written and the chips it shows of it, for a message sent to
     /// show them at once.
     var shown: (String, [SkillSpan]) -> Void
-    /// Files were attached whose marks the text is to put in at its cursor, and what they are called, told once.
+    /// Files were attached whose marks the text is to put in at its cursor, told once.
     var hasMarks = false
-    var takeMarks: () -> [String] = { [] }
+    var takeMarks: () -> [FileMark] = { [] }
+    /// The marks of all the files attached, by the names they have now.
+    var marks: () -> [FileMark] = { [] }
 }
 
 enum SkillMenuKey {
@@ -249,7 +251,8 @@ extension AppStore {
                 self?.shownChips = (text, spans)
             },
             hasMarks: hasAddedMarks(scope),
-            takeMarks: { [weak self] in self?.takeAddedMarks(scope) ?? [] }
+            takeMarks: { [weak self] in self?.takeAddedMarks(scope) ?? [] },
+            marks: { [weak self] in self.map { AttachmentMarks.of($0.attachmentNames($0.composerKey(scope))) } ?? [] }
         )
     }
 

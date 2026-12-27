@@ -3020,12 +3020,11 @@ pub fn with_attachment_chips<Name: AsRef<str>>(
     if marks.is_empty() {
         return chips;
     }
-    let labels = attachment_marks::labels(files);
     chips.extend(marks.into_iter().map(|mark| SkillChip {
         start: markdown::utf16_len(&text[..mark.range.start]),
         len: markdown::utf16_len(&text[mark.range.clone()]),
-        name: labels[mark.file].clone(),
-        label: labels[mark.file].clone(),
+        name: file_name(files[mark.file].as_ref()).to_string(),
+        label: crate::attachment_marks::chip_name(files[mark.file].as_ref()),
         command: false,
         thread: None,
         file: None,
@@ -6533,7 +6532,7 @@ mod tests {
             .iter()
             .map(|chip| (chip.start, chip.len, chip.label.as_str(), chip.attachment.as_ref().map(|it| it.index)))
             .collect();
-        assert_eq!(shown, [(2, 7, "Review", None), (10, 10, "Image #2", Some(2)), (26, 9, "File #1", Some(1))]);
+        assert_eq!(shown, [(2, 7, "Review", None), (10, 10, "b.png", Some(2)), (26, 9, "spec.pdf", Some(1))]);
     }
 
     #[test]

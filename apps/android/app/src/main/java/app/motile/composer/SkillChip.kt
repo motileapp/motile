@@ -88,7 +88,7 @@ object SkillChip {
     fun shown(label: String, kind: ChipKind = ChipKind.Skill, readsRightToLeft: Boolean = false): String {
         // A symbol drawn rather than set from the font, as a member's face, keeps its character's place, which no one sees.
         val mark = symbol(kind).character ?: noBreakSpace.toString()
-        val name = label.replace(' ', noBreakSpace)
+        val name = label.replace(' ', noBreakSpace).replace(punctuation, "$0$wordJoiner")
         if (!readsRightToLeft) return "$edgeMark$narrowSpace$mark$noBreakSpace$name$narrowSpace$edgeMark"
         val marks = label.mapNotNull(::directionMark).ifEmpty { listOf(neutralMark) }
         return "${marks.first()}$narrowSpace$isolate$mark\u2069$noBreakSpace$name$narrowSpace${marks.last()}"
@@ -109,6 +109,10 @@ object SkillChip {
     private const val leftToRightMark = '\u200e'
     private const val rightToLeftMark = '\u200f'
     private const val arabicMark = '\u061c'
+
+    private const val wordJoiner = '\u2060'
+    /** What a line may break after within a name, as a hyphen or "…". */
+    private val punctuation = Regex("\\p{P}")
 
     /** The mark that reads the way the letter does, or none for what isn't a letter. */
     private fun directionMark(letter: Char): Char? = when (Character.getDirectionality(letter)) {
