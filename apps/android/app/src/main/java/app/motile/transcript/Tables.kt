@@ -14,7 +14,6 @@ import app.motile.core.FoundMarks
 import app.motile.core.within
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -25,6 +24,7 @@ import app.motile.platform.Platform.scale
 import app.motile.platform.scaled
 import app.motile.theme.LocalPalette
 import app.motile.ui.ContextMenuArea
+import app.motile.ui.proseStyle
 
 /**
  * A table of a reply: its columns share the width it has without breaking a word, as wide as their widest cell when they all fit.
@@ -37,7 +37,7 @@ fun TableView(
     val palette = LocalPalette.current
     /** Where each row ends, for the lines under them, as the last layout placed them. */
     val rowEnds = remember(table) { mutableListOf<Int>() }
-    val style = TextStyle(lineHeight = (13f * scale * 1.2f + 3).sp)
+    val style = proseStyle.copy(lineHeight = (13f * scale * 1.2f + 3).sp)
     val room = remember { TableRoom() }
     val scroll = rememberScrollState()
     ContextMenuArea(items = { item("Copy Table", Symbol.Copy) { Platform.copy(table.words) } }, modifier = modifier) {
@@ -48,8 +48,8 @@ fun TableView(
                         row.forEachIndexed { column, cell ->
                             val align = when (table.aligns.getOrElse(column) { 0 }) {
                                 1 -> TextAlign.Center
-                                2 -> TextAlign.End
-                                else -> TextAlign.Start
+                                2 -> if (style.textAlign == TextAlign.Left) TextAlign.Right else TextAlign.Left
+                                else -> style.textAlign
                             }
                             val start = table.starts.getOrNull(rowIndex)?.getOrNull(column)
                             val found = if (start == null) emptyList() else marks.within(start, cell.length)
