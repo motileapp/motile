@@ -10,9 +10,9 @@ use motile_core::render::openui::canvas::Motion;
 use motile_core::render::openui::host::UiEvent;
 use motile_core::render::openui::tree::{Canvas, Slot, UiKind, UiNode};
 
-use super::UiCx;
 use super::layout::slot;
-use super::style;
+use super::style::{self, Look};
+use super::{UiCx, widths};
 use crate::theme::{Layer, TextSize, colors};
 use crate::transcript::canvas::{ConfettiOverlay, Prepared, SceneView, laid_out, squashed, turned};
 use crate::transcript::kit::Sideways;
@@ -110,6 +110,31 @@ pub fn scene(
 /// A formula that lies in a run of text.
 pub fn inline(canvas: &Canvas) -> bool {
     canvas.props.get("inline").and_then(|inline| inline.as_bool()).unwrap_or(false)
+}
+
+/// How wide a flashcard is in a row, with nothing on its faces wrapped.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn flashcard_widest(
+    id: &str,
+    front: &Slot,
+    back: &Slot,
+    hint: &str,
+    cx: &UiCx,
+    window: &mut Window,
+    app: &mut App,
+) -> f32 {
+    let color = colors(app).foreground;
+    let mut widest = style::TICK.width(hint, window) + 2.;
+    for face in [front, back] {
+        let words = face.text.as_ref().map_or(0., |text| {
+            let words =
+                super::text::rich(cx.id(id, "widest"), text, Look::new(style::type_of(face.style), color), cx, app);
+            widths::on_one_line(words, window, app)
+        });
+        let parts = face.children.iter().map(|part| widths::widest(part, cx, window, app)).fold(words, f32::max);
+        widest = widest.max(parts + 2. * FACE_PADDING.1 + 2.);
+    }
+    widest
 }
 
 #[allow(clippy::too_many_arguments)]

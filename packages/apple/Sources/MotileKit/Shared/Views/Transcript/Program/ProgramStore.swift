@@ -146,6 +146,7 @@ final class ProgramCache: @unchecked Sendable {
     private let lock = NSLock()
     private var boxes: [String: [ProgramCacheKey: ProgramBox]] = [:]
     private var widths: [String: [ProgramCacheKey: CGFloat]] = [:]
+    private var tables: [String: [Bool: ProgramTable.Measured]] = [:]
     private var generation = 0
 
     /// Goes up with every change, so that what a tree before it lays out is never kept.
@@ -174,11 +175,23 @@ final class ProgramCache: @unchecked Sendable {
         }
     }
 
+    func table(_ id: String, narrow: Bool, generation: Int) -> ProgramTable.Measured? {
+        lock.withLock { generation == self.generation ? tables[id]?[narrow] : nil }
+    }
+
+    func keep(_ table: ProgramTable.Measured, for id: String, narrow: Bool, generation: Int) {
+        lock.withLock {
+            guard generation == self.generation else { return }
+            tables[id, default: [:]][narrow] = table
+        }
+    }
+
     func clear() {
         lock.withLock {
             generation += 1
             boxes.removeAll()
             widths.removeAll()
+            tables.removeAll()
         }
     }
 
@@ -191,6 +204,9 @@ final class ProgramCache: @unchecked Sendable {
             }
             for key in Array(widths.keys) where ProgramPatch.leads(key, to: id) || ProgramPatch.leads(id, to: key) {
                 widths.removeValue(forKey: key)
+            }
+            for key in Array(tables.keys) where ProgramPatch.leads(key, to: id) || ProgramPatch.leads(id, to: key) {
+                tables.removeValue(forKey: key)
             }
         }
     }
