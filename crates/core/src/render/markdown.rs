@@ -698,6 +698,7 @@ impl Builder<'_> {
                             member: None,
                             model: None,
                             server: None,
+                            attachment: None,
                         });
                     }
                     Target::File(file) => {
@@ -752,6 +753,7 @@ impl Builder<'_> {
             member: None,
             model: None,
             server: None,
+            attachment: None,
         });
     }
 

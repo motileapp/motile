@@ -6,10 +6,12 @@ use std::ops::Range;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_core::render::openui::tree::{Glyph, ItemMarker, ListMarker, MarkdownBlock, Rich, UiKind, UiNode};
+use motile_core::render::openui::tree::{
+    Glyph, ItemMarker, ListMarker, MarkdownBlock, Rich, TextStyle, UiKind, UiNode,
+};
 
 use super::style::{self, BODY, LABEL, Look, SMALL, Type};
-use super::{UiCx, framed, node};
+use super::{UiCx, framed, node, widths};
 use crate::theme::{Colors, TextSize, colors};
 use crate::transcript::prose::{self, CodeBox};
 use crate::transcript::rows::{self, ProseLook, code_box, open_link};
@@ -405,6 +407,18 @@ impl Lane {
         };
         Self { width, gap }
     }
+
+    /// The lane all the items of a list keep.
+    fn of_items(
+        items: &[std::sync::Arc<UiNode>],
+        marker: ListMarker,
+        timeline: bool,
+        wide: bool,
+        narrow: bool,
+    ) -> Self {
+        let chip = |item: &UiNode| matches!(&item.kind, UiKind::ListItem { marker: ItemMarker::Chip { .. }, .. });
+        Self::of(marker, timeline, wide, !wide && items.iter().any(|item| chip(item)), narrow)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -418,9 +432,7 @@ fn list(
     window: &mut Window,
     app: &mut App,
 ) -> Stateful<Div> {
-    let narrow = cx.narrow();
-    let chips = items.iter().any(|item| matches!(&item.kind, UiKind::ListItem { marker: ItemMarker::Chip { .. }, .. }));
-    let lane = Lane::of(marker, timeline, wide, chips && !wide, narrow);
+    let lane = Lane::of_items(items, marker, timeline, wide, cx.narrow());
     let count = items.len();
     let laid: Vec<AnyElement> = items
         .iter()
@@ -440,6 +452,42 @@ fn list(
     element.flex().flex_col().children(laid)
 }
 
+/// How wide a list or an item of one is in a row, with nothing in it wrapped.
+pub(super) fn list_widest(list: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> f32 {
+    match &list.kind {
+        UiKind::List { items, marker, timeline, wide } => {
+            let lane = Lane::of_items(items, *marker, *timeline, *wide, cx.narrow());
+            items.iter().map(|item| item_widest(item, lane, cx, window, app)).fold(0., f32::max)
+        }
+        _ => item_widest(list, Lane::of(ListMarker::Bullet, false, false, false, cx.narrow()), cx, window, app),
+    }
+}
+
+fn item_widest(item: &UiNode, lane: Lane, cx: &UiCx, window: &mut Window, app: &mut App) -> f32 {
+    let UiKind::ListItem { title, style, medium, description, children, .. } = &item.kind else { return 0. };
+    let color = colors(app).foreground;
+    let mut widest = [Some((title, item_type(*style, *medium))), description.as_ref().map(|text| (text, SMALL))]
+        .into_iter()
+        .flatten()
+        .map(|(text, ty)| {
+            let words = rich(cx.id(&item.id, "widest"), text, Look::new(ty, color), cx, app);
+            widths::on_one_line(words, window, app)
+        })
+        .fold(0., f32::max);
+    for child in children {
+        widest = widest.max(widths::widest(child, cx, window, app));
+    }
+    lane.width + lane.gap + widest
+}
+
+fn item_type(style: TextStyle, medium: bool) -> Type {
+    let mut ty = style::type_of(style);
+    if medium {
+        ty.weight = FontWeight::MEDIUM;
+    }
+    ty
+}
+
 #[allow(clippy::too_many_arguments)]
 fn list_item(
     element: Stateful<Div>,
@@ -456,10 +504,7 @@ fn list_item(
     };
     let c = colors(app);
     let narrow = cx.narrow();
-    let mut ty = style::type_of(*style);
-    if *medium {
-        ty.weight = FontWeight::MEDIUM;
-    }
+    let ty = item_type(*style, *medium);
     let size = ty.size.points();
     let body_width = cx.width - lane.width - lane.gap;
     let body_cx = cx.within(body_width);

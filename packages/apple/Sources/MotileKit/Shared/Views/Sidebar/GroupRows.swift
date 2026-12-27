@@ -81,11 +81,12 @@ struct SlimGroupRow: View, Equatable {
     @Environment(AppStore.self) private var store
     let group: GroupInfo
     let selected: Bool
+    var jump: String?
     var open: (Selection) -> Void = { _ in }
     @State private var hovering = false
 
     static func == (one: SlimGroupRow, other: SlimGroupRow) -> Bool {
-        one.group == other.group && one.selected == other.selected
+        one.group == other.group && one.selected == other.selected && one.jump == other.jump
     }
 
     var body: some View {
@@ -103,7 +104,9 @@ struct SlimGroupRow: View, Equatable {
             .font(.ui(.sm))
             .lineLimit(1)
             Spacer(minLength: 6)
-            if group.isAsleep {
+            if let jump {
+                SlimJumpHint(keys: jump)
+            } else if group.isAsleep {
                 Text(Time.ago(group.asleepAt ?? group.createdAt, now: AgoClock.shared.now))
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedStrongerForeground)
@@ -116,7 +119,7 @@ struct SlimGroupRow: View, Equatable {
         .padding(.horizontal, sidebarRowPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .overlay(alignment: .trailing) {
-            if group.isAsleep {
+            if jump == nil && group.isAsleep {
                 ActionButton(icon: .undo2, help: "Wake", size: .inset) { store.wake(group) }
                     .padding(.trailing, ControlSize.insetMargin)
                     .opacity(hovering ? 1 : 0)

@@ -379,6 +379,18 @@ final class DraftsTests: XCTestCase {
         XCTAssertEqual(previews(store), [])
     }
 
+    func testARemovedFileTakesItsMarksWithItAndTheOthersCountAnew() {
+        let store = launch()
+        let draft = write("Make [Image #1] like [Image #2]", in: store)
+        let files = ["/tmp/a.png", "/tmp/b.png"].map { Attachment(file: URL(filePath: $0), serverID: "studio") }
+        store.attachmentsByKey[draft.id] = files
+        store.removeAttachment(files[0].id)
+        XCTAssertEqual(store.draft, "Make like [Image #1]")
+        XCTAssertEqual(store.attachments.map(\.name), ["b.png"])
+        store.openEmptyDraft()
+        XCTAssertEqual(previews(store), ["Make like"], "a preview shows no files")
+    }
+
     func testADiscardedDraftComesBackWhereItWasWithWhatWasWritten() {
         let store = launch()
         write("The first", in: store)

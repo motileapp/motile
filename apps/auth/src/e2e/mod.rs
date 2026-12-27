@@ -101,7 +101,7 @@ impl Auth {
 
     /// Opens the sign-in page as the browser would and returns where Google is asked to sign in.
     async fn open_sign_in(&self, verifier: &str, app_state: &str) -> Url {
-        self.open(&self.client.sign_in_url(verifier, app_state)).await
+        self.open(&self.client.sign_in_url(verifier, app_state, false)).await
     }
 
     async fn open(&self, sign_in_url: &str) -> Url {
@@ -112,7 +112,7 @@ impl Auth {
 
     /// Goes through Google as `account` and returns where the browser ends up.
     async fn through_google(&self, verifier: &str, app_state: &str, account: &GoogleAccount) -> reqwest::Response {
-        self.through_google_from(&self.client.sign_in_url(verifier, app_state), account).await
+        self.through_google_from(&self.client.sign_in_url(verifier, app_state, false), account).await
     }
 
     async fn through_google_from(&self, sign_in_url: &str, account: &GoogleAccount) -> reqwest::Response {

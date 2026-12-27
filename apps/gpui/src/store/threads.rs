@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use motile_core::api::{Command, Pick, Section};
 use motile_core::outbox::Outgoing;
 use motile_core::snooze::{self, Choice, Shows, Times};
+use motile_protocol::attachment_marks;
 use motile_protocol::wire::{
     Access, AgentAccount, CopiedThread, Interruption, ModelContext, ModelInfo, NewThread, NewWorktree, Request,
     RunSettings, ThreadChange,
@@ -179,6 +180,7 @@ impl Store {
         if self.sidebar.revealed_thread_id.as_ref().map(|id| Selection::Thread(id.clone())) != Some(new.clone()) {
             self.sidebar.revealed_thread_id = None;
         }
+        self.sidebar.stepped_to = None;
         // A draft that only has a terminal open keeps it, for the next new thread to take up.
         if let Some(left) = left
             && !self.is_sending(&left.id)
@@ -409,7 +411,7 @@ impl Store {
         let open = self.selected_thread();
         let project = self.composer_project(&ComposerScope::Main).filter(|_| !open.is_some_and(ThreadInfo::is_chat));
         let following = match open {
-            Some(open) if next == AfterSending::NextThread => following(&open.id, &self.jump_threads()),
+            Some(open) if next == AfterSending::NextThread => following(&open.id, &self.next_threads()),
             _ => Vec::new(),
         };
         Some(GoingOn {
@@ -584,7 +586,8 @@ impl Store {
         if existing.is_none() {
             self.ask(command, move |store, result, cx| {
                 let Err(error) = result else { return store.sent_from(&key, going_on, cx) };
-                store.put_text_back(&key, &text);
+                let files = store.sending_drafts.get(&key).map(|sending| sending.paths.clone()).unwrap_or_default();
+                store.put_text_back(&key, &text, &files);
                 store.unsend(&key, cx);
                 store.fail(error);
             });
@@ -730,7 +733,7 @@ impl Store {
         self.error_message = Some(error);
         // Every window hears of it, and one of them writes it back.
         if crate::windows::first_to_put_back(&message.id, cx) {
-            self.put_text_back(&message.thread_id, &message.text);
+            self.put_text_back(&message.thread_id, &message.text, &message.attachments);
         }
         let side_chat = message.new_thread.as_ref().is_some_and(|new_thread| new_thread.side_chat_of.is_some());
         if side_chat || self.side_chat.as_ref().is_some_and(|side_chat| side_chat.thread_id == message.thread_id) {
@@ -766,9 +769,10 @@ impl Store {
         }
     }
 
-    /// Puts a message's text back under `key`, before what was written there since.
-    pub(super) fn put_text_back(&mut self, key: &str, text: &str) {
-        let written = self.text(key).trim().to_string();
+    /// Puts a message's text back under `key`, before what was written there since, whose marks
+    /// count on from the message's `files`, which go back before the ones attached since.
+    pub(super) fn put_text_back(&mut self, key: &str, text: &str, files: &[String]) {
+        let written = attachment_marks::after(self.text(key).trim(), &self.attachment_names(key), files);
         let text = if written.is_empty() { text.to_string() } else { format!("{text}\n\n{written}") };
         self.set_text(text, key);
     }
@@ -928,8 +932,8 @@ impl Store {
                 store.fail(error);
                 return;
             }
-            let written: Vec<String> =
-                [store.text(&key), message.text.clone()].into_iter().filter(|text| !text.is_empty()).collect();
+            let text = attachment_marks::after(&message.text, &message.attachments, &store.attachment_names(&key));
+            let written: Vec<String> = [store.text(&key), text].into_iter().filter(|text| !text.is_empty()).collect();
             store.set_text(written.join("\n\n"), &key);
             let back: Vec<Attachment> = message
                 .attachments
@@ -1540,6 +1544,98 @@ mod tests {
 
     fn listed(ids: &[&str], server_id: &str) -> Listed {
         ids.iter().map(|id| (id.to_string(), view(id, server_id, json!({}), Section::Active))).collect()
+    }
+
+    /// A client with the threads, listed in this order, and the first of them open.
+    fn listing(threads: &[(&str, Section)]) -> Clients {
+        let mut clients = Clients::launch(None);
+        let listed = threads.iter().enumerate().map(|(index, (id, section))| {
+            let place = 100.0 - index as f64;
+            let running = *section == Section::Working;
+            let more = json!({ "position": place, "working_position": place, "running": running });
+            (id.to_string(), view(id, "studio", more, *section))
+        });
+        clients.come_back("studio", &Listed::new(), &listed.collect());
+        clients.each(|store, cx| store.select(Selection::Thread(threads[0].0.into()), cx));
+        clients
+    }
+
+    /// What is open after each time the command runs.
+    fn steps(clients: &mut Clients, command: &str, count: usize) -> Vec<String> {
+        let mut step = || {
+            let [open, _] = clients.each(|store, cx| {
+                store.perform(command, cx);
+                let (Selection::Draft(id) | Selection::Thread(id)) = store.selection.clone();
+                id
+            });
+            open
+        };
+        (0..count).map(|_| step()).collect()
+    }
+
+    fn open(clients: &mut Clients, id: &str) {
+        clients.each(|store, cx| store.select(Selection::Thread(id.into()), cx));
+    }
+
+    #[test]
+    fn steps_go_round_through_the_working_threads() {
+        let (active, working) = (Section::Active, Section::Working);
+        let mut clients = listing(&[("a", active), ("b", active), ("c", working), ("d", working)]);
+        assert_eq!(steps(&mut clients, "thread.next", 4), ["b", "c", "d", "a"]);
+        assert_eq!(steps(&mut clients, "thread.previous", 4), ["d", "c", "b", "a"]);
+    }
+
+    #[test]
+    fn steps_and_jumps_go_through_the_drafts() {
+        let mut clients = listing(&[("a", Section::Active), ("b", Section::Active)]);
+        let [draft, _] = clients.each(|store, cx| {
+            store.start_new_thread(None, cx);
+            let Selection::Draft(id) = store.selection.clone() else { unreachable!() };
+            store.set_text("Look into the sync".into(), &id);
+            id
+        });
+        open(&mut clients, "a");
+        assert_eq!(steps(&mut clients, "thread.previous", 2), [draft.as_str(), "b"]);
+        assert_eq!(steps(&mut clients, "thread.next", 2), [draft.as_str(), "a"]);
+        assert_eq!(steps(&mut clients, "thread.jump.1", 1), [draft.as_str()]);
+        assert_eq!(steps(&mut clients, "thread.jump.3", 1), ["b"]);
+    }
+
+    #[test]
+    fn a_shelfs_threads_are_stepped_through_once_it_is_open() {
+        let mut clients = listing(&[("a", Section::Active), ("b", Section::Snoozed), ("c", Section::Archived)]);
+        assert_eq!(steps(&mut clients, "thread.next", 1), ["a"]);
+        assert!(!clients.each(|store, cx| store.perform("thread.jump.2", cx))[0]);
+        clients.each(|store, _| {
+            store.prefs.set(crate::store::SNOOZED_EXPANDED, true);
+            store.prefs.set(crate::store::ARCHIVED_EXPANDED, true);
+        });
+        assert_eq!(steps(&mut clients, "thread.next", 3), ["b", "c", "a"]);
+        assert_eq!(steps(&mut clients, "thread.jump.2", 1), ["b"]);
+    }
+
+    #[test]
+    fn the_open_thread_keeps_its_place_on_a_closed_shelf() {
+        let (working, archived) = (Section::Working, Section::Archived);
+        let mut clients = listing(&[("a", Section::Active), ("b", working), ("c", working), ("d", archived)]);
+        clients.each(|store, _| {
+            store.prefs.set(crate::store::WORKING_EXPANDED, false);
+            store.prefs.set(crate::store::ARCHIVED_EXPANDED, true);
+        });
+        open(&mut clients, "c");
+        assert_eq!(steps(&mut clients, "thread.next", 2), ["d", "a"]);
+        open(&mut clients, "c");
+        assert_eq!(steps(&mut clients, "thread.previous", 1), ["a"]);
+        open(&mut clients, "c");
+        assert_eq!(steps(&mut clients, "thread.jump.2", 1), ["d"]);
+    }
+
+    #[test]
+    fn a_step_closes_the_settings_over_the_thread() {
+        let mut clients = listing(&[("a", Section::Active), ("b", Section::Active)]);
+        clients.each(|store, _| store.settings.section = Some(Default::default()));
+        assert_eq!(steps(&mut clients, "thread.next", 1), ["b"]);
+        assert!(clients.each(|store, _| store.settings.section.is_none())[0]);
     }
 
     #[test]

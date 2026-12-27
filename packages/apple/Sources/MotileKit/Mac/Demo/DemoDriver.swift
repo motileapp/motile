@@ -550,12 +550,12 @@ private final class Demo {
         await expect("new threads with nothing written in them are not listed") { store.listedDrafts.count == 1 }
         await shoot("12-dark-draft")
         if let written = store.listedDrafts.last { store.select(.draft(written.id)) }
-        await expect("the draft opens with what was written in it") { store.draft.hasPrefix("Why is the sync slow") && store.attachments.count == 1 }
+        await expect("the draft opens with what was written in it") { store.draft.contains("Why is the sync slow") && store.attachments.count == 1 }
         for listed in store.listedDrafts { store.discard(listed.draft) }
         await expect("discarded drafts are gone, and a thread is open instead") { store.listedDrafts.isEmpty && store.selectedThread != nil }
         _ = store.perform("thread.undo")
         await expect("undoing the discard opens the draft again with what was written in it") {
-            store.listedDrafts.count == 1 && store.draft.hasPrefix("Why is the sync slow") && store.attachments.count == 1
+            store.listedDrafts.count == 1 && store.draft.contains("Why is the sync slow") && store.attachments.count == 1
         }
         for listed in store.listedDrafts { store.discard(listed.draft) }
         await expect("the draft is discarded again") { store.listedDrafts.isEmpty && store.selectedThread != nil }

@@ -65,7 +65,7 @@ fun showsTopShelves(bots: List<ThreadInfo>, active: List<ThreadInfo>, drafts: Li
 val AppStore.listedTop: List<ThreadInfo>
     get() {
         if (!showsTopShelves) return listedBots + listedActive
-        return (if (botsShelfExpanded) listedBots else emptyList()) + (if (threadsShelfExpanded) listedActive else emptyList())
+        return (if (shelfExpanded(AppStore.BOTS_EXPANDED_KEY)) listedBots else emptyList()) + (if (shelfExpanded(AppStore.THREADS_EXPANDED_KEY)) listedActive else emptyList())
     }
 
 /** The working threads and the working bots' and group chats' chats, as the working shelf lists them. */

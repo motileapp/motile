@@ -11,6 +11,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import app.motile.core.Agent
 import app.motile.core.AgentState
 import app.motile.core.AttachedFile
+import app.motile.core.AttachmentMarks
 import app.motile.core.ChipKind
 import app.motile.core.FoundMarks
 import app.motile.core.FoundSpan
@@ -254,7 +255,8 @@ class RowModel(
             text: String, attachments: List<AttachedFile>, queued: Boolean, skills: List<SkillSpan> = emptyList(), collapsible: Boolean = false,
             at: Double = Time.now(), underLine: Boolean = false, afterOwn: Boolean = false, switchesTo: HandoffEnd? = null,
         ): RowModel {
-            val message = MessageText(text, emptyList(), skills, muted = queued)
+            val marks = AttachmentMarks.spans(text, attachments.map { it.name })
+            val message = MessageText(text, emptyList(), skills.filter { !it.kind.marksAttachment } + marks, muted = queued)
             val kind = if (queued) {
                 Kind.Queued(QueuedContent.pending(message, attachments, switchesTo, afterOwn))
             } else {
@@ -334,6 +336,9 @@ class MessageText(val text: String, val links: List<TextLink>, val skills: List<
         json.string("text"), json.objects("links").map(::TextLink), json.objects("skills").map(::SkillSpan), muted, botID,
     )
 
+    /** Opens the attached file at a place among the message's, as the row that shows it does. */
+    var openAttachment: (Int) -> Unit = {}
+
     /** Finding's matches in the message, where they are in its text as it shows: past every chip before them, which is longer than its `$name`. */
     fun found(marks: FoundMarks?): List<FoundSpan> {
         marks ?: return emptyList()
@@ -400,46 +405,45 @@ class Para(private val json: JSON, val start: Int = json.int("start"), val lengt
 }
 
 /**
- * A prose row's text as it shows: each thread it links to as its chip in place of its link's text, which is longer, and every place
- * in it moved to match.
+ * A prose row's text as it shows: each thread it links to as its chip in place of its link's text, which is longer, the room
+ * between code and the letters it touches, and every place in it moved to match.
  */
 class ProseSource(json: JSON) {
     /** Lines broken inside a paragraph are joined by line separators, which become line breaks here. */
     private val written: String = json.string("text").replace(' ', '\n')
-    /** Where each chip ends in the core's text, and how much longer it is than its link's text. */
-    private val moves: List<Pair<Int, Int>>
+    private val places: ShownPlaces
     val text: String
     /** The threads it links to, where their chips are in [text]. */
     val chips: List<SkillSpan>
 
     init {
         val found = json.objects("chips").map(::SkillSpan).filter { it.start >= 0 && it.length > 0 && it.end <= written.length }.sortedBy { it.start }
-        val shown = StringBuilder()
-        val moved = mutableListOf<Pair<Int, Int>>()
-        val kept = mutableListOf<Pair<SkillSpan, Int>>()
-        var at = 0
-        for (chip in found) {
-            if (chip.start < at) continue
-            shown.append(written, at, chip.start)
-            val chipText = SkillChip.shown(chip, written)
-            kept += chip.copy(length = chipText.length, written = chip.written ?: written.substring(chip.start, chip.end)) to shown.length
-            shown.append(chipText)
-            moved += chip.end to (chipText.length - chip.length)
-            at = chip.end
+        val kept = mutableListOf<SkillSpan>()
+        for (chip in found) if (chip.start >= (kept.lastOrNull()?.end ?: 0)) kept += chip
+        val code = json.intLists("runs").filter { it.size == 3 && it[2] and 4 != 0 && it[0] >= 0 && it[1] > 0 }.map { it[0] to it[0] + it[1] }
+        val rooms = CodeRooms.marks(written, code).filter { room -> kept.none { it.start < room.start && room.start < it.end } }
+        val shownChips = kept.map { Shown(it.start, it.length, SkillChip.shown(it, written)) }
+        places = ShownPlaces((rooms + shownChips).sortedBy { it.start })
+        text = places.shown(written)
+        chips = kept.zip(shownChips) { chip, shown ->
+            chip.copy(start = places.start(chip.start), length = shown.text.length, written = chip.written ?: written.substring(chip.start, chip.end))
         }
-        shown.append(written, at, written.length)
-        moves = moved
-        text = shown.toString()
-        chips = kept.map { (chip, start) -> chip.copy(start = start) }
     }
 
     private val writtenParas: List<Para> = json.objects("paras").map(::Para)
-    val paras: List<Para> = if (moves.isEmpty()) writtenParas else writtenParas.map { it.moved(shown(it.start), shown(it.end)) }
+    val paras: List<Para> = if (places.isEmpty) writtenParas else writtenParas.map { it.moved(places.start(it.start), places.end(it.end)) }
+    /** Code from its first letter to its last, and other text with the room beside it. */
     val runs: List<IntArray> = json.intLists("runs").map { run ->
-        if (run.size != 3 || moves.isEmpty()) run else intArrayOf(shown(run[0]), shown(run[0] + run[1]) - shown(run[0]), run[2])
+        if (run.size != 3 || places.isEmpty) return@map run
+        val code = run[2] and 4 != 0
+        val start = if (code) places.start(run[0]) else places.end(run[0])
+        val end = (run[0] + run[1]).let { if (code) places.end(it) else places.start(it) }
+        intArrayOf(start, end - start, run[2])
     }
     val links: List<TextLink> = json.objects("links").map(::TextLink).map { link ->
-        if (moves.isEmpty()) link else TextLink(shown(link.start), shown(link.start + link.length) - shown(link.start), link.url)
+        if (places.isEmpty) return@map link
+        val start = places.start(link.start)
+        TextLink(start, places.end(link.start + link.length) - start, link.url)
     }
 
     /** The threads' and files' chips where they are in the core's text, which copying gives as they are written. */
@@ -447,24 +451,13 @@ class ProseSource(json: JSON) {
         .filter { it.written != null && it.start >= 0 && it.length > 0 && it.end <= written.length }
         .sortedBy { it.start }
 
-    /** Where a place in the core's text is in [text]: past every chip before it. */
-    fun shown(at: Int): Int = at + moves.filter { it.first <= at }.sumOf { it.second }
-
-    /** Where a place in [text] is in the core's text, as [shown] turned round. A place in a chip is the chip's start. */
-    fun written(at: Int): Int {
-        var shift = 0
-        for ((index, chip) in chips.withIndex()) {
-            if (at < chip.start) break
-            if (at < chip.end) return chip.start - shift
-            shift += moves[index].second
-        }
-        return at - shift
-    }
+    /** Where a place in [text] is in the core's text. A place in a chip is the chip's start. */
+    fun written(at: Int): Int = places.written(at)
 
     /** Finding's matches in the core's text, where they are in [text]. */
     fun shown(marks: FoundMarks?): FoundMarks? {
-        if (marks == null || moves.isEmpty()) return marks
-        return marks.copy(ranges = marks.ranges.map { shown(it.first) until shown(it.last + 1) })
+        if (marks == null || places.isEmpty) return marks
+        return marks.copy(ranges = marks.ranges.map { places.start(it.first) until places.end(it.last + 1) })
     }
 
     /** The text as it is copied: each chip as its link's text, and what a table stands for instead of its cells one under another. */
@@ -487,7 +480,9 @@ class ProseSource(json: JSON) {
         return out.toString()
     }
 
-    fun slice(start: Int, end: Int): String = text.substring(start.coerceIn(0, text.length), end.coerceIn(0, text.length))
+    /** The text from `start` to `end`, without the room beside code. */
+    fun slice(start: Int, end: Int): String =
+        places.withoutRooms(text, start.coerceIn(0, text.length), end.coerceIn(0, text.length))
 
     /** The core's text from `start` to `end`, each chip in it as it is written. */
     private fun writtenSlice(start: Int, end: Int): String {
@@ -952,7 +947,10 @@ object TextMarks {
     const val model = "motile.model"
     const val server = "motile.server"
     const val member = "motile.member"
-    val all = listOf(code, skill, thread, file, quote, reply, model, server, member)
+    const val attachedImage = "motile.attachedImage"
+    const val attachedVideo = "motile.attachedVideo"
+    const val attachedFile = "motile.attachedFile"
+    val all = listOf(code, skill, thread, file, quote, reply, model, server, member, attachedImage, attachedVideo, attachedFile)
     /** The marks of mentions, which open their cards. */
     val mentions = listOf(model, server, member)
     /** A chip's text as it is written, which copying gives instead of the chip. */
@@ -980,26 +978,25 @@ object TextMarks {
         ChipKind.Model -> model
         ChipKind.Server -> server
         ChipKind.Member -> member
+        ChipKind.AttachedImage -> attachedImage
+        ChipKind.AttachedVideo -> attachedVideo
+        ChipKind.AttachedFile -> attachedFile
         else -> skill
     }
 
     /** How far inline code's box reaches past its glyphs, and the room the text beside it keeps. */
     val codeRoom = 4.sp
 
-    /**
-     * Moves the text beside the code from `start` to `end` of `text` [codeRoom] away from it. A
-     * letter's spacing falls half before it and half after, so a space beside the code takes it all
-     * and any other letter twice it.
-     */
-    fun makeRoomAroundCode(builder: AnnotatedString.Builder, text: CharSequence, start: Int, end: Int) {
-        fun spread(at: Int) {
-            if (at < 0 || at >= text.length || text[at] == '\n') return
-            val from = if (at > 0 && text[at].isLowSurrogate()) at - 1 else at
-            val to = if (text[from].isHighSurrogate()) from + 2 else from + 1
-            val spacing = if (text[from].isWhitespace()) codeRoom else codeRoom * 2
-            builder.addStyle(SpanStyle(letterSpacing = spacing), from, to.coerceAtMost(text.length))
+    /** Keeps the text beside each `code` of `text` [codeRoom] away from it, by the space there or the mark of [CodeRooms]. */
+    fun makeRoomAroundCode(builder: AnnotatedString.Builder, text: CharSequence, code: List<IntRange>) {
+        val room = SpanStyle(letterSpacing = codeRoom)
+        for (mark in code.flatMap { listOfNotNull(CodeRooms.before(it.first, text), CodeRooms.after(it.last + 1, text)) }.distinct()) {
+            builder.addStyle(room, mark.last, mark.last + 1)
+            builder.addStringAnnotation(written, "", mark.first, mark.last + 1)
         }
-        spread(start - 1)
-        spread(end)
+        for ((at, rooms) in code.flatMap { listOf(it.first - 1, it.last + 1) }.groupingBy { it }.eachCount()) {
+            val beside = text.getOrNull(at) ?: continue
+            if (beside.isWhitespace() && beside != '\n') builder.addStyle(SpanStyle(letterSpacing = codeRoom * rooms), at, at + 1)
+        }
     }
 }

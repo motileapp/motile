@@ -118,6 +118,7 @@ pub async fn dev_login(
         google_verifier: "",
         nonce: "",
         web: request.web,
+        page: false,
     };
     db::create_sign_in(&state.db, &sign_in).await?;
     db::complete_sign_in(&state.db, &id, user.id, &sha256_hex(code.as_bytes())).await?;

@@ -165,7 +165,7 @@ fun SettingsGroups.signInGroups(signIn: AccountSignIn, agent: Agent, start: () -
         }
         SignInEnd.Address -> group(
             header = "2. Paste the address",
-            footer = "Sign in on the page, then paste the address it ends on, even if that page doesn't open.",
+            footer = "Sign in on the page. If it ends on one that doesn't open, paste that page's address.",
             failure = signIn.error,
         ) { row { CodeRow("Paste the address", signIn, finish) } }
         SignInEnd.Code -> group(

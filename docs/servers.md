@@ -9,7 +9,7 @@ A server is a Mac, a Linux machine or a Windows PC that runs your agents and kee
 3. Links the machine to your account with the code in the command.
 4. Starts a service that comes back after crashes and reboots.
 
-Then sign in to what you use, on the server: `claude`, `codex login`, `agy acp --login`, `opencode auth login`, `gh auth login`.
+Then sign in to what you use, on the server: `claude`, `codex login`, `opencode auth login`, `gh auth login`. Antigravity signs in from the client, in **Settings → Agent Providers**, or with `agy login` on the server.
 
 `motile status` shows the server's account, agents and service, `motile logs` follows its log, and `motile uninstall` removes the service.
 

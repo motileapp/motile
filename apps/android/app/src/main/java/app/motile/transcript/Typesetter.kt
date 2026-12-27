@@ -153,6 +153,10 @@ object Typesetter {
             if (chip.start < at) continue
             builder.append(text.substring(at, chip.start))
             val shown = addChip(builder, chip.copy(written = text.substring(chip.start, chip.end)), text, palette, message.botID)
+            chip.attachment?.let { index ->
+                val link = LinkAnnotation.Clickable(TextMarks.of(chip.kind)) { message.openAttachment(index) }
+                builder.addLink(link, builder.length - shown.length, builder.length)
+            }
             moves += chip.end to (shown.length - chip.length)
             at = chip.end
         }
@@ -349,6 +353,7 @@ object Typesetter {
             }
         }
 
+        val codes = mutableListOf<IntRange>()
         for (run in source.runs) {
             if (run.size != 3 || !valid(run[0], run[1])) continue
             val (start, end, style) = Triple(run[0], run[0] + run[1], run[2])
@@ -361,7 +366,7 @@ object Typesetter {
                     val weight = if (bold || heading) FontWeight.SemiBold else FontWeight.Normal
                     builder.addStyle(SpanStyle(fontFamily = Theme.mono, fontSize = Theme.codeSize, fontWeight = weight, color = look.strong(palette)), start, end)
                     builder.addStringAnnotation(TextMarks.code, "", start, end)
-                    TextMarks.makeRoomAroundCode(builder, source.text, start, end)
+                    codes += start until end
                 }
                 heading -> if (italic) builder.addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, end)
                 bold || italic -> builder.addStyle(
@@ -375,6 +380,7 @@ object Typesetter {
             }
             if (style and 8 != 0) builder.addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), start, end)
         }
+        TextMarks.makeRoomAroundCode(builder, text, codes)
         for (link in source.links) {
             if (!valid(link.start, link.length)) continue
             addLink(builder, link.url, link.start, link.start + link.length, palette)

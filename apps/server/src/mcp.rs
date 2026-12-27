@@ -1568,8 +1568,9 @@ fn entry(item: &Item, offset: usize, max_chars: usize) -> Value {
 
 fn described(item: &Item) -> (&'static str, &'static str, String) {
     match &item.kind {
-        ItemKind::User { text, context, programs, side_chats, .. } => {
-            ("user", "done", crate::thread_links::told(ui::told(text, context.as_ref(), programs), side_chats))
+        ItemKind::User { text, attachments, context, programs, side_chats, .. } => {
+            let told = crate::thread_links::told(ui::told(text, context.as_ref(), programs), side_chats);
+            ("user", "done", crate::hub::with_marked_attachments(told, attachments))
         }
         ItemKind::Assistant { text } => match &item.actor {
             Actor::Bot { name, .. } => ("assistant", "done", format!("{name}: {text}")),

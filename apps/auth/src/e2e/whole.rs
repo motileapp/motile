@@ -877,6 +877,7 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
             .into(),
         thread_id: None,
         wait,
+        attachments: Vec::new(),
     };
     let chipped = |answer: &Value| -> Vec<String> {
         answer["chips"].as_array().unwrap().iter().map(|chip| chip["name"].as_str().unwrap().to_string()).collect()

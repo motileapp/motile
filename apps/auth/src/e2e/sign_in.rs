@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use motile_protocol::identity::{DeviceKey, random_token, sha256_hex};
-use reqwest::StatusCode;
-use reqwest::header::LOCATION;
+use reqwest::header::{CACHE_CONTROL, LOCATION};
+use reqwest::{StatusCode, Url};
 use sqlx::PgPool;
 
 use super::{ANN, Auth, BOB, GOOGLE_CLIENT_ID, GoogleAccount, MAC, emails, names};
@@ -83,6 +83,38 @@ async fn a_sign_in_google_did_not_complete_goes_back_to_the_client_without_a_cod
 
     let unknown = auth.get(&format!("{}/auth/google/callback?code=x&state=made-up", auth.base)).await;
     assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+}
+
+/// The client's address on the page a sign-in ended on.
+async fn opened_by(page: reqwest::Response) -> Url {
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.headers()[CACHE_CONTROL], "no-store");
+    let html = page.text().await.unwrap();
+    let (_, link) = html.split_once(r#"id="open" href=""#).unwrap();
+    let (address, _) = link.split_once('"').unwrap();
+    Url::parse(&address.replace("&amp;", "&")).unwrap()
+}
+
+#[sqlx::test]
+async fn a_sign_in_that_asks_for_a_page_ends_on_one_that_opens_the_client(db: PgPool) {
+    let auth = Auth::start(db).await;
+    let (key, verifier) = (DeviceKey::generate(), random_token());
+    let state = r#""><script>"#;
+    let page = auth.through_google_from(&auth.client.sign_in_url(&verifier, state, true), &ANN).await;
+    let back = opened_by(page).await;
+    assert_eq!((back.scheme(), back.host_str(), back.path()), ("motile", Some("auth"), ""));
+    let query: HashMap<String, String> = back.query_pairs().into_owned().collect();
+    assert_eq!(query["state"], state);
+    let me = auth.client.exchange(&key, &query["code"], &verifier, &MAC).await.unwrap();
+    assert_eq!(emails(&me), Some("ann@example.com"));
+
+    let google = auth.open(&auth.client.sign_in_url(&random_token(), "app-state", true)).await;
+    let query: HashMap<String, String> = google.query_pairs().into_owned().collect();
+    let denied = format!("{}/auth/google/callback?error=access_denied&state={}", auth.base, query["state"]);
+    assert_eq!(opened_by(auth.get(&denied).await).await.as_str(), "motile://auth?error=access_denied&state=app-state");
+
+    let done = auth.get(&format!("{}/auth/done", auth.base)).await;
+    assert_eq!(done.status(), StatusCode::OK);
 }
 
 #[sqlx::test]

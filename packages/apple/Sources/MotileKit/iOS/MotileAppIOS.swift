@@ -182,10 +182,10 @@ struct MotileCommands: Commands {
             .disabled(!store.dictation.available)
             Button("Previous Thread") { _ = store.perform("thread.previous") }
                 .shortcut("thread.previous", in: keys)
-                .disabled(store.jumpThreads.isEmpty)
+                .disabled(!store.hasSteps)
             Button("Next Thread") { _ = store.perform("thread.next") }
                 .shortcut("thread.next", in: keys)
-                .disabled(store.jumpThreads.isEmpty)
+                .disabled(!store.hasSteps)
             Button("Go Back") { _ = store.go(back: true) }
                 .shortcut("navigation.back", in: keys)
                 .disabled(!store.canGo(back: true))

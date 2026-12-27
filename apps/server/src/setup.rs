@@ -89,7 +89,7 @@ impl Tool {
             Tool::Git => None,
             Tool::Agent(Agent::Claude) => Some("claude"),
             Tool::Agent(Agent::Codex) => Some("codex login"),
-            Tool::Agent(Agent::Antigravity) => Some("agy acp --login"),
+            Tool::Agent(Agent::Antigravity) => Some("agy login"),
             Tool::Agent(Agent::OpenCode) => Some("opencode auth login"),
             Tool::GitHub => Some("gh auth login"),
         }

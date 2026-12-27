@@ -212,6 +212,8 @@ fn with_links(text: &str, range: Range<usize>, links: &[(Range<usize>, String)])
             copied.push_str(&file.written);
         } else if let Some(quote) = crate::transcript::quotes::parse(url) {
             copied.push_str(&quote.written);
+        } else if let Some(attachment) = crate::transcript::attachment_links::parse(url) {
+            copied.push_str(attachment.written);
         } else if let Some((bot_id, server)) = crate::transcript::mention_cards::member_of(url) {
             let name = text[link.clone()].trim_matches(['\u{a0}', '\u{202f}', ' ']);
             match server {
@@ -898,13 +900,14 @@ pub fn left_of(layout: &TextLayout, range: Range<usize>) -> Option<Point<Pixels>
     spans.first().map(|(left, _, top)| point(*left, *top))
 }
 
-/// Whether the address is a chip's: a thread's, a reply's, a file's, a model's, a server's or a
-/// group chat member's, which opens in the app.
+/// Whether the address is a chip's: a thread's, a reply's, a file's, an attachment's, a model's, a
+/// server's or a group chat member's, which opens in the app.
 fn is_chip(url: &str) -> bool {
     url.starts_with(motile_protocol::thread_links::SCHEME)
         || crate::transcript::mention_cards::opens(url)
         || crate::transcript::file_links::parse(url).is_some()
         || crate::transcript::quotes::parse(url).is_some()
+        || crate::transcript::attachment_links::parse(url).is_some()
 }
 
 /// The thread whose chip is at `position`, and where the box of the piece under it is.

@@ -1,6 +1,7 @@
 package app.motile.transcript
 
 import android.graphics.PathMeasure
+import android.os.Build
 import android.text.TextDirectionHeuristics
 import app.motile.core.ChipKind
 import app.motile.core.ChipMention
@@ -116,6 +117,7 @@ import app.motile.ui.ButtonVariant
 import app.motile.ui.CopyButton
 import app.motile.ui.Text
 import app.motile.ui.drawSymbol
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.delay
@@ -458,7 +460,7 @@ fun MarkedText(
     val palette = LocalPalette.current
     val dark = LocalDark.current
     val marks = remember(text) {
-        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.quote, TextMarks.reply, TextMarks.file, TextMarks.model, TextMarks.server, TextMarks.member)
+        TextMarks.all
             .flatMap { text.getStringAnnotations(it, 0, text.length) }
     }
     val mentions = remember(marks) { marks.filter { it.tag in TextMarks.mentions } }
@@ -568,22 +570,47 @@ fun AnnotatedString.withCurrent(found: List<FoundSpan>, palette: Palette): Annot
 /** Where letters beside each other stand on their line, from its left. */
 data class Stretch(val left: Float, val right: Float)
 
+/**
+ * How far the letter at `at` stands right of where its layout says. Since Android 15 a line takes away half of the spacing of the
+ * letters at its edges, and a place is measured as if its line ended there: short of half the spacing of the letter before it, in
+ * the letters that read alike up to the line's edge.
+ */
+private fun TextLayoutResult.spacingLeftOut(at: Int): Float {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return 0f
+    val line = getLineForOffset(at)
+    val from = getLineStart(line)
+    if (at == from) return 0f
+    val spacing = layoutInput.text.spanStyles.lastOrNull { it.start < at && at <= it.end && it.item.letterSpacing.isSp }?.item?.letterSpacing ?: return 0f
+    val direction = getBidiRunDirection(at)
+    val toEdge = if (direction == getParagraphDirection(at)) at - 1 until getLineEnd(line) else from..at
+    if (toEdge.any { getBidiRunDirection(it) != direction }) return 0f
+    val half = with(layoutInput.density) { spacing.toPx() } / 2
+    return if (direction == ResolvedTextDirection.Ltr) half else -half
+}
+
 /** Where the letters from `start` to `end` of one line stand, from left to right: apart where one that reads the other way stands between them. */
 fun TextLayoutResult.stretches(start: Int, end: Int): List<Stretch> {
     val line = getLineForOffset(start)
     val from = getLineStart(line)
     val leftToRight = getParagraphDirection(start) == ResolvedTextDirection.Ltr
+    val spacing = spacingLeftOut(start)
     if (leftToRight && !TextDirectionHeuristics.ANYRTL_LTR.isRtl(layoutInput.text, from, getLineEnd(line) - from)) {
-        return listOf(Stretch(getBoundingBox(start).left, getBoundingBox(end - 1).right))
+        return listOf(Stretch(getBoundingBox(start).left + spacing, getBoundingBox(end - 1).right))
     }
     // The boxes of letters are wrong where the direction changes; the selection has a rectangle for each run of letters.
     val selection = PathMeasure(getPathForRange(start, end).asAndroidPath(), false)
     val corner = FloatArray(2)
     val opposite = FloatArray(2)
     val runs = mutableListOf<Stretch>()
+    val first = getHorizontalPosition(start, usePrimaryDirection = true)
     do {
         if (!selection.getPosTan(0f, corner, null) || !selection.getPosTan(selection.length / 2, opposite, null)) continue
-        runs += Stretch(min(corner[0], opposite[0]), max(corner[0], opposite[0]))
+        val run = Stretch(min(corner[0], opposite[0]), max(corner[0], opposite[0]))
+        runs += when {
+            spacing > 0 && abs(run.left - first) < 1f -> run.copy(left = run.left + spacing)
+            spacing < 0 && abs(run.right - first) < 1f -> run.copy(right = run.right + spacing)
+            else -> run
+        }
     } while (selection.nextContour())
     val stretches = mutableListOf<Stretch>()
     for (run in runs.sortedBy { it.left }) {
@@ -645,6 +672,9 @@ private fun chipKind(tag: String): ChipKind? = when (tag) {
     TextMarks.model -> ChipKind.Model
     TextMarks.server -> ChipKind.Server
     TextMarks.member -> ChipKind.Member
+    TextMarks.attachedImage -> ChipKind.AttachedImage
+    TextMarks.attachedVideo -> ChipKind.AttachedVideo
+    TextMarks.attachedFile -> ChipKind.AttachedFile
     else -> null
 }
 

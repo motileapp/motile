@@ -27,13 +27,52 @@ extension AppStore {
         composerPicker != nil || showsThreadSettings
     }
 
-    /// The threads ⌘1 to ⌘9 and the next and previous thread go through: the sidebar's, as it
+    /// The threads Send and Go to Next Thread goes on through: the top of the sidebar's, as it
     /// lists them, or what its search found.
-    var jumpThreads: [ThreadInfo] {
+    var nextThreads: [ThreadInfo] {
         isSearchingThreads ? searchResults.compactMap(\.chat) : listedTop
     }
 
-    /// The keys that open the thread at `index` among `jumpThreads`, drawn on its row while they are held.
+    /// The rows ⌘1 to ⌘9 open: every draft and thread the sidebar shows, in its order.
+    var jumpRows: [Selection] { sidebarRows(keeping: nil) }
+
+    /// The rows the next and previous thread go through: those the sidebar shows, and the open one
+    /// in its place while its shelf is closed.
+    private var stepRows: [Selection] { sidebarRows(keeping: selection) }
+
+    /// Whether the sidebar lists anything to step to. The rows of closed shelves count, as nothing
+    /// tells the menus that a shelf opens.
+    var hasSteps: Bool {
+        guard !isSearchingThreads else { return !searchResults.isEmpty }
+        return [listedBots, listedActive, listedWorking, listedSleeping, snoozedThreads, archivedThreads].contains { !$0.isEmpty }
+            || !listedDrafts.isEmpty || !startingDrafts.isEmpty
+    }
+
+    private func sidebarRows(keeping kept: Selection?) -> [Selection] {
+        guard !isSearchingThreads else { return searchResults.map(\.selection) }
+        let lined = showsTopShelves
+        let shelves: [(shown: Bool, drafts: [ListedDraft], threads: [ThreadInfo])] = [
+            (!lined || shelfExpanded(Self.botsExpandedKey), [], listedBots),
+            (!lined || shelfExpanded(Self.threadsExpandedKey), listedDrafts, listedActive),
+            (shelfExpanded(Self.workingExpandedKey), startingDrafts, listedWorking),
+            (shelfExpanded(Self.sleepingExpandedKey), [], listedSleeping),
+            (shelfExpanded(Self.snoozedExpandedKey), [], snoozedThreads),
+            (shelfExpanded(Self.archivedExpandedKey), [], archivedThreads),
+        ]
+        return shelves.flatMap { shelf in
+            let rows = shelf.drafts.map { Selection.draft($0.id) } + shelf.threads.map { Selection.thread($0.id) }
+            return shelf.shown ? rows : rows.filter { $0 == kept }
+        }
+    }
+
+    /// The keys that open each of the sidebar's first rows, while they are held.
+    var jumpHints: [Selection: String] {
+        guard showsJumpHints else { return [:] }
+        let hints = jumpRows.prefix(9).enumerated().compactMap { index, row in jumpHint(at: index).map { (row, $0) } }
+        return Dictionary(hints, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The keys that open the row at `index` among `jumpRows`, drawn on it while they are held.
     func jumpHint(at index: Int) -> String? {
         guard showsJumpHints, index < 9 else { return nil }
         return shortcuts.label("thread.jump.\(index + 1)")
@@ -222,21 +261,28 @@ extension AppStore {
     }
 
     private func showThread(at index: Int) -> Bool {
-        let threads = jumpThreads
-        guard threads.indices.contains(index) else { return false }
-        show(.thread(threads[index].id))
+        let rows = jumpRows
+        guard rows.indices.contains(index) else { return false }
+        uncover(rows[index])
         return true
     }
 
-    /// Opens the thread `offset` places from the open one in the sidebar. From a draft, the
-    /// next is the first and the previous the last.
+    /// Opens the row in place of the settings or whatever else covers the threads, and keeps it in
+    /// sight in the sidebar.
+    private func uncover(_ row: Selection) {
+        closeRoute()
+        show(row)
+        steppedTo = row
+    }
+
+    /// Opens the row `offset` places from the open one in the sidebar, round from either end. From
+    /// what the sidebar doesn't list, the next is the first and the previous the last.
     private func showThread(offset: Int) -> Bool {
-        let threads = jumpThreads
-        guard !threads.isEmpty else { return false }
-        guard let open = selectedThread, let index = threads.firstIndex(where: { $0.id == open.id }) else {
-            return showThread(at: offset > 0 ? 0 : threads.count - 1)
-        }
-        return showThread(at: min(max(index + offset, 0), threads.count - 1))
+        let rows = stepRows
+        guard !rows.isEmpty else { return false }
+        let index = rows.firstIndex(of: selection).map { $0 + offset } ?? (offset > 0 ? 0 : -1)
+        uncover(rows[(index + rows.count) % rows.count])
+        return true
     }
 
     /// The pull request the right panel shows, while its tab is the one in front.

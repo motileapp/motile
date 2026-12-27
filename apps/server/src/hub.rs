@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use motile_protocol::attachment_marks;
 use motile_protocol::file_links;
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount};
 use motile_protocol::models::is_named;
@@ -1666,11 +1667,13 @@ impl Hub {
     }
 
     /// Starts signing the account in, as the form has it, and answers with the page to sign in on.
-    /// One to a provider of OpenCode's that needs no page is done at once.
+    /// One to a provider of OpenCode's that needs no page is done at once. `browser_here` is whether
+    /// the client's browser runs on this machine.
     pub async fn start_sign_in(
         self: &Arc<Self>,
         account: AgentAccount,
         provider: Option<ProviderSignIn>,
+        browser_here: bool,
     ) -> anyhow::Result<Message> {
         let (form, account) = (account.clone(), agent_accounts::signing_in(account, &self.agent_accounts())?);
         let environment = agent_accounts::environment(&self.environment, &account);
@@ -1686,7 +1689,7 @@ impl Hub {
                     }
                 }
             }
-            (agent, _) => self.sign_ins.start(agent, environment, account.folder).await?,
+            (agent, _) => self.sign_ins.start(agent, environment, account.folder, browser_here).await?,
         };
         let Started { id, url, code, ends_with, notice } = started;
         Ok(Message::SignInLink { id, url, code, ends_with, notice })
@@ -2718,7 +2721,8 @@ impl Hub {
                     None => None,
                 };
                 let folder = side_chat.as_ref().map(|start| start.folder.clone());
-                let mut stored = self.new_thread(new_thread, &text, &attachments, folder).await?;
+                let named = attachment_marks::plain(&text, &attachments);
+                let mut stored = self.new_thread(new_thread, &named, &attachments, folder).await?;
                 stored.started_by = started_by.map(|caller| caller.thread_id.clone());
                 stored.started_on = started_by.and_then(|caller| caller.server().map(str::to_string));
                 if let Some(start) = &side_chat {
@@ -2857,10 +2861,11 @@ impl Hub {
         self.go_on_with(live, &message)?;
         self.note_handoff(live)?;
         let prompt = prompt(&message);
+        let named = attachment_marks::plain(&text, &message.attachments);
         live.append_queued(&self.store, message)?;
         self.start_turn(live, prompt)?;
         if is_new {
-            tokio::spawn(self.clone().title_from_first_message(thread_id.clone(), text));
+            tokio::spawn(self.clone().title_from_first_message(thread_id.clone(), named));
         }
         Ok(thread_id)
     }
@@ -6636,11 +6641,8 @@ impl Hub {
             _ => turn.arguments(),
         };
         let mut command = platform::command(executable);
-        command.args(arguments);
-        if turn.agent == Agent::Antigravity {
-            agents::antigravity::prepare(&mut command, &environment);
-        }
         command
+            .args(arguments)
             .current_dir(cwd)
             .env_clear()
             .envs(&environment.variables)
@@ -6649,6 +6651,11 @@ impl Hub {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         platform::lower_child_priority(&mut command);
+        let mut may_wait_for_browser = false;
+        if turn.agent == Agent::Antigravity {
+            may_wait_for_browser = agents::antigravity::goes_on_with_terminal(&environment);
+            agents::antigravity::prepare(&mut command, &environment);
+        }
         if turn.agent == Agent::Claude
             && let Some(bash) = platform::git_bash()
         {
@@ -6676,7 +6683,7 @@ impl Hub {
         // Its own group, so stopping the turn also stops whatever the agent started.
         let (child, group) =
             platform::spawn_group(&mut command).with_context(|| format!("{name} couldn't be started."))?;
-        Ok(Spawned { child, group, files, only_motile: claude::only_motile(turn) })
+        Ok(Spawned { child, group, files, only_motile: claude::only_motile(turn), may_wait_for_browser })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6691,8 +6698,9 @@ impl Hub {
         interrupted: Arc<AtomicBool>,
         ends: watch::Sender<bool>,
     ) {
-        let Spawned { mut child, group, files, only_motile } = spawned;
+        let Spawned { mut child, group, files, only_motile, may_wait_for_browser } = spawned;
         let started = Instant::now();
+        let gives_up = (started + agents::antigravity::SIGNS_IN_WITHIN).into();
         let (mcp_sender, mcp_said) = watch::channel(McpSaid::NotReady);
         if let Some(mut stdin) = child.stdin.take() {
             let may_be_early = only_motile.is_some();
@@ -6729,6 +6737,11 @@ impl Hub {
                             status = Some(ended);
                             continue;
                         }
+                        () = tokio::time::sleep_until(gives_up), if may_wait_for_browser && parser.is_signing_in() => {
+                            self.antigravity_signed_out(&thread_id, parser.never_signed_in(), false).await;
+                            let _ = child.start_kill();
+                            break;
+                        }
                     },
                     Some(_) => match tokio::time::timeout(OUTPUT_DRAINED_WITHIN, lines.next_line()).await {
                         Ok(line) => line,
@@ -6746,6 +6759,12 @@ impl Hub {
                     continue;
                 }
                 let events = compact_images(parser.parse(&line)).await;
+                let signed_out = events.iter().any(|event| matches!(event, AgentEvent::SignedOut));
+                if signed_out && agent == Agent::Antigravity {
+                    self.antigravity_signed_out(&thread_id, events, true).await;
+                    let _ = child.start_kill();
+                    break;
+                }
                 if !events.is_empty() {
                     self.apply(&thread_id, events).await;
                 }
@@ -7157,6 +7176,28 @@ impl Hub {
             live.append(&self.store, ItemKind::Error { message: message.to_string(), sign_in: None })?;
         }
         Ok(())
+    }
+
+    /// Antigravity isn't signed in, as `events` say. With `again`, the turn starts again once when
+    /// the user has signed in in a terminal since the server last asked.
+    async fn antigravity_signed_out(self: &Arc<Self>, thread_id: &str, events: Vec<AgentEvent>, again: bool) {
+        let Some(live) = self.live(thread_id).await else { return };
+        let environment = self.account_environment(&self.account_of(&live.stored.thread));
+        drop(live);
+        agents::antigravity::look_for_terminal_sign_in(&environment).await;
+        if again
+            && agents::antigravity::goes_on_with_terminal(&environment)
+            && let Some(mut live) = self.live(thread_id).await
+            && let Some(turn) = live.turn.as_ref().filter(|turn| !turn.retried && !turn.accepted)
+        {
+            live.retry = Some(turn.prompt.clone());
+            if let Some(run) = &mut live.run {
+                run.received_result = true;
+                run.input = None;
+            }
+            return;
+        }
+        self.apply(thread_id, events).await;
     }
 
     /// Has the next turn start a new session, told what was said.
@@ -8918,6 +8959,8 @@ struct Spawned {
     files: tempfile::TempDir,
     /// The address of Motile's MCP server, when the agent waits for that one alone.
     only_motile: Option<String>,
+    /// Antigravity goes on with the terminal's sign-in, and waits for a browser once that is gone.
+    may_wait_for_browser: bool,
 }
 
 /// What Claude Code last said of its MCP servers.
@@ -9071,9 +9114,23 @@ fn with_attachments(text: &str, attachments: &[String]) -> String {
     if attachments.is_empty() {
         return text.to_string();
     }
-    let list: Vec<String> = attachments.iter().map(|path| format!("- {path}")).collect();
+    let list: Vec<String> = match attachment_marks::marks(text, attachments).is_empty() {
+        true => attachments.iter().map(|path| format!("- {path}")).collect(),
+        false => {
+            let labels = attachment_marks::labels(attachments);
+            labels.iter().zip(attachments).map(|(label, path)| format!("- [{label}] {path}")).collect()
+        }
+    };
     let files = format!("Attached files:\n{}", list.join("\n"));
     if text.is_empty() { files } else { format!("{text}\n\n{files}") }
+}
+
+/// A message of before as an agent reads it, with its files when it says which is which.
+pub(crate) fn with_marked_attachments(text: String, attachments: &[String]) -> String {
+    match attachment_marks::marks(&text, attachments).is_empty() {
+        true => text,
+        false => with_attachments(&text, attachments),
+    }
 }
 
 /// The checks that failed or were cancelled, by their names.
@@ -9433,6 +9490,18 @@ mod tests {
             prompt(&message),
             "Book it\ncontext and form values = [\"User clicked: Book it\",{\"people\":4}]\n\nAttached files:\n- /a"
         );
+    }
+
+    #[test]
+    fn a_message_that_marks_its_attachments_has_them_listed_by_what_it_calls_them() {
+        let files = ["/up/a.png", "/up/spec.pdf", "/up/b.png"].map(String::from);
+
+        assert_eq!(
+            with_attachments("Make [Image #2] like [Image #1]", &files),
+            "Make [Image #2] like [Image #1]\n\nAttached files:\n- [Image #1] /up/a.png\n- [File #1] /up/spec.pdf\n\
+             - [Image #2] /up/b.png"
+        );
+        assert_eq!(with_marked_attachments("Make it red".into(), &files), "Make it red");
     }
 
     #[test]

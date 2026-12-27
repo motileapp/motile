@@ -27,18 +27,37 @@ fun AppStore.shortcutContext(composerFocus: Boolean, editableFocus: Boolean): Se
 /** The commands that open the command panel's pages, which the panel lets through while it is open. */
 val panelCommands = setOf("commandPalette.toggle", "threadPicker.toggle", "filePicker.toggle", "projectSearch.toggle", "appearance.choose")
 
-/** The threads the jump keys and the next and previous thread go through: the sidebar's, as it lists them, or what its search found. */
-val AppStore.jumpThreads: List<ThreadInfo>
+/** The threads Send and Go to Next Thread goes on through: the top of the sidebar's, as it lists them, or what its search found. */
+val AppStore.nextThreads: List<ThreadInfo>
     get() = if (isSearchingThreads) searchResults.mapNotNull { it.chat } else listedTop
+
+/** The rows that open a draft or a thread, in the sidebar's order: those of the open shelves and `kept`, which has its place on a closed one too, or what the search found. */
+private fun AppStore.sidebarRows(kept: Selection? = null): List<Selection> {
+    if (isSearchingThreads) return searchResults.map { it.selection }
+    val lined = showsTopShelves
+    fun rows(shown: Boolean, threads: List<ThreadInfo>, drafts: List<ListedDraft> = emptyList()): List<Selection> {
+        val rows = drafts.map { Selection.Draft(it.id) } + threads.map { Selection.Thread(it.id) }
+        return if (shown) rows else rows.filter { it == kept }
+    }
+    return rows(!lined || shelfExpanded(AppStore.BOTS_EXPANDED_KEY), listedBots) +
+        rows(!lined || shelfExpanded(AppStore.THREADS_EXPANDED_KEY), listedActive, listedDrafts) +
+        rows(shelfExpanded(AppStore.WORKING_EXPANDED_KEY), listedWorking, startingDrafts) +
+        rows(shelfExpanded(AppStore.SLEEPING_EXPANDED_KEY), listedSleeping) +
+        rows(shelfExpanded(AppStore.SNOOZED_EXPANDED_KEY), snoozedThreads) +
+        rows(shelfExpanded(AppStore.ARCHIVED_EXPANDED_KEY), archivedThreads)
+}
 
 /** What a button says it does, with the keys of the command that does it too. */
 fun AppStore.shortcutHelp(words: String, command: String): String = shortcuts.label(command)?.let { "$words ($it)" } ?: words
 
-/** The keys that open the thread at `index` among `jumpThreads`, drawn on its row while they are held. */
-fun AppStore.jumpHint(index: Int): String? {
-    if (!showsJumpHints || index >= 9) return null
-    return shortcuts.label("thread.jump.${index + 1}")
-}
+/** The keys that open each of the sidebar's first rows, while they are held. */
+val AppStore.jumpHints: Map<Selection, String>
+    get() {
+        if (!showsJumpHints) return emptyMap()
+        return buildMap {
+            sidebarRows().take(9).forEachIndexed { index, row -> shortcuts.label("thread.jump.${index + 1}")?.let { putIfAbsent(row, it) } }
+        }
+    }
 
 /** Runs the command. Whether there was anything for it to do; without, the keys go on to whatever else takes them. */
 fun AppStore.perform(command: String): Boolean {
@@ -284,19 +303,26 @@ private fun AppStore.togglePanel(page: PanelPage): Boolean {
 }
 
 private fun AppStore.showThread(index: Int): Boolean {
-    val thread = jumpThreads.getOrNull(index) ?: return false
-    show(Selection.Thread(thread.id))
+    val row = sidebarRows().getOrNull(index) ?: return false
+    uncover(row)
     return true
 }
 
-/** Opens the thread `offset` places from the open one in the sidebar. From a draft, the next is the first and the previous the last. */
+/** Opens the row in place of the settings or whatever else covers the threads, and keeps it in sight in the sidebar. */
+private fun AppStore.uncover(row: Selection) {
+    closeRoute()
+    show(row)
+    steppedTo = row
+}
+
+/** Opens the row `offset` places from the open one in the sidebar, round from either end. From what the sidebar doesn't list, the next is the first and the previous the last. */
 private fun AppStore.showThreadOffset(offset: Int): Boolean {
-    val threads = jumpThreads
-    if (threads.isEmpty()) return false
-    val open = selectedThread
-    val index = open?.let { thread -> threads.indexOfFirst { it.id == thread.id } } ?: -1
-    if (index < 0) return showThread(if (offset > 0) 0 else threads.size - 1)
-    return showThread((index + offset).coerceIn(0, threads.size - 1))
+    val rows = sidebarRows(kept = selection)
+    if (rows.isEmpty()) return false
+    val open = rows.indexOf(selection)
+    val next = if (open >= 0) open + offset else if (offset > 0) 0 else -1
+    uncover(rows[next.mod(rows.size)])
+    return true
 }
 
 /** The url and the number of the pull request the right panel shows, while its tab is the one in front. */

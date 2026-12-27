@@ -260,12 +260,17 @@ struct SearchResultRow: View {
     @ViewBuilder private func status(project: Project?) -> some View {
         switch result {
         case .draft:
-            HStack(spacing: 3) {
-                Image(.file, size: .sm)
-                Text("Draft")
-                    .font(.ui(.xs, weight: .medium))
+            if let jump {
+                KeyCaps([jump])
+                    .foregroundStyle(Color.themeForeground)
+            } else {
+                HStack(spacing: 3) {
+                    Image(.file, size: .sm)
+                    Text("Draft")
+                        .font(.ui(.xs, weight: .medium))
+                }
+                .foregroundStyle(Color.themeMutedForeground)
             }
-            .foregroundStyle(Color.themeMutedForeground)
         case .thread(let thread, _):
             let readOnly = store.onRemovedServer(thread)
             if !readOnly, let pullRequest = project?.pullRequest(of: thread) {

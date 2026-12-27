@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AppStore
+import app.motile.core.Attachment
+import app.motile.core.AttachmentMarks
 import app.motile.core.ComposerScope
 import app.motile.core.DictationModel
 import app.motile.core.LocalComposerScope
@@ -364,20 +366,24 @@ private fun SideChatStrip(sideChat: ThreadInfo) {
 @Composable
 private fun Attachments(scope: ComposerScope) {
     val store = LocalStore.current
-    val pictured = store.attachments(scope).filter { it.pictured }
+    val attached = store.attachments(scope)
+    val names = attached.map { it.markedName }
+    val labels = remember(names) { AttachmentMarks.labels(names) }
+    val number = { attachment: Attachment -> labels.getOrNull(attached.indexOf(attachment))?.let { "#" + it.substringAfter('#') }.orEmpty() }
+    val pictured = attached.filter { it.pictured }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         for (attachment in pictured) {
-            AttachmentTile(attachment) {
+            AttachmentTile(attachment, number(attachment)) {
                 val viewable = pictured.filter { it.viewed != null }
                 val index = viewable.indexOf(attachment)
                 if (index >= 0) store.view(viewable.mapNotNull { it.viewed }, index)
             }
         }
-        for (attachment in store.attachments(scope).filter { !it.pictured }) AttachmentFileTile(attachment)
+        for (attachment in attached.filter { !it.pictured }) AttachmentFileTile(attachment, number(attachment))
     }
 }
 

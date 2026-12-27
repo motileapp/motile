@@ -192,6 +192,15 @@ the column (`min-width: 0` everywhere): what is too wide shrinks, wraps or scrol
   | A choice's content beside its checkbox (Pressable) | its widest single-line width | weight 1 | yes |
   | Anything else | its widest single-line width | no | yes |
 
+- A widest single-line width is the width with no text wrapped, never the row's because the child
+  would fill it:
+  - Table: its columns' widest widths together. Carousel: all its items and the gaps between them.
+  - List, ListItem: the marker's lane, its gap and the widest title, description or child.
+  - Flashcard: its wider face with its padding, at least its hint. Timer: with its buttons beside it.
+  - Quote, Code, Markdown: their longest line with their insets. A formula and an Svg: their own.
+  - Col, Box: the widest child and the padding; a Divider in them counts for nothing.
+  - What has no width of its own counts the row's width: Chart, Diagram, Heatmap, Grid, Map,
+    YouTube, HtmlView, RadioGroup's cards.
 - Layout: free = row width − base widths − gaps. Free ≥ 0: growing children share it by weight;
   with none, `justify` places the children. Free < 0: shrinking children lose it in proportion to
   their base widths, down to 0; text then wraps at its new width. The row is as tall as its tallest

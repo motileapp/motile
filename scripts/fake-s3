@@ -11,7 +11,8 @@ endpoint http://127.0.0.1:<port>, any region, any bucket and keys.
 A test gives port 0, which prints the one it took, and `--told`, which reads a line at a time what to
 do with the requests that start as it says, as in `hold PUT bucket/server/media/` or
 `refuse LIST bucket/` (deletes are `POST bucket/`): a held one prints `held` and waits until `hold`
-says something else, and a refused one fails. A `hold` or `refuse` alone ends it.
+says something else, and a refused one fails. A `hold` or `refuse` alone ends it. Each line prints
+`told` once it is in place, which a test waits for before it goes on.
 """
 
 import datetime
@@ -39,6 +40,7 @@ def listen():
         with TOLD_CHANGED:
             TOLD[what] = requests
             TOLD_CHANGED.notify_all()
+            print("told", flush=True)
 
 
 def iso(seconds):

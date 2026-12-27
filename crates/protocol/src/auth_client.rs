@@ -42,13 +42,15 @@ impl AuthClient {
         &self.base_url
     }
 
-    /// The page the browser opens to sign in. It ends at `motile://auth?code=…&state=…`.
-    pub fn sign_in_url(&self, verifier: &str, state: &str) -> String {
+    /// The page the browser opens to sign in. It ends at `motile://auth?code=…&state=…`, with `page`
+    /// through a page that opens it, as a browser that isn't the client's own stays on Google's.
+    pub fn sign_in_url(&self, verifier: &str, state: &str, page: bool) -> String {
         let base = format!("{}/auth/start", self.base_url);
         let parameters = [
             ("challenge", sha256_hex(verifier.as_bytes())),
             ("state", state.to_string()),
             ("redirect", APP_REDIRECT.to_string()),
+            ("page", if page { "1" } else { "0" }.to_string()),
         ];
         reqwest::Url::parse_with_params(&base, parameters).map(String::from).unwrap_or(base)
     }

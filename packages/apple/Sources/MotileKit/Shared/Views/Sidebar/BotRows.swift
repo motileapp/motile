@@ -87,11 +87,12 @@ struct SlimBotRow: View, Equatable {
     @Environment(AppStore.self) private var store
     let bot: BotInfo
     let selected: Bool
+    var jump: String?
     var open: (Selection) -> Void = { _ in }
     @State private var hovering = false
 
     static func == (one: SlimBotRow, other: SlimBotRow) -> Bool {
-        one.bot == other.bot && one.selected == other.selected
+        one.bot == other.bot && one.selected == other.selected && one.jump == other.jump
     }
 
     var body: some View {
@@ -109,7 +110,9 @@ struct SlimBotRow: View, Equatable {
             .font(.ui(.sm))
             .lineLimit(1)
             Spacer(minLength: 6)
-            if bot.isAsleep && !bot.deleting {
+            if let jump {
+                SlimJumpHint(keys: jump)
+            } else if bot.isAsleep && !bot.deleting {
                 Text(Time.ago(bot.asleepAt ?? bot.createdAt, now: AgoClock.shared.now))
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedStrongerForeground)
@@ -122,7 +125,7 @@ struct SlimBotRow: View, Equatable {
         .padding(.horizontal, sidebarRowPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .overlay(alignment: .trailing) {
-            if bot.isAsleep && !bot.deleting {
+            if jump == nil && bot.isAsleep && !bot.deleting {
                 ActionButton(icon: .undo2, help: "Wake", size: .inset) { store.wake(bot) }
                     .padding(.trailing, ControlSize.insetMargin)
                     .opacity(hovering ? 1 : 0)

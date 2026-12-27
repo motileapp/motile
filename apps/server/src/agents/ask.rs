@@ -109,9 +109,9 @@ impl Acp {
     pub async fn signed_in(environment: &Environment) -> anyhow::Result<(Self, Value)> {
         let executable =
             environment.executable(Agent::Antigravity).ok_or_else(|| anyhow::anyhow!("It isn't installed."))?;
+        super::antigravity::look_for_terminal_sign_in(environment).await;
         let mut command = crate::platform::command(executable);
         command.arg("acp");
-        super::antigravity::prepare(&mut command, environment);
         command
             .current_dir(std::env::temp_dir())
             .env_clear()
@@ -120,6 +120,7 @@ impl Acp {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        super::antigravity::prepare(&mut command, environment);
         crate::service::lower_child_priority(&mut command);
         let (mut child, group) = crate::platform::spawn_group(&mut command)?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;

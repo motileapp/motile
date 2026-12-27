@@ -1,10 +1,11 @@
 //! Signs an account of an agent in for a client, with the account's folder. Claude Code's
-//! `claude auth login` and Antigravity's `agy acp --login` link to a page whose code comes back to
-//! them; Codex's `codex login --device-auth` links to a page to enter its own code on, and
-//! finishes by itself. OpenCode's server signs in to a provider of its models.
+//! `claude auth login` links to a page whose code comes back to it, and so does Antigravity's
+//! `agy login`, unless the client's browser is on this machine, where the page finishes it by itself;
+//! Codex's `codex login --device-auth` links to a page to enter its own code on, and finishes by
+//! itself. OpenCode's server signs in to a provider of its models.
 
 use std::collections::HashMap;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,9 +13,10 @@ use anyhow::Context;
 use motile_protocol::wire::{Agent, Message, SignInEnd};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, watch};
+use tokio::task::AbortHandle;
 
-use crate::agents::antigravity;
+use crate::agents::antigravity::{self, SignInPage};
 use crate::agents::environment::Environment;
 use crate::agents::opencode::sign_in::Attempt;
 
@@ -22,6 +24,8 @@ const LINK_WITHIN: Duration = Duration::from_secs(30);
 const KEPT_WITHIN: Duration = Duration::from_secs(60);
 /// How long finishing a Codex sign-in waits for the code to be entered on its page.
 const ENTERED_WITHIN: Duration = Duration::from_secs(15);
+/// How long the last of what a CLI said may take to arrive once it exited.
+const SAID_WITHIN: Duration = Duration::from_secs(1);
 /// How long a sign-in waits for its code.
 const WAITS_FOR: Duration = Duration::from_secs(15 * 60);
 
@@ -37,6 +41,7 @@ type Saved = Arc<Mutex<Option<Message>>>;
 
 enum Running {
     Cli(Box<Cli>),
+    Browser(Browser),
     OpenCode(Page),
 }
 
@@ -46,8 +51,22 @@ struct Cli {
     stdin: ChildStdin,
     /// What the CLI says after the link, a line at a time.
     said: mpsc::UnboundedReceiver<String>,
+    /// Google's page, for Antigravity.
+    page: Option<SignInPage>,
     environment: Environment,
     /// The account's folder, as the account was when it started.
+    folder: String,
+    _home: Option<antigravity::LinkedHome>,
+}
+
+/// `agy login` while the user signs in on Google's page, which comes back to it by itself.
+#[derive(Clone)]
+struct Browser {
+    page: SignInPage,
+    /// Who signed in, or why no one did, once it ended.
+    ended: watch::Receiver<Option<Result<Option<String>, String>>>,
+    process: AbortHandle,
+    environment: Environment,
     folder: String,
 }
 
@@ -69,34 +88,25 @@ pub struct Started {
 
 impl SignIns {
     /// Starts signing `agent` in to `folder` in `environment`, and answers with the page to sign
-    /// in on. Antigravity won't sign a folder in over a sign-in of `agy login`, so that one is
-    /// signed out first: signing in again replaces it either way.
+    /// in on. `browser_here` is whether the user signs in with a browser on this machine.
     pub async fn start(
         self: &Arc<Self>,
         agent: Agent,
         environment: Environment,
         folder: String,
+        browser_here: bool,
     ) -> anyhow::Result<Started> {
         let name = crate::agent_accounts::agent_name(agent);
-        let launched = match launch(agent, &environment).await? {
-            Err(said)
-                if agent == Agent::Antigravity
-                    && said.iter().any(|line| line.contains(antigravity::CLI_SIGN_IN_ACTIVE)) =>
-            {
-                tracing::info!("signing Antigravity out of its `agy login` sign-in to sign it in again");
-                antigravity::sign_out(&environment).await.map_err(|error| {
-                    anyhow::anyhow!(
-                        "Antigravity is signed in with `agy login`, and won't sign in again until it signs out, which \
-                         didn't work: {error:#}. Run `agy logout` on the server, then sign in."
-                    )
-                })?;
-                launch(agent, &environment).await?
-            }
-            launched => launched,
-        };
-        let Linked { child, stdin, said, url, code } =
+        let launched = launch(agent, &environment, browser_here).await?;
+        let Linked { child, stdin, said, url, code, page, home } =
             launched.map_err(|said| anyhow::anyhow!("{}", no_page(name, &said)))?;
-        let id = self.keep(Running::Cli(Box::new(Cli { agent, child, stdin, said, environment, folder }))).await;
+        if let Some(page) = page.clone().filter(SignInPage::comes_back) {
+            let browser = Browser::watch(page, child, stdin, said, home, environment, folder);
+            let id = self.keep(Running::Browser(browser)).await;
+            return Ok(Started { id, url, code, ends_with: SignInEnd::Address, notice: None });
+        }
+        let cli = Cli { agent, child, stdin, said, page, environment, folder, _home: home };
+        let id = self.keep(Running::Cli(Box::new(cli))).await;
         Ok(Started { id, url, code, ends_with: SignInEnd::Code, notice: None })
     }
 
@@ -123,32 +133,46 @@ impl SignIns {
     }
 
     /// Finishes the sign-in to `folder`: Claude Code's and Antigravity's with the code its page
-    /// showed, Codex's once its code was entered on its page, OpenCode's as its page ends. Answers
-    /// with the agent and the environment it signed in once the agent kept the sign-in, and who
-    /// the CLI says signed in.
+    /// showed, Codex's once its code was entered on its page, OpenCode's and one in a browser on this
+    /// machine as its page ends. Answers with the agent and the environment it signed in once the
+    /// agent kept the sign-in, and who the CLI says signed in.
     pub async fn finish(
         &self,
         id: &str,
         code: &str,
         folder: &str,
     ) -> anyhow::Result<(Agent, Environment, Option<String>)> {
-        let page = match self.running.lock().await.get(id) {
-            Some(Running::OpenCode(page)) => Some(page.clone()),
-            _ => None,
-        };
-        if let Some(page) = page {
-            return self.finish_page(id, page, code, folder).await;
+        let mut code = code.trim().to_string();
+        let mut sign_ins = self.running.lock().await;
+        match sign_ins.get(id) {
+            Some(Running::OpenCode(page)) => {
+                let page = page.clone();
+                drop(sign_ins);
+                return self.finish_page(id, page, &code, folder).await;
+            }
+            Some(Running::Browser(browser)) => {
+                let browser = browser.clone();
+                drop(sign_ins);
+                return self.finish_browser(id, browser, &code, folder).await;
+            }
+            Some(Running::Cli(cli)) => {
+                if let Some(page) = &cli.page {
+                    code = page.code(&code).context("Paste the code Google's page shows, or that page's address.")?;
+                }
+            }
+            None => {}
         }
-        let Some(Running::Cli(mut running)) = self.running.lock().await.remove(id) else {
+        let Some(Running::Cli(mut running)) = sign_ins.remove(id) else {
             anyhow::bail!("That sign-in stopped. Sign in again.");
         };
+        drop(sign_ins);
         if running.folder != folder {
             anyhow::bail!("The folder changed since the sign-in started. Sign in again.");
         }
         let name = crate::agent_accounts::agent_name(running.agent);
         let status = match running.agent {
             Agent::Claude | Agent::Antigravity | Agent::OpenCode => {
-                running.stdin.write_all(format!("{}\n", code.trim()).as_bytes()).await?;
+                running.stdin.write_all(format!("{code}\n").as_bytes()).await?;
                 let waited = tokio::time::timeout(KEPT_WITHIN, running.child.wait()).await;
                 waited.map_err(|_| anyhow::anyhow!("{name} didn't finish signing in. Sign in again."))??
             }
@@ -160,21 +184,49 @@ impl SignIns {
                 }
             },
         };
-        let Cli { agent, mut said, environment, .. } = *running;
-        let mut output = Vec::new();
-        while let Ok(line) = said.try_recv() {
-            output.push(plain(&line));
+        let Cli { agent, said, environment, .. } = *running;
+        let refused = match agent {
+            Agent::Claude | Agent::Antigravity | Agent::OpenCode => "That code didn't work.",
+            Agent::Codex => "Codex didn't sign in.",
+        };
+        let signed_in = outcome(name, status, said, refused).await.map_err(|refused| anyhow::anyhow!(refused))?;
+        Ok((agent, environment, signed_in))
+    }
+
+    /// Waits a while for Google's page to come back to `agy`, or hands it the address the page ended
+    /// on, for one that couldn't. It stays kept until it is saved: a client waits for it to finish by
+    /// itself while its user may paste that address.
+    async fn finish_browser(
+        &self,
+        id: &str,
+        browser: Browser,
+        pasted: &str,
+        folder: &str,
+    ) -> anyhow::Result<(Agent, Environment, Option<String>)> {
+        if browser.folder != folder {
+            self.cancel(id).await;
+            anyhow::bail!("The folder changed since the sign-in started. Sign in again.");
         }
-        if status.success() {
-            return Ok((agent, environment, output.iter().find_map(|line| signed_in_as(line))));
+        let mut within = ENTERED_WITHIN;
+        if !pasted.is_empty() {
+            let end = browser.page.end(pasted);
+            let end = end.context("That isn't the address Google's page ended on. Paste all of it.")?;
+            let http = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build()?;
+            tokio::spawn(http.get(end).timeout(KEPT_WITHIN).send());
+            within = KEPT_WITHIN;
         }
-        tracing::warn!("{name} didn't sign in: {}", output.join(" / "));
-        let said = last_said(&output).map(|said| format!(" {name} said: {said}")).unwrap_or_default();
-        match agent {
-            Agent::Claude | Agent::Antigravity | Agent::OpenCode => {
-                anyhow::bail!("That code didn't work. Sign in again.{said}")
+        let mut ended = browser.ended.clone();
+        let signed_in = match tokio::time::timeout(within, ended.wait_for(Option::is_some)).await {
+            Err(_) => anyhow::bail!("Antigravity is still waiting. Sign in on Google's page."),
+            Ok(ended) => ended.ok().and_then(|ended| ended.clone()),
+        };
+        match signed_in {
+            Some(Ok(who)) => Ok((Agent::Antigravity, browser.environment, who)),
+            refused => {
+                self.cancel(id).await;
+                let refused = refused.and_then(Result::err);
+                anyhow::bail!(refused.unwrap_or_else(|| "That sign-in stopped. Sign in again.".to_string()))
             }
-            Agent::Codex => anyhow::bail!("Codex didn't sign in. Sign in again.{said}"),
         }
     }
 
@@ -222,11 +274,56 @@ impl SignIns {
     }
 
     pub async fn cancel(&self, id: &str) {
-        let running = self.running.lock().await.remove(id);
-        if let Some(Running::OpenCode(page)) = running {
-            page.attempt.cancel().await;
+        match self.running.lock().await.remove(id) {
+            Some(Running::OpenCode(page)) => page.attempt.cancel().await,
+            Some(Running::Browser(browser)) => browser.process.abort(),
+            Some(Running::Cli(_)) | None => {}
         }
     }
+}
+
+impl Browser {
+    /// Keeps `agy login` running until its page came back, or the sign-in is cancelled.
+    fn watch(
+        page: SignInPage,
+        mut child: Child,
+        stdin: ChildStdin,
+        said: mpsc::UnboundedReceiver<String>,
+        home: Option<antigravity::LinkedHome>,
+        environment: Environment,
+        folder: String,
+    ) -> Self {
+        let (ends, ended) = watch::channel(None);
+        let process = tokio::spawn(async move {
+            let _kept = (home, stdin);
+            let Ok(status) = child.wait().await else { return };
+            let name = crate::agent_accounts::agent_name(Agent::Antigravity);
+            let _ = ends.send(Some(outcome(name, status, said, "Antigravity didn't sign in.").await));
+        });
+        Self { page, ended, process: process.abort_handle(), environment, folder }
+    }
+}
+
+/// Who the CLI that exited says signed in, or `refused` with why.
+async fn outcome(
+    name: &str,
+    status: ExitStatus,
+    mut said: mpsc::UnboundedReceiver<String>,
+    refused: &str,
+) -> Result<Option<String>, String> {
+    let mut output = Vec::new();
+    let _ = tokio::time::timeout(SAID_WITHIN, async {
+        while let Some(line) = said.recv().await {
+            output.push(plain(&line));
+        }
+    })
+    .await;
+    if status.success() {
+        return Ok(output.iter().find_map(|line| signed_in_as(line)));
+    }
+    tracing::warn!("{name} didn't sign in: {}", output.join(" / "));
+    let said = last_said(&output).map(|said| format!(" {name} said: {}.", said.trim_end_matches('.')));
+    Err(format!("{refused}{} Sign in again.", said.unwrap_or_default()))
 }
 
 /// An agent's sign-in that gave the page to sign in on.
@@ -236,35 +333,25 @@ struct Linked {
     said: mpsc::UnboundedReceiver<String>,
     url: String,
     code: Option<String>,
+    page: Option<SignInPage>,
+    home: Option<antigravity::LinkedHome>,
 }
 
 /// Runs the agent's sign-in and waits for the page it links to, or answers with what it said
 /// before it exited without one or went quiet.
-async fn launch(agent: Agent, environment: &Environment) -> anyhow::Result<Result<Linked, Vec<String>>> {
-    let name = crate::agent_accounts::agent_name(agent);
-    let executable = environment.executable(agent).with_context(|| format!("{name} isn't installed."))?;
-    let arguments = match agent {
-        Agent::Claude => ["auth", "login"],
-        Agent::Codex => ["login", "--device-auth"],
-        Agent::Antigravity => ["acp", "--login"],
+async fn launch(
+    agent: Agent,
+    environment: &Environment,
+    browser_here: bool,
+) -> anyhow::Result<Result<Linked, Vec<String>>> {
+    let (mut command, home) = match agent {
+        Agent::Claude => (cli(agent, environment, &["auth", "login"])?, None),
+        Agent::Codex => (cli(agent, environment, &["login", "--device-auth"])?, None),
+        Agent::Antigravity => antigravity::login(environment, browser_here)?,
         Agent::OpenCode => anyhow::bail!("Pick what to sign OpenCode in to."),
     };
-    let mut command = crate::platform::command(executable);
-    command.args(arguments);
-    if agent == Agent::Antigravity {
-        antigravity::prepare(&mut command, environment);
-    }
-    let mut child = command
-        .current_dir(std::env::temp_dir())
-        .env_clear()
-        .envs(&environment.variables)
-        .env("BROWSER", crate::platform::no_browser())
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
+    let mut child =
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
     let stdin = child.stdin.take().context("no stdin")?;
     let (lines, mut said) = mpsc::unbounded_channel();
     forward(child.stdout.take().context("no stdout")?, lines.clone());
@@ -274,14 +361,21 @@ async fn launch(agent: Agent, environment: &Environment) -> anyhow::Result<Resul
         let mut link = None;
         while let Some(line) = said.recv().await {
             let line = plain(&line);
+            if agent == Agent::Antigravity {
+                if let Some(page) = SignInPage::linked(&line) {
+                    return Some((page.url.clone(), None, Some(page)));
+                }
+                heard.push(line);
+                continue;
+            }
             if let Some(found) = line.split_whitespace().find(|word| word.starts_with("https://")) {
                 if agent != Agent::Codex {
-                    return Some((found.to_string(), None));
+                    return Some((found.to_string(), None, None));
                 }
                 link = Some(found.to_string());
             }
             if let (Some(link), Some(code)) = (&link, device_code(&line)) {
-                return Some((link.clone(), Some(code)));
+                return Some((link.clone(), Some(code), None));
             }
             heard.push(line);
         }
@@ -289,9 +383,23 @@ async fn launch(agent: Agent, environment: &Environment) -> anyhow::Result<Resul
     })
     .await;
     Ok(match shown {
-        Ok(Some((url, code))) => Ok(Linked { child, stdin, said, url, code }),
+        Ok(Some((url, code, page))) => Ok(Linked { child, stdin, said, url, code, page, home }),
         Ok(None) | Err(_) => Err(heard),
     })
+}
+
+fn cli(agent: Agent, environment: &Environment, arguments: &[&str]) -> anyhow::Result<tokio::process::Command> {
+    let name = crate::agent_accounts::agent_name(agent);
+    let executable = environment.executable(agent).with_context(|| format!("{name} isn't installed."))?;
+    let mut command = crate::platform::command(executable);
+    command
+        .args(arguments)
+        .current_dir(std::env::temp_dir())
+        .env_clear()
+        .envs(&environment.variables)
+        .env("BROWSER", crate::platform::no_browser())
+        .env("NO_COLOR", "1");
+    Ok(command)
 }
 
 /// Why there is no page to sign in on, with the last thing the agent said, which says why.
