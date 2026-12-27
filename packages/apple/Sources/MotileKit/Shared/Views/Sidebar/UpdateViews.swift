@@ -113,7 +113,7 @@ struct GatewayUpdateRow: View {
 struct ServerUpdateStatus<Otherwise: View>: View {
     @Environment(AppStore.self) private var store
     let server: Server
-    /// It offers to update the server's agents too, which the Servers settings leave to the Agents page.
+    /// It offers to update the server's agents too, which the Servers settings leave to the Agent Providers page.
     var agents = true
     var variant: ButtonVariant = .secondary
     var size: ControlSize = .small
@@ -202,7 +202,7 @@ struct ServerUpdateStatus<Otherwise: View>: View {
             .padding(margin)
             .tooltip("New threads use the new versions. Running agents keep theirs until they start again.")
         } else if case let failed = server.agentReleases.filter({ $0.failure != nil }), !failed.isEmpty {
-            // What failed is said in full on the Agents page, which tries it again.
+            // What failed is said in full on the Agent Providers page, which tries it again.
             ActionButton(
                 "Failed", icon: .triangleAlert, help: failedHelp(failed), variant: variant, size: size, tint: .themeWarning, margin: margin
             ) {
@@ -237,7 +237,7 @@ struct ServerUpdateStatus<Otherwise: View>: View {
 
     private func failedHelp(_ failed: [AgentRelease]) -> String {
         let names = ListFormatter.localizedString(byJoining: failed.map { "\($0.agent.name)'s" })
-        return "\(names) \(failed.count == 1 ? "update" : "updates") on \(server.shortName) didn't work. See why in the Agents settings."
+        return "\(names) \(failed.count == 1 ? "update" : "updates") on \(server.shortName) didn't work. See why in the Agent Providers settings."
     }
 
     private var updateHelp: String {
