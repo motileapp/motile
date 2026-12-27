@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.core.UiCanvas
 import app.motile.core.UiNode
 import app.motile.transcript.canvas.Canvases
+import app.motile.transcript.canvas.CanvasScene
 import app.motile.transcript.canvas.SceneView
 import app.motile.ui.fadesHiddenSides
 import app.motile.ui.reachPx
@@ -48,10 +49,14 @@ import kotlin.math.roundToInt
 fun UiCanvasView(node: UiNode, canvas: UiCanvas) {
     when {
         canvas.kind != "Math" -> UiScene(node, canvas)
-        ((canvas.props as? JsonObject)?.get("inline") as? JsonPrimitive)?.booleanOrNull == true -> UiInlineMath(node, canvas)
+        canvas.isInlineMath -> UiInlineMath(node, rememberScene(canvas, LocalUiExtent.current.column, LocalUiTextSize.current))
         else -> UiBlockMath(node, canvas)
     }
 }
+
+/** A formula that lies on a line of text. */
+internal val UiCanvas.isInlineMath: Boolean
+    get() = kind == "Math" && ((props as? JsonObject)?.get("inline") as? JsonPrimitive)?.booleanOrNull == true
 
 /**
  * A chart or a drawing, laid out at the width the view is given: a chart fills it, a drawing is centred in it.
@@ -124,8 +129,7 @@ private fun UiBlockMath(node: UiNode, canvas: UiCanvas) {
 
 /** A formula in a text, in its colour, its baseline on the text's. */
 @Composable
-private fun UiInlineMath(node: UiNode, canvas: UiCanvas) {
-    val scene = rememberScene(canvas, LocalUiExtent.current.column, LocalUiTextSize.current)
+internal fun UiInlineMath(node: UiNode, scene: CanvasScene?) {
     val baseline = scene?.scene?.baseline
     Box(
         Modifier.uiNode(node).layout { measurable, constraints ->
