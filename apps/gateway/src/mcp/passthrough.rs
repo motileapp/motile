@@ -2,7 +2,7 @@
 //! agent's token, and the answer passed back as it streams. The gateway reads only what it must: a
 //! call to a blocked tool is answered here, as is one that needs the user's approval until the server
 //! sends it again approved, a `tools/list` loses the blocked tools, and each `tools/call` is logged
-//! with its result.
+//! with its result. A request that it can't read for certain isn't passed on.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -15,6 +15,7 @@ use motile_protocol::gateway_wire::{GatewayReply, MCP_APPROVED, MCP_NEEDS_APPROV
 use motile_protocol::now;
 use serde_json::{Value, json};
 
+use super::asked::{Asked, BATCHED};
 use super::client::{Events, SESSION_HEADER};
 use super::listings::Reader;
 use super::{Login, McpEntry, cut, result_error, tool_of};
@@ -34,33 +35,6 @@ pub struct McpIncoming {
     pub headers: Vec<(String, String)>,
 }
 
-/// What the agent's message asks, as much as the gateway reads of it.
-struct Asked {
-    method: Option<String>,
-    id: Option<Value>,
-    tool: Option<String>,
-    arguments: Value,
-    /// The page of a list it asks for, unless it is the first.
-    cursor: Option<String>,
-}
-
-impl Asked {
-    fn of(body: &[u8]) -> Self {
-        let message: Value = serde_json::from_slice(body).unwrap_or_default();
-        Self {
-            method: message["method"].as_str().map(String::from),
-            id: message.get("id").cloned(),
-            tool: message["params"]["name"].as_str().map(String::from),
-            arguments: message["params"]["arguments"].clone(),
-            cursor: message["params"]["cursor"].as_str().map(String::from),
-        }
-    }
-
-    fn is(&self, method: &str) -> bool {
-        self.method.as_deref() == Some(method)
-    }
-}
-
 pub async fn serve(
     gateway: Arc<Gateway>,
     incoming: McpIncoming,
@@ -68,21 +42,42 @@ pub async fn serve(
     mut recv: RecvStream,
 ) -> anyhow::Result<()> {
     let body = recv.read_to_end(MAX_REQUEST).await.context("The request's body didn't arrive whole.")?;
-    let asked = Asked::of(&body);
+    let asked = Asked::of(&incoming.headers, &body);
     let Some(mut mcp_server) =
         gateway.mcp_servers.by_slug(&incoming.mcp_server).filter(|mcp_server| mcp_server.enabled)
     else {
         let message = format!("Your gateway has no MCP server {} that is on.", incoming.mcp_server);
-        return answer(&mut send, 404, &asked, &message).await;
+        return answer(&mut send, 404, asked.as_ref().unwrap_or(&Asked::default()), &message).await;
     };
     let started = Instant::now();
-    let calling = asked.is("tools/call").then(|| asked.tool.clone()).flatten();
+    let asked = match asked {
+        Ok(asked) => asked,
+        Err(refused) => {
+            for call in &refused.calls {
+                let Some(tool) = &call.tool else { continue };
+                log(&gateway, &incoming, &mcp_server, tool, call, started, Some(BATCHED.into()), Value::Null);
+            }
+            return answer_json(&mut send, refused.status, &refused.answer, None).await;
+        }
+    };
+    let calling = asked.is_call().then(|| asked.tool.clone()).flatten();
+    if asked.is_call() && calling.is_none() {
+        return answer(&mut send, 400, &asked, "This call doesn't name its tool, so it didn't run.").await;
+    }
     let approved = incoming.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(MCP_APPROVED));
     if let Some(tool) = &calling {
         mcp_server = gateway.mcp_server_with(mcp_server, tool).await;
         match mcp_server.permission(tool) {
             ToolPermission::Block => {
                 let error = format!("{tool} is blocked for agents in Motile's settings.");
+                log(&gateway, &incoming, &mcp_server, tool, &asked, started, Some(error.clone()), Value::Null);
+                return answer(&mut send, 200, &asked, &error).await;
+            }
+            ToolPermission::Ask if serde_json::from_slice::<Value>(&body).is_err() => {
+                let error = format!(
+                    "{tool} needs the user's approval, but its arguments can't be shown to them, as when a text has \
+                     half an emoji. Send the call without what is broken in them."
+                );
                 log(&gateway, &incoming, &mcp_server, tool, &asked, started, Some(error.clone()), Value::Null);
                 return answer(&mut send, 200, &asked, &error).await;
             }
@@ -220,9 +215,7 @@ async fn answer_with(
     message: &str,
     flag: Option<&str>,
 ) -> anyhow::Result<()> {
-    let mut json_header = vec![("content-type".to_string(), "application/json".to_string())];
-    json_header.extend(flag.map(|flag| (flag.to_string(), "1".to_string())));
-    let (status, body) = match (&asked.id, asked.is("tools/call")) {
+    let (status, body) = match (&asked.id, asked.is_call()) {
         (Some(id), true) => (
             200,
             json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": message}], "isError": true}}),
@@ -230,6 +223,12 @@ async fn answer_with(
         (Some(id), false) => (200, json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": message}})),
         (None, _) => (status, json!({"error": message})),
     };
+    answer_json(send, status, &body, flag).await
+}
+
+async fn answer_json(send: &mut SendStream, status: u16, body: &Value, flag: Option<&str>) -> anyhow::Result<()> {
+    let mut json_header = vec![("content-type".to_string(), "application/json".to_string())];
+    json_header.extend(flag.map(|flag| (flag.to_string(), "1".to_string())));
     write_frame(send, &GatewayReply::HttpHead { status, headers: json_header, account: None }).await?;
     send.write_all(body.to_string().as_bytes()).await?;
     send.finish()?;
