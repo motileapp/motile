@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.isSpecified
@@ -36,10 +37,12 @@ class ChatInk(val advance: Int, val ink: Int) {
                     val first = layout.getLineStart(line)
                     val last = layout.getLineEnd(line, visibleEnd = true) - 1
                     if (last < first) continue
+                    val rightToLeft = layout.getParagraphDirection(first) == ResolvedTextDirection.Rtl
+                    val (leftmost, rightmost) = if (rightToLeft) last to first else first to last
                     val lineRight = start + layout.getLineRight(line)
                     advance = maxOf(advance, lineRight)
-                    right = maxOf(right, lineRight - (bearing(text, last, density, fontSize)?.get(1) ?: 0f))
-                    leading = minOf(leading, start + (bearing(text, first, density, fontSize)?.get(0) ?: 0f))
+                    right = maxOf(right, lineRight - (bearing(text, rightmost, density, fontSize)?.get(1) ?: 0f))
+                    leading = minOf(leading, start + (bearing(text, leftmost, density, fontSize)?.get(0) ?: 0f))
                 }
             }
             if (leading == Float.MAX_VALUE) leading = 0f

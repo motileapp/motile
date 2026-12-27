@@ -1,5 +1,7 @@
 package app.motile.transcript
 
+import android.graphics.PathMeasure
+import android.text.TextDirectionHeuristics
 import app.motile.core.ChipKind
 import app.motile.core.ChipMention
 import app.motile.core.MemberMention
@@ -69,6 +71,7 @@ import app.motile.DemoHooks
 import app.motile.platform.scaled
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.ImageShader
@@ -90,6 +93,7 @@ import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -561,6 +565,35 @@ fun AnnotatedString.withCurrent(found: List<FoundSpan>, palette: Palette): Annot
     return builder.toAnnotatedString()
 }
 
+/** Where letters beside each other stand on their line, from its left. */
+data class Stretch(val left: Float, val right: Float)
+
+/** Where the letters from `start` to `end` of one line stand, from left to right: apart where one that reads the other way stands between them. */
+fun TextLayoutResult.stretches(start: Int, end: Int): List<Stretch> {
+    val line = getLineForOffset(start)
+    val from = getLineStart(line)
+    val leftToRight = getParagraphDirection(start) == ResolvedTextDirection.Ltr
+    if (leftToRight && !TextDirectionHeuristics.ANYRTL_LTR.isRtl(layoutInput.text, from, getLineEnd(line) - from)) {
+        return listOf(Stretch(getBoundingBox(start).left, getBoundingBox(end - 1).right))
+    }
+    // The boxes of letters are wrong where the direction changes; the selection has a rectangle for each run of letters.
+    val selection = PathMeasure(getPathForRange(start, end).asAndroidPath(), false)
+    val corner = FloatArray(2)
+    val opposite = FloatArray(2)
+    val runs = mutableListOf<Stretch>()
+    do {
+        if (!selection.getPosTan(0f, corner, null) || !selection.getPosTan(selection.length / 2, opposite, null)) continue
+        runs += Stretch(min(corner[0], opposite[0]), max(corner[0], opposite[0]))
+    } while (selection.nextContour())
+    val stretches = mutableListOf<Stretch>()
+    for (run in runs.sortedBy { it.left }) {
+        val last = stretches.lastOrNull()
+        if (last == null || run.left > last.right + 0.5f) stretches += run
+        else stretches[stretches.lastIndex] = Stretch(last.left, max(last.right, run.right))
+    }
+    return stretches
+}
+
 /** A box behind each match, as tall as its font around the baseline, the current one in its own colour. */
 fun DrawScope.drawFound(layout: TextLayoutResult, found: List<FoundSpan>, style: TextStyle, palette: Palette) {
     for (span in found) {
@@ -572,10 +605,8 @@ fun DrawScope.drawFound(layout: TextLayoutResult, found: List<FoundSpan>, style:
             val from = max(span.start, layout.getLineStart(line))
             val to = min(span.end, layout.getLineEnd(line, visibleEnd = true))
             if (to <= from) continue
-            val left = layout.getHorizontalPosition(from, usePrimaryDirection = true)
-            val right = layout.getBoundingBox(to - 1).right
             val baseline = layout.getLineBaseline(line)
-            drawRoundRect(
+            for ((left, right) in layout.stretches(from, to)) drawRoundRect(
                 if (span.current) palette.findCurrent else palette.findMatch,
                 topLeft = Offset(left - pad, baseline - em * 0.95f - pad),
                 size = Size(right - left + pad * 2, em * 1.25f + pad * 2),
@@ -592,8 +623,9 @@ private fun Density.foundBox(layout: TextLayoutResult, start: Int, end: Int, sty
     val em = emOf(text, style, start).toPx()
     val line = layout.getLineForOffset(start)
     val baseline = layout.getLineBaseline(line)
-    val left = layout.getHorizontalPosition(start, usePrimaryDirection = true)
-    val right = layout.getBoundingBox(min(end, layout.getLineEnd(line, visibleEnd = true).coerceAtLeast(start + 1)) - 1).right
+    val stretches = layout.stretches(start, min(end, layout.getLineEnd(line, visibleEnd = true).coerceAtLeast(start + 1)))
+    val left = stretches.firstOrNull()?.left ?: return null
+    val right = stretches.last().right
     return Rect(left, baseline - em * 0.95f, max(right, left + 1f), baseline + em * 0.3f)
 }
 
@@ -630,10 +662,8 @@ private fun DrawScope.drawMark(
         val from = max(start, layout.getLineStart(line))
         val to = min(end, layout.getLineEnd(line, visibleEnd = true))
         if (to <= from) continue
-        val left = layout.getHorizontalPosition(from, usePrimaryDirection = true)
-        val right = layout.getBoundingBox(to - 1).right
         val baseline = layout.getLineBaseline(line)
-        drawRoundRect(
+        for ((left, right) in layout.stretches(from, to)) drawRoundRect(
             palette.inlineCode,
             topLeft = Offset(left - pad, baseline - fontSize * 0.95f),
             size = Size(right - left + pad * 2, fontSize * 1.2f),

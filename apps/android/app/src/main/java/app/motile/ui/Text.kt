@@ -5,13 +5,16 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import app.motile.platform.scaled
@@ -75,6 +78,13 @@ fun Text(
  * first line and under the last, so that what pads it pads it from the letters.
  */
 val CentredLines = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both)
+
+/** The style of prose: each of its lines reads the way its first letter does, right to left or left to right, and starts at the same side either way. */
+val proseStyle: TextStyle
+    @Composable get() = TextStyle(
+        textDirection = TextDirection.Content,
+        textAlign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) TextAlign.Left else TextAlign.Right,
+    )
 
 /** The style with every line `height` tall, given as on the Mac, its text centred in it, the first and the last too. */
 fun TextStyle.lined(height: Float): TextStyle = lined(scaled(height).sp)
