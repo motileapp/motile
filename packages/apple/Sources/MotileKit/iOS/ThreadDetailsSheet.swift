@@ -54,7 +54,8 @@ struct ThreadDetailsSheet: View {
             details.append(Detail(title: "Server", value: store.serverLabel(of: thread, server: server), icon: .symbol(server.icon.symbol)))
         }
         if let pullRequest = project?.pullRequest(of: thread) {
-            details.append(Detail(title: "Pull Request", value: "#\(pullRequest.number)", icon: .symbol(pullRequest.state.symbol)))
+            let state = pullRequest.state
+            details.append(Detail(title: "Pull Request", value: "#\(pullRequest.number)", icon: .symbol(state.symbol, tint: state.color)))
         }
         return details
     }

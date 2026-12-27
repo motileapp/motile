@@ -340,7 +340,7 @@ struct SettingsPage: View {
     @ViewBuilder private var removedServers: some View {
         let removed = store.removedServers
         if !removed.isEmpty {
-            SettingsGroup("removed-servers", "Unlinked") {
+            SettingsGroup("removed-servers", "Unlinked Servers") {
                 ForEach(removed) { server in
                     SettingsRow {
                         SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: server.icon.symbol) {

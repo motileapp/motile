@@ -791,7 +791,7 @@ impl SettingsPage {
                 rows.push(divider_on(Surface::Card, cx).into_any_element());
             }
         }
-        Some(group("removed-servers", "Unlinked", None, true, rows, cx))
+        Some(group("removed-servers", "Unlinked Servers", None, true, rows, cx))
     }
 
     /// The connected servers that can take over a removed server's bots, by id with their names.
