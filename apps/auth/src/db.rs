@@ -50,6 +50,7 @@ pub struct SignIn {
     pub nonce: String,
     pub user_id: Option<Uuid>,
     pub web: bool,
+    pub page: bool,
 }
 
 pub fn kind_text(kind: DeviceKind) -> &'static str {
@@ -373,12 +374,14 @@ pub struct NewSignIn<'a> {
     pub google_verifier: &'a str,
     pub nonce: &'a str,
     pub web: bool,
+    /// It ends on a page that opens the client.
+    pub page: bool,
 }
 
 pub async fn create_sign_in(db: &PgPool, sign_in: &NewSignIn<'_>) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO sign_ins (id, challenge, app_state, google_verifier, nonce, web, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO sign_ins (id, challenge, app_state, google_verifier, nonce, web, page, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(sign_in.id)
     .bind(sign_in.challenge)
@@ -386,6 +389,7 @@ pub async fn create_sign_in(db: &PgPool, sign_in: &NewSignIn<'_>) -> Result<(), 
     .bind(sign_in.google_verifier)
     .bind(sign_in.nonce)
     .bind(sign_in.web)
+    .bind(sign_in.page)
     .bind(Utc::now() + SIGN_IN_LIFETIME)
     .execute(db)
     .await?;
@@ -395,7 +399,7 @@ pub async fn create_sign_in(db: &PgPool, sign_in: &NewSignIn<'_>) -> Result<(), 
 /// The sign-in waiting for Google's answer.
 pub async fn pending_sign_in(db: &PgPool, id: &str) -> Result<Option<SignIn>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, challenge, app_state, google_verifier, nonce, user_id, web FROM sign_ins
+        "SELECT id, challenge, app_state, google_verifier, nonce, user_id, web, page FROM sign_ins
          WHERE id = $1 AND code_hash IS NULL AND expires_at > now()",
     )
     .bind(id)
@@ -418,7 +422,7 @@ pub async fn complete_sign_in(db: &PgPool, id: &str, user_id: Uuid, code_hash: &
 pub async fn take_sign_in(db: &PgPool, code_hash: &str, web: bool) -> Result<Option<SignIn>, sqlx::Error> {
     sqlx::query_as(
         "DELETE FROM sign_ins WHERE code_hash = $1 AND web = $2 AND expires_at > now()
-         RETURNING id, challenge, app_state, google_verifier, nonce, user_id, web",
+         RETURNING id, challenge, app_state, google_verifier, nonce, user_id, web, page",
     )
     .bind(code_hash)
     .bind(web)

@@ -97,7 +97,7 @@ Whisper for dictation, for the server and the core alike.
 - `api.rs`: what clients, servers and the web app call.
 - `push/`: the phones' push registrations and delivering the servers' sealed alerts and Live
   Activities through APNs and FCM (`APNS_*`, `FCM_SERVICE_ACCOUNT`).
-- `config.rs`: the install command a token comes with. `pages.rs`: the page a failed sign-in ends on.
+- `config.rs`: the install command a token comes with. `pages.rs`: the pages a sign-in ends on.
 - `migrations/`: the schema. `e2e/`: the real router on a fresh database per test.
 - `DEV_LOGIN=1` lets anyone sign in as anyone. It is for tests, the demo and local work, and must
   never be set in production.

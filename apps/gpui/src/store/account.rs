@@ -158,7 +158,9 @@ impl Store {
         }
         self.signing_in = true;
         self.sign_in_error = None;
-        self.ask(Command::BeginSignIn, |store, result, cx| {
+        // Off the Mac the user's own browser opens it, and stays open.
+        let page = cfg!(not(target_os = "macos"));
+        self.ask(Command::BeginSignIn { page }, |store, result, cx| {
             let url = result.ok().and_then(|value| value["url"].as_str().map(String::from));
             let Some(url) = url else {
                 store.sign_in_failed("The sign-in couldn't be started.");
