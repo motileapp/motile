@@ -350,7 +350,7 @@ private class TablePolicy(val columns: Int, val caps: List<Float>) : MeasurePoli
         val rows = measurables.indices.chunked(columns)
         val heights = rows.map { row -> row.maxOf { measurables[it].maxIntrinsicHeight(widths[it % columns]) } }
         val placeables = measurables.mapIndexed { index, cell -> cell.measure(Constraints.fixed(widths[index % columns], heights[index / columns])) }
-        return layout(widths.sum(), heights.sum()) {
+        return layout(widths.sum(), heights.sum().coerceAtMost(constraints.maxHeight)) {
             var y = 0
             rows.forEachIndexed { row, cells ->
                 var x = 0

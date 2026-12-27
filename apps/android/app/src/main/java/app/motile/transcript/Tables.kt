@@ -61,7 +61,7 @@ fun TableView(
                 modifier = Modifier.drawBehind {
                     for (end in rowEnds) drawRect(palette.border, Offset(0f, end - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
                 },
-            ) { measurables, _ ->
+            ) { measurables, constraints ->
                 val columns = table.cells.maxOfOrNull { it.size } ?: 0
                 val side = TableView.sidePadding.roundToPx()
                 val rowPadding = TableView.rowPadding.roundToPx()
@@ -89,7 +89,7 @@ fun TableView(
                 val heights = placed.map { row -> (row.maxOfOrNull { it.height } ?: 0) + 2 * rowPadding + line }
                 rowEnds.clear()
                 heights.runningReduce(Int::plus).forEach { rowEnds += it }
-                layout(widths.sum(), heights.sum()) {
+                layout(widths.sum(), heights.sum().coerceAtMost(constraints.maxHeight)) {
                     var y = 0
                     placed.forEachIndexed { row, cells ->
                         var x = 0

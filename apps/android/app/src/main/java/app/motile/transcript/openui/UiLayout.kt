@@ -32,7 +32,8 @@ import kotlin.math.roundToInt
  * The containers of LAYOUT.md's Layout section, as Compose layouts: a column whose children are
  * spaced as core says, a row whose children share its width by their sizing, and a grid. They
  * answer intrinsic sizes too, since a row that stretches its children, a grid and a carousel make
- * every child as tall as the tallest from them, and Compose measures a child only once.
+ * every child as tall as the tallest from them, and Compose measures a child only once. In a box
+ * that clips they are no taller than it, as Compose would centre them over it, their start cut off.
  */
 
 /** What lengths are measured against, besides the parent: the transcript's column and the window. */
@@ -111,7 +112,7 @@ private class ColumnPolicy(
             else -> 0
         }
         val between = if (justify == UiJustify.Between && measurables.size > 1) free / (measurables.size - 1) else 0
-        return layout(width, height) {
+        return layout(width, height.coerceAtMost(constraints.maxHeight)) {
             placeables.forEachIndexed { index, placeable ->
                 placeable ?: return@forEachIndexed
                 y += space(index) + if (index > 0) between else 0
@@ -282,7 +283,7 @@ private class RowPolicy(
         val heights = plan.lines.map { range -> range.maxOfOrNull { placeables[it]!!.height } ?: 0 }
         val content = heights.sum() + gapPx * max(0, plan.lines.size - 1)
         val height = if (constraints.hasFixedHeight) constraints.maxHeight else max(content, constraints.minHeight)
-        return layout(width, height) {
+        return layout(width, height.coerceAtMost(constraints.maxHeight)) {
             var y = 0
             plan.lines.forEachIndexed { line, range ->
                 val lineHeight = if (fixedHeight) height else heights[line]
@@ -383,7 +384,7 @@ private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: F
             measurable.measure(if (stretches(index)) Constraints.fixed(cellWidth, rowHeight) else Constraints(cellWidth, cellWidth, 0, rowHeight))
         }
         val height = heights.sum() + (gapPx * max(0, heights.size - 1)).roundToInt()
-        return layout(width, max(height, constraints.minHeight)) {
+        return layout(width, max(height, constraints.minHeight).coerceAtMost(constraints.maxHeight)) {
             var y = 0f
             heights.forEachIndexed { row, rowHeight ->
                 for (column in 0 until count) {
@@ -429,7 +430,7 @@ fun Modifier.uiSize(width: UiLength?, height: UiLength?, extent: UiExtent, aroun
             UiLengthUnit.Window -> extent.window * length.value
         }
     }
-    val sized = height?.let { points(it, around) }?.let { if (clips) requiredHeight(it.dp) else leastHeight(it.dp) } ?: this
+    val sized = height?.let { points(it, around) }?.let { if (clips) fromTop().requiredHeight(it.dp) else leastHeight(it.dp) } ?: this
     if (width == null) return sized
     points(width, null)?.let { return sized.width(it.dp) }
     return sized.layout { measurable, constraints ->
@@ -438,6 +439,12 @@ fun Modifier.uiSize(width: UiLength?, height: UiLength?, extent: UiExtent, aroun
         val placeable = measurable.measure(if (w == null) constraints else constraints.copy(minWidth = w, maxWidth = w))
         layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     }
+}
+
+/** Shows what is taller than its room from its top, where Compose centres it. */
+private fun Modifier.fromTop(): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) { placeable.place(0, max(0, placeable.measuredHeight - placeable.height) / 2) }
 }
 
 /** At least [least] tall, and as tall as its content; what it fixes, its flex children share. */

@@ -86,7 +86,7 @@ fun UiFlashcard(node: UiNode, kind: UiKind.Flashcard) {
         val width = constraints.maxWidth
         val height = max(max(168.dp.roundToPx(), constraints.minHeight), measurables.maxOf { it.maxIntrinsicHeight(width) })
         val face = measurables[if (look.back) 1 else 0].measure(Constraints.fixed(width, height))
-        layout(width, height) { face.place(0, 0) }
+        layout(width, height.coerceAtMost(constraints.maxHeight)) { face.place(0, 0) }
     }
 }
 

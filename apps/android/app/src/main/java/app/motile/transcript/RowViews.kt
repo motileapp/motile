@@ -292,7 +292,9 @@ private fun MessageParagraphs(text: AnnotatedString, found: List<FoundSpan>, onC
         }
         val width = (fit?.inner ?: ink.ink).coerceIn(constraints.minWidth, constraints.maxWidth)
         val below = if (fit?.ownLine == true) ChatText.room(this).stampBelowText.roundToPx() else 0
-        layout(width, placeables.sumOf { it.height } + gap * (placeables.size - 1).coerceAtLeast(0) + below) {
+        val height = placeables.sumOf { it.height } + gap * (placeables.size - 1).coerceAtLeast(0) + below
+        // Compose centres what is taller than its room, and a cut message shows its start.
+        layout(width, height.coerceAtMost(constraints.maxHeight)) {
             var y = 0
             for (placeable in placeables) {
                 placeable.place(0, y)
