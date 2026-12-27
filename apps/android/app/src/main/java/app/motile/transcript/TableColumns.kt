@@ -56,7 +56,7 @@ object TableColumns {
 class TableRoom {
     var width by mutableIntStateOf(0)
 
-    /** The width a parent asks the table's height at, which doesn't lay it out again. */
+    /** The width a parent asks the table's size at, which doesn't lay it out again. */
     var probe: Int? = null
 
     val shown: Int get() = probe ?: width
@@ -72,19 +72,23 @@ private class TableRoomModifier(val room: TableRoom) : LayoutModifier {
         return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     }
 
-    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int {
-        room.probe = width
-        try {
-            return measurable.maxIntrinsicHeight(width)
-        } finally {
-            room.probe = null
-        }
-    }
+    // Left out, the widths would run `measure` with no limit, which changes the room and has a row lay itself out again on every frame.
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
+        asked(Constraints.Infinity) { measurable.maxIntrinsicWidth(height) }
 
-    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int {
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
+        asked(Constraints.Infinity) { measurable.minIntrinsicWidth(height) }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int =
+        asked(width) { measurable.maxIntrinsicHeight(width) }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int =
+        asked(width) { measurable.minIntrinsicHeight(width) }
+
+    private inline fun asked(width: Int, size: () -> Int): Int {
         room.probe = width
         try {
-            return measurable.minIntrinsicHeight(width)
+            return size()
         } finally {
             room.probe = null
         }
