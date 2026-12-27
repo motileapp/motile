@@ -557,6 +557,17 @@ impl RichText {
         });
     }
 
+    /// A range of the text as it shows, `shown` bytes long, in the whole text: the "…" it is cut
+    /// with stands for all that it leaves out.
+    fn in_whole_text(&self, range: Range<usize>, shown: usize) -> Range<usize> {
+        if shown == self.text.len() {
+            return range;
+        }
+        let cut = shown.saturating_sub('…'.len_utf8());
+        let end = if range.end > cut { self.text.len() } else { range.end };
+        range.start.min(cut)..end
+    }
+
     fn paint_selection(layout: &TextLayout, range: Range<usize>, color: Hsla, window: &mut Window) {
         if layout.line_layouts().iter().any(|line| line.reading_order.is_some()) {
             for quad in right_to_left_selection(layout, range) {
@@ -700,8 +711,8 @@ impl Element for RichText {
         if let (Some(row), Some(sent)) = (self.row, self.sent.clone()) {
             PAINTED_TEXT.with_borrow_mut(|painted| painted.push(PaintedText { row, layout: layout.clone(), sent }));
         }
-        let projection =
-            kept.handle.update_runs(&[TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)], cx);
+        let shown = if layout.len() == self.text.len() { self.text.clone() } else { layout.text().into() };
+        let projection = kept.handle.update_runs(&[TextSelectionRun::new(shown, layout.clone(), bounds)], cx);
         if !self.in_control {
             window.set_cursor_style(CursorStyle::IBeam, hitbox);
         }
@@ -756,7 +767,8 @@ impl Element for RichText {
                 skill_chip::paint_box(piece, layout.line_height(), ends, kind, &lead, lit, window, cx);
             }
         }
-        kept.copied.borrow_mut().selected = projection.ranges().iter().flatten().next().cloned();
+        let selected = projection.ranges().iter().flatten().next().cloned();
+        kept.copied.borrow_mut().selected = selected.map(|range| self.in_whole_text(range, layout.len()));
         let color = gpui_kit::base::Theme::global(cx).tokens.colors.selection;
         for range in projection.ranges().iter().flatten().cloned() {
             Self::paint_selection(&layout, range, color, window);
@@ -1315,34 +1327,71 @@ pub(crate) mod tests {
         ]
     }
 
-    /// Balanced text in a card's width, cut at `clamp` lines.
-    struct Balanced {
+    /// Text cut at `clamp` lines in a box that looks as `look` has it.
+    struct Clamped {
         text: &'static str,
         clamp: usize,
+        look: fn(Div) -> Div,
         layout: Rc<RefCell<Option<TextLayout>>>,
     }
 
-    impl Render for Balanced {
+    impl Render for Clamped {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let words = StyledText::new(self.text);
             *self.layout.borrow_mut() = Some(words.layout().clone());
-            div()
-                .w(px(296.))
-                .font_family(crate::theme::UI_FONT)
-                .text_size(TextSize::Sm)
-                .text_balance()
-                .line_clamp(self.clamp)
-                .child(words)
+            (self.look)(div().font_family(crate::theme::UI_FONT)).line_clamp(self.clamp).child(words)
         }
     }
 
-    fn balanced_lines(text: &'static str, clamp: usize) -> Option<Vec<String>> {
+    /// The lines it shows, none of them wider than its box.
+    fn clamped_lines(text: &'static str, clamp: usize, look: fn(Div) -> Div) -> Option<Vec<String>> {
         let layout = Rc::new(RefCell::new(None));
         let shown = layout.clone();
-        let (mut cx, window) = headless_window(|_| Balanced { text, clamp, layout: shown })?;
+        let (mut cx, window) = headless_window(|_| Clamped { text, clamp, look, layout: shown })?;
         draw(&mut cx, window);
-        let wrapped = layout.borrow().as_ref().expect("the text").wrapped_text();
-        Some(wrapped.lines().map(|line| line.trim_end().to_string()).collect())
+        let layout = layout.borrow();
+        let layout = layout.as_ref().expect("the text");
+        let end = layout.position_for_index(layout.len()).expect("the text's end");
+        assert!(end.x <= layout.bounds().right(), "{:?} is cut through", layout.wrapped_text());
+        Some(layout.wrapped_text().lines().map(|line| line.trim_end().to_string()).collect())
+    }
+
+    /// Balanced text in a card's width.
+    fn balanced_lines(text: &'static str, clamp: usize) -> Option<Vec<String>> {
+        clamped_lines(text, clamp, |card| card.w(px(296.)).text_size(TextSize::Sm).text_balance())
+    }
+
+    /// A file's name in its tile in the composer.
+    fn name_lines(name: &'static str) -> Option<Vec<String>> {
+        clamped_lines(name, 3, |tile| tile.w(px(74.)).text_size(TextSize::Xxs).font_weight(FontWeight::MEDIUM))
+    }
+
+    #[test]
+    fn a_name_too_long_for_its_lines_ends_in_an_ellipsis() {
+        let names = [
+            ("Quarterly report of the design team.pdf", ["Quarterly", "report of the", "design team.p…"]),
+            (
+                "quarterly-report-of-the-whole-design-team-final.pdf",
+                ["quarterly-repo", "rt-of-the-whol", "e-design-tea…"],
+            ),
+            (
+                "Internationalizationofrighttolefttextinmessages.pdf",
+                ["Internationaliza", "tionofrighttolef", "ttextinmessag…"],
+            ),
+            ("notes\nof\nthe\nteam", ["notes", "of", "the…"]),
+        ];
+        for (name, expected) in names {
+            let Some(lines) = name_lines(name) else { return };
+            assert_eq!(lines, expected);
+        }
+    }
+
+    #[test]
+    fn a_name_that_fits_its_lines_shows_whole() {
+        for name in ["notes.pdf", "Design team notes.pdf", "Quarterly report of the design.pdf"] {
+            let Some(lines) = name_lines(name) else { return };
+            assert_eq!(lines.join(" "), name);
+        }
     }
 
     #[test]
@@ -1457,9 +1506,18 @@ pub(crate) mod tests {
         let opened = Rc::new(RefCell::new(Vec::new()));
         let Some((mut cx, window)) = headless_window(|_| Linked { opened }) else { return };
         draw(&mut cx, window);
-        let (from, to) = (point(px(1.), px(8.)), point(px(200.), px(8.)));
+        let copied = copied_by_dragging(&mut cx, window, point(px(1.), px(8.)), point(px(200.), px(8.)));
+        assert_eq!(copied, "open [the site](https://motile.app)");
+    }
+
+    fn copied_by_dragging<V: 'static>(
+        cx: &mut HeadlessAppContext,
+        window: WindowHandle<V>,
+        from: Point<Pixels>,
+        to: Point<Pixels>,
+    ) -> String {
         send(
-            &mut cx,
+            cx,
             window,
             vec![
                 PlatformInput::MouseMove(MouseMoveEvent { position: from, ..Default::default() }),
@@ -1476,11 +1534,36 @@ pub(crate) mod tests {
                 }),
             ],
         );
+        draw(cx, window);
+        cx.update_window(window.into(), |_, window, cx| TextSelection::selected_text(window, cx))
+            .expect("the selection")
+    }
+
+    const CUT: &str = "猫が好きです。犬も好きです。鳥も魚も好きです。";
+
+    struct Cut;
+
+    impl Render for Cut {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(100.))
+                .font_family(crate::theme::UI_FONT)
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .line_clamp(2)
+                .child(gpui_kit::base::TextSelectionLayer)
+                .child(RichText::new("cut", CUT))
+        }
+    }
+
+    #[test]
+    fn a_selection_over_the_ellipsis_copies_what_it_leaves_out() {
+        let Some((mut cx, window)) = headless_window(|_| Cut) else { return };
         draw(&mut cx, window);
-        let copied = cx
-            .update_window(window.into(), |_, window, cx| TextSelection::selected_text(window, cx))
-            .expect("the selection");
-        assert_eq!(copied, "open [the site](https://motile.app)");
+        let start = point(px(1.), px(10.));
+        assert_eq!(copied_by_dragging(&mut cx, window, start, point(px(99.), px(30.))), CUT);
+        let part = copied_by_dragging(&mut cx, window, start, point(px(40.), px(30.)));
+        assert!(part.len() < CUT.len() && CUT.starts_with(&part) && !part.is_empty(), "{part}");
     }
 
     #[test]

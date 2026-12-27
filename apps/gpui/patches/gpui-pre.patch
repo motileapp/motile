@@ -82,7 +82,7 @@ index fa21d10..2edbdd5 100644
          cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
          for (ix, item) in cursor.by_ref().enumerate() {
 diff --git a/src/elements/text.rs b/src/elements/text.rs
-index d1896ad..5bf48d5 100644
+index d1896ad..795ccfa 100644
 --- a/src/elements/text.rs
 +++ b/src/elements/text.rs
 @@ -2,8 +2,8 @@ use crate::{
@@ -96,7 +96,15 @@ index d1896ad..5bf48d5 100644
  };
  use anyhow::Context as _;
  use gpui_util::ResultExt;
-@@ -271,7 +271,7 @@ impl Element for &'static str {
+@@ -17,6 +17,7 @@ use std::{
+     rc::Rc,
+     sync::Arc,
+ };
++use unicode_segmentation::UnicodeSegmentation as _;
+ 
+ /// An [`Element`] that renders text.
+ ///
+@@ -271,7 +272,7 @@ impl Element for &'static str {
          cx: &mut App,
      ) -> (LayoutId, Self::RequestLayoutState) {
          let mut state = TextLayout::default();
@@ -105,7 +113,7 @@ index d1896ad..5bf48d5 100644
          (layout_id, state)
      }
  
-@@ -345,7 +345,7 @@ impl Element for SharedString {
+@@ -345,7 +346,7 @@ impl Element for SharedString {
          cx: &mut App,
      ) -> (LayoutId, Self::RequestLayoutState) {
          let mut state = TextLayout::default();
@@ -114,7 +122,7 @@ index d1896ad..5bf48d5 100644
          (layout_id, state)
      }
  
-@@ -393,9 +393,26 @@ pub struct StyledText {
+@@ -393,9 +394,26 @@ pub struct StyledText {
      runs: Option<Vec<TextRun>>,
      delayed_highlights: Option<Vec<(Range<usize>, HighlightStyle)>>,
      delayed_font_family_overrides: Option<Vec<(Range<usize>, SharedString)>>,
@@ -141,7 +149,7 @@ index d1896ad..5bf48d5 100644
  impl StyledText {
      /// Construct a new styled text element from the given string.
      pub fn new(text: impl Into<SharedString>) -> Self {
-@@ -404,10 +421,40 @@ impl StyledText {
+@@ -404,10 +422,40 @@ impl StyledText {
              runs: None,
              delayed_highlights: None,
              delayed_font_family_overrides: None,
@@ -182,7 +190,7 @@ index d1896ad..5bf48d5 100644
      /// Get the layout for this element. This can be used to map indices to pixels and vice versa.
      pub fn layout(&self) -> &TextLayout {
          &self.layout
-@@ -571,7 +618,10 @@ impl Element for StyledText {
+@@ -571,7 +619,10 @@ impl Element for StyledText {
              Self::apply_font_family_overrides(runs, overrides);
          }
  
@@ -194,7 +202,7 @@ index d1896ad..5bf48d5 100644
          (layout_id, ())
      }
  
-@@ -630,11 +680,55 @@ struct TextLayoutInner {
+@@ -630,11 +681,151 @@ struct TextLayoutInner {
      bounds: Option<Bounds<Pixels>>,
  }
  
@@ -238,6 +246,102 @@ index d1896ad..5bf48d5 100644
 +    wide
 +}
 +
++/// A text with what shapes it: its fonts, the room before bytes of it and the ranges kept on one line.
++struct ShapedWords<'a> {
++    text: SharedString,
++    runs: Cow<'a, [TextRun]>,
++    spacing: Cow<'a, [(usize, Pixels)]>,
++    kept: Cow<'a, [Range<usize>]>,
++}
++
++impl ShapedWords<'_> {
++    /// The byte each line starts at, wrapped in `width`.
++    fn line_starts(&self, font_size: Pixels, width: Pixels, window: &Window) -> Option<Vec<usize>> {
++        let lines = window
++            .text_system()
++            .shape_text_spaced(
++                self.text.clone(),
++                font_size,
++                &self.runs,
++                &self.spacing,
++                &self.kept,
++                Some(width),
++                None,
++            )
++            .log_err()?;
++        let mut starts = Vec::new();
++        let mut line_start = 0;
++        for line in &lines {
++            starts.push(line_start);
++            starts.extend(line.wrap_indices().map(|index| line_start + index));
++            line_start += line.text.len() + '\n'.len_utf8();
++        }
++        Some(starts)
++    }
++
++    /// Its first `end` bytes, without the space they end in, and `affix` in the font of the last.
++    fn cut_at(&self, end: usize, affix: &str) -> ShapedWords<'static> {
++        let start = self.text[..end].trim_end();
++        let end = start.len();
++        let mut runs: Vec<TextRun> = Vec::new();
++        let mut left = end;
++        for run in self.runs.iter() {
++            if left == 0 && !runs.is_empty() {
++                break;
++            }
++            let len = run.len.min(left);
++            runs.push(TextRun { len, ..run.clone() });
++            left -= len;
++        }
++        if let Some(last) = runs.last_mut() {
++            last.len += affix.len();
++        }
++        ShapedWords {
++            text: format!("{start}{affix}").into(),
++            runs: runs.into(),
++            spacing: self.spacing.iter().filter(|(at, _)| *at <= end).copied().collect(),
++            kept: self
++                .kept
++                .iter()
++                .filter(|range| range.start < end)
++                .map(|range| range.start..range.end.min(end))
++                .collect(),
++        }
++    }
++
++    /// The most of it that `max_lines` lines of `width` hold with `affix` at its end, or nothing
++    /// when they hold all of it.
++    fn cut_to_lines(
++        &self,
++        max_lines: usize,
++        affix: &str,
++        font_size: Pixels,
++        width: Pixels,
++        window: &Window,
++    ) -> Option<ShapedWords<'static>> {
++        let max_lines = max_lines.max(1);
++        let starts = self.line_starts(font_size, width, window)?;
++        let past = *starts.get(max_lines)?;
++        let last_line = starts[max_lines - 1];
++        if self.text[past..].trim().is_empty() {
++            return None;
++        }
++        // The last line has room for the start of a word that wrapped whole.
++        let past_next = starts.get(max_lines + 1).map_or(self.text.len(), |start| *start);
++        let ends: Vec<usize> = self.text[last_line..past_next]
++            .grapheme_indices(true)
++            .map(|(at, _)| last_line + at)
++            .collect();
++        let fits = |end: &usize| {
++            self.cut_at(*end, affix)
++                .line_starts(font_size, width, window)
++                .is_some_and(|starts| starts.len() <= max_lines)
++        };
++        let fitting = ends.partition_point(fits).saturating_sub(1);
++        Some(self.cut_at(ends[fitting], affix))
++    }
++}
++
  impl TextLayout {
      fn layout(
          &self,
@@ -250,7 +354,7 @@ index d1896ad..5bf48d5 100644
          window: &mut Window,
          _: &mut App,
      ) -> LayoutId {
-@@ -653,6 +747,8 @@ impl TextLayout {
+@@ -653,6 +844,8 @@ impl TextLayout {
          };
          window.request_measured_layout(Default::default(), {
              let element_state = self.clone();
@@ -259,7 +363,7 @@ index d1896ad..5bf48d5 100644
  
              move |known_dimensions, available_space, window, cx| {
                  let wrap_width = if text_style.white_space == WhiteSpace::Normal {
-@@ -663,6 +759,14 @@ impl TextLayout {
+@@ -663,6 +856,14 @@ impl TextLayout {
                  } else {
                      None
                  };
@@ -274,21 +378,67 @@ index d1896ad..5bf48d5 100644
  
                  let (truncate_width, truncation_affix, truncate_from) =
                      if let Some(text_overflow) = text_style.text_overflow.clone() {
-@@ -741,14 +845,34 @@ impl TextLayout {
-                     (text.clone(), Cow::Borrowed(&*runs))
+@@ -700,9 +901,38 @@ impl TextLayout {
+                     return size;
+                 }
+ 
+-                let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
+-                let (text, runs) = if let Some(truncate_width) = truncate_width {
+-                    if let Some(max_lines) = text_style.line_clamp
++                let whole = ShapedWords {
++                    text: text.clone(),
++                    runs: Cow::Borrowed(&*runs),
++                    spacing: Cow::Borrowed(&*spacing),
++                    kept: Cow::Borrowed(&*kept),
++                };
++                let clamp = text_style
++                    .line_clamp
++                    .zip(wrap_width)
++                    .filter(|_| truncate_width.is_some() && truncate_from == TruncateFrom::End);
++                let cut = clamp.and_then(|(max_lines, width)| {
++                    whole.cut_to_lines(max_lines, &truncation_affix, font_size, width, window)
++                });
++                let balances = text_style.text_wrap == TextWrap::Balance
++                    && cut.is_none()
++                    && (truncate_width.is_none() || clamp.is_some());
++
++                let ShapedWords { text, runs, spacing, kept } = if let Some(cut) = cut {
++                    cut
++                } else if let Some(truncate_width) = truncate_width
++                    && clamp.is_none()
++                {
++                    let mut line_wrapper =
++                        cx.text_system().line_wrapper(text_style.font(), font_size);
++                    // Truncating changes the text, which the spacing's bytes no longer fit.
++                    let truncated = |(text, runs)| ShapedWords {
++                        text,
++                        runs,
++                        spacing: Cow::Borrowed(&[]),
++                        kept: Cow::Borrowed(&[]),
++                    };
++                    truncated(if let Some(max_lines) = text_style.line_clamp
+                         && let Some(wrap_width) = wrap_width
+                     {
+                         line_wrapper.truncate_wrapped_line(
+@@ -736,19 +966,36 @@ impl TextLayout {
+                             &runs,
+                             truncate_from,
+                         )
+-                    }
++                    })
+                 } else {
+-                    (text.clone(), Cow::Borrowed(&*runs))
++                    whole
                  };
                  let len = text.len();
-+                // Truncating changes the text, which the spacing's bytes no longer fit.
-+                let spacing: &[(usize, Pixels)] = if truncate_width.is_none() { &spacing } else { &[] };
-+                let kept: &[Range<usize>] = if truncate_width.is_none() { &kept } else { &[] };
 +                let shaped_width = match wrap_width {
-+                    Some(width) if text_style.text_wrap == TextWrap::Balance && truncate_width.is_none() => {
++                    Some(width) if balances => {
 +                        Some(balanced_width(
 +                            &text,
 +                            font_size,
 +                            &runs,
-+                            spacing,
-+                            kept,
++                            &spacing,
++                            &kept,
 +                            text_style.line_clamp,
 +                            width,
 +                            window,
@@ -305,13 +455,13 @@ index d1896ad..5bf48d5 100644
                          font_size,
                          &runs,
 -                        wrap_width,            // Wrap if we know the width.
-+                        spacing,
-+                        kept,
++                        &spacing,
++                        &kept,
 +                        shaped_width,          // Wrap if we know the width.
                          text_style.line_clamp, // Limit the number of lines if line_clamp is set.
                      )
                      .log_err()
-@@ -766,10 +890,30 @@ impl TextLayout {
+@@ -766,10 +1013,30 @@ impl TextLayout {
                  };
  
                  let mut size: Size<Pixels> = Size::default();
@@ -343,7 +493,7 @@ index d1896ad..5bf48d5 100644
                  }
  
                  element_state.0.borrow_mut().replace(TextLayoutInner {
-@@ -781,6 +925,9 @@ impl TextLayout {
+@@ -781,6 +1048,9 @@ impl TextLayout {
                      size: Some(size),
                      bounds: None,
                  });
@@ -353,7 +503,7 @@ index d1896ad..5bf48d5 100644
  
                  size
              }
-@@ -893,6 +1040,53 @@ impl TextLayout {
+@@ -893,6 +1163,53 @@ impl TextLayout {
          Err(line_start_ix.saturating_sub(1))
      }
  
@@ -407,7 +557,7 @@ index d1896ad..5bf48d5 100644
      /// Get the pixel position for the given byte index.
      pub fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
          let element_state = self.0.borrow();
-@@ -992,11 +1186,7 @@ impl TextLayout {
+@@ -992,11 +1309,7 @@ impl TextLayout {
  
          for wrapped in self.0.borrow().as_ref().unwrap().lines.iter() {
              let mut seen = 0;
@@ -730,7 +880,7 @@ index 9150fdd..72f8bed 100644
              text_align: TextAlign::default(),
              line_clamp: None,
 diff --git a/src/styled.rs b/src/styled.rs
-index a24982a..b0aa92f 100644
+index a24982a..c2e02a6 100644
 --- a/src/styled.rs
 +++ b/src/styled.rs
 @@ -3,7 +3,7 @@ use crate::{
@@ -756,6 +906,21 @@ index a24982a..b0aa92f 100644
      /// Sets the truncate overflowing text with an ellipsis (…) at the end if needed.
      /// [Docs](https://tailwindcss.com/docs/text-overflow#ellipsis)
      fn text_ellipsis(mut self) -> Self {
+@@ -140,11 +147,13 @@ pub trait Styled: Sized {
+         self.overflow_hidden().whitespace_nowrap().text_ellipsis()
+     }
+ 
+-    /// Sets number of lines to show before truncating the text.
++    /// Sets number of lines to show before truncating the text with an ellipsis (…), at its end
++    /// unless another overflow is set.
+     /// [Docs](https://tailwindcss.com/docs/line-clamp)
+     fn line_clamp(mut self, lines: usize) -> Self {
+         let mut text_style = self.text_style();
+         text_style.line_clamp = Some(lines);
++        text_style.text_overflow.get_or_insert(TextOverflow::Truncate(ELLIPSIS));
+         self.overflow_hidden()
+     }
+ 
 diff --git a/src/text_system.rs b/src/text_system.rs
 index cf6bb10..9651f73 100644
 --- a/src/text_system.rs
