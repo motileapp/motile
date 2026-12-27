@@ -173,6 +173,7 @@ fun UiImage(node: UiNode, name: String, src: String?, aspect: Float, radius: UiR
     val waiting = picture == null && !failed && (photos.state == UiPhotoState.Waiting || source != null)
     Box(
         Modifier
+            .asksForRow()
             .uiNode(node)
             .fillMaxWidth()
             .aspectWithinReach(aspect.coerceIn(0.2f, 5f))
@@ -323,9 +324,9 @@ private fun wrapsInCell(node: UiNode): Boolean = when (val kind = node.kind) {
     else -> false
 }
 
-/** Whether a chart or a drawing is in a cell's component, which narrows with its column. */
+/** Whether a chart, a drawing or a page is in a cell's component, which narrows with its column. */
 private fun holdsScene(node: UiNode): Boolean = when (val kind = node.kind) {
-    is UiKind.Chart, is UiKind.Diagram, is UiKind.Heatmap, is UiKind.Svg -> true
+    is UiKind.Chart, is UiKind.Diagram, is UiKind.Heatmap, is UiKind.Svg, is UiKind.YouTube, is UiKind.HtmlView -> true
     is UiKind.Col -> kind.children.any(::holdsScene)
     is UiKind.Row -> kind.children.any(::holdsScene)
     is UiKind.Box -> kind.children.any(::holdsScene)
@@ -399,14 +400,14 @@ private class TablePolicy(val columns: Int, val caps: List<Float>) : MeasurePoli
 
 /** A program's map, whose pins, filter and cover send their events to the program; only laid out where there is no host. */
 @Composable
-fun UiMap(node: UiNode, kind: UiKind.Map) {
+fun UiMap(node: UiNode, kind: UiKind.Map, modifier: Modifier) {
     val host = LocalUiHost.current
     UiMapView(
         kind,
         streaming = LocalUiStreaming.current,
         onSelect = { label -> host?.send(node.id, "select", "value" to label) },
         onFilter = { category -> host?.send(node.id, "filter", "category" to category) },
-        modifier = Modifier.uiNode(node),
+        modifier = modifier.uiNode(node),
         onExpand = { open -> host?.send(node.id, "expand", "open" to open) },
         engine = host != null,
     )

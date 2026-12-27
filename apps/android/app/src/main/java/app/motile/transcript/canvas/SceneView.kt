@@ -79,6 +79,10 @@ object Canvases {
         return CanvasScene(scene, text)
     }
 
+    /** How wide core lays the component out in a column `column` wide. Quick for props without a drawing's shapes. */
+    fun width(kind: String, props: JsonObject, column: Float): Float? =
+        Scene.parse(Native.uiLayout(json("kind" to kind, "props" to props, "width" to column).toString()))?.width
+
     suspend fun laidOut(kind: String, props: JsonObject, width: Float, textSize: Float, text: CanvasText): CanvasScene? =
         withContext(Dispatchers.Default) { layout(kind, props, width, textSize, text) }
 }

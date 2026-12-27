@@ -42,6 +42,15 @@ abstract class LaidOutPrograms {
         """{"id":"row","component":"Row","children":[$child],"gap":0,"align":"stretch","justify":"start","wrap":false,
             "sizing":[{"basis":"$basis","length":null,"grow":0,"shrink":true}]}"""
 
+    protected fun column(align: String, vararg children: String) =
+        """{"id":"column","component":"Col","children":[${children.joinToString()}],"spacing":[${children.joinToString { "0" }}],"align":"$align"}"""
+
+    protected fun box(child: String, width: String = "null", height: String = "null", radius: String = "null") =
+        """{"id":"box","component":"Box","children":[$child],"spacing":[0],"direction":"col","gap":0,"align":"stretch","justify":"start","wrap":false,
+            "sizing":[],"padding":0,"background":null,"inner_surface":false,"border":false,"radius":$radius,"width":$width,"height":$height,"flex":null}"""
+
+    protected val slider = """{"id":"slider","component":"Slider","value":5,"min":0,"max":10,"step":1,"label":null,"readout":"5","head":false,"marks":[]}"""
+
     /** Each node's place and size, `[x, y, width, height]`, laid out in a column [COLUMN] wide. */
     protected fun frames(program: String): Map<String, List<Float>> {
         val laid = UiFrames()

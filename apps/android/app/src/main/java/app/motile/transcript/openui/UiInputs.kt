@@ -255,9 +255,9 @@ fun UiChoiceMark(node: UiNode, kind: UiKind.ChoiceMark) {
 
 /** A control with its label 8 above it and what is wrong with it under it. */
 @Composable
-private fun Field(node: UiNode, label: String?, error: String?, content: @Composable () -> Unit) {
+private fun Field(node: UiNode, label: String?, error: String?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val palette = LocalPalette.current
-    TallColumn(Modifier.uiNode(node).fillMaxWidth()) {
+    TallColumn(modifier.uiNode(node).fillMaxWidth()) {
         if (label != null) Text(label, Modifier.padding(bottom = 8.dp), style = UiStyle.text(UiTextStyle.Label), color = palette.foreground)
         content()
         if (error != null) Text(error, Modifier.padding(top = 4.dp), style = UiStyle.text(UiTextStyle.Caption), color = palette.destructive)
@@ -271,7 +271,7 @@ fun UiInput(node: UiNode, kind: UiKind.Input) {
     var typed by remember { mutableStateOf<String?>(null) }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(kind.value, focused) { if (!focused) typed = null }
-    Field(node, kind.label, kind.error) {
+    Field(node, kind.label, kind.error, Modifier.asksForRow()) {
         app.motile.ui.Disabled(kind.disabled != null) {
             InputField(
                 placeholder = kind.placeholder.orEmpty(),
@@ -300,7 +300,7 @@ fun UiTextArea(node: UiNode, kind: UiKind.TextArea) {
     var typed by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(kind.value) { if (typed == kind.value) typed = null }
     val lines = kind.rows.coerceIn(2, 20)
-    Field(node, kind.label, kind.error) {
+    Field(node, kind.label, kind.error, Modifier.asksForRow()) {
         app.motile.ui.Disabled(kind.disabled != null) {
             TextArea(
                 placeholder = kind.placeholder.orEmpty(),
@@ -354,7 +354,7 @@ fun UiSlider(node: UiNode, kind: UiKind.Slider) {
         value = kind.value,
         range = kind.min..max(kind.min, kind.max),
         onChange = { value -> throttle.offer { host?.send(node.id, "value", "value" to value) } },
-        modifier = Modifier.uiNode(node),
+        modifier = Modifier.asksForRow().uiNode(node),
         step = kind.step.takeIf { it > 0 },
         label = kind.label.takeIf { kind.head },
         readout = kind.readout.takeIf { kind.head },
@@ -436,6 +436,7 @@ fun UiTimer(node: UiNode, kind: UiKind.Timer) {
     UiRowLayout(
         12f, UiAlign.Center, UiJustify.Between, wrap = true, sizing = sizing, extent = LocalUiExtent.current,
         modifier = Modifier.uiNode(node).fillMaxWidth().border(1.dp, surface.border, shape).padding(horizontal = 16.dp, vertical = 12.dp),
+        oneLine = !LocalUiInCell.current,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             kind.label?.let { Text(it, style = UiStyle.text(UiTextStyle.Label), color = palette.foreground) }

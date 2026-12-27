@@ -32,11 +32,11 @@ class UnlimitedWidthTest : LaidOutPrograms() {
     }
 
     @Test
-    fun aGridInAListItemIsAsWideAsItsColumnsOfItsWidestCell() {
+    fun aGridInAListItemTakesTheRowsWidth() {
         val words = frames(row(text("words"))).getValue("words")
         val grid = """{"id":"grid","component":"Grid","children":[${text("a")},${text("b", "Some")},${text("c")}],"columns":2,"min_child_width":null,"gap":12}"""
         val laid = frames(row(list(grid))).getValue("grid")
-        assertEquals(2 * words[2] + 12, laid[2], 1f)
+        assertEquals(COLUMN, laid[0] + laid[2], 0f)
         assertEquals(2 * words[3] + 12, laid[3], 1f)
     }
 

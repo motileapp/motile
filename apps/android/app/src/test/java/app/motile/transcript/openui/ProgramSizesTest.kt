@@ -7,19 +7,10 @@ import org.junit.Test
 
 /** Programs past what Compose's Constraints hold, what fills a column that centres it, and a chart in a cell. */
 class ProgramSizesTest : LaidOutPrograms() {
-    private fun column(align: String, vararg children: String) =
-        """{"id":"column","component":"Col","children":[${children.joinToString()}],"spacing":[${children.joinToString { "0" }}],"align":"$align"}"""
-
     private fun card(child: String) =
         """{"id":"card","component":"Card","children":[$child],"spacing":[0],"soft":false,"padding":null,"radius":{"kind":"lg","points":12}}"""
 
-    private fun box(child: String, width: String = "null", height: String = "null", radius: String = "null") =
-        """{"id":"box","component":"Box","children":[$child],"spacing":[0],"direction":"col","gap":0,"align":"stretch","justify":"start","wrap":false,
-            "sizing":[],"padding":0,"background":null,"inner_surface":false,"border":false,"radius":$radius,"width":$width,"height":$height,"flex":null}"""
-
     private fun points(value: Int) = """{"unit":"points","value":$value}"""
-
-    private val slider = """{"id":"slider","component":"Slider","value":5,"min":0,"max":10,"step":1,"label":null,"readout":"5","head":false,"marks":[]}"""
 
     private val tall = "a\\n".repeat(12_000)
     private val wide = "words ".repeat(50_000)

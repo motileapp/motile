@@ -208,7 +208,10 @@ fun UiHtmlView(node: UiNode, kind: UiKind.HtmlView) {
         minOf(kind.height ?: reported.takeIf { it > 0f } ?: page?.start ?: START_HEIGHT, UiPage.maxHeight(window))
     }
     val frame = if (kind.flow) Modifier else Modifier.border(1.dp, surface.border, shape)
-    Column(Modifier.uiNode(node).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(CHIP_GAP)) {
+    Column(
+        Modifier.asksForRow(inCell = anyCellWidth).uiNode(node).fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(CHIP_GAP),
+    ) {
         Box(
             Modifier.fillMaxWidth().heightWithinReach(height.dp).clip(shape).background(background, shape).then(frame),
             contentAlignment = Alignment.Center,
@@ -259,7 +262,10 @@ fun UiYouTube(node: UiNode, kind: UiKind.YouTube) {
         }
     }
     var gone by remember(node.id, url) { mutableStateOf(false) }
-    Box(Modifier.uiNode(node).fillMaxWidth().aspectWithinReach(16f / 9f).clip(shape).background(Color.Black, shape), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.asksForRow(inCell = anyCellWidth).uiNode(node).fillMaxWidth().aspectWithinReach(16f / 9f).clip(shape).background(Color.Black, shape),
+        contentAlignment = Alignment.Center,
+    ) {
         val loaded = page
         when {
             gone -> CompositionLocalProvider(LocalPalette provides Palette.dark, LocalDark provides true) {

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.motile.core.UiCanvas
 import app.motile.core.UiNode
+import app.motile.transcript.canvas.Canvases
 import app.motile.transcript.canvas.SceneView
 import app.motile.ui.fadesHiddenSides
 import app.motile.ui.reachPx
@@ -61,8 +62,8 @@ private fun UiScene(node: UiNode, canvas: UiCanvas) {
     val density = LocalDensity.current
     var width by remember { mutableFloatStateOf(0f) }
     val scene = if (width > 0) rememberScene(canvas, width, LocalUiTextSize.current) else null
-    val natural = if (LocalUiInCell.current) Modifier.cellWidth(canvas) else Modifier
-    Box(Modifier.withinReach(holdsLines = true).then(natural).fillMaxWidth().onSizeChanged { width = it.width / density.density }, contentAlignment = Alignment.TopCenter) {
+    val own = if (canvas.kind == "Svg") rememberDrawingWidth(canvas, LocalUiExtent.current.column) else null
+    Box(Modifier.withinReach(holdsLines = true).asksForRow(own, inCell = Modifier.cellWidth(canvas)).fillMaxWidth().onSizeChanged { width = it.width / density.density }, contentAlignment = Alignment.TopCenter) {
         val laid = scene ?: return@Box
         if (laid.scene.width <= width + 0.5f) {
             SceneView(laid, Modifier.uiNode(node))
@@ -79,13 +80,25 @@ private fun UiScene(node: UiNode, canvas: UiCanvas) {
     }
 }
 
+/** How wide core draws an Svg in a column `column` wide, worked out once a row asks; none for one as wide as its column. */
+@Composable
+private fun rememberDrawingWidth(canvas: UiCanvas, column: Float): Lazy<Float?> {
+    val frame = (canvas.props as? JsonObject).orEmpty().filterKeys { it == "width" || it == "viewBox" }
+    return remember(frame, column) {
+        lazy(LazyThreadSafetyMode.NONE) { Canvases.width(canvas.kind, JsonObject(frame), column)?.takeIf { it < column } }
+    }
+}
+
 /** Whether a component is in a table's cell, whose column takes its width from it. */
 val LocalUiInCell = staticCompositionLocalOf { false }
+
+/** What fills any width asks of its column in a table: 120 to 240. */
+val anyCellWidth: Modifier = CellWidth(least = 120f, most = 240f)
 
 /** What a chart or a drawing asks of its column in a table: its own width, or 120 to 240. The scene's would follow the column it is laid out in. */
 private fun Modifier.cellWidth(canvas: UiCanvas): Modifier {
     val own = ((canvas.props as? JsonObject)?.get("width") as? JsonPrimitive)?.floatOrNull?.takeIf { canvas.kind == "Svg" }
-    return then(CellWidth(least = own ?: 120f, most = own ?: 240f))
+    return then(if (own == null) anyCellWidth else CellWidth(least = own, most = own))
 }
 
 private data class CellWidth(val least: Float, val most: Float) : LayoutModifier {
