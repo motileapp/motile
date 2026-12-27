@@ -307,7 +307,7 @@ async fn shell_environment() -> HashMap<String, String> {
 
     let mut variables: HashMap<String, String> = std::env::vars().collect();
     let shell = variables.get("SHELL").filter(|shell| !shell.is_empty()).cloned().unwrap_or_else(login_shell);
-    let mut command = Command::new(shell);
+    let mut command = crate::platform::command(shell);
     command.args(["-ilc", &format!("printf '{START}'; env; printf '{END}'")]);
     let Some(output) = run(command, Duration::from_secs(5)).await else { return variables };
     let Some(listing) = output.split_once(START).and_then(|(_, rest)| rest.split_once(END)).map(|(listing, _)| listing)

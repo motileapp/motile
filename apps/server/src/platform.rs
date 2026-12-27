@@ -24,10 +24,12 @@ pub enum Stop {
     Kill,
 }
 
-/// A command that opens no console window on Windows.
+/// A command that opens no console window on Windows, and on a Mac keeps nothing of the server's open.
 pub fn command(program: impl AsRef<OsStr>) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(program);
     hide_window(command.as_std_mut());
+    #[cfg(target_os = "macos")]
+    inherit_only_stdio(&mut command);
     command
 }
 

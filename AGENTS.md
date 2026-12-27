@@ -221,7 +221,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `platform.rs`, `platform/`: every call that differs between Unix and Windows: processes in a
   group (a job object on Windows) that stop together, finding programs, links (junctions on
   Windows), Git Bash, which runs `sh` scripts on Windows, and refusing a path on another machine.
-  Nothing else calls `libc` or `windows-sys` for these.
+  Nothing else calls `libc` or `windows-sys` for these. A process that may run for a while is started
+  with its `command`, so that on a Mac it holds no pipe of another's open.
 - `pacing.rs`, `setup.rs`, `service.rs`, `update.rs`.
 - `tests/e2e.rs`: the server against `scripts/fake-agent` over real iroh connections.
 
