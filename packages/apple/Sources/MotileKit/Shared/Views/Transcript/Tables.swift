@@ -195,6 +195,11 @@ struct TableSetter {
 
     private var tables: [Int: [Cell]] = [:]
 
+    /// How far the text after the tables set so far moves once a place stands for each, on a line of its own.
+    var shift: Int {
+        tables.values.reduce(0) { $0 + 2 - $1.reduce(0) { $0 + $1.range.length } }
+    }
+
     mutating func set(_ para: JSON, style: NSMutableParagraphStyle) {
         let range = NSRange(location: para.int("start"), length: para.int("len"))
         let cell = Cell(row: para.int("row"), column: para.int("column"), range: range, header: para.bool("header"))

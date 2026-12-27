@@ -402,7 +402,7 @@ extension NSRange {
 
 extension NSString {
     /// Whether the first letter there is one that reads from right to left.
-    fileprivate func readsRightToLeft(in range: NSRange) -> Bool {
+    func readsRightToLeft(in range: NSRange) -> Bool {
         let first = rangeOfCharacter(from: TextSystem.directed, range: range)
         return first.length > 0 && rangeOfCharacter(from: TextSystem.rightToLeft, range: first).length > 0
     }
