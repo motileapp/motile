@@ -10,6 +10,8 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -60,10 +62,50 @@ private fun widthAt(height: Int): Int = if (height > LONGEST_SIDE) Constraints.I
  */
 fun Modifier.withinReach(holdsLines: Boolean = false): Modifier = then(WithinReach(holdsLines))
 
-private data class WithinReach(val holdsLines: Boolean) : LayoutModifier {
-    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
-        val placeable = measurable.measure(constraints)
-        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+private data class WithinReach(val holdsLines: Boolean) : ModifierNodeElement<WithinReachNode>() {
+    override fun create() = WithinReachNode(holdsLines)
+
+    override fun update(node: WithinReachNode) {
+        node.holdsLines = holdsLines
+    }
+}
+
+/**
+ * Counts the measurings of programs' parts: one lasts from the outermost part's start to its end, and what a part asks of
+ * another meanwhile has one answer.
+ */
+private object Measuring {
+    private var depth = 0
+    var count = 0
+        private set
+
+    inline fun <T> during(block: () -> T): T {
+        if (depth == 0) count += 1
+        depth += 1
+        try {
+            return block()
+        } finally {
+            depth -= 1
+        }
+    }
+}
+
+private enum class Asked { MaxWidth, MinWidth, MaxHeight, MinHeight }
+
+/**
+ * Remembers its answers for the measuring they were asked in. What holds a part asks it several times, and each time the part
+ * would ask all it holds again: the work would multiply at every level.
+ */
+private class WithinReachNode(var holdsLines: Boolean) : Modifier.Node(), LayoutModifierNode {
+    private val answers = HashMap<Pair<Asked, Int>, Int>()
+    private var answeredIn = 0
+
+    private inline fun answer(asked: Asked, side: Int, ask: () -> Int): Int = Measuring.during {
+        if (answeredIn != Measuring.count) {
+            answers.clear()
+            answeredIn = Measuring.count
+        }
+        answers.getOrPut(asked to side) { min(ask(), LARGEST_SIZE) }
     }
 
     private fun widthFor(measurable: IntrinsicMeasurable, width: Int): Int = when {
@@ -72,17 +114,22 @@ private data class WithinReach(val holdsLines: Boolean) : LayoutModifier {
         else -> width
     }
 
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = Measuring.during { measurable.measure(constraints) }
+        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
-        min(measurable.maxIntrinsicWidth(widthAt(height)), LARGEST_SIZE)
+        answer(Asked.MaxWidth, height) { measurable.maxIntrinsicWidth(widthAt(height)) }
 
     override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
-        min(measurable.minIntrinsicWidth(widthAt(height)), LARGEST_SIZE)
+        answer(Asked.MinWidth, height) { measurable.minIntrinsicWidth(widthAt(height)) }
 
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int =
-        min(measurable.maxIntrinsicHeight(widthFor(measurable, width)), LARGEST_SIZE)
+        answer(Asked.MaxHeight, width) { measurable.maxIntrinsicHeight(widthFor(measurable, width)) }
 
     override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int =
-        min(measurable.minIntrinsicHeight(widthFor(measurable, width)), LARGEST_SIZE)
+        answer(Asked.MinHeight, width) { measurable.minIntrinsicHeight(widthFor(measurable, width)) }
 }
 
 /** Compose's `aspectRatio`, as large as Constraints hold. */

@@ -3,6 +3,7 @@ package app.motile.transcript.openui
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +43,7 @@ fun rememberScene(canvas: UiCanvas, width: Float, textSize: Float): CanvasScene?
     val key = remember(canvas, width, textSize, text) { UiScenes.key(canvas, width, textSize, text) }
     var latest by remember { mutableStateOf<CanvasScene?>(null) }
     val kept = UiScenes.kept(key)
+    SideEffect { if (kept != null) latest = kept }
     LaunchedEffect(key) {
         if (kept == null) UiScenes.laidOut(key, canvas, width, textSize, text)?.let { latest = it }
     }

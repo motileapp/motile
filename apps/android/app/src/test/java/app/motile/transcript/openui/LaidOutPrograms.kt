@@ -5,7 +5,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.Density
 import app.motile.LocalStore
 import app.motile.core.AppStore
 import app.motile.core.Preferences
@@ -51,6 +53,9 @@ abstract class LaidOutPrograms {
 
     protected val slider = """{"id":"slider","component":"Slider","value":5,"min":0,"max":10,"step":1,"label":null,"readout":"5","head":false,"marks":[]}"""
 
+    /** The density the programs are laid out with. */
+    protected open fun density(real: Density): Density = real
+
     /** Each node's place and size, `[x, y, width, height]`, laid out in a column [COLUMN] wide. */
     protected fun frames(program: String): Map<String, List<Float>> {
         val laid = UiFrames()
@@ -65,7 +70,7 @@ abstract class LaidOutPrograms {
         Preferences.start(RuntimeEnvironment.getApplication())
         val store = AppStore(RuntimeEnvironment.getApplication())
         compose.setContent {
-            CompositionLocalProvider(LocalStore provides store) { shown?.let { (tree, frames) -> UiFrameDump(tree, COLUMN, frames) } }
+            CompositionLocalProvider(LocalStore provides store, LocalDensity provides density(LocalDensity.current)) { shown?.let { (tree, frames) -> UiFrameDump(tree, COLUMN, frames) } }
         }
     }
 
