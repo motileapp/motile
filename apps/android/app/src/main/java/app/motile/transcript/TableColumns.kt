@@ -19,8 +19,9 @@ import kotlin.math.roundToInt
 object TableColumns {
     /**
      * Each column's width from its `least`, its widest word, and its `most`, its widest cell on one line. Columns that all fit take
-     * their most, and share the rest when the table `stretches`; when only their least fit, they share what is left by how much more
-     * each wants; otherwise each takes its most up to its cap, never under its least, and the table scrolls.
+     * their most, and share the rest when the table `stretches`, unless `available` has no limit; when only their least fit, they
+     * share what is left by how much more each wants; otherwise each takes its most up to its cap, never under its least, and the
+     * table scrolls.
      */
     fun widths(least: FloatArray, most: FloatArray, available: Int, caps: List<Float>, stretches: Boolean): IntArray {
         val columns = least.size
@@ -28,10 +29,11 @@ object TableColumns {
         val width = available.toFloat()
         val totalMost = most.sum()
         val totalLeast = least.sum()
-        val fills = (totalMost <= width && stretches) || (totalMost > width && totalLeast <= width)
+        val grows = stretches && available != Constraints.Infinity
+        val fills = (totalMost <= width && grows) || (totalMost > width && totalLeast <= width)
         val shares = FloatArray(columns) { column ->
             when {
-                totalMost <= width && !stretches -> most[column]
+                totalMost <= width && !grows -> most[column]
                 totalMost <= width -> most[column] + (width - totalMost) * (if (totalMost > 0) most[column] / totalMost else 1f / columns)
                 totalLeast <= width -> {
                     val spread = (0 until columns).sumOf { (most[it] - least[it]).toDouble() }.toFloat()

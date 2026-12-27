@@ -232,10 +232,11 @@ private fun SliderMarks(marks: List<Pair<Double, String>>, range: ClosedFloating
         content = { marks.forEach { Text(it.second, style = style, color = muted, maxLines = 1, overflow = TextOverflow.Visible) } },
         modifier = modifier.fillMaxWidth().height(marksHeight),
     ) { measurables, constraints ->
-        val width = constraints.maxWidth
+        val titles = measurables.map { it.measure(Constraints()) }
+        // Without a limit, as a row asks how wide it wants to be, the marks are as wide as they are side by side.
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else titles.sumOf { it.width }
         val height = marksHeight.roundToPx()
         val inset = thumbInset.toPx()
-        val titles = measurables.map { it.measure(Constraints()) }
         layout(width, height) {
             titles.forEachIndexed { index, title ->
                 val t = sliderFraction(marks[index].first, range)
