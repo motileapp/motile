@@ -427,13 +427,13 @@ impl ServerUpdateStatus {
             let names: Vec<String> = failed.iter().map(|release| format!("{}'s", agent_name(release.agent))).collect();
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
             let help = format!(
-                "{} {} on {} didn't work. See why in the Agents settings.",
+                "{} {} on {} didn't work. See why in the Agent Providers settings.",
                 format::list(&names),
                 if failed.len() == 1 { "update" } else { "updates" },
                 server.short_name
             );
             let store = self.store.clone();
-            // What failed is said in full on the Agents page, which tries it again.
+            // What failed is said in full on the Agent Providers page, which tries it again.
             return Some(stop_press(
                 ActionButton::new(id("agents-failed"), "Failed")
                     .symbol("triangle-alert")

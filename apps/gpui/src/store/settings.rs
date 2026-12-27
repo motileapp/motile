@@ -61,7 +61,7 @@ impl SettingsSection {
             SettingsSection::Voice => "Voice",
             SettingsSection::Keyboard => "Keybindings",
             SettingsSection::Servers => "Servers",
-            SettingsSection::Accounts => "Agents",
+            SettingsSection::Accounts => "Agent Providers",
             SettingsSection::Projects => "Projects",
             SettingsSection::TextGeneration => "Text Generation",
             SettingsSection::PullRequests => "Pull Requests",
@@ -179,9 +179,9 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 49] = [
     ("voice-microphones", "Microphones", SettingsSection::Voice, "priority built-in wired bluetooth test record"),
     (
         "agent-accounts",
-        "Agents",
+        "Agent Providers",
         SettingsSection::Accounts,
-        "providers versions updates install claude codex antigravity gemini opencode sign in account folder subscription plan api key router",
+        "agents versions updates install claude codex antigravity gemini opencode sign in accounts folder subscription plan api key router",
     ),
     (
         "servers",
@@ -819,6 +819,9 @@ mod tests {
         assert_eq!(ids("continue restart"), vec!["continue-restarts"]);
         assert_eq!(ids("alert plan"), vec!["alert-threads"]);
         assert_eq!(ids("routines"), vec!["alert-bots"]);
+        for query in ["agent providers", "agents", "accounts", "opencode"] {
+            assert!(ids(query).contains(&"agent-accounts".to_string()), "{query}");
+        }
         assert!(ids("  ").is_empty());
         assert!(ids("usage tokens cost").is_empty());
     }
