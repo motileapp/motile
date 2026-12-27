@@ -141,6 +141,7 @@ import app.motile.ui.Text
 import app.motile.ui.balancedWidth
 import app.motile.ui.color
 import app.motile.ui.edgeFade
+import app.motile.ui.linesWithinReach
 import app.motile.ui.proseStyle
 import app.motile.ui.proxied
 import app.motile.ui.symbol
@@ -857,6 +858,7 @@ fun CodeBox(
                     .reportsCurrent(found, style, density, { layout }, onCurrent)
                     .placesPiece(piece),
                 style = style,
+                maxLines = linesWithinReach(shown.length, style),
                 softWrap = wraps,
                 onTextLayout = {
                     layout = it

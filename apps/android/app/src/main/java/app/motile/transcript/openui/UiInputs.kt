@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -75,10 +76,12 @@ import app.motile.ui.PickRow
 import app.motile.ui.Segmented
 import app.motile.ui.Select
 import app.motile.ui.Slider
+import app.motile.ui.TallColumn
 import app.motile.ui.Text
 import app.motile.ui.TextArea
 import app.motile.ui.arrowPointer
 import app.motile.ui.pressesAtOnce
+import app.motile.ui.reachDp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -231,14 +234,14 @@ fun UiPressable(node: UiNode, kind: UiKind.Pressable) {
             .arrowPointer()
             .hoverable(interaction, enabled)
             .then(press)
-            .semantics { if (label != null) contentDescription = label },
+            .semantics { if (label != null) contentDescription = label }
+            .then(if (kind.choice) Modifier.border(1.dp, edge, shape) else Modifier),
     ) {
         CompositionLocalProvider(LocalSurface provides inner) {
-            UiColumnLayout(kind.spacing, UiAlign.Stretch, kind.children.map(::keepsWidth), Modifier.fillMaxWidth().padding(kind.padding.dp)) {
+            UiColumnLayout(kind.spacing, UiAlign.Stretch, kind.children.map(::keepsWidth), Modifier.fillMaxWidth().padding(LocalDensity.current.reachDp(kind.padding))) {
                 kind.children.forEach { UiNodeView(it) }
             }
         }
-        if (kind.choice) Box(Modifier.matchParentSize().border(1.dp, edge, shape))
     }
 }
 
@@ -254,7 +257,7 @@ fun UiChoiceMark(node: UiNode, kind: UiKind.ChoiceMark) {
 @Composable
 private fun Field(node: UiNode, label: String?, error: String?, content: @Composable () -> Unit) {
     val palette = LocalPalette.current
-    Column(Modifier.uiNode(node).fillMaxWidth()) {
+    TallColumn(Modifier.uiNode(node).fillMaxWidth()) {
         if (label != null) Text(label, Modifier.padding(bottom = 8.dp), style = UiStyle.text(UiTextStyle.Label), color = palette.foreground)
         content()
         if (error != null) Text(error, Modifier.padding(top = 4.dp), style = UiStyle.text(UiTextStyle.Caption), color = palette.destructive)
@@ -378,10 +381,10 @@ fun UiRadioGroup(node: UiNode, kind: UiKind.RadioGroup) {
     val host = LocalUiHost.current
     val disabled = kind.disabled != null
     val pick = { index: Int -> host?.send(node.id, "value", "value" to kind.options[index].value) }
-    Column(Modifier.uiNode(node).fillMaxWidth()) {
+    TallColumn(Modifier.uiNode(node).fillMaxWidth()) {
         if (kind.label != null) Text(kind.label, Modifier.padding(bottom = 10.dp), style = UiStyle.text(UiTextStyle.Label), color = palette.foreground)
         when (kind.variant) {
-            UiRadioVariant.List -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            UiRadioVariant.List -> TallColumn(spacing = 2.dp) {
                 kind.options.forEachIndexed { index, option ->
                     PickRow(option.label, index == kind.selected, multiple = false, onPress = { pick(index) }, detail = option.description, disabled = disabled)
                 }

@@ -1,6 +1,5 @@
 package app.motile.transcript.openui
 
-import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -23,6 +22,12 @@ import app.motile.core.UiJustify
 import app.motile.core.UiLength
 import app.motile.core.UiLengthUnit
 import app.motile.core.UiSizing
+import app.motile.ui.LARGEST_SIZE
+import app.motile.ui.LONGEST_SIDE
+import app.motile.ui.heightFromTop
+import app.motile.ui.reach
+import app.motile.ui.reachPx
+import app.motile.ui.total
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -47,13 +52,11 @@ fun Density.length(length: UiLength, parent: Float?, extent: UiExtent): Float? =
     UiLengthUnit.Window -> extent.window * density * length.value
 }
 
-private fun Constraints.childHeight(): Constraints =
-    if (hasFixedHeight) Constraints(maxHeight = maxHeight) else Constraints()
-
 /**
  * Children stacked, `spacing` above each, as wide as the column (`stretch`) or at their own width
  * at its start, centre or end. A child that `keeps` its width stays at its own width at the start
- * even in a stretching column. With a fixed height, the children that `grow` share what is left.
+ * even in a stretching column, and one that `fills` takes the column's width in any. With a fixed
+ * height, the children that `grow` share what is left.
  */
 @Composable
 fun UiColumnLayout(
@@ -63,9 +66,10 @@ fun UiColumnLayout(
     modifier: Modifier = Modifier,
     grow: List<Float> = emptyList(),
     justify: UiJustify = UiJustify.Start,
+    fills: List<Boolean> = emptyList(),
     content: @Composable () -> Unit,
 ) {
-    Layout(content, modifier, ColumnPolicy(spacing, align, keeps, grow, justify))
+    Layout(content, modifier, ColumnPolicy(spacing, align, keeps, grow, justify, fills))
 }
 
 private class ColumnPolicy(
@@ -74,36 +78,37 @@ private class ColumnPolicy(
     val keeps: List<Boolean>,
     val grow: List<Float>,
     val justify: UiJustify,
+    val fills: List<Boolean>,
 ) : MeasurePolicy {
-    private fun Density.space(index: Int): Int = ((spacing.getOrNull(index) ?: 0f) * density).roundToInt()
+    private fun Density.space(index: Int): Int = reachPx(spacing.getOrNull(index) ?: 0f).roundToInt()
 
-    private fun stretches(index: Int) = align == UiAlign.Stretch && keeps.getOrNull(index) != true
+    private fun stretches(index: Int) = fills.getOrNull(index) == true || (align == UiAlign.Stretch && keeps.getOrNull(index) != true)
 
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
         val width = when {
             constraints.hasFixedWidth -> constraints.maxWidth
             else -> {
                 val widest = measurables.maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0
-                if (constraints.hasBoundedWidth) widest.coerceIn(constraints.minWidth, constraints.maxWidth) else max(widest, constraints.minWidth)
+                if (constraints.hasBoundedWidth) widest.coerceIn(constraints.minWidth, constraints.maxWidth) else max(min(widest, LONGEST_SIDE), constraints.minWidth)
             }
         }
-        val childHeight = constraints.childHeight()
+        val childHeight = if (constraints.hasFixedHeight) constraints.maxHeight else Constraints.Infinity
         val weights = measurables.indices.map { grow.getOrNull(it) ?: 0f }
         val sharing = constraints.hasFixedHeight && weights.any { it > 0 }
         val placeables = arrayOfNulls<Placeable>(measurables.size)
         fun measure(index: Int, height: Int?) {
             val measurable = measurables[index]
-            val loose = if (height != null) Constraints(maxWidth = width, minHeight = height, maxHeight = height) else childHeight.copy(maxWidth = width)
-            placeables[index] = measurable.measure(if (stretches(index)) loose.copy(minWidth = width) else loose)
+            val least = if (stretches(index)) width else 0
+            placeables[index] = measurable.measure(reach(least, width, height ?: 0, height ?: childHeight))
         }
         for (index in measurables.indices) if (!sharing || weights[index] <= 0) measure(index, null)
-        val spaces = measurables.indices.sumOf { space(it) }
+        val spaces = measurables.indices.map { space(it) }.total()
         if (sharing) {
-            val left = max(0, constraints.maxHeight - spaces - placeables.sumOf { it?.height ?: 0 })
+            val left = max(0, constraints.maxHeight - spaces - placeables.map { it?.height ?: 0 }.total())
             val total = weights.sum()
             for (index in measurables.indices) if (weights[index] > 0) measure(index, (left * weights[index] / total).roundToInt())
         }
-        val content = spaces + placeables.sumOf { it!!.height }
+        val content = (placeables.map { it!!.height } + spaces).total()
         val height = if (constraints.hasFixedHeight) constraints.maxHeight else max(content, constraints.minHeight)
         val free = max(0, height - content)
         var y = when (justify) {
@@ -135,10 +140,10 @@ private class ColumnPolicy(
         measurables.maxOfOrNull { it.minIntrinsicWidth(Constraints.Infinity) } ?: 0
 
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
-        measurables.indices.sumOf { space(it) + measurables[it].maxIntrinsicHeight(width) }
+        measurables.indices.map { space(it) + measurables[it].maxIntrinsicHeight(width) }.total()
 
     override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
-        measurables.indices.sumOf { space(it) + measurables[it].minIntrinsicHeight(width) }
+        measurables.indices.map { space(it) + measurables[it].minIntrinsicHeight(width) }.total()
 }
 
 /** How a row shares its width: LAYOUT.md's base widths, growing and shrinking. */
@@ -225,7 +230,7 @@ private class RowPolicy(
 
     /** How the row's children share `available`, all of it when it `fills`, else at most what they need. */
     private fun Density.plan(measurables: List<IntrinsicMeasurable>, available: Float?, fills: Boolean = true): Plan {
-        val gapPx = gap * density
+        val gapPx = reachPx(gap)
         val widest = { index: Int -> measurables[index].maxIntrinsicWidth(Constraints.Infinity).toFloat() }
         val length = { size: UiLength, parent: Float -> length(size, parent, extent) }
         val media = { width: Float, bases: FloatArray ->
@@ -261,27 +266,25 @@ private class RowPolicy(
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
         val available = constraints.maxWidth.toFloat().takeIf { constraints.hasBoundedWidth }
         val plan = plan(measurables, available, fills = constraints.hasFixedWidth)
-        val width = if (constraints.hasFixedWidth) constraints.maxWidth else plan.width.roundToInt().coerceIn(constraints.minWidth, constraints.maxWidth)
+        val width = if (constraints.hasFixedWidth) constraints.maxWidth else min(plan.width.roundToInt(), LARGEST_SIZE).coerceIn(constraints.minWidth, constraints.maxWidth)
         val fixedHeight = constraints.hasFixedHeight && plan.lines.size == 1
         val stretchHeights = if (align == UiAlign.Stretch) {
             if (fixedHeight) listOf(constraints.maxHeight) else lineHeights(measurables, plan, min = false)
         } else {
             null
         }
-        val childHeight = constraints.childHeight()
+        val childHeight = if (constraints.hasFixedHeight) constraints.maxHeight else Constraints.Infinity
         val placeables = arrayOfNulls<Placeable>(measurables.size)
         plan.lines.forEachIndexed { line, range ->
             for (index in range) {
                 val childWidth = plan.widths[line][index - range.first].roundToInt()
                 val height = stretchHeights?.get(line)
-                placeables[index] = measurables[index].measure(
-                    if (height != null) Constraints.fixed(childWidth, height) else childHeight.copy(minWidth = childWidth, maxWidth = childWidth),
-                )
+                placeables[index] = measurables[index].measure(reach(childWidth, childWidth, height ?: 0, height ?: childHeight))
             }
         }
-        val gapPx = (gap * density).roundToInt()
+        val gapPx = reachPx(gap).roundToInt()
         val heights = plan.lines.map { range -> range.maxOfOrNull { placeables[it]!!.height } ?: 0 }
-        val content = heights.sum() + gapPx * max(0, plan.lines.size - 1)
+        val content = heights.total(gapPx)
         val height = if (constraints.hasFixedHeight) constraints.maxHeight else max(content, constraints.minHeight)
         return layout(width, height.coerceAtMost(constraints.maxHeight)) {
             var y = 0
@@ -310,7 +313,7 @@ private class RowPolicy(
     }
 
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
-        plan(measurables, null).width.roundToInt()
+        min(plan(measurables, null).width.roundToInt(), LARGEST_SIZE)
 
     override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int {
         val mins = measurables.mapIndexed { index, measurable ->
@@ -322,17 +325,17 @@ private class RowPolicy(
             }
         }
         if (wrap) return (mins.maxOrNull() ?: 0f).roundToInt()
-        return (mins.sum() + gap * density * max(0, mins.size - 1)).roundToInt()
+        return min((mins.sum() + reachPx(gap) * max(0, mins.size - 1)).roundToInt(), LARGEST_SIZE)
     }
 
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int {
         val plan = plan(measurables, width.toFloat().takeIf { width != Constraints.Infinity })
-        return lineHeights(measurables, plan, min = false).sum() + (gap * density).roundToInt() * max(0, plan.lines.size - 1)
+        return lineHeights(measurables, plan, min = false).total(reachPx(gap).roundToInt())
     }
 
     override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int {
         val plan = plan(measurables, width.toFloat().takeIf { width != Constraints.Infinity })
-        return lineHeights(measurables, plan, min = true).sum() + (gap * density).roundToInt() * max(0, plan.lines.size - 1)
+        return lineHeights(measurables, plan, min = true).total(reachPx(gap).roundToInt())
     }
 }
 
@@ -364,8 +367,7 @@ fun UiGridLayout(
 private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: Float, val stretches: List<Boolean>?) : MeasurePolicy {
     private fun Density.cells(width: Int): Pair<Int, Float> {
         val count = gridColumns(columns, minChildWidth, gap, width / density)
-        val gapPx = gap * density
-        return count to (width - (count - 1) * gapPx) / count
+        return count to max(0f, width - (count - 1) * reachPx(gap)) / count
     }
 
     private fun Density.heights(measurables: List<IntrinsicMeasurable>, count: Int, cell: Int): List<Int> =
@@ -374,16 +376,16 @@ private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: F
     private fun stretches(index: Int): Boolean = stretches?.getOrNull(index) ?: true
 
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
-        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else maxIntrinsicWidth(measurables, Constraints.Infinity)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else min(maxIntrinsicWidth(measurables, Constraints.Infinity), LONGEST_SIDE)
         val (count, cell) = cells(width)
         val cellWidth = cell.roundToInt()
         val heights = heights(measurables, count, cellWidth)
-        val gapPx = gap * density
+        val gapPx = reachPx(gap)
         val placeables = measurables.mapIndexed { index, measurable ->
             val rowHeight = heights[index / count]
-            measurable.measure(if (stretches(index)) Constraints.fixed(cellWidth, rowHeight) else Constraints(cellWidth, cellWidth, 0, rowHeight))
+            measurable.measure(reach(cellWidth, cellWidth, if (stretches(index)) rowHeight else 0, rowHeight))
         }
-        val height = heights.sum() + (gapPx * max(0, heights.size - 1)).roundToInt()
+        val height = (heights + (gapPx * max(0, heights.size - 1)).roundToInt()).total()
         return layout(width, max(height, constraints.minHeight).coerceAtMost(constraints.maxHeight)) {
             var y = 0f
             heights.forEachIndexed { row, rowHeight ->
@@ -399,7 +401,7 @@ private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: F
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int {
         val widest = measurables.maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0
         val count = columns.coerceIn(1, 12)
-        return (widest * count + gap * density * (count - 1)).roundToInt()
+        return min((widest.toFloat() * count + reachPx(gap) * (count - 1)).roundToInt(), LARGEST_SIZE)
     }
 
     override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
@@ -408,7 +410,7 @@ private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: F
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int {
         val (count, cell) = cells(width)
         val heights = heights(measurables, count, if (width == Constraints.Infinity) width else cell.roundToInt())
-        return heights.sum() + (gap * density * max(0, heights.size - 1)).roundToInt()
+        return (heights + (reachPx(gap) * max(0, heights.size - 1)).roundToInt()).total()
     }
 
     override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
@@ -419,7 +421,7 @@ private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: F
  * A box's own `width` and `height`: points, a share of what its parent offers, of the transcript's
  * column or of the window. A share of a height the parent doesn't fix is left out.
  */
-fun Modifier.uiSize(width: UiLength?, height: UiLength?, extent: UiExtent, around: Float? = null, clips: Boolean = true): Modifier {
+fun Modifier.uiSize(width: UiLength?, height: UiLength?, extent: UiExtent, around: Float?, clips: Boolean, longest: Dp): Modifier {
     if (width == null && height == null) return this
     // Lengths known here are Compose's own sizes, which a grid's intrinsic measuring reads too.
     val points = { length: UiLength, parent: Float? ->
@@ -430,9 +432,9 @@ fun Modifier.uiSize(width: UiLength?, height: UiLength?, extent: UiExtent, aroun
             UiLengthUnit.Window -> extent.window * length.value
         }
     }
-    val sized = height?.let { points(it, around) }?.let { if (clips) fromTop().requiredHeight(it.dp) else leastHeight(it.dp) } ?: this
+    val sized = height?.let { points(it, around) }?.let { if (clips) heightFromTop(it.dp) else leastHeight(it.dp) } ?: this
     if (width == null) return sized
-    points(width, null)?.let { return sized.width(it.dp) }
+    points(width, null)?.let { return sized.width(minOf(it.dp, longest)) }
     return sized.layout { measurable, constraints ->
         val share = constraints.maxWidth.takeIf { constraints.hasBoundedWidth }?.toFloat()
         val w = share?.let { length(width, it, extent) }?.roundToInt()?.let { min(it, constraints.maxWidth) }
@@ -441,16 +443,10 @@ fun Modifier.uiSize(width: UiLength?, height: UiLength?, extent: UiExtent, aroun
     }
 }
 
-/** Shows what is taller than its room from its top, where Compose centres it. */
-private fun Modifier.fromTop(): Modifier = layout { measurable, constraints ->
-    val placeable = measurable.measure(constraints)
-    layout(placeable.width, placeable.height) { placeable.place(0, max(0, placeable.measuredHeight - placeable.height) / 2) }
-}
-
 /** At least [least] tall, and as tall as its content; what it fixes, its flex children share. */
 private fun Modifier.leastHeight(least: Dp): Modifier = layout { measurable, constraints ->
     val width = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
-    val height = max(least.roundToPx(), measurable.maxIntrinsicHeight(width))
-    val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    val height = max(min(least.roundToPx(), LONGEST_SIDE), measurable.maxIntrinsicHeight(width))
+    val placeable = measurable.measure(reach(constraints.minWidth, constraints.maxWidth, height, height))
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }

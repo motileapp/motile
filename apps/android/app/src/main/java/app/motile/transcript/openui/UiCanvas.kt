@@ -12,23 +12,34 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.LayoutModifier
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.motile.core.UiCanvas
 import app.motile.core.UiNode
 import app.motile.transcript.canvas.SceneView
 import app.motile.ui.fadesHiddenSides
+import app.motile.ui.reachPx
+import app.motile.ui.withinReach
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.floatOrNull
 import kotlin.math.roundToInt
 
 /** A Chart, an Svg or a formula, painted from core's scene. */
@@ -50,7 +61,8 @@ private fun UiScene(node: UiNode, canvas: UiCanvas) {
     val density = LocalDensity.current
     var width by remember { mutableFloatStateOf(0f) }
     val scene = if (width > 0) rememberScene(canvas, width, LocalUiTextSize.current) else null
-    Box(Modifier.fillMaxWidth().onSizeChanged { width = it.width / density.density }, contentAlignment = Alignment.TopCenter) {
+    val natural = if (LocalUiInCell.current) Modifier.cellWidth(canvas) else Modifier
+    Box(Modifier.withinReach(holdsLines = true).then(natural).fillMaxWidth().onSizeChanged { width = it.width / density.density }, contentAlignment = Alignment.TopCenter) {
         val laid = scene ?: return@Box
         if (laid.scene.width <= width + 0.5f) {
             SceneView(laid, Modifier.uiNode(node))
@@ -65,6 +77,27 @@ private fun UiScene(node: UiNode, canvas: UiCanvas) {
             }
         }
     }
+}
+
+/** Whether a component is in a table's cell, whose column takes its width from it. */
+val LocalUiInCell = staticCompositionLocalOf { false }
+
+/** What a chart or a drawing asks of its column in a table: its own width, or 120 to 240. The scene's would follow the column it is laid out in. */
+private fun Modifier.cellWidth(canvas: UiCanvas): Modifier {
+    val own = ((canvas.props as? JsonObject)?.get("width") as? JsonPrimitive)?.floatOrNull?.takeIf { canvas.kind == "Svg" }
+    return then(CellWidth(least = own ?: 120f, most = own ?: 240f))
+}
+
+private data class CellWidth(val least: Float, val most: Float) : LayoutModifier {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int = reachPx(least).roundToInt()
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int = reachPx(most).roundToInt()
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int = measurable.minIntrinsicHeight(width)
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int = measurable.maxIntrinsicHeight(width)
 }
 
 /** A formula on its own line: centred, 4 from what is around it, scrolling sideways when wider than the column. */
