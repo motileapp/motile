@@ -366,13 +366,14 @@ impl Hub {
 
     fn answer_in_group(self: &Arc<Self>, live: &mut Live, group_id: &str, message: Queued) -> anyhow::Result<()> {
         let text = message.text.clone();
+        let told = super::with_marked_attachments(text.clone(), &message.attachments);
         live.stored.thread.interruption = None;
         live.append_queued(&self.store, message)?;
         let answering = self.answerers(group_id, &text, true).unwrap_or_default();
         let from = "The user".to_string();
         let next = answering
             .into_iter()
-            .map(|(bot_id, skills)| Answer { bot_id, from: from.clone(), text: text.clone(), skills })
+            .map(|(bot_id, skills)| Answer { bot_id, from: from.clone(), text: told.clone(), skills })
             .collect();
         live.members = Some(Speaking { next, hand_overs: 0, turn: None });
         self.set_going(group_id, true, None);

@@ -42,6 +42,9 @@ object Native {
     /** Marks up an image (`markup::markup_json`). Any thread; `flatten` off the main thread. */
     @JvmStatic external fun markup(input: String): String
 
+    /** Reads or rewrites a message's marks of its attached files (`attachment_marks::marks_json`). Any thread. */
+    @JvmStatic external fun attachmentMarks(input: String): String
+
     /** Drives a links canvas (`server_map::server_map_json`): an op in, its frame out. Any thread, without waiting for the core. */
     @JvmStatic external fun serverMap(input: String): String
 

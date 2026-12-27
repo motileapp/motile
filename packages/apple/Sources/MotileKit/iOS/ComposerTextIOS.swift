@@ -87,6 +87,7 @@ struct ComposerTextView: UIViewRepresentable {
         context.coordinator.picked = skills?.pick?.id
         context.coordinator.chipify(atEnd: true)
         DispatchQueue.main.async { context.coordinator.measure() }
+        context.coordinator.putMarksSoon()
         return view
     }
 
@@ -133,6 +134,7 @@ struct ComposerTextView: UIViewRepresentable {
             // Out of the view update, so that the text and the height it writes are taken.
             DispatchQueue.main.async { context.coordinator.put(pick) }
         }
+        context.coordinator.putMarksSoon()
     }
 
     /// Takes the width it is given: a text view that doesn't scroll asks for its text on one line.
@@ -235,6 +237,27 @@ struct ComposerTextView: UIViewRepresentable {
                 replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, mention: span.mention, beside: parent.font), space: false)
             }
             // The text view lays the chips out after this, and only then fits its new height.
+            DispatchQueue.main.async { [weak self] in self?.measure(deferred: false) }
+        }
+
+        /// Out of the view update, so that the text and the height it writes are taken.
+        func putMarksSoon() {
+            guard parent.skills?.hasMarks == true else { return }
+            DispatchQueue.main.async { [weak self] in self?.putMarks() }
+        }
+
+        /// Puts the marks of the files just attached at the cursor, once the text is the one they are for.
+        func putMarks() {
+            guard let view = textView, pending.shown.isEmpty, view.written == parent.text, let marks = parent.skills?.takeMarks() else { return }
+            for mark in marks {
+                let place = NSRange(location: NSMaxRange(view.selectedRange), length: 0)
+                let chipped = SkillChipAttachment(marking: mark, beside: parent.font).apart(at: place.location, in: (view.text ?? "") as NSString)
+                chipped.addAttributes(view.typingAttributes, range: NSRange(location: 0, length: chipped.length))
+                view.textStorage.replaceCharacters(in: place, with: chipped)
+                view.selectedRange = NSRange(location: place.location + chipped.length, length: 0)
+                textViewDidChange(view)
+            }
+            guard !marks.isEmpty else { return }
             DispatchQueue.main.async { [weak self] in self?.measure(deferred: false) }
         }
 

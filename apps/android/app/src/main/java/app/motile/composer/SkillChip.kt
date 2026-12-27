@@ -65,7 +65,8 @@ import kotlin.math.roundToInt
  * reply it quotes or answers is one like a thread's, with the quote's or the reply's symbol, a
  * file a reply points at one with the file symbol, a model a message names one in the text's
  * colour, with its agent's logo, and so is a server it names, with the server's icon. A group chat's
- * member it @mentions is one in the bot's colour, with its face.
+ * member it @mentions is one in the bot's colour, with its face, and a file attached to the message that
+ * it marks is one in the working colour, with its kind's symbol.
  */
 object SkillChip {
     val symbol = Symbol.Box
@@ -123,6 +124,9 @@ object SkillChip {
         ChipKind.Model -> symbol
         ChipKind.Server -> Symbol.Server
         ChipKind.Member -> Symbol.BotFace
+        ChipKind.AttachedImage -> Symbol.Image
+        ChipKind.AttachedVideo -> Symbol.Video
+        ChipKind.AttachedFile -> Symbol.FileText
     }
 
     /** A chip's colour: a member's is its bot's. */
@@ -313,7 +317,7 @@ object SkillChip {
     }
 }
 
-/** A skill's `$name` in the composer's text that shows as a chip, the side chat command's, a thread's link or a model's, a server's or a member's mention, where it is in the text as written. */
+/** A skill's `$name` in the composer's text that shows as a chip, the side chat command's, a thread's link, a model's, a server's or a member's mention, or an attached file's mark, where it is in the text as written. */
 data class ChipRange(
     val start: Int, val written: String, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val mention: ChipMention? = null,
 ) {

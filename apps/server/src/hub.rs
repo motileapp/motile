@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use motile_protocol::attachment_marks;
 use motile_protocol::file_links;
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount};
 use motile_protocol::models::is_named;
@@ -2718,7 +2719,8 @@ impl Hub {
                     None => None,
                 };
                 let folder = side_chat.as_ref().map(|start| start.folder.clone());
-                let mut stored = self.new_thread(new_thread, &text, &attachments, folder).await?;
+                let named = attachment_marks::plain(&text, &attachments);
+                let mut stored = self.new_thread(new_thread, &named, &attachments, folder).await?;
                 stored.started_by = started_by.map(|caller| caller.thread_id.clone());
                 stored.started_on = started_by.and_then(|caller| caller.server().map(str::to_string));
                 if let Some(start) = &side_chat {
@@ -2857,10 +2859,11 @@ impl Hub {
         self.go_on_with(live, &message)?;
         self.note_handoff(live)?;
         let prompt = prompt(&message);
+        let named = attachment_marks::plain(&text, &message.attachments);
         live.append_queued(&self.store, message)?;
         self.start_turn(live, prompt)?;
         if is_new {
-            tokio::spawn(self.clone().title_from_first_message(thread_id.clone(), text));
+            tokio::spawn(self.clone().title_from_first_message(thread_id.clone(), named));
         }
         Ok(thread_id)
     }
@@ -9071,9 +9074,23 @@ fn with_attachments(text: &str, attachments: &[String]) -> String {
     if attachments.is_empty() {
         return text.to_string();
     }
-    let list: Vec<String> = attachments.iter().map(|path| format!("- {path}")).collect();
+    let list: Vec<String> = match attachment_marks::marks(text, attachments).is_empty() {
+        true => attachments.iter().map(|path| format!("- {path}")).collect(),
+        false => {
+            let labels = attachment_marks::labels(attachments);
+            labels.iter().zip(attachments).map(|(label, path)| format!("- [{label}] {path}")).collect()
+        }
+    };
     let files = format!("Attached files:\n{}", list.join("\n"));
     if text.is_empty() { files } else { format!("{text}\n\n{files}") }
+}
+
+/// A message of before as an agent reads it, with its files when it says which is which.
+pub(crate) fn with_marked_attachments(text: String, attachments: &[String]) -> String {
+    match attachment_marks::marks(&text, attachments).is_empty() {
+        true => text,
+        false => with_attachments(&text, attachments),
+    }
 }
 
 /// The checks that failed or were cancelled, by their names.
@@ -9433,6 +9450,18 @@ mod tests {
             prompt(&message),
             "Book it\ncontext and form values = [\"User clicked: Book it\",{\"people\":4}]\n\nAttached files:\n- /a"
         );
+    }
+
+    #[test]
+    fn a_message_that_marks_its_attachments_has_them_listed_by_what_it_calls_them() {
+        let files = ["/up/a.png", "/up/spec.pdf", "/up/b.png"].map(String::from);
+
+        assert_eq!(
+            with_attachments("Make [Image #2] like [Image #1]", &files),
+            "Make [Image #2] like [Image #1]\n\nAttached files:\n- [Image #1] /up/a.png\n- [File #1] /up/spec.pdf\n\
+             - [Image #2] /up/b.png"
+        );
+        assert_eq!(with_marked_attachments("Make it red".into(), &files), "Make it red");
     }
 
     #[test]

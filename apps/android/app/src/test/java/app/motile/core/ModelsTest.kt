@@ -121,10 +121,10 @@ class ModelsTest {
 
     @Test
     fun aDraftPreviewIsItsFirstLineOrItsAttachments() {
-        assertEquals("Fix the bug", AppStore.preview("\n Fix the bug\nand more", 0))
-        assertEquals("2 attachments", AppStore.preview("  ", 2))
-        assertEquals("1 attachment", AppStore.preview("", 1))
-        assertNull(AppStore.preview("", 0))
+        assertEquals("Fix the bug", AppStore.preview("\n Fix the bug\nand more", emptyList()))
+        assertEquals("2 attachments", AppStore.preview("  ", listOf("a.png", "b.png")))
+        assertEquals("1 attachment", AppStore.preview("", listOf("a.png")))
+        assertNull(AppStore.preview("", emptyList()))
     }
 
     @Test
@@ -618,6 +618,23 @@ class ModelsTest {
         assertEquals(RevealLight.Reply, RevealLight.of("reply"))
         assertEquals(RevealLight.Media, RevealLight.of("media"))
         assertNull(RevealLight.of(null))
+    }
+
+    @Test
+    fun aMessagesMarkOfAnAttachedFileIsAChipOfItsKindThatOpensIt() {
+        fun chip(start: Int, label: String, index: Int, kind: String) = mapOf(
+            "start" to start, "len" to label.length + 2, "name" to label, "label" to label,
+            "attachment" to mapOf("index" to index, "kind" to kind, "written" to "[$label]"),
+        )
+        val chips = listOf(chip(5, "Image #1", 1, "image"), chip(20, "File #1", 0, "file"))
+        val text = "Make [Image #1] as [File #1] says"
+        val user = RowModel.parse(json("id" to "u", "item" to "u", "kind" to "user", "text" to text, "skills" to chips))?.kind as? RowModel.Kind.User
+        val spans = user?.text?.skills.orEmpty()
+        assertEquals(listOf(ChipKind.AttachedImage, ChipKind.AttachedFile), spans.map { it.kind })
+        assertEquals(listOf<Int?>(1, 0), spans.map { it.attachment })
+        assertEquals(listOf("[Image #1]", "[File #1]"), spans.map { it.written })
+        assertTrue("a mark is whole without a space after it", spans[0].ended("[Image #1]", atEnd = false))
+        assertTrue(SkillSpan.mayBeIn("like [Video #2]"))
     }
 
     @Test

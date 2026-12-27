@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Command;
+use motile_protocol::attachment_marks;
 
 use super::{ComposerScope, MediaStorage, Store};
 use crate::media::markup::MarkupResult;
@@ -65,12 +66,15 @@ impl Store {
         let Some(server_id) = self.composer_server(scope).map(|server| server.id.clone()) else { return };
         let key = self.composer_key(scope);
         for file in files {
-            if self.attachments(scope).iter().any(|attachment| attachment.file.as_ref() == Some(&file)) {
+            let attached = self.attachments(scope);
+            if let Some(index) = attached.iter().position(|attachment| attachment.file.as_ref() == Some(&file)) {
+                self.added_marks.push(attached[index].id.clone());
                 continue;
             }
             let attachment = Attachment::from_file(file, &server_id);
             let id = attachment.id.clone();
             self.attachments_by_key.entry(key.clone()).or_default().push(attachment);
+            self.added_marks.push(id.clone());
             self.upload(&id);
         }
         self.focus_composer(scope);
@@ -112,13 +116,16 @@ impl Store {
         let replaced = replacing.and_then(|id| attached.iter().position(|attachment| attachment.id == id));
         let earlier = replaced.and_then(|index| attached[index].markup.as_ref()?.notes.clone());
         let id = attachment.id.clone();
-        match (replaced, replacing) {
-            (Some(index), Some(replacing)) => {
-                self.remove_attachment(replacing);
-                let list = self.attachments_by_key.entry(key).or_default();
-                list.insert(index.min(list.len()), attachment);
+        match replaced {
+            // It is called as the one it replaces, whose marks point at it now.
+            Some(index) => {
+                self.cancel_upload(&attached[index]);
+                self.attachments_by_key.entry(key).or_default()[index] = attachment;
             }
-            _ => self.attachments_by_key.entry(key).or_default().push(attachment),
+            None => {
+                self.attachments_by_key.entry(key).or_default().push(attachment);
+                self.added_marks.push(id.clone());
+            }
         }
         self.upload(&id);
         let draft = motile_core::markup::place_notes(result.notes.as_deref(), earlier.as_deref(), &self.draft(&main));
@@ -127,12 +134,64 @@ impl Store {
         self.composer_focus += 1;
     }
 
-    /// Takes the attachment out of the composer it is in.
+    /// The names of the files attached to what is written under the key, in their order, by which
+    /// its marks count them.
+    pub(super) fn attachment_names(&self, key: &str) -> Vec<String> {
+        self.attachments_by_key.get(key).into_iter().flatten().map(|attachment| attachment.name.clone()).collect()
+    }
+
+    /// Whether the composer has marks to put in. One that writes an answer to a question has none:
+    /// they wait for its message.
+    pub fn has_added_marks(&self, scope: &ComposerScope) -> bool {
+        self.asking(scope).is_none() && self.attachments(scope).iter().any(|it| self.added_marks.contains(&it.id))
+    }
+
+    /// The marks the composer is to put in, by their labels, once.
+    pub fn take_added_marks(&mut self, scope: &ComposerScope) -> Vec<String> {
+        let attached = self.attachments(scope);
+        let labels = attachment_marks::labels(&self.attachment_names(&self.composer_key(scope)));
+        let place = |id: &String| attached.iter().position(|attachment| attachment.id == *id);
+        let added: Vec<String> = self.added_marks.extract_if(.., |id| place(id).is_some()).collect();
+        added.iter().filter_map(|id| labels.get(place(id)?).cloned()).collect()
+    }
+
+    /// Takes the file's marks out of what is written with it, where the others count anew.
+    fn unmark_attachment(&mut self, id: &str) {
+        let found = self.attachments_by_key.iter().find_map(|(key, attached)| {
+            Some((key.clone(), attached.iter().position(|attachment| attachment.id == id)?))
+        });
+        let Some((key, index)) = found else { return };
+        let written = self.text(&key);
+        let left = attachment_marks::without(&written, &self.attachment_names(&key), index);
+        if left == written {
+            return;
+        }
+        self.set_text(left, &key);
+        self.draft_version += 1;
+        if let Some(side_chat) = self.side_chat.as_mut().filter(|side_chat| side_chat.thread_id == key) {
+            side_chat.version += 1;
+        }
+    }
+
+    /// Attaches the servers' files to what is written, as if they were just uploaded.
+    #[cfg(test)]
+    pub(crate) fn attach_uploaded(&mut self, paths: &[&str], scope: &ComposerScope) {
+        let attached: Vec<_> = paths.iter().map(|path| Attachment::from_server(path, None, "studio")).collect();
+        self.added_marks.extend(attached.iter().map(|attachment| attachment.id.clone()));
+        self.attachments_by_key.entry(self.composer_key(scope)).or_default().extend(attached);
+    }
+
+    fn cancel_upload(&mut self, attachment: &Attachment) {
+        if matches!(attachment.state, UploadState::Uploading(_)) {
+            self.send(Command::CancelUpload { key: attachment.id.clone() });
+        }
+    }
+
+    /// Takes the attachment out of the composer it is in, and its marks out of the text.
     pub fn remove_attachment(&mut self, id: &str) {
         let Some(attachment) = self.find_attachment(id) else { return };
-        if matches!(attachment.state, UploadState::Uploading(_)) {
-            self.send(Command::CancelUpload { key: id.to_string() });
-        }
+        self.cancel_upload(&attachment);
+        self.unmark_attachment(id);
         for attached in self.attachments_by_key.values_mut() {
             attached.retain(|attachment| attachment.id != id);
         }
@@ -289,4 +348,73 @@ fn save_for_attaching(bytes: &[u8], extension: &str) -> Option<PathBuf> {
 /// "2026-10-04 at 14.03.27.512", as the Mac names a screenshot.
 fn chrono_like_stamp() -> String {
     chrono::Local::now().format("%Y-%m-%d at %H.%M.%S%.3f").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use gpui_kit::gpui::{Entity, TestAppContext};
+
+    use super::super::SendingDraft;
+    use super::*;
+    use crate::prefs::Prefs;
+
+    const KEY: &str = "thread";
+
+    /// What the store has written and attached under `KEY` after `act`.
+    fn after(text: &str, files: &[&str], act: impl FnOnce(&mut Store, &mut Context<Store>)) -> (String, Vec<String>) {
+        let folder = std::env::temp_dir().join(format!("motile-attachments-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut cx = TestAppContext::single();
+        let store: Entity<Store> = cx.new(|cx| Store::with_prefs(Prefs::load(folder.join("prefs")), true, None, cx));
+        let kept = store.update(&mut cx, |store, cx| {
+            store.set_text(text.to_string(), KEY);
+            let attached = files.iter().map(|file| Attachment::from_server(file, None, "studio")).collect();
+            store.attachments_by_key.insert(KEY.to_string(), attached);
+            act(store, cx);
+            (store.text(KEY), store.attachment_names(KEY))
+        });
+        let _ = std::fs::remove_dir_all(&folder);
+        kept
+    }
+
+    #[test]
+    fn a_removed_file_leaves_the_text_with_the_others_marked_as_they_count_now() {
+        let written = "Make [Image #1] like [Image #2]";
+        let (text, files) = after(written, &["/up/a.png", "/up/b.png"], |store, _| {
+            let id = store.attachments_by_key[KEY][0].id.clone();
+            store.remove_attachment(&id);
+        });
+        assert_eq!((text.as_str(), files.as_slice()), ("Make like [Image #1]", &["b.png".to_string()][..]));
+    }
+
+    #[test]
+    fn an_attached_file_is_marked_once_as_it_counts_when_the_composer_takes_its_mark() {
+        after("", &[], |store, _| {
+            let scope = ComposerScope::Main;
+            store.attach_uploaded(&["/up/a.png", "/up/b.png", "/up/notes.txt"], &scope);
+            let first = store.attachments(&scope)[0].id.clone();
+            store.remove_attachment(&first);
+            assert_eq!(store.take_added_marks(&scope), ["Image #1", "File #1"]);
+            assert!(!store.has_added_marks(&scope));
+        });
+    }
+
+    #[test]
+    fn a_message_put_back_before_what_was_written_since_keeps_each_mark_on_its_file() {
+        let sent = SendingDraft {
+            text: "Fix [Image #1]".into(),
+            attachments: Vec::new(),
+            started_at: 0.,
+            server_id: "studio".into(),
+            paths: vec!["/up/sent.png".into()],
+        };
+        let (text, files) = after("And [Image #1]", &["/up/since.png"], |store, _| {
+            store.put_text_back(KEY, &sent.text, &sent.paths);
+            store.put_back(KEY, &sent);
+        });
+        assert_eq!(text, "Fix [Image #1]\n\nAnd [Image #2]");
+        assert_eq!(files, ["sent.png", "since.png"]);
+    }
 }

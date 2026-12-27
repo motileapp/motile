@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use motile_core::api::{Command, Pick, Section};
 use motile_core::outbox::Outgoing;
 use motile_core::snooze::{self, Choice, Shows, Times};
+use motile_protocol::attachment_marks;
 use motile_protocol::wire::{
     Access, AgentAccount, CopiedThread, Interruption, ModelContext, ModelInfo, NewThread, NewWorktree, Request,
     RunSettings, ThreadChange,
@@ -584,7 +585,8 @@ impl Store {
         if existing.is_none() {
             self.ask(command, move |store, result, cx| {
                 let Err(error) = result else { return store.sent_from(&key, going_on, cx) };
-                store.put_text_back(&key, &text);
+                let files = store.sending_drafts.get(&key).map(|sending| sending.paths.clone()).unwrap_or_default();
+                store.put_text_back(&key, &text, &files);
                 store.unsend(&key, cx);
                 store.fail(error);
             });
@@ -730,7 +732,7 @@ impl Store {
         self.error_message = Some(error);
         // Every window hears of it, and one of them writes it back.
         if crate::windows::first_to_put_back(&message.id, cx) {
-            self.put_text_back(&message.thread_id, &message.text);
+            self.put_text_back(&message.thread_id, &message.text, &message.attachments);
         }
         let side_chat = message.new_thread.as_ref().is_some_and(|new_thread| new_thread.side_chat_of.is_some());
         if side_chat || self.side_chat.as_ref().is_some_and(|side_chat| side_chat.thread_id == message.thread_id) {
@@ -766,9 +768,10 @@ impl Store {
         }
     }
 
-    /// Puts a message's text back under `key`, before what was written there since.
-    pub(super) fn put_text_back(&mut self, key: &str, text: &str) {
-        let written = self.text(key).trim().to_string();
+    /// Puts a message's text back under `key`, before what was written there since, whose marks
+    /// count on from the message's `files`, which go back before the ones attached since.
+    pub(super) fn put_text_back(&mut self, key: &str, text: &str, files: &[String]) {
+        let written = attachment_marks::after(self.text(key).trim(), &self.attachment_names(key), files);
         let text = if written.is_empty() { text.to_string() } else { format!("{text}\n\n{written}") };
         self.set_text(text, key);
     }
@@ -928,8 +931,8 @@ impl Store {
                 store.fail(error);
                 return;
             }
-            let written: Vec<String> =
-                [store.text(&key), message.text.clone()].into_iter().filter(|text| !text.is_empty()).collect();
+            let text = attachment_marks::after(&message.text, &message.attachments, &store.attachment_names(&key));
+            let written: Vec<String> = [store.text(&key), text].into_iter().filter(|text| !text.is_empty()).collect();
             store.set_text(written.join("\n\n"), &key);
             let back: Vec<Attachment> = message
                 .attachments

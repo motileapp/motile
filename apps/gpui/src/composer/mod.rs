@@ -349,6 +349,7 @@ impl Composer {
             }
         }
         self.follow_skills(window, cx);
+        self.put_added_marks(window, cx);
         if self.placeholder_shown != placeholder {
             self.placeholder_shown = placeholder.clone();
             self.text.update(cx, |text, cx| text.set_placeholder(placeholder, window, cx));

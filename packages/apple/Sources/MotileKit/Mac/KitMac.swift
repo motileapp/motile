@@ -647,6 +647,7 @@ final class RowTextView: PointerTextView {
     var onThreadLink: ((ThreadLink) -> Void)?
     /// Brings the reply a quote's or an answer's chip points at into sight.
     var onQuoteLink: ((QuoteLink) -> Void)?
+    var onAttachmentLink: ((AttachmentLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
     /// Opens a link before anything else does, saying whether it did.
@@ -872,6 +873,7 @@ final class RowTextView: PointerTextView {
         if onLink?(url) == true { return }
         if let file = FileLink(url: url) { return onFileLink?(file) ?? () }
         if let quote = textStorage?.quoteLink(to: url) { return onQuoteLink?(quote) ?? () }
+        if let attachment = AttachmentLink(url: url) { return onAttachmentLink?(attachment) ?? () }
         guard let thread = ThreadLink(url: url), let onThreadLink else { return Platform.open(url) }
         onThreadLink(thread)
     }

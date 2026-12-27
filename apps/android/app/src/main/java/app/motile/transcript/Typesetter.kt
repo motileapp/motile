@@ -153,6 +153,10 @@ object Typesetter {
             if (chip.start < at) continue
             builder.append(text.substring(at, chip.start))
             val shown = addChip(builder, chip.copy(written = text.substring(chip.start, chip.end)), text, palette, message.botID)
+            chip.attachment?.let { index ->
+                val link = LinkAnnotation.Clickable(TextMarks.of(chip.kind)) { message.openAttachment(index) }
+                builder.addLink(link, builder.length - shown.length, builder.length)
+            }
             moves += chip.end to (shown.length - chip.length)
             at = chip.end
         }

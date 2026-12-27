@@ -11,6 +11,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import app.motile.core.Agent
 import app.motile.core.AgentState
 import app.motile.core.AttachedFile
+import app.motile.core.AttachmentMarks
 import app.motile.core.ChipKind
 import app.motile.core.FoundMarks
 import app.motile.core.FoundSpan
@@ -254,7 +255,8 @@ class RowModel(
             text: String, attachments: List<AttachedFile>, queued: Boolean, skills: List<SkillSpan> = emptyList(), collapsible: Boolean = false,
             at: Double = Time.now(), underLine: Boolean = false, afterOwn: Boolean = false, switchesTo: HandoffEnd? = null,
         ): RowModel {
-            val message = MessageText(text, emptyList(), skills, muted = queued)
+            val marks = AttachmentMarks.spans(text, attachments.map { it.name })
+            val message = MessageText(text, emptyList(), skills.filter { !it.kind.marksAttachment } + marks, muted = queued)
             val kind = if (queued) {
                 Kind.Queued(QueuedContent.pending(message, attachments, switchesTo, afterOwn))
             } else {
@@ -333,6 +335,9 @@ class MessageText(val text: String, val links: List<TextLink>, val skills: List<
     constructor(json: JSON, muted: Boolean, botID: String? = null) : this(
         json.string("text"), json.objects("links").map(::TextLink), json.objects("skills").map(::SkillSpan), muted, botID,
     )
+
+    /** Opens the attached file at a place among the message's, as the row that shows it does. */
+    var openAttachment: (Int) -> Unit = {}
 
     /** Finding's matches in the message, where they are in its text as it shows: past every chip before them, which is longer than its `$name`. */
     fun found(marks: FoundMarks?): List<FoundSpan> {
@@ -952,7 +957,10 @@ object TextMarks {
     const val model = "motile.model"
     const val server = "motile.server"
     const val member = "motile.member"
-    val all = listOf(code, skill, thread, file, quote, reply, model, server, member)
+    const val attachedImage = "motile.attachedImage"
+    const val attachedVideo = "motile.attachedVideo"
+    const val attachedFile = "motile.attachedFile"
+    val all = listOf(code, skill, thread, file, quote, reply, model, server, member, attachedImage, attachedVideo, attachedFile)
     /** The marks of mentions, which open their cards. */
     val mentions = listOf(model, server, member)
     /** A chip's text as it is written, which copying gives instead of the chip. */
@@ -979,6 +987,9 @@ object TextMarks {
         ChipKind.Model -> model
         ChipKind.Server -> server
         ChipKind.Member -> member
+        ChipKind.AttachedImage -> attachedImage
+        ChipKind.AttachedVideo -> attachedVideo
+        ChipKind.AttachedFile -> attachedFile
         else -> skill
     }
 

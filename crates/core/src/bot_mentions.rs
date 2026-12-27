@@ -44,6 +44,7 @@ pub fn chip(text: &str, mention: &Mention<'_>) -> SkillChip {
         }),
         model: None,
         server: None,
+        attachment: None,
     }
 }
 

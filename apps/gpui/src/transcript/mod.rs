@@ -1,5 +1,6 @@
 //! The transcript of the open thread: the rows the core sends, and the list that draws them.
 
+pub mod attachment_links;
 pub mod bot_rows;
 pub mod canvas;
 pub mod column;
