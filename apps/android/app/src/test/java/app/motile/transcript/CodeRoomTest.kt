@@ -8,8 +8,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -19,6 +21,7 @@ import app.motile.core.FoundMarks
 import app.motile.core.Preferences
 import app.motile.core.TranscriptModel
 import app.motile.platform.Platform
+import app.motile.theme.Theme
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -39,6 +42,7 @@ class CodeRoomTest {
     @get:Rule val compose = createComposeRule()
 
     private var row by mutableStateOf<RowModel?>(null)
+    private val model = TranscriptModel()
     private val room = 8f
 
     @Before
@@ -47,7 +51,7 @@ class CodeRoomTest {
         Platform.start(app)
         Preferences.start(app)
         val store = AppStore(app)
-        val actions = TranscriptActions(store, TranscriptModel(), ofAgent = false)
+        val actions = TranscriptActions(store, model, ofAgent = false)
         compose.setContent {
             CompositionLocalProvider(LocalStore provides store, LocalTranscript provides actions) {
                 Box(Modifier.width(600.dp)) { row?.let { TranscriptRow(it) } }
@@ -111,6 +115,20 @@ class CodeRoomTest {
         assertEquals(room, laid.of("code").left - laid.of(",").right, 0.6f)
         val joined = laidOut("שלום so`code` עולם")
         assertEquals(room, joined.of("code").left - joined.of("so").right, 0.6f)
+    }
+
+    @Test
+    fun aMatchInCodeIsLitOverTheBoxOfTheCode() {
+        val palette = Theme.palette
+        model.setFound(mapOf("a" to FoundMarks(listOf(4 until 6, 10 until 12), current = 1)))
+        val laid = laidOut("see `code`, `more`")
+        val shown = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).captureToImage().toPixelMap()
+        /** The colour right under the letter, inside the code's box. */
+        fun behind(letter: Char) = shown[laid.getBoundingBox(laid.layoutInput.text.indexOf(letter)).center.x.toInt(), laid.getLineBaseline(0).toInt() + 3]
+        assertEquals(palette.findMatch, behind('o'))
+        assertEquals(palette.inlineCode, behind('d'))
+        assertEquals(palette.findCurrent, behind('m'))
+        assertEquals(palette.inlineCode, behind('r'))
     }
 
     @Test

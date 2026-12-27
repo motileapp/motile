@@ -418,8 +418,7 @@ private object ProseSetter {
             val rows = table ?: return
             val columns = (rows.values.flatMap { it.keys }.maxOrNull() ?: -1) + 1
             val cells = rows.values.map { row -> List(columns) { row[it] ?: AnnotatedString("") } }
-            val words = cells.joinToString("\n") { row -> row.joinToString("\t") }
-            parts += ProsePart.Table(TableBlock(cells, List(columns) { aligns[it] ?: 0 }, headerRows.size, words, 0f), tableAbove)
+            parts += ProsePart.Table(TableBlock(cells, List(columns) { aligns[it] ?: 0 }, headerRows.size, 0f), tableAbove)
             table = null
             aligns.clear()
             headerRows.clear()

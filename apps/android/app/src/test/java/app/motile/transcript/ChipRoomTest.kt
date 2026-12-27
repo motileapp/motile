@@ -20,6 +20,9 @@ import app.motile.core.Preferences
 import app.motile.core.SkillSpan
 import app.motile.core.TranscriptModel
 import app.motile.platform.Platform
+import app.motile.theme.Theme
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -99,5 +102,20 @@ class ChipRoomTest {
         val word = laid.layoutInput.text.subSequence(laid.getWordBoundary(1))
         assertEquals("see", TextMarks.copied(listOf(word), "\n"))
         assertEquals("see\$x now", TextMarks.copied(listOf(laid.layoutInput.text), "\n"))
+    }
+
+    @Test
+    fun aTableIsCopiedWithItsChipsAsTheyAreWritten() {
+        val link = "[Names](motile://thread/s/t)"
+        val row = """{"id": "a", "item": "a", "kind": "prose", "text": "Thread\nFile\nsee Names now\nmain.rs\n", "runs": [],
+            "paras": [{"start": 0, "len": 7, "kind": "cell", "row": 0, "column": 0, "header": true}, {"start": 7, "len": 5, "kind": "cell", "row": 0, "column": 1, "header": true},
+                {"start": 12, "len": 14, "kind": "cell", "row": 1, "column": 0}, {"start": 26, "len": 8, "kind": "cell", "row": 1, "column": 1}],
+            "chips": [{"start": 16, "len": 5, "name": "t", "label": "Names", "thread": {"url": "motile://thread/s/t", "written": "$link"}},
+                {"start": 26, "len": 7, "name": "src/main.rs", "label": "main.rs", "file": {"path": "src/main.rs", "written": "src/main.rs"}}]}"""
+        val prose = (RowModel.parse(Json.parseToJsonElement(row).jsonObject)!!.kind as RowModel.Kind.Prose).content
+        val table = prose.blocks.get(Theme.palette).single() as TableBlock
+        assertEquals("Thread\tFile\nsee $link now\tsrc/main.rs", table.words)
+        assertEquals(prose.plain.trimEnd(), table.words)
+        assertEquals("see $link now", TextMarks.copied(listOf(table.cells[1][0]), "\n"))
     }
 }
