@@ -126,6 +126,8 @@ object Typesetter {
     /** What a tool row keeps from a paragraph above it, so that the two are a paragraph apart. */
     const val AFTER_PROSE = 8f
     const val LIST_INDENT = 22f
+    /** How far in a list item's marker stands from where its list starts. */
+    const val MARKER_INDENT = 4f
     private const val QUOTE_INDENT = 14f
 
     /**
@@ -428,7 +430,7 @@ object Typesetter {
                     val quoteIndent = para.quote * QUOTE_INDENT
                     val depth = maxOf(1, para.depth)
                     val indent = quoteIndent + depth * LIST_INDENT
-                    val markerIndent = quoteIndent + (depth - 1) * LIST_INDENT + 4
+                    val markerIndent = quoteIndent + (depth - 1) * LIST_INDENT + MARKER_INDENT
                     val all = piece(para.start, para.end)
                     val tab = all.text.indexOf('\t')
                     if (para.marker && tab >= 0) {

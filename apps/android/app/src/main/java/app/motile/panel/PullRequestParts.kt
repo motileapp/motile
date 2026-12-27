@@ -37,7 +37,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
 import app.motile.LocalStore
@@ -67,6 +66,8 @@ import app.motile.ui.Segmented
 import app.motile.ui.Text
 import app.motile.ui.TextArea
 import app.motile.transcript.TableView
+import app.motile.transcript.Typesetter
+import app.motile.transcript.markerRoom
 
 /** The look of a button as the core names it. */
 fun buttonVariant(style: String): ButtonVariant = when (style) {
@@ -204,7 +205,9 @@ private fun ProseView(parts: List<ProsePart>) {
                 is ProsePart.Paragraph -> Row(top.quoteBars(part.quote, palette.border)) {
                     Spacer(Modifier.width(part.indent.dp))
                     part.marker?.let { marker ->
-                        Text(marker, Modifier.width(22.dp).padding(start = 4.dp), style = TextStyle(lineHeight = part.lineHeight), maxLines = 1, overflow = TextOverflow.Visible)
+                        Box(Modifier.padding(start = Typesetter.MARKER_INDENT.dp).markerRoom((Typesetter.LIST_INDENT - Typesetter.MARKER_INDENT).dp)) {
+                            Text(marker, style = TextStyle(lineHeight = part.lineHeight))
+                        }
                     }
                     Text(part.text, Modifier.weight(1f), style = TextStyle(lineHeight = part.lineHeight))
                 }

@@ -352,7 +352,6 @@ private object ProseSetter {
     }.fontSize
     private const val BLOCK_GAP = 12f
     private const val HEADING_GAP = 14f
-    private const val LIST_INDENT = 22f
 
     fun code(code: String, spans: IntArray): AnnotatedString {
         val palette = Theme.palette
@@ -445,14 +444,14 @@ private object ProseSetter {
                     val quote = para.int("quote")
                     val tab = piece.indexOf('\t')
                     val marked = para.bool("marker") && tab >= 0
-                    val indent = (depth - 1) * LIST_INDENT
+                    val indent = (depth - 1) * Typesetter.LIST_INDENT
                     parts += ProsePart.Paragraph(
                         if (marked) piece.subSequence(tab + 1, piece.length) else piece, lineHeight(7f), above,
-                        if (marked) indent else indent + LIST_INDENT, if (marked) piece.subSequence(0, tab) else null, quote,
+                        if (marked) indent else indent + Typesetter.LIST_INDENT, if (marked) piece.subSequence(0, tab) else null, quote,
                     )
                 }
                 "quote" -> parts += ProsePart.Paragraph(piece, lineHeight(7f), above, 0f, null, para.int("depth"))
-                "pre" -> parts += ProsePart.Code(piece, above, para.int("depth") * LIST_INDENT, 0)
+                "pre" -> parts += ProsePart.Code(piece, above, para.int("depth") * Typesetter.LIST_INDENT, 0)
                 "rule" -> parts += ProsePart.Rule(above, 0)
                 "cell" -> {
                     val rows = table ?: sortedMapOf<Int, MutableMap<Int, AnnotatedString>>().also {

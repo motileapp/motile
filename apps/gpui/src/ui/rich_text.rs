@@ -16,6 +16,7 @@ use gpui_kit::base::{
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::transcript::rows::{MARKER_INDENT, marker_overrun};
 use crate::ui::skill_chip::{self, Kind};
 
 /// Opens a link of the text.
@@ -1134,16 +1135,17 @@ pub fn prose_blocks(
                 let element = match &para.style {
                     ParaStyle::ListItem { depth, marker, quote } => {
                         let quote_indent = *quote as f32 * 14.;
+                        let overrun = marker.as_ref().map_or(0., |marker| marker_overrun(marker, text_size, 20., cx));
                         div()
                             .relative()
-                            .pl(px(quote_indent + *depth as f32 * 20.))
+                            .pl(px(quote_indent + *depth as f32 * 20. + overrun))
                             .when(*quote > 0, |item| item.child(quote_bars(*quote)))
                             .when_some(marker.clone(), |item, marker| {
                                 item.child(
                                     div()
                                         .absolute()
                                         .top_0()
-                                        .left(px(quote_indent + (*depth as f32 - 1.) * 20. + 4.))
+                                        .left(px(quote_indent + (*depth as f32 - 1.) * 20. + MARKER_INDENT))
                                         .text_size(text_size)
                                         .line_height(px(text_line))
                                         .text_color(color)

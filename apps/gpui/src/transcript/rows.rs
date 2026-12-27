@@ -1070,6 +1070,23 @@ impl ProseSet {
     }
 }
 
+/// How far in a list item's marker stands from where its list starts.
+pub const MARKER_INDENT: f32 = 4.;
+
+/// How much further in a list item's text starts for its `marker`: not at all where it fits the
+/// list's `indent`, or else as many indents as clear it, as the Mac's tab stops have it. Every digit
+/// counts as a zero, so that the texts of "10." and "11." start under each other.
+pub fn marker_overrun(marker: &str, size: TextSize, indent: f32, cx: &App) -> f32 {
+    let system = cx.text_system();
+    let id = system.resolve_font(&font(theme::UI_FONT, FontWeight::NORMAL, false));
+    let width: f32 = marker
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .map(|c| system.advance(id, size.into(), c).map_or(0., |advance| f32::from(advance.width)))
+        .sum();
+    ((MARKER_INDENT + width) / indent).floor() * indent
+}
+
 /// Prose's blocks as a column, its code boxes with the copy buttons `copy` makes, its words quoted
 /// with `quote` where they can be, on `surface`, its tables scrolling past `width` into `ground`. A
 /// bubble's is as wide as its widest line, and keeps the `trailing` room its message's time takes.
@@ -1140,7 +1157,8 @@ pub fn prose_blocks(
                 let element = match &para.style {
                     ParaStyle::ListItem { depth, marker, quote } => {
                         let quote_indent = *quote as f32 * 14.;
-                        let indent = quote_indent + *depth as f32 * 22.;
+                        let overrun = marker.as_ref().map_or(0., |marker| marker_overrun(marker, size, 22., cx));
+                        let indent = quote_indent + *depth as f32 * 22. + overrun;
                         div()
                             .relative()
                             .pl(px(indent))
@@ -1150,7 +1168,7 @@ pub fn prose_blocks(
                                     div()
                                         .absolute()
                                         .top_0()
-                                        .left(px(quote_indent + (*depth as f32 - 1.) * 22. + 4.))
+                                        .left(px(quote_indent + (*depth as f32 - 1.) * 22. + MARKER_INDENT))
                                         .text_size(size)
                                         .line_height(px(line))
                                         .text_color(color)
@@ -3812,6 +3830,18 @@ mod tests {
     }
 
     const BUTTON: (f32, f32) = (MORE_BELOW, MORE_BELOW + 28.);
+
+    #[test]
+    fn only_a_number_too_wide_for_its_room_moves_its_text() {
+        let Some((mut cx, _)) = crate::ui::rich_text::tests::headless_window(|_| gpui_kit::Empty) else { return };
+        cx.update(|cx| {
+            for (size, indent) in [(theme::PROSE_SIZE, 22.), (TextSize::Sm, 20.)] {
+                let moved = ["•", "☐", "1.", "9.", "10.", "11.", "100.", "1000000."]
+                    .map(|marker| marker_overrun(marker, size, indent, cx) / indent);
+                assert_eq!(moved, [0., 0., 0., 0., 1., 1., 1., 3.], "{size:?}");
+            }
+        });
+    }
 
     #[test]
     fn a_cut_messages_time_stands_beside_its_button() {
