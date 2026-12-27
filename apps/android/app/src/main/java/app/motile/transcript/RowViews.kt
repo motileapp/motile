@@ -805,7 +805,7 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, written: (Int) 
             val style = proseStyle.copy(lineHeight = block.lineHeight)
             Row(placed.fillMaxWidth().padding(start = (if (block.marker != null) block.markerIndent else block.indent).dp)) {
                 block.marker?.let { marker ->
-                    Box(Modifier.width((block.indent - block.markerIndent).dp)) {
+                    Box(Modifier.markerRoom(block)) {
                         MarkedText(marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent, sent = { written(block.markerOffset + it) })
                     }
                 }
@@ -825,6 +825,20 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, written: (Int) 
         )
         is TableBlock -> TableView(block, placed, marks, written, onCurrent)
     }
+}
+
+/** The room of a list item's marker, which stands whole on one line however wide it is. */
+private fun Modifier.markerRoom(block: TextBlock): Modifier = layout { measurable, constraints ->
+    val marker = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+    layout(block.markerRoom.roundToPx() + markerOverrun(block, marker.width), marker.height) { marker.placeRelative(0, 0) }
+}
+
+/** How much further in a list item's text starts for a marker `width` wide: not at all where it fits, or else as many list indents as clear it. In pixels. */
+fun Density.markerOverrun(block: TextBlock, width: Int): Int {
+    val room = block.markerRoom.roundToPx()
+    if (width <= room) return 0
+    val step = Typesetter.LIST_INDENT.dp.roundToPx()
+    return ceil((width + 4.dp.toPx() - room) / step).toInt() * step
 }
 
 /** Code in a box with its language and a button that copies it, which scrolls sideways when it is wider than the column, or `wraps`. `sent` maps a place in it to the row's text. */

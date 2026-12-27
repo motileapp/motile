@@ -463,6 +463,7 @@ fun MarkedText(
         TextMarks.all
             .flatMap { text.getStringAnnotations(it, 0, text.length) }
     }
+    val (codes, chips) = remember(marks) { marks.partition { it.tag == TextMarks.code } }
     val mentions = remember(marks) { marks.filter { it.tag in TextMarks.mentions } }
     val transcript = if (mentions.isEmpty()) null else LocalTranscript.current
     val store = transcript?.store
@@ -482,15 +483,16 @@ fun MarkedText(
     }
     val drawn = if (marks.isEmpty() && found.isEmpty()) lights else lights.drawBehind {
         val laid = layout ?: return@drawBehind
+        for (code in codes) drawCode(laid, code.start, code.end, palette)
         drawFound(laid, found, style, palette)
-        for (mark in marks) {
+        for (mark in chips) {
             val open = when (mark.tag) {
                 TextMarks.server -> ServerMention.ofMark(mark.item)?.let { (if (it.group) store?.chipServerGroup?.id else store?.statsServerID) == it.id } == true
                 TextMarks.model -> store?.mentionedModel?.mention == ModelMention.ofMark(mark.item)
                 TextMarks.member -> store?.chipBotID != null && store.chipBotID == (ChipMention.ofMark(mark.item) as? MemberMention)?.face?.botID
                 else -> false
             }
-            drawMark(laid, mark.start, mark.end, chipKind(mark.tag), mark.item, palette, dark, mark.start == lit || open)
+            drawChip(laid, mark.start, mark.end, chipKind(mark.tag), mark.item, palette, dark, mark.start == lit || open)
         }
     }
     Text(
@@ -662,9 +664,8 @@ private fun emOf(text: AnnotatedString, style: TextStyle, offset: Int): TextUnit
     return span?.item?.fontSize ?: style.fontSize.takeIf { it.isSpecified } ?: Theme.proseSize
 }
 
-/** The kind of chip a mark draws, or none for inline code's. */
-private fun chipKind(tag: String): ChipKind? = when (tag) {
-    TextMarks.skill -> ChipKind.Skill
+/** The kind of chip a mark draws. */
+private fun chipKind(tag: String): ChipKind = when (tag) {
     TextMarks.thread -> ChipKind.Thread
     TextMarks.quote -> ChipKind.Quote
     TextMarks.reply -> ChipKind.Reply
@@ -675,17 +676,20 @@ private fun chipKind(tag: String): ChipKind? = when (tag) {
     TextMarks.attachedImage -> ChipKind.AttachedImage
     TextMarks.attachedVideo -> ChipKind.AttachedVideo
     TextMarks.attachedFile -> ChipKind.AttachedFile
-    else -> null
+    else -> ChipKind.Skill
 }
 
-private fun DrawScope.drawMark(
-    layout: TextLayoutResult, start: Int, end: Int, chip: ChipKind?, name: String, palette: Palette, dark: Boolean, lit: Boolean,
+private fun DrawScope.drawChip(
+    layout: TextLayoutResult, start: Int, end: Int, chip: ChipKind, name: String, palette: Palette, dark: Boolean, lit: Boolean,
 ) {
     if (end <= start || end > layout.layoutInput.text.length) return
-    if (chip != null) {
-        val mention = if (chip == ChipKind.Model || chip == ChipKind.Server || chip == ChipKind.Member) ChipMention.ofMark(name) else null
-        return with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark, chip, name, mention, lit) }
-    }
+    val mention = if (chip == ChipKind.Model || chip == ChipKind.Server || chip == ChipKind.Member) ChipMention.ofMark(name) else null
+    with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark, chip, name, mention, lit) }
+}
+
+/** The rounded box behind inline code. */
+private fun DrawScope.drawCode(layout: TextLayoutResult, start: Int, end: Int, palette: Palette) {
+    if (end <= start || end > layout.layoutInput.text.length) return
     val fontSize = Theme.inlineCodeFont.fontSize.toPx()
     val pad = TextMarks.codeRoom.toPx()
     for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {

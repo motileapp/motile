@@ -52,7 +52,10 @@ class TextBlock(
     /** Where its text and its marker start in the row's text. */
     val offset: Int = 0,
     val markerOffset: Int = 0,
-) : ProseBlock
+) : ProseBlock {
+    /** What a marker has before the text. */
+    val markerRoom: Dp get() = (indent - markerIndent).dp
+}
 
 /** Code inside a list or a quote, in a box of its own. */
 class CodeBlock(
@@ -77,14 +80,15 @@ class TableBlock(
     val cells: List<List<AnnotatedString>>,
     val aligns: List<Int>,
     val headers: Int,
-    /** The table as it is copied: its rows as lines, its cells apart by tabs. */
-    val words: String,
     override val top: Float,
     /** Where each cell starts in the row's text. */
     val starts: List<List<Int>> = emptyList(),
 ) : ProseBlock {
     override val quote: Int get() = 0
     override val joined: Boolean get() = false
+
+    /** The table as it is copied: its rows as lines, its cells apart by tabs, each chip as it is written. */
+    val words: String get() = cells.joinToString("\n") { row -> row.joinToString("\t") { TextMarks.copied(listOf(it), "") } }
 }
 
 /** How prose is set: a reply's, a chat bubble's in the foreground's full colour, or a thought's, small and muted, its headings too. */
@@ -121,7 +125,7 @@ object Typesetter {
     const val PROSE_GAP = 9f
     /** What a tool row keeps from a paragraph above it, so that the two are a paragraph apart. */
     const val AFTER_PROSE = 8f
-    private const val LIST_INDENT = 22f
+    const val LIST_INDENT = 22f
     private const val QUOTE_INDENT = 14f
 
     /**
@@ -448,7 +452,7 @@ object Typesetter {
                 "rule" -> RuleBlock(top)
                 "cell" -> {
                     tables += para.table
-                    table(paras.filter { it.kind == "cell" && it.table == para.table }, ::piece, source, top)
+                    table(paras.filter { it.kind == "cell" && it.table == para.table }, ::piece, top)
                 }
                 else -> TextBlock(piece(para.start, para.end), lineHeight, 0f, null, 0f, top, 0, false, offset = para.start)
             }
@@ -459,21 +463,19 @@ object Typesetter {
         return blocks
     }
 
-    private fun table(cells: List<Para>, piece: (Int, Int) -> AnnotatedString, source: ProseSource, top: Float): TableBlock {
+    private fun table(cells: List<Para>, piece: (Int, Int) -> AnnotatedString, top: Float): TableBlock {
         val rows = (cells.maxOfOrNull { it.row } ?: 0) + 1
         val columns = (cells.maxOfOrNull { it.column } ?: 0) + 1
         val grid = MutableList(rows) { MutableList(columns) { AnnotatedString("") } }
-        val words = MutableList(rows) { MutableList(columns) { "" } }
         val aligns = MutableList(columns) { 0 }
         val starts = MutableList(rows) { MutableList(columns) { 0 } }
         for (cell in cells) {
             grid[cell.row][cell.column] = piece(cell.start, cell.end)
             starts[cell.row][cell.column] = cell.start
-            words[cell.row][cell.column] = source.slice(cell.start, cell.end).trimEnd('\n')
             aligns[cell.column] = cell.align.coerceIn(0, 2)
         }
         val headers = cells.filter { it.header }.map { it.row }.toSet().size
-        return TableBlock(grid, aligns, headers, words.joinToString("\n") { it.joinToString("\t") }, top, starts)
+        return TableBlock(grid, aligns, headers, top, starts)
     }
 }
 
