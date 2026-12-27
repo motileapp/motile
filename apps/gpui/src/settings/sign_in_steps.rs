@@ -77,7 +77,7 @@ impl AccountSignIn {
             (Some(_), _) => "Sign in on the page and enter the code shown here.",
             (None, SignInEnd::Code) => "Sign in on the page, then paste the code it shows.",
             (None, SignInEnd::Address) => {
-                "Sign in on the page, then paste the address it ends on, even if that page doesn't open."
+                "Sign in on the page. If it ends on one that doesn't open, paste that page's address."
             }
             (None, SignInEnd::Nothing) => "Sign in on the page. This finishes by itself.",
         })
@@ -164,6 +164,9 @@ impl AccountSignIn {
                     match started {
                         Ok(SignInStarted::Link(link)) => {
                             let finishes = link.finishes_by_itself();
+                            if link.opens_by_itself() {
+                                cx.open_url(&link.url);
+                            }
                             sign_in.step = SignInStep::Waiting(link);
                             sign_in.focus_code = !finishes;
                             if finishes {

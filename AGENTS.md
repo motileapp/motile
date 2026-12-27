@@ -162,7 +162,7 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   after, keeps it off the phones, unless they left the client since. What waits for the user, as an
   approval, takes one after it. Away from them for two minutes, it is pushed at once.
 - `agents/`: running Claude Code, Codex, Antigravity (`agy acp`) and OpenCode, and parsing what they
-  say. Google allows Antigravity only unmodified and signed in with its own `agy acp --login`, so it
+  say. Google allows Antigravity only unmodified and signed in with its own `agy login`, so it
   runs on the server's own accounts and never through the gateway, and its usage limits aren't read.
   `agents/opencode/`: an account's threads share one `opencode serve` (`server.rs`); a thread's
   `link.rs` stands in for the process other agents have.
@@ -594,7 +594,9 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "hand over" (a group chat's member, from the user) | @mentions the first other member, who answers after it; "slowly" has both read their `AGENTS.md` first, the other for a few seconds |
 | "only <another member>" (a group chat's member) | Calls `nothing_new`, which the chat leaves out |
 
-As `claude auth login` and `agy acp --login` it takes any code without "wrong" in it.
+As `claude auth login` and `agy login` it takes any code without "wrong" in it. Without `--no-browser`,
+`agy login` waits for Google's page to come back to it instead: paste the address in the link's
+`redirect_uri` with `?code=any&state=` and the link's `state`.
 
 `scripts/fake-opencode` stands in for `opencode`: its server, with sessions, approvals, subagents
 that work in the background, compaction, skills and sign-ins. It knows "run greet.py", "which color",
