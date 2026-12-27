@@ -1,0 +1,141 @@
+diff --git a/src/input/base/element.rs b/src/input/base/element.rs
+index 2e23301..63cae7a 100644
+--- a/src/input/base/element.rs
++++ b/src/input/base/element.rs
+@@ -732,9 +732,21 @@ impl<M: InputModeKind> TextElement<M> {
+         bounds: &Bounds<Pixels>,
+     ) -> Option<Path<Pixels>> {
+         let corners = Self::layout_range_corners(&range, last_layout)?;
+-        let points = frame_outline_points(&corners);
+         let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
+         let mut builder = gpui::PathBuilder::fill();
++        // Letters of two directions can stand apart on one row.
++        let apart = |pair: &[Corners<Point<Pixels>>]| pair[0].top_left.y == pair[1].top_left.y;
++        if corners.windows(2).any(apart) {
++            for corners in &corners {
++                builder.move_to(origin + corners.top_left);
++                builder.line_to(origin + corners.top_right);
++                builder.line_to(origin + corners.bottom_right);
++                builder.line_to(origin + corners.bottom_left);
++                builder.close();
++            }
++            return builder.build().ok();
++        }
++        let points = frame_outline_points(&corners);
+         builder.move_to(origin + *points.first()?);
+         for point in points.iter().skip(1) {
+             builder.line_to(origin + *point);
+@@ -775,6 +787,25 @@ impl<M: InputModeKind> TextElement<M> {
+                 let newline = is_last && range.start <= end && range.end > end;
+                 if start_ix < end_ix || newline {
+                     let indent = if row == 0 { px(0.) } else { line.wrap_indent };
++                    let spans = shaped.right_to_left_spans(start_ix.min(end) - offset..end_ix - offset);
++                    if let Some(spans) = spans.filter(|spans| !spans.is_empty()) {
++                        corners.extend(spans.into_iter().map(|span| {
++                            let left = alignment + indent + span.start;
++                            let mut right = alignment + indent + span.end;
++                            if newline && span.end >= shaped.width {
++                                right += last_layout.space_width;
++                            }
++                            Corners {
++                                top_left: point(left, y),
++                                top_right: point(right, y),
++                                bottom_left: point(left, y + last_layout.line_height),
++                                bottom_right: point(right, y + last_layout.line_height),
++                            }
++                        }));
++                        offset = end;
++                        y += last_layout.line_height;
++                        continue;
++                    }
+                     let left = alignment + indent + shaped.x_for_index(start_ix.min(end) - offset);
+                     let right = alignment
+                         + indent
+@@ -2067,6 +2098,16 @@ impl<M: InputModeKind> TextElement<M> {
+ 
+             let mut wrapped_lines: SmallVec<[ShapedLine; 1]> = SmallVec::with_capacity(1);
+             let mut line_has_background = false;
++            // A row of a paragraph reads the way the paragraph does, whatever letters it has.
++            let turned = line_item.wrapped_lines.len() > 1 && gpui::reads_from_right_to_left(&line_text);
++            let paragraph = turned.then(|| {
++                let runs = runs_for_range(runs, run_offset, &(0..line_text.len()));
++                let text: SharedString = line_text.clone().into();
++                let runs = align_runs_to_char_boundaries(&text, &runs).unwrap_or(runs);
++                window
++                    .text_system()
++                    .shape_line(text, font_size, &runs, None)
++            });
+ 
+             for range in &line_item.wrapped_lines {
+                 let line_runs = runs_for_range(runs, run_offset, &range);
+@@ -2086,6 +2127,10 @@ impl<M: InputModeKind> TextElement<M> {
+                 let shaped_line = window
+                     .text_system()
+                     .shape_line(sub_line, font_size, &line_runs, None);
++                let shaped_line = match &paragraph {
++                    Some(paragraph) => paragraph.order_row(range.clone(), shaped_line),
++                    None => shaped_line,
++                };
+ 
+                 line_has_background |= has_background(&line_runs);
+                 wrapped_lines.push(shaped_line);
+diff --git a/src/input/editor/display_map/inline_line.rs b/src/input/editor/display_map/inline_line.rs
+index b45fd3b..c748154 100644
+--- a/src/input/editor/display_map/inline_line.rs
++++ b/src/input/editor/display_map/inline_line.rs
+@@ -59,6 +59,38 @@ impl InputLine {
+             }
+         }
+     }
++    /// Where the letters of a range stand, when any on the line reads from right to left.
++    pub(crate) fn right_to_left_spans(&self, range: Range<usize>) -> Option<Vec<Range<Pixels>>> {
++        match &self.content {
++            Content::Text(line) => line
++                .reads_from_right_to_left()
++                .then(|| line.spans(range)),
++            Content::Inline(fragments) => {
++                let reads = |f: &InlineFragment| {
++                    f.text
++                        .as_ref()
++                        .is_some_and(ShapedLine::reads_from_right_to_left)
++                };
++                fragments.iter().any(reads).then(|| {
++                    let mut spans = Vec::new();
++                    for f in fragments {
++                        let start = range.start.max(f.range.start);
++                        let end = range.end.min(f.range.end);
++                        if start >= end {
++                            continue;
++                        }
++                        let Some(line) = &f.text else {
++                            spans.push(f.x..f.x + f.width);
++                            continue;
++                        };
++                        let inside = line.spans(start - f.range.start..end - f.range.start);
++                        spans.extend(inside.iter().map(|span| f.x + span.start..f.x + span.end));
++                    }
++                    spans
++                })
++            }
++        }
++    }
+     pub(crate) fn closest_index_for_x(&self, x: Pixels) -> usize {
+         match &self.content {
+             Content::Text(line) => line.closest_index_for_x(x),
+diff --git a/src/text_selection.rs b/src/text_selection.rs
+index 2828822..1fd4359 100644
+--- a/src/text_selection.rs
++++ b/src/text_selection.rs
+@@ -484,6 +484,12 @@ fn selection_range_for_run(
+     if band_top < rows_top && band_bottom >= rows_bottom {
+         return Some(0..run.text.len());
+     }
++    if let Some(range) = run
++        .layout
++        .right_to_left_selection(selection_start, selection_end)
++    {
++        return (!range.is_empty()).then_some(range);
++    }
+ 
+     let mut range = None;
+     for (offset, character) in run.text.char_indices() {

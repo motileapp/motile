@@ -323,7 +323,7 @@ close button), and a list's rows are tiles of their own with no lines between th
 The Mac app in Rust, the client on Linux and Windows. A Cargo workspace of its own: run `cargo`
 from `apps/gpui`. `scripts/package.sh` builds what a release carries.
 
-GPUI and wgpu carry patches of ours in `patches/`. `scripts/patch-crates.sh` unpacks them into
+GPUI, GPUI Kit's base and wgpu carry patches of ours in `patches/`. `scripts/patch-crates.sh` unpacks them into
 the repo's `build/patched`; run it before `cargo`. To change a patch, edit its crate there, then run
 `scripts/patch-crates.sh --save`.
 

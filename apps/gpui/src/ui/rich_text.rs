@@ -547,6 +547,12 @@ impl RichText {
     }
 
     fn paint_selection(layout: &TextLayout, range: Range<usize>, color: Hsla, window: &mut Window) {
+        if layout.line_layouts().iter().any(|line| line.reading_order.is_some()) {
+            for quad in right_to_left_selection(layout, range) {
+                window.paint_quad(fill(quad, color));
+            }
+            return;
+        }
         let (Some(start), Some(end)) = (layout.position_for_index(range.start), layout.position_for_index(range.end))
         else {
             return;
@@ -798,14 +804,18 @@ impl Element for RichText {
 fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels) -> Vec<(Pixels, Pixels, Pixels)> {
     let Some(line) = layout.line_layout_for_index(range.start) else { return Vec::new() };
     let line_start = text[..range.start.min(text.len())].rfind('\n').map_or(0, |at| at + 1);
-    let breaks: Vec<usize> = line
-        .wrap_boundaries
-        .iter()
-        .filter_map(|wrap| line.unwrapped_layout.runs.get(wrap.run_ix)?.glyphs.get(wrap.glyph_ix))
-        .map(|glyph| line_start + glyph.index)
-        .filter(|at| *at > range.start && *at < range.end)
-        .collect();
     let left = layout.bounds().left();
+    if let Some(rows) = &line.reading_order {
+        let Some(first) = layout.position_for_index(line_start) else { return Vec::new() };
+        let within = range.start - line_start..range.end - line_start;
+        let spans = rows.iter().enumerate().flat_map(|(row, order)| {
+            let top = first.y + layout.line_height() * row as f32;
+            order.spans(within.clone()).into_iter().map(move |span| (left + span.start, left + span.end, top))
+        });
+        return spans.collect();
+    }
+    let breaks: Vec<usize> =
+        line.wrap_indices().map(|at| line_start + at).filter(|at| *at > range.start && *at < range.end).collect();
     let starts = std::iter::once(range.start).chain(breaks.iter().copied());
     let ends = breaks.iter().copied().chain(std::iter::once(range.end));
     starts
@@ -825,6 +835,59 @@ fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels
             (end.x > from_x).then_some((from_x, end.x, end.y))
         })
         .collect()
+}
+
+/// What a selection lights in text with letters that read from right to left: they can stand apart
+/// on a line, and a line the selection goes on past is lit to the edge it goes on at.
+fn right_to_left_selection(layout: &TextLayout, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+    let bounds = layout.bounds();
+    let line_height = layout.line_height();
+    let (mut lit, mut top, mut line_start) = (Vec::new(), bounds.top(), 0);
+    for line in layout.line_layouts() {
+        let starts: Vec<usize> = std::iter::once(0).chain(line.wrap_indices()).collect();
+        let ends = starts.iter().skip(1).copied().chain(std::iter::once(line.len()));
+        for (row, (start, end)) in starts.iter().copied().zip(ends).enumerate() {
+            let row_top = top;
+            top += line_height;
+            let (start, end) = (line_start + start, line_start + end);
+            if range.end <= start || range.start > end {
+                continue;
+            }
+            let selected = range.start.max(start) - line_start..range.end.min(end) - line_start;
+            let order = line.reading_order.as_ref().and_then(|rows| rows.get(row));
+            let shaped = &line.unwrapped_layout;
+            let mut spans = match order {
+                Some(order) => order.spans(selected),
+                None => {
+                    let left = shaped.x_for_index(starts[row]);
+                    vec![shaped.x_for_index(selected.start) - left..shaped.x_for_index(selected.end) - left]
+                }
+            };
+            let (before, after) = (range.start < start, range.end > end);
+            let turned = order.is_some_and(|order| order.right_to_left());
+            let (left, right) = if turned { (after, before) } else { (before, after) };
+            if let Some(first) = spans.first_mut().filter(|_| left) {
+                first.start = px(0.);
+            }
+            if let Some(last) = spans.last_mut().filter(|_| right) {
+                last.end = bounds.size.width;
+            }
+            lit.extend(spans.into_iter().map(|span| {
+                let left = bounds.left();
+                Bounds::from_corners(point(left + span.start, row_top), point(left + span.end, row_top + line_height))
+            }));
+        }
+        line_start += line.len() + 1;
+    }
+    lit
+}
+
+/// Where what is drawn over a range of the text starts: at its left, whichever way it reads.
+pub fn left_of(layout: &TextLayout, range: Range<usize>) -> Option<Point<Pixels>> {
+    let start = layout.position_for_index(range.start)?;
+    let Some(_) = layout.line_layout_for_index(range.start)?.reading_order.as_ref() else { return Some(start) };
+    let spans = line_spans(&layout.text(), layout, range, px(0.));
+    spans.first().map(|(left, _, top)| point(*left, *top))
 }
 
 /// Whether the address is a chip's: a thread's, a reply's, a file's, a model's, a server's or a
@@ -1560,6 +1623,220 @@ pub(crate) mod tests {
         }
     }
 
+    /// Text in a column of a width, with a link and the ranges finding found in it.
+    struct Column {
+        text: &'static str,
+        width: f32,
+        link: Range<usize>,
+        opened: Rc<RefCell<usize>>,
+        layout: Rc<RefCell<Option<TextLayout>>>,
+    }
+
+    impl Render for Column {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let opened = self.opened.clone();
+            let links = vec![(self.link.clone(), "https://motile.app".to_string())];
+            let text = RichText::new("column", self.text).links(links, move |_, _, _| *opened.borrow_mut() += 1);
+            self.layout.replace(Some(text.text_layout()));
+            div()
+                .font_family(crate::theme::UI_FONT)
+                .text_size(TextSize::Md)
+                .line_height(px(20.))
+                .w(px(self.width))
+                .child(gpui_kit::base::TextSelectionLayer)
+                .child(text)
+        }
+    }
+
+    struct Shown {
+        cx: HeadlessAppContext,
+        window: WindowHandle<Column>,
+        layout: TextLayout,
+        opened: Rc<RefCell<usize>>,
+    }
+
+    fn column(text: &'static str, width: f32, link: Range<usize>) -> Option<Shown> {
+        let (layout, opened) = (Rc::new(RefCell::new(None)), Rc::new(RefCell::new(0)));
+        let (shared, counted) = (layout.clone(), opened.clone());
+        let (mut cx, window) = headless_window(move |_| Column { text, width, link, opened: counted, layout: shared })?;
+        draw(&mut cx, window);
+        let layout = layout.borrow().clone().expect("a layout");
+        Some(Shown { cx, window, layout, opened })
+    }
+
+    /// Where the words are drawn, one stretch for each line they are on.
+    fn drawn(text: &str, layout: &TextLayout, words: &str) -> Vec<Bounds<Pixels>> {
+        let start = text.find(words).expect("the words");
+        let spans = line_spans(text, layout, start..start + words.len(), px(0.));
+        spans
+            .into_iter()
+            .map(|(left, right, top)| Bounds::from_corners(point(left, top), point(right, top + px(20.))))
+            .collect()
+    }
+
+    const TURNED: &str = "שלום עולם זה טקסט server ארוך יותר";
+
+    #[test]
+    fn words_stay_whole_in_every_script_that_has_spaces() {
+        let texts = [
+            TURNED,
+            "مرحبا بالعالم هذا نص أطول من سطر واحد",
+            "كِتَابٌ جَدِيدٌ عَلَى الطَّاوِلَةِ",
+            "می‌خواهم کتاب‌ها را بخوانم",
+            "ο διακομιστής ξεκινά πάλι",
+            "սերվերը նորից սկսվում է",
+            "სერვერი თავიდან იწყება",
+            "सर्वर फिर से शुरू होता है",
+            "서버가 다시 시작됩니다 그리고",
+            "ශ්‍රී ලංකාව ශ්‍රී ලංකාව",
+            "cafe\u{301} nai\u{308}ve re\u{301}sume\u{301} deja\u{300}",
+        ];
+        for text in texts {
+            let mut wraps = 0;
+            for width in [90., 110., 130., 150., 180.] {
+                let Some(Shown { layout, .. }) = column(text, width, 0..0) else { return };
+                let wrapped = layout.wrapped_text();
+                wraps += wrapped.matches('\n').count();
+                let widest = text.split(' ').map(|word| drawn(text, &layout, word)[0].size.width).max();
+                if widest > Some(px(width)) {
+                    continue;
+                }
+                assert_eq!(wrapped.replace(" \n", " "), text, "at {width}");
+            }
+            assert!(wraps > 0, "{text}");
+        }
+    }
+
+    #[test]
+    fn chinese_japanese_and_thai_wrap_between_letters() {
+        for text in
+            ["这是一个很长的句子没有空格也会换行", "これは長い文章で空白がありません", "ภาษาไทยไม่มีช่องว่างระหว่างคำ"]
+        {
+            let Some(Shown { layout, .. }) = column(text, 90., 0..0) else { return };
+            assert!(layout.wrapped_text().contains('\n'), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_right_to_left_line_holds_the_next_words_from_its_right() {
+        let Some(Shown { layout, .. }) = column(TURNED, 130., 0..0) else { return };
+        let places: Vec<_> = TURNED.split(' ').map(|word| drawn(TURNED, &layout, word)).collect();
+        assert!(places.iter().all(|place| place.len() == 1), "a word is on two lines: {places:?}");
+        let words: Vec<_> = places.iter().map(|place| place[0]).collect();
+        assert!(words.last().is_some_and(|last| last.top() > words[0].top()));
+        for pair in words.windows(2) {
+            let next_line = pair[1].top() == pair[0].top() + px(20.);
+            assert!(next_line || (pair[1].top() == pair[0].top() && pair[1].right() < pair[0].left()), "{words:?}");
+        }
+    }
+
+    #[test]
+    fn a_wrapped_right_to_left_link_opens_where_its_words_are_drawn() {
+        let link = "server ארוך";
+        let start = TURNED.find(link).expect("the link");
+        let Some(mut shown) = column(TURNED, 130., start..start + link.len()) else { return };
+        for (words, opens) in [("server", 1), ("ארוך", 1), ("שלום", 0), ("יותר", 0)] {
+            *shown.opened.borrow_mut() = 0;
+            let place = drawn(TURNED, &shown.layout, words)[0];
+            send(&mut shown.cx, shown.window, click_at(place.center()));
+            draw(&mut shown.cx, shown.window);
+            assert_eq!(*shown.opened.borrow(), opens, "{words}");
+        }
+    }
+
+    #[test]
+    fn a_selection_copies_the_right_to_left_words_it_is_dragged_over() {
+        let Some(mut shown) = column(TURNED, 130., 0..0) else { return };
+        for words in ["עולם זה", "עולם זה טקסט server", "server ארוך", "server"] {
+            let (first, last) =
+                (words.split(' ').next().expect("a word"), words.split(' ').next_back().expect("a word"));
+            let (from, to) = (drawn(TURNED, &shown.layout, first)[0], drawn(TURNED, &shown.layout, last)[0]);
+            let side = |word: &str, place: Bounds<Pixels>, starts: bool| {
+                let left = word.is_ascii() == starts;
+                point(if left { place.left() + px(1.) } else { place.right() - px(1.) }, place.center().y)
+            };
+            let (from, to) = (side(first, from, true), side(last, to, false));
+            let press =
+                MouseDownEvent { position: from, button: MouseButton::Left, click_count: 1, ..Default::default() };
+            let drag = MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), ..Default::default() };
+            let events = vec![
+                PlatformInput::MouseMove(MouseMoveEvent { position: from, ..Default::default() }),
+                PlatformInput::MouseDown(press),
+                PlatformInput::MouseMove(drag),
+            ];
+            send(&mut shown.cx, shown.window, events);
+            draw(&mut shown.cx, shown.window);
+            let release = MouseUpEvent { position: to, button: MouseButton::Left, ..Default::default() };
+            let copied = shown
+                .cx
+                .update_window(shown.window.into(), |_, window, cx| TextSelection::selected_text(window, cx))
+                .expect("the selection");
+            assert_eq!(copied, words);
+            send(&mut shown.cx, shown.window, vec![PlatformInput::MouseUp(release)]);
+        }
+    }
+
+    const LETTERS: &str = "אב גד xyz הו";
+
+    /// The letters of each line of `LETTERS` from its left, wrapped at 60, where a letter is 10
+    /// wide and the unwrapped line has them in the order a platform gave them.
+    fn rows(order: &[usize]) -> Vec<Vec<usize>> {
+        let starts: Vec<usize> = LETTERS.char_indices().map(|(index, _)| index).collect();
+        let glyphs = order.iter().enumerate().map(|(at, letter)| ShapedGlyph {
+            id: GlyphId(*letter as u32),
+            position: point(px(at as f32 * 10.), px(0.)),
+            index: starts[*letter],
+            is_emoji: false,
+        });
+        let line = LineLayout {
+            font_size: px(14.),
+            width: px(order.len() as f32 * 10.),
+            ascent: px(10.),
+            descent: px(4.),
+            runs: vec![ShapedRun { font_id: FontId(0), glyphs: glyphs.collect() }],
+            len: LETTERS.len(),
+        };
+        let wrapped = line.wrap_in_reading_order(LETTERS, &[], &[], Some(px(60.)), None);
+        let mut rows = vec![Vec::new()];
+        for (run_ix, run) in wrapped.unwrapped_layout.runs.iter().enumerate() {
+            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+                if wrapped.wrap_boundaries.contains(&WrapBoundary { run_ix, glyph_ix }) {
+                    rows.push(Vec::new());
+                }
+                rows.last_mut().expect("a row").push(glyph.id.0 as usize);
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn wrapped_lines_keep_the_order_the_platform_gave_their_letters() {
+        let read_from_the_right = [11, 10, 9, 6, 7, 8, 5, 4, 3, 2, 1, 0];
+        assert_eq!(rows(&read_from_the_right), [vec![5, 4, 3, 2, 1, 0], vec![11, 10, 9, 6, 7, 8]]);
+        let direct_write_reads_from_the_left = [4, 3, 2, 1, 0, 5, 6, 7, 8, 9, 11, 10];
+        assert_eq!(rows(&direct_write_reads_from_the_left), [vec![4, 3, 2, 1, 0, 5], vec![6, 7, 8, 9, 11, 10]]);
+        let as_written = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+        assert_eq!(rows(&as_written), [vec![0, 1, 2, 3, 4, 5], vec![6, 7, 8, 9, 10, 11]]);
+    }
+
+    #[test]
+    fn a_composers_row_reads_the_way_its_paragraph_does() {
+        let Some((mut cx, window)) = headless_window(|_| Lined(TURNED, 300.)) else { return };
+        cx.update_window(window.into(), |_, window, _| {
+            let shape = |text: &'static str| {
+                let run = TextRun { len: text.len(), ..window.text_style().to_run(0) };
+                window.text_system().shape_line(text.into(), px(14.), &[run], None)
+            };
+            let start = TURNED.find("server").expect("the word");
+            let row = shape(TURNED).order_row(start..TURNED.len(), shape(&TURNED[start..]));
+            let server = row.spans(0.."server".len());
+            assert!(server.len() == 1 && server[0].end == row.width, "{server:?} of {:?}", row.width);
+            assert_eq!(row.x_for_index(row.len()), px(0.));
+            assert_eq!(row.closest_index_for_x(px(0.)), row.len());
+        })
+        .expect("a window");
+    }
+
     #[test]
     fn a_wrapped_line_starts_at_a_word() {
         let text = "aaaa bbbb cccc dddd";
@@ -1794,12 +2071,7 @@ fn line_below(layout: &TextLayout, y: Pixels) -> Option<usize> {
     let mut top = layout.bounds().top();
     let mut start = 0;
     for line in layout.line_layouts() {
-        let wraps = line
-            .wrap_boundaries
-            .iter()
-            .filter_map(|wrap| line.unwrapped_layout.runs.get(wrap.run_ix)?.glyphs.get(wrap.glyph_ix))
-            .map(|glyph| glyph.index);
-        for at in std::iter::once(0).chain(wraps) {
+        for at in std::iter::once(0).chain(line.wrap_indices()) {
             if top >= y {
                 return Some(start + at);
             }

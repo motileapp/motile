@@ -138,8 +138,7 @@ fn cell_widths(cell: CellText, size: Pixels, window: &Window) -> (f32, f32) {
     let room = |word: &Range<usize>| {
         rooms.iter().filter(|at| word.contains(at) || **at == word.end).count() as f32 * f32::from(TINT_PAD)
     };
-    let word =
-        widest_word(&text, |word| f32::from(line.x_for_index(word.end) - line.x_for_index(word.start)) + room(&word));
+    let word = widest_word(&text, |word| f32::from(line.width_of(word.clone())) + room(&word));
     (word, f32::from(line.width) + rooms.len() as f32 * f32::from(TINT_PAD))
 }
 
