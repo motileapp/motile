@@ -16,7 +16,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.motile.platform.Platform
@@ -90,7 +89,7 @@ fun TableView(
                 val heights = placed.map { row -> (row.maxOfOrNull { it.height } ?: 0) + 2 * rowPadding + line }
                 rowEnds.clear()
                 heights.runningReduce(Int::plus).forEach { rowEnds += it }
-                layout(widths.sum(), constraints.constrainHeight(heights.sum())) {
+                layout(widths.sum(), heights.sum().coerceAtMost(constraints.maxHeight)) {
                     var y = 0
                     placed.forEachIndexed { row, cells ->
                         var x = 0

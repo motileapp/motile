@@ -61,7 +61,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.UiAlign
@@ -351,7 +350,7 @@ private class TablePolicy(val columns: Int, val caps: List<Float>) : MeasurePoli
         val rows = measurables.indices.chunked(columns)
         val heights = rows.map { row -> row.maxOf { measurables[it].maxIntrinsicHeight(widths[it % columns]) } }
         val placeables = measurables.mapIndexed { index, cell -> cell.measure(Constraints.fixed(widths[index % columns], heights[index / columns])) }
-        return layout(widths.sum(), constraints.constrainHeight(heights.sum())) {
+        return layout(widths.sum(), heights.sum().coerceAtMost(constraints.maxHeight)) {
             var y = 0
             rows.forEachIndexed { row, cells ->
                 var x = 0

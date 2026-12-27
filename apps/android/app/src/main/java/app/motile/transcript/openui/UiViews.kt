@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
@@ -347,7 +346,7 @@ private fun UiCarousel(node: UiNode, kind: UiKind.Carousel) {
             .fillMaxWidth()
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints.copy(maxHeight = Constraints.Infinity, minHeight = 0))
-                layout(placeable.width, constraints.constrainHeight(placeable.height - bleedPx * 2)) { placeable.place(0, -bleedPx) }
+                layout(placeable.width, max(0, placeable.height - bleedPx * 2).coerceAtMost(constraints.maxHeight)) { placeable.place(0, -bleedPx) }
             }
             .horizontalScroll(scroll, flingBehavior = fling)
             .padding(vertical = bleed),

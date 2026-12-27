@@ -31,7 +31,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import app.motile.core.UiKind
 import app.motile.core.UiNode
@@ -87,7 +86,7 @@ fun UiFlashcard(node: UiNode, kind: UiKind.Flashcard) {
         val width = constraints.maxWidth
         val height = max(max(168.dp.roundToPx(), constraints.minHeight), measurables.maxOf { it.maxIntrinsicHeight(width) })
         val face = measurables[if (look.back) 1 else 0].measure(Constraints.fixed(width, height))
-        layout(width, constraints.constrainHeight(height)) { face.place(0, 0) }
+        layout(width, height.coerceAtMost(constraints.maxHeight)) { face.place(0, 0) }
     }
 }
 

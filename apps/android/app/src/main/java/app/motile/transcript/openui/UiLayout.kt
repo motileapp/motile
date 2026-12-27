@@ -16,7 +16,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import app.motile.core.UiAlign
 import app.motile.core.UiBasis
@@ -113,7 +112,7 @@ private class ColumnPolicy(
             else -> 0
         }
         val between = if (justify == UiJustify.Between && measurables.size > 1) free / (measurables.size - 1) else 0
-        return layout(width, constraints.constrainHeight(height)) {
+        return layout(width, height.coerceAtMost(constraints.maxHeight)) {
             placeables.forEachIndexed { index, placeable ->
                 placeable ?: return@forEachIndexed
                 y += space(index) + if (index > 0) between else 0
@@ -284,7 +283,7 @@ private class RowPolicy(
         val heights = plan.lines.map { range -> range.maxOfOrNull { placeables[it]!!.height } ?: 0 }
         val content = heights.sum() + gapPx * max(0, plan.lines.size - 1)
         val height = if (constraints.hasFixedHeight) constraints.maxHeight else max(content, constraints.minHeight)
-        return layout(width, constraints.constrainHeight(height)) {
+        return layout(width, height.coerceAtMost(constraints.maxHeight)) {
             var y = 0
             plan.lines.forEachIndexed { line, range ->
                 val lineHeight = if (fixedHeight) height else heights[line]
@@ -385,7 +384,7 @@ private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: F
             measurable.measure(if (stretches(index)) Constraints.fixed(cellWidth, rowHeight) else Constraints(cellWidth, cellWidth, 0, rowHeight))
         }
         val height = heights.sum() + (gapPx * max(0, heights.size - 1)).roundToInt()
-        return layout(width, constraints.constrainHeight(height)) {
+        return layout(width, max(height, constraints.minHeight).coerceAtMost(constraints.maxHeight)) {
             var y = 0f
             heights.forEachIndexed { row, rowHeight ->
                 for (column in 0 until count) {

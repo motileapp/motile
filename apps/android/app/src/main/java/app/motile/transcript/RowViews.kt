@@ -88,7 +88,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.motile.core.Activity
@@ -295,7 +294,7 @@ private fun MessageParagraphs(text: AnnotatedString, found: List<FoundSpan>, onC
         val below = if (fit?.ownLine == true) ChatText.room(this).stampBelowText.roundToPx() else 0
         val height = placeables.sumOf { it.height } + gap * (placeables.size - 1).coerceAtLeast(0) + below
         // Compose centres what is taller than its room, and a cut message shows its start.
-        layout(width, constraints.constrainHeight(height)) {
+        layout(width, height.coerceAtMost(constraints.maxHeight)) {
             var y = 0
             for (placeable in placeables) {
                 placeable.place(0, y)
