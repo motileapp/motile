@@ -964,7 +964,8 @@ object TextMarks {
         var at = 0
         for (chip in piece.getStringAnnotations(written, 0, piece.length).sortedBy { it.start }) {
             if (chip.start < at) continue
-            out.append(piece, at, chip.start).append(chip.item)
+            out.append(piece, at, chip.start)
+            if (SkillChip.isSeen(piece.text.substring(chip.start, chip.end))) out.append(chip.item)
             at = chip.end
         }
         out.append(piece, at, piece.length).toString()
