@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,26 @@ fun AttachedFiles(files: List<AttachedFile>, modifier: Modifier = Modifier, show
         }
         val named = files.filter { !it.pictured }
         if (named.isNotEmpty()) AttachedCards(named, surface)
+    }
+}
+
+/** Has the message's marks open its files, as presses on their tiles and their cards do. */
+@Composable
+fun OpensAttachments(text: MessageText, files: List<AttachedFile>, shownIn: ShownIn? = null) {
+    val store = LocalStore.current
+    val actions = LocalTranscript.current
+    SideEffect {
+        text.openAttachment = opens@{ index ->
+            val file = files.getOrNull(index) ?: return@opens
+            if (file.pictured) {
+                val pictured = files.filter { it.pictured }
+                return@opens actions.viewMedia(pictured.mapNotNull { it.viewed(shownIn) }, files.take(index).count { it.pictured })
+            }
+            val sent = file.download ?: return@opens
+            val state = FileDownloads.state(sent.id, store)
+            if (state is FileDownloads.State.Fetching || state is FileDownloads.State.Failed && !store.fetchesAgain) return@opens
+            pressFile(sent, state, store)
+        }
     }
 }
 

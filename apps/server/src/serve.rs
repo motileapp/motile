@@ -2,6 +2,7 @@
 //! server's account; every stream on it carries one request. The account's other servers connect on
 //! `LINK_ALPN`, for what their agents do here and this server's agents do there.
 
+use std::net::{IpAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
-use iroh::{Endpoint, SecretKey};
+use iroh::{Endpoint, SecretKey, TransportAddr};
 use motile_protocol::activity;
 use motile_protocol::frame::{read_frame, write_frame, write_frame_packed};
 use motile_protocol::identity::DeviceKey;
@@ -99,6 +100,14 @@ struct Caller {
 }
 
 impl Caller {
+    /// The client runs on this machine, so its browser reaches what listens here.
+    fn is_on_this_machine(&self) -> bool {
+        self.connection.paths().iter().any(|path| match path.remote_addr() {
+            TransportAddr::Ip(address) => is_own_address(address.ip()),
+            _ => false,
+        })
+    }
+
     fn sender(&self) -> Sender {
         let paths = self.connection.paths();
         let selected = paths.iter().find(|path| path.is_selected());
@@ -110,6 +119,11 @@ impl Caller {
             rtt_ms: selected.map(|path| path.rtt().as_millis().min(u128::from(u32::MAX)) as u32),
         }
     }
+}
+
+/// Only an address of this machine can be listened on.
+fn is_own_address(address: IpAddr) -> bool {
+    UdpSocket::bind((address.to_canonical(), 0)).is_ok()
 }
 
 /// Active client connections, so a planned restart can close them with `RESTARTING_CLOSE`.
@@ -607,7 +621,9 @@ impl Server {
             Request::SaveAgentAccount { account } => hub.save_agent_account(account).await.map(|_| Message::Ok),
             Request::RemoveAgentAccount { id } => hub.remove_agent_account(&id).await.map(|_| Message::Ok),
             Request::MakeAgentAccountDefault { id } => hub.make_agent_account_default(&id).map(|_| Message::Ok),
-            Request::StartSignIn { account, provider } => hub.start_sign_in(account, provider).await,
+            Request::StartSignIn { account, provider } => {
+                hub.start_sign_in(account, provider, caller.is_on_this_machine()).await
+            }
             Request::SignInProviders { account } => hub.sign_in_providers(account).await,
             Request::SignOutOfProvider { account, provider } => hub.sign_out_of_provider(account, &provider).await,
             Request::FinishSignIn { id, code, account } => hub.finish_sign_in(&id, &code, account).await,
@@ -1270,7 +1286,17 @@ async fn follow_with<T: Clone>(
 mod tests {
     use motile_protocol::identity::DeviceKey;
 
-    use super::{BindOptions, bind, installs};
+    use super::{BindOptions, bind, installs, is_own_address};
+
+    #[test]
+    fn only_this_machines_addresses_are_its_own() {
+        for own in ["127.0.0.1", "::ffff:127.0.0.1"] {
+            assert!(is_own_address(own.parse().unwrap()), "{own}");
+        }
+        for other in ["192.0.2.1", "2001:db8::1"] {
+            assert!(!is_own_address(other.parse().unwrap()), "{other}");
+        }
+    }
 
     #[test]
     fn a_newer_release_takes_the_place_of_one_that_waits_and_nothing_older_does() {

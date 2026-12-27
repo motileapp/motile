@@ -14,12 +14,24 @@ use serde::{Deserialize, Serialize};
 
 use super::{ListedDraft, Selection, Store, UndoKind, UndoNotice};
 use crate::models::{ModelInfoExt, Server, ThreadInfo, now};
+use crate::prefs::Prefs;
 use crate::ui::GatewayMark;
 
 const DELETION_OFFER: &str = "deletionOffer";
-/// Whether the Bots and the Threads shelves at the top are open.
+/// Whether each shelf is open.
 pub const BOTS_EXPANDED: &str = "sidebar.botsExpanded";
 pub const THREADS_EXPANDED: &str = "sidebar.threadsExpanded";
+pub const WORKING_EXPANDED: &str = "sidebar.workingExpanded";
+pub const SLEEPING_EXPANDED: &str = "sidebar.sleepingExpanded";
+pub const SNOOZED_EXPANDED: &str = "sidebar.snoozedExpanded";
+pub const ARCHIVED_EXPANDED: &str = "sidebar.doneExpanded";
+
+/// Whether the shelf of the key is open. The awake bots, the active and the working threads and
+/// the sleeping bots are, until the user closes them.
+pub fn shelf_expanded(prefs: &Prefs, key: &str) -> bool {
+    let open = [BOTS_EXPANDED, THREADS_EXPANDED, WORKING_EXPANDED, SLEEPING_EXPANDED].contains(&key);
+    prefs.get(key).unwrap_or(open)
+}
 
 /// How long the offer to undo stays once the pointer isn't on it.
 pub(super) const UNDO_FOR: Duration = Duration::from_secs(10);
@@ -56,6 +68,8 @@ pub struct SidebarState {
     /// pull request's end last archived, the one opened from the search, or the one just started.
     /// It stays until another is opened.
     pub revealed_thread_id: Option<String>,
+    /// The row the keys last opened, which the sidebar keeps in sight until another is opened.
+    pub stepped_to: Option<Selection>,
     /// What the threads are searched for. Their messages are searched on the servers.
     pub search: String,
     pub message_search: MessageSearch,
@@ -320,10 +334,45 @@ impl Store {
     /// The bots and the active threads in the sidebar's order, those of the shelves that are open.
     pub fn top_threads(&self) -> impl Iterator<Item = &ThreadInfo> {
         let shelves = self.shows_top_shelves(&self.listed_drafts());
-        let open = |key| !shelves || self.prefs.get(key).unwrap_or(true);
+        let open = |key| !shelves || shelf_expanded(&self.prefs, key);
         let bots = if open(BOTS_EXPANDED) { self.bot_chats() } else { &[] };
         let threads = if open(THREADS_EXPANDED) { self.active_threads() } else { &[] };
         bots.iter().chain(threads)
+    }
+
+    /// The rows that open a draft or a thread, in the sidebar's order: those of the open shelves
+    /// and `kept`, which has its place on a closed one too, or what the search found.
+    pub(super) fn sidebar_rows(&self, kept: Option<&Selection>) -> Vec<Selection> {
+        if self.is_searching_threads() {
+            return self.search_results().iter().map(SearchResult::selection).collect();
+        }
+        let (drafts, starting) = (self.listed_drafts(), self.starting_drafts());
+        let lined = self.shows_top_shelves(&drafts);
+        let open = |key| shelf_expanded(&self.prefs, key);
+        let shelves: [(bool, &[ListedDraft], &[ThreadInfo]); 6] = [
+            (!lined || open(BOTS_EXPANDED), &[], self.bot_chats()),
+            (!lined || open(THREADS_EXPANDED), &drafts, self.active_threads()),
+            (open(WORKING_EXPANDED), &starting, self.working_threads()),
+            (open(SLEEPING_EXPANDED), &[], self.sleeping_chats()),
+            (open(SNOOZED_EXPANDED), &[], self.snoozed_threads()),
+            (open(ARCHIVED_EXPANDED), &[], self.archived_threads()),
+        ];
+        let rows = shelves.into_iter().flat_map(|(shown, drafts, threads)| {
+            let drafts = drafts.iter().map(|listed| Selection::Draft(listed.draft.id.clone()));
+            let threads = threads.iter().map(|thread| Selection::Thread(thread.id.clone()));
+            drafts.chain(threads).filter(move |row| shown || Some(row) == kept)
+        });
+        rows.collect()
+    }
+
+    /// Whether the sidebar lists anything to step to, on a closed shelf too.
+    pub fn has_steps(&self) -> bool {
+        if self.is_searching_threads() {
+            return self.found_threads() || !self.searched(self.listed_drafts(), self.trimmed_search()).is_empty();
+        }
+        self.all_threads().chain(self.bot_chats()).chain(self.sleeping_chats()).next().is_some()
+            || !self.listed_drafts().is_empty()
+            || !self.starting_drafts().is_empty()
     }
 
     /// Whether the user can move the thread among the others of its list: the awake bots, the

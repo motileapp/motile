@@ -295,6 +295,21 @@ enum ProgramFields {
     static let timerLabelGap: CGFloat = 2
     static let timerButtonGap: CGFloat = 8
 
+    private static func timerButtons(_ timer: UiKind.Timer) -> (toggle: CGFloat, reset: CGFloat) {
+        let symbol = ProgramStyle.symbolSize(.small)
+        let toggle = ControlView.width(title: timer.toggle.label, symbol: timer.toggle.icon != nil, size: .small, symbolSize: symbol)
+        let reset = ControlView.width(title: timer.reset.label, symbol: timer.reset.icon != nil, size: .small, symbolSize: symbol)
+        return (toggle, reset)
+    }
+
+    /// How wide a timer is with its buttons beside its time.
+    static func timerWidth(_ timer: UiKind.Timer) -> CGFloat {
+        let label = ProgramText.width(ProgramText.plain(timer.label ?? "", look: ProgramStyle.look(.label), color: Theme.foreground))
+        let time = ProgramText.width(ProgramText.plain(timer.time, look: ProgramStyle.look(.timer), color: Theme.foreground))
+        let buttons = timerButtons(timer)
+        return 2 * timerPadding.sides + max(label, time) + timerGap + buttons.toggle + timerButtonGap + buttons.reset
+    }
+
     static func timer(_ node: UiNode, _ timer: UiKind.Timer, width: CGFloat, env: ProgramEnv) -> ProgramBox {
         let room = max(0, width - 2 * timerPadding.sides)
         var texts: [String: ProgramTextPart] = [:]
@@ -314,9 +329,7 @@ enum ProgramFields {
             oneLine: true)
         read += look.lineHeight
         readWidth = min(room, max(readWidth, timeWidth))
-        let symbol = ProgramStyle.symbolSize(.small)
-        let toggle = ControlView.width(title: timer.toggle.label, symbol: timer.toggle.icon != nil, size: .small, symbolSize: symbol)
-        let reset = ControlView.width(title: timer.reset.label, symbol: timer.reset.icon != nil, size: .small, symbolSize: symbol)
+        let (toggle, reset) = timerButtons(timer)
         let buttons = toggle + timerButtonGap + reset
         let buttonHeight = ControlSize.small.height
         let side = readWidth + timerGap + buttons <= room
@@ -348,6 +361,16 @@ enum ProgramTable {
         let contentWidth: CGFloat
     }
 
+    /// Its texts, and how wide each column is at least and with nothing wrapped, which no width of the table changes.
+    struct Measured {
+        let headers: [NSAttributedString]
+        let cells: [[NSAttributedString?]]
+        let least: [CGFloat]
+        let most: [CGFloat]
+
+        var widest: CGFloat { most.reduce(0, +) }
+    }
+
     static func padding(narrow: Bool) -> (ends: CGFloat, sides: CGFloat) { narrow ? (6, 10) : (7, 12) }
     static let headerEnds: CGFloat = 8
     static let unknownLeast: CGFloat = 120
@@ -360,43 +383,14 @@ enum ProgramTable {
         let header = ProgramStyle.look(.caption)
         let body = ProgramStyle.look(.small)
         let cellEnv = env.inner
-        let count = max(table.columns.count, table.rows.map(\.count).max() ?? 0)
+        let measured = Self.measured(node, table, env: env)
+        let (headers, cells, least, most) = (measured.headers, measured.cells, measured.least, measured.most)
+        let count = headers.count
         guard count > 0 else { return ProgramBox(node, size: CGSize(width: width, height: 0), surface: env.surface) }
         let lead = { (column: Int) in column == 0 ? 0 : pad.sides }
         let sides = { (column: Int) in lead(column) + (column == count - 1 ? 0 : pad.sides) }
         let numeric = (0..<count).map { $0 < table.columns.count && table.columns[$0].numeric }
-        let headers = (0..<count).map { column -> NSAttributedString in
-            let title = column < table.columns.count ? table.columns[column].title : ""
-            return ProgramText.plain(title, look: header, color: Theme.mutedForeground, options: .init(alignment: numeric[column] ? .right : .natural, oneLine: true))
-        }
-        let cells: [[NSAttributedString?]] = table.rows.map { row in
-            (0..<count).map { column in
-                guard column < row.count, case .text(let text) = row[column] else { return nil }
-                let options = ProgramText.Options(digits: numeric[column], alignment: numeric[column] ? .right : .natural, oneLine: numeric[column])
-                return ProgramText.set(text.text, look: body, color: Theme.foreground, options: options)
-            }
-        }
-        var least = [CGFloat](repeating: 0, count: count)
-        var most = [CGFloat](repeating: 0, count: count)
-        for column in 0..<count {
-            let headerWidth = ProgramText.width(headers[column])
-            least[column] = headerWidth
-            most[column] = headerWidth
-            for (index, row) in table.rows.enumerated() {
-                if let text = cells[index][column] {
-                    let whole = ProgramText.width(text)
-                    most[column] = max(most[column], whole)
-                    least[column] = max(least[column], numeric[column] ? whole : widestWord(text))
-                } else if column < row.count, case .node(let cell) = row[column] {
-                    let natural = ProgramLayout.natural(cell.node, env: cellEnv)
-                    least[column] = max(least[column], natural.isFinite ? leastOfWords(cell.node) ?? natural : unknownLeast)
-                    most[column] = max(most[column], natural.isFinite ? natural : unknownMost)
-                }
-            }
-            least[column] += sides(column)
-            most[column] += sides(column)
-        }
-        let sumMost = most.reduce(0, +)
+        let sumMost = measured.widest
         let sumLeast = least.reduce(0, +)
         let widths: [CGFloat]
         if sumMost <= width {
@@ -460,6 +454,55 @@ enum ProgramTable {
         return ProgramBox(
             node, size: CGSize(width: width, height: y), children: boxes, origins: origins, surface: env.surface, texts: texts,
             extra: Layout(columns: columns, rows: rows, contentWidth: contentWidth))
+    }
+
+    /// Kept with the program's boxes, so that a row that asks for the table's width doesn't have it measured again.
+    static func measured(_ node: UiNode, _ table: UiKind.Table, env: ProgramEnv) -> Measured {
+        if let cached = env.cache?.table(node.id, narrow: env.narrow, generation: env.generation) { return cached }
+        let measured = measure(table, env: env)
+        env.cache?.keep(measured, for: node.id, narrow: env.narrow, generation: env.generation)
+        return measured
+    }
+
+    private static func measure(_ table: UiKind.Table, env: ProgramEnv) -> Measured {
+        let pad = padding(narrow: env.narrow)
+        let header = ProgramStyle.look(.caption)
+        let body = ProgramStyle.look(.small)
+        let count = max(table.columns.count, table.rows.map(\.count).max() ?? 0)
+        let sides = { (column: Int) in (column == 0 ? 0 : pad.sides) + (column == count - 1 ? 0 : pad.sides) }
+        let numeric = (0..<count).map { $0 < table.columns.count && table.columns[$0].numeric }
+        let headers = (0..<count).map { column -> NSAttributedString in
+            let title = column < table.columns.count ? table.columns[column].title : ""
+            return ProgramText.plain(title, look: header, color: Theme.mutedForeground, options: .init(alignment: numeric[column] ? .right : .natural, oneLine: true))
+        }
+        let cells: [[NSAttributedString?]] = table.rows.map { row in
+            (0..<count).map { column in
+                guard column < row.count, case .text(let text) = row[column] else { return nil }
+                let options = ProgramText.Options(digits: numeric[column], alignment: numeric[column] ? .right : .natural, oneLine: numeric[column])
+                return ProgramText.set(text.text, look: body, color: Theme.foreground, options: options)
+            }
+        }
+        var least = [CGFloat](repeating: 0, count: count)
+        var most = [CGFloat](repeating: 0, count: count)
+        for column in 0..<count {
+            let headerWidth = ProgramText.width(headers[column])
+            least[column] = headerWidth
+            most[column] = headerWidth
+            for (index, row) in table.rows.enumerated() {
+                if let text = cells[index][column] {
+                    let whole = ProgramText.width(text)
+                    most[column] = max(most[column], whole)
+                    least[column] = max(least[column], numeric[column] ? whole : widestWord(text))
+                } else if column < row.count, case .node(let cell) = row[column] {
+                    let natural = ProgramLayout.natural(cell.node, env: env.inner)
+                    least[column] = max(least[column], natural.isFinite ? leastOfWords(cell.node) ?? natural : unknownLeast)
+                    most[column] = max(most[column], natural.isFinite ? natural : unknownMost)
+                }
+            }
+            least[column] += sides(column)
+            most[column] += sides(column)
+        }
+        return Measured(headers: headers, cells: cells, least: least, most: most)
     }
 
     /// How narrow a component in a cell may be, wrapping between its words: a link's widest word with its arrow, a text's widest

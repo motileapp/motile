@@ -87,7 +87,7 @@ async fn run(asked: Option<PrivacyPane>) -> anyhow::Result<Permissions> {
         return Ok(std::fs::read(file).ok().and_then(|kept| serde_json::from_slice(&kept).ok()).unwrap_or(granted));
     }
     let program = std::env::current_exe()?;
-    let mut command = tokio::process::Command::new(program);
+    let mut command = crate::platform::command(program);
     command.arg(SUBCOMMAND).kill_on_drop(true);
     if let Some(pane) = asked {
         command.args(["--ask", pane.name()]);

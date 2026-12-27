@@ -46,7 +46,7 @@ pub(super) fn spawn(folder: &Path, mut variables: HashMap<String, String>, size:
     }
     let shell =
         variables.get("SHELL").filter(|shell| !shell.is_empty()).cloned().unwrap_or_else(crate::platform::login_shell);
-    let mut command = tokio::process::Command::new(&shell);
+    let mut command = crate::platform::command(&shell);
     command.arg("-l").current_dir(folder).env_clear().envs(&variables);
     command.stdin(Stdio::from(user.try_clone()?)).stdout(Stdio::from(user.try_clone()?)).stderr(Stdio::from(user));
     // The shell leads a session of its own, whose terminal is this one.

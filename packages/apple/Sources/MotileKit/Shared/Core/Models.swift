@@ -2085,6 +2085,12 @@ struct Attachment: Equatable, Identifiable {
         poster = shown?.poster
     }
 
+    /// The name its marks count it by. The photo library names a picked one only once it is written.
+    var markedName: String {
+        guard state == .preparing else { return name }
+        return video ? "video.mov" : "photo.jpg"
+    }
+
     var attached: AttachedFile {
         AttachedFile(name: name, media: media, video: media != nil && video, poster: poster)
     }

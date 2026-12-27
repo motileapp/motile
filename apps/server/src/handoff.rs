@@ -335,8 +335,9 @@ fn quiet_turns(items: &[Item]) -> std::collections::HashSet<u64> {
 
 fn historical(item: &Item) -> Option<HistoricalItem> {
     let (kind, role, status, text) = match &item.kind {
-        ItemKind::User { text, context, programs, side_chats, .. } => {
+        ItemKind::User { text, attachments, context, programs, side_chats, .. } => {
             let told = crate::thread_links::told(ui::told(text, context.as_ref(), programs), side_chats);
+            let told = crate::hub::with_marked_attachments(told, attachments);
             ("user_message", Role::User, "done".to_string(), told)
         }
         ItemKind::Notice { text, .. } => ("user_message", Role::User, "done".to_string(), text.clone()),

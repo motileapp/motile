@@ -61,14 +61,20 @@ impl FakeS3 {
         }
     }
 
+    /// Goes on once what `line` says is in place, past what was held until then.
     async fn tell(&mut self, line: &str) {
         self.told.write_all(format!("{line}\n").as_bytes()).await.unwrap();
         self.told.flush().await.unwrap();
+        while self.said().await != "told" {}
     }
 
     async fn held(&mut self) {
-        let said = tokio::time::timeout(HANGS, self.says.next_line()).await.expect("no such request came");
-        assert_eq!(said.unwrap().as_deref(), Some("held"));
+        assert_eq!(self.said().await, "held");
+    }
+
+    async fn said(&mut self) -> String {
+        let said = tokio::time::timeout(HANGS, self.says.next_line()).await.expect("the fake bucket says nothing");
+        said.unwrap().expect("the fake bucket ended")
     }
 
     fn objects(&self, bucket: &str) -> BTreeSet<String> {

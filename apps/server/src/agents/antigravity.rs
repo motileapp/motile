@@ -5,12 +5,13 @@
 //! before a tool call that needs approval, and asks the user its questions the same way.
 //!
 //! Google allows Antigravity in other apps only through this unmodified server signed in with its
-//! own `agy acp --login`, so it runs on the server's own accounts and never through the gateway.
+//! own `agy login`, so it runs on the server's own accounts and never through the gateway.
 
 pub mod leftovers;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -18,6 +19,7 @@ use anyhow::Context;
 use motile_protocol::wire::{
     Access, Actor, Agent, Approval, ModelInfo, QUESTION_TOOL, Tokens, ToolCall, ToolStatus, TurnSummary,
 };
+use reqwest::Url;
 use serde_json::{Value, json};
 
 use super::ask::Acp;
@@ -49,7 +51,12 @@ const VERIFY: &str = "Google wants this Google account verified before Antigravi
      Antigravity's newest acp-server log on the server, in the account's folder under antigravity-cli/log. Verify it, then \
      try again.";
 
-/// How long `agy login --status` and `agy logout` may take.
+/// What tells `agy` that it runs over SSH.
+const SSH_VARIABLES: [&str; 3] = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"];
+/// How long a session may take to sign in. `agy` waits for a browser when the terminal signed out
+/// since it was last asked.
+pub const SIGNS_IN_WITHIN: Duration = Duration::from_secs(20);
+/// How long `agy login --status` may take.
 const CLI_ANSWERS_WITHIN: Duration = Duration::from_secs(30);
 /// How long deleting conversations may take: it is waited for by no one, and stalls at times.
 const CLI_DELETES_WITHIN: Duration = Duration::from_secs(5 * 60);
@@ -76,47 +83,83 @@ pub fn folder(environment: &Environment) -> PathBuf {
     }
 }
 
-/// Points `agy` at the account's folder. As over SSH, it keeps its sign-in in that folder rather
-/// than in the one keychain entry all its folders share, and signs in with a code the user pastes
-/// back instead of a browser on the server.
+/// Points `agy` at the account's folder and its sign-in, once `command` has its environment.
 pub fn prepare(command: &mut tokio::process::Command, environment: &Environment) {
     command.arg("--gemini-dir").arg(folder(environment));
+    command.env("BROWSER", crate::platform::no_browser());
+    if goes_on_with_terminal(environment) {
+        return use_terminal_sign_in(command);
+    }
+    // As over SSH, it says that it isn't signed in instead of opening a browser on the server.
     if !environment.variables.contains_key("SSH_CONNECTION") {
         command.env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0");
     }
-    command.env("AGY_ACP_FORCE_FILE_STORAGE", "1").env("BROWSER", crate::platform::no_browser());
+    keep_sign_in_in_folder(command);
 }
 
-/// What `agy acp --login` says when the folder holds a sign-in of `agy login`, which it won't sign
-/// in over.
-pub const CLI_SIGN_IN_ACTIVE: &str = "unified Google session is active";
+/// Keeps the sign-in in the account's folder, not in the one keychain entry all folders share.
+fn keep_sign_in_in_folder(command: &mut tokio::process::Command) {
+    command.env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1").env("AGY_ACP_FORCE_FILE_STORAGE", "1");
+}
+
+/// Over SSH `agy` doesn't look in the keychain, where `agy login` in a terminal keeps its sign-in.
+fn use_terminal_sign_in(command: &mut tokio::process::Command) {
+    for remote in SSH_VARIABLES {
+        command.env_remove(remote);
+    }
+}
+
+/// Whether the account has the terminal's sign-in to go on with: only the one of the usual folder,
+/// while it has none of its own and the terminal was signed in when last asked.
+pub fn goes_on_with_terminal(environment: &Environment) -> bool {
+    environment.antigravity_in_terminal.load(Ordering::Relaxed) && may_use_terminal(environment)
+}
+
+fn may_use_terminal(environment: &Environment) -> bool {
+    let folder = folder(environment);
+    let is_usual = environment.variables.get("HOME").is_some_and(|home| folder == Path::new(home).join(".gemini"));
+    let has_own = ["antigravity-oauth-token", "antigravity-oauth-token-unified"]
+        .iter()
+        .any(|name| folder.join("antigravity-cli").join(name).metadata().is_ok_and(|sign_in| sign_in.len() > 0));
+    is_usual && !has_own
+}
+
+/// Asks whether the terminal is signed in, for the account that may go on with that. Without a
+/// sign-in `agy` opens a browser on the server, unless it is told to keep to the folder.
+pub async fn look_for_terminal_sign_in(environment: &Environment) {
+    if may_use_terminal(environment)
+        && let Err(error) = signed_in_as(environment).await
+    {
+        tracing::debug!("Antigravity didn't say whether the terminal is signed in: {error:#}");
+    }
+}
 
 /// The plan of who is signed in, as `authenticate` answered: `Google AI Pro`.
 pub fn plan(authenticated: &Value) -> Option<String> {
     authenticated["_meta"]["antigravity"]["tier"]["name"].as_str().map(String::from)
 }
 
-/// Who `agy login --status` says is signed in to the account's folder, or `None` when it says no
-/// one is. `agy acp` doesn't say who it signed in as.
+/// Who `agy login --status` says is signed in to the account, or `None` when it says no one is.
+/// `agy acp` doesn't say who it signed in as.
 pub async fn signed_in_as(environment: &Environment) -> anyhow::Result<Option<String>> {
-    let output = cli(environment, &["login", "--status"]).await?;
+    let in_terminal = may_use_terminal(environment);
+    let (mut command, _home) = command(environment, &["login", "--status"])?;
+    match in_terminal {
+        true => use_terminal_sign_in(&mut command),
+        false => keep_sign_in_in_folder(&mut command),
+    }
+    let output = output_within(CLI_ANSWERS_WITHIN, command).await;
+    if in_terminal {
+        let signed_in = output.as_ref().is_ok_and(|output| output.status.success());
+        environment.antigravity_in_terminal.store(signed_in, Ordering::Relaxed);
+    }
+    let output = output?;
     let said = String::from_utf8_lossy(&output.stdout);
     match output.status.code() {
         Some(0) => Ok(said.lines().find_map(status_email)),
         Some(1) => Ok(None),
         _ => anyhow::bail!("{}", String::from_utf8_lossy(&output.stderr).trim()),
     }
-}
-
-/// Signs the account's folder out of whoever is signed in to it with `agy logout`, which only
-/// forgets the sign-in on this machine.
-pub async fn sign_out(environment: &Environment) -> anyhow::Result<()> {
-    let output = cli(environment, &["logout"]).await?;
-    if !output.status.success() {
-        let said = [output.stderr, output.stdout].map(|said| String::from_utf8_lossy(&said).trim().to_string());
-        anyhow::bail!("{}", said.into_iter().find(|said| !said.is_empty()).unwrap_or_default());
-    }
-    Ok(())
 }
 
 /// The email of `Signed in as someone@gmail.com (Google OAuth).`
@@ -126,62 +169,160 @@ fn status_email(line: &str) -> Option<String> {
     email.contains('@').then(|| email.to_string())
 }
 
-/// Runs `agy` with `arguments` on the account's folder. Its commands other than `acp` take no
-/// folder and use `~/.gemini`, so they run with a home whose `.gemini` is the account's folder, and
-/// like `agy acp` here, with the sign-in kept in that folder rather than in the keychain.
-async fn cli(environment: &Environment, arguments: &[&str]) -> anyhow::Result<std::process::Output> {
-    cli_within(CLI_ANSWERS_WITHIN, environment, arguments).await
+/// A home whose `.gemini` leads to an account's folder.
+pub struct LinkedHome(tempfile::TempDir);
+
+impl Drop for LinkedHome {
+    fn drop(&mut self) {
+        let _ = crate::platform::remove_link(&self.0.path().join(".gemini"));
+    }
 }
 
-/// Deletes the conversations of `ids`, of which there must be one: without any it would take all.
-async fn delete(environment: &Environment, ids: &[&str]) -> anyhow::Result<()> {
-    anyhow::ensure!(!ids.is_empty() && ids.iter().all(|id| !id.is_empty()), "No conversation to delete.");
-    let arguments = [&["conversations", "clean", "--yes"], ids].concat();
-    let output = cli_within(CLI_DELETES_WITHIN, environment, &arguments).await?;
-    anyhow::ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
-    Ok(())
-}
-
-async fn cli_within(
-    limit: Duration,
+/// `agy` with `arguments` on the account's folder. Its commands other than `acp` take no folder and
+/// use `~/.gemini`, so they run with a home whose `.gemini` is the account's folder, which has to
+/// be kept while they run.
+fn command(
     environment: &Environment,
     arguments: &[&str],
-) -> anyhow::Result<std::process::Output> {
+) -> anyhow::Result<(tokio::process::Command, Option<LinkedHome>)> {
     let executable = environment.executable(Agent::Antigravity).context("Antigravity isn't installed.")?;
     let folder = folder(environment);
     let usual = folder.file_name().is_some_and(|name| name == ".gemini");
     let linked = match usual {
         true => None,
         false => {
-            let home = tempfile::tempdir()?;
+            let home = LinkedHome(tempfile::tempdir()?);
             std::fs::create_dir_all(&folder)?;
-            crate::platform::link_folder(&folder, &home.path().join(".gemini"))?;
+            crate::platform::link_folder(&folder, &home.0.path().join(".gemini"))?;
             Some(home)
         }
     };
     let home = match &linked {
-        Some(linked) => linked.path().to_path_buf(),
+        Some(linked) => linked.0.path().to_path_buf(),
         None => folder.parent().map(PathBuf::from).unwrap_or_default(),
     };
     let mut command = crate::platform::command(executable);
-    crate::platform::lower_child_priority(&mut command);
-    let running = command
+    command
         .args(arguments)
         .current_dir(std::env::temp_dir())
         .env_clear()
         .envs(&environment.variables)
         .env("HOME", &home)
         .env("USERPROFILE", &home)
-        .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
-        .env("AGY_ACP_FORCE_FILE_STORAGE", "1")
         .env("NO_COLOR", "1")
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let output = tokio::time::timeout(limit, running).await;
-    if let Some(linked) = &linked {
-        let _ = crate::platform::remove_link(&linked.path().join(".gemini"));
+        .kill_on_drop(true);
+    Ok((command, linked))
+}
+
+/// `agy login`, which leaves who is signed in to the account's folder until someone else is. With
+/// the user's browser on this machine, Google's page comes back to it by itself; otherwise the page
+/// shows a code. The client opens the page.
+pub fn login(
+    environment: &Environment,
+    browser_here: bool,
+) -> anyhow::Result<(tokio::process::Command, Option<LinkedHome>)> {
+    let arguments: &[&str] = if browser_here { &["login"] } else { &["login", "--no-browser"] };
+    let (mut command, home) = command(environment, arguments)?;
+    keep_sign_in_in_folder(&mut command);
+    command.env("BROWSER", crate::platform::no_browser());
+    if !browser_here {
+        return Ok((command, home));
     }
+    for remote in SSH_VARIABLES {
+        command.env_remove(remote);
+    }
+    // A service has no display, without which `agy` thinks that no browser can come back to it.
+    let has_display = ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|name| environment.variables.contains_key(*name));
+    if cfg!(target_os = "linux") && !has_display {
+        command.env("DISPLAY", ":0");
+    }
+    Ok((command, home))
+}
+
+/// Where Google's page ends with a code to paste.
+const CODE_PAGE: &str = "https://antigravity.google/oauth-callback";
+
+/// Google's page to sign in on, as `agy login` links to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignInPage {
+    pub url: String,
+    state: String,
+    /// Where the page goes once the user signed in.
+    returns_to: Url,
+}
+
+impl SignInPage {
+    /// The page on a line of its own, only when it is Google's and goes back to `agy` alone.
+    pub fn linked(line: &str) -> Option<Self> {
+        let link = line.trim();
+        let url = Url::parse(link).ok()?;
+        let is_google = url.origin().ascii_serialization() == "https://accounts.google.com"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && matches!(url.path(), "/o/oauth2/auth" | "/o/oauth2/v2/auth");
+        if !is_google || only(&url, "response_type")? != "code" {
+            return None;
+        }
+        let state = only(&url, "state").filter(|state| !state.is_empty())?;
+        let returns_to = Url::parse(&only(&url, "redirect_uri")?).ok()?;
+        let page = Self { url: link.to_string(), state, returns_to };
+        (page.returns_to.as_str() == CODE_PAGE || page.comes_back()).then_some(page)
+    }
+
+    /// Google's page goes back to `agy` itself, on the machine it runs on.
+    pub fn comes_back(&self) -> bool {
+        self.returns_to.scheme() == "http"
+            && matches!(self.returns_to.host_str(), Some("localhost" | "127.0.0.1"))
+            && self.returns_to.port().is_some()
+    }
+
+    /// The code the page showed, or the address it ended on, as `agy` reads it. `None` for anything
+    /// that isn't the end of this sign-in.
+    pub fn code(&self, pasted: &str) -> Option<String> {
+        let pasted = pasted.trim();
+        if pasted.starts_with("http") {
+            return self.end(pasted).map(String::from);
+        }
+        let is_code = !pasted.is_empty() && pasted.chars().all(|character| character.is_ascii_graphic());
+        is_code.then(|| pasted.to_string())
+    }
+
+    /// The address the page ended on, when it is this sign-in's.
+    pub fn end(&self, address: &str) -> Option<Url> {
+        let address = Url::parse(address.trim()).ok()?;
+        let returned = address.origin() == self.returns_to.origin()
+            && address.path() == self.returns_to.path()
+            && address.username().is_empty()
+            && address.password().is_none();
+        let ended = only(&address, "code").is_some() || only(&address, "error").is_some();
+        (returned && ended && only(&address, "state")? == self.state).then_some(address)
+    }
+}
+
+/// The value the address gives `name`, unless it gives it more than once.
+fn only(address: &Url, name: &str) -> Option<String> {
+    let mut values = address.query_pairs().filter(|(key, _)| key == name);
+    let (_, value) = values.next()?;
+    values.next().is_none().then(|| value.into_owned())
+}
+
+/// Deletes the conversations of `ids`, of which there must be one: without any it would take all.
+async fn delete(environment: &Environment, ids: &[&str]) -> anyhow::Result<()> {
+    anyhow::ensure!(!ids.is_empty() && ids.iter().all(|id| !id.is_empty()), "No conversation to delete.");
+    let arguments = [&["conversations", "clean", "--yes"], ids].concat();
+    let (mut command, _home) = command(environment, &arguments)?;
+    match goes_on_with_terminal(environment) {
+        true => use_terminal_sign_in(&mut command),
+        false => keep_sign_in_in_folder(&mut command),
+    }
+    let output = output_within(CLI_DELETES_WITHIN, command).await?;
+    anyhow::ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
+    Ok(())
+}
+
+async fn output_within(limit: Duration, mut command: tokio::process::Command) -> anyhow::Result<std::process::Output> {
+    crate::platform::lower_child_priority(&mut command);
+    let output = tokio::time::timeout(limit, command.stdin(std::process::Stdio::null()).output()).await;
     output.map_err(|_| anyhow::anyhow!("Antigravity didn't answer in time."))?.map_err(Into::into)
 }
 
@@ -444,6 +585,8 @@ pub struct Parser {
     /// What readies the session before the first prompt, sent one after the other.
     setup: VecDeque<String>,
     accepted: bool,
+    /// It hasn't answered yet whether it is signed in.
+    signing_in: bool,
     /// The turn has ended; the next one starts in the same process.
     ended: bool,
     /// The text or thinking that streams, by the id the row has.
@@ -504,6 +647,7 @@ impl Parser {
             session_id: None,
             setup: VecDeque::new(),
             accepted: false,
+            signing_in: true,
             ended: false,
             text: None,
             thought: None,
@@ -539,6 +683,9 @@ impl Parser {
             }
             return vec![];
         }
+        if id.as_u64() == Some(AUTHENTICATE) {
+            self.signing_in = false;
+        }
         match (id.as_u64(), error.is_null()) {
             (Some(INITIALIZE), true) => {
                 vec![AgentEvent::Write(request(AUTHENTICATE, "authenticate", json!({"methodId": AUTH_METHOD})))]
@@ -556,7 +703,11 @@ impl Parser {
         }
     }
 
-    fn signed_out(&mut self) -> Vec<AgentEvent> {
+    pub fn is_signing_in(&self) -> bool {
+        self.signing_in
+    }
+
+    pub fn signed_out(&mut self) -> Vec<AgentEvent> {
         self.ended = true;
         let summary = TurnSummary { is_error: true, ..Default::default() };
         let result_text = Some(SIGN_IN_AGAIN.to_string());
@@ -951,6 +1102,45 @@ mod tests {
         assert_eq!(plan(&json!({})), None);
     }
 
+    #[test]
+    fn only_the_usual_account_without_a_sign_in_of_its_own_goes_on_with_the_terminals() {
+        let home = tempfile::tempdir().unwrap();
+        let account = |folder: Option<&str>| {
+            let variables = [
+                ("HOME", Some(home.path().to_path_buf())),
+                (FOLDER_VARIABLE, folder.map(|folder| home.path().join(folder))),
+            ];
+            let variables = variables
+                .into_iter()
+                .filter_map(|(name, path)| Some((name.to_string(), path?.to_string_lossy().into_owned())));
+            Environment::fixed(variables.collect(), HashMap::new())
+        };
+        let usual = account(None);
+        assert!(!goes_on_with_terminal(&usual), "nothing says yet that the terminal is signed in");
+        let work = account(Some(".gemini-work"));
+        for environment in [&usual, &work] {
+            environment.antigravity_in_terminal.store(true, Ordering::Relaxed);
+        }
+        assert!(goes_on_with_terminal(&usual));
+        assert!(!goes_on_with_terminal(&work), "an account with a folder of its own never shares a sign-in");
+
+        let variables = |environment: &Environment| {
+            let mut command = tokio::process::Command::new("agy");
+            command.env("SSH_CONNECTION", "from a shell");
+            prepare(&mut command, environment);
+            let set = |name: &str| command.as_std().get_envs().any(|(set, value)| set == name && value.is_some());
+            (set("AGY_CLI_FORCE_FILE_TOKEN_STORAGE"), set("SSH_CONNECTION"))
+        };
+        assert_eq!(variables(&usual), (false, false));
+        assert_eq!(variables(&work), (true, true));
+
+        let own = home.path().join(".gemini/antigravity-cli");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("antigravity-oauth-token-unified"), "{}").unwrap();
+        assert!(!goes_on_with_terminal(&usual), "its own sign-in comes first");
+        assert_eq!(variables(&usual), (true, true));
+    }
+
     fn turn(access: Access) -> Turn<'static> {
         Turn {
             agent: motile_protocol::wire::Agent::Antigravity,
@@ -1312,5 +1502,56 @@ mod tests {
         let mut orchestrator = session();
         orchestrator["configOptions"].as_array_mut().unwrap().remove(1);
         assert_eq!(efforts(&orchestrator), (vec![], None), "an orchestrator takes no effort");
+    }
+
+    const GOOGLE: &str = "https://accounts.google.com/o/oauth2/auth";
+
+    fn page(base: &str, returns_to: &str) -> Option<SignInPage> {
+        SignInPage::linked(&format!("  {base}?response_type=code&redirect_uri={returns_to}&state=s1&scope=openid"))
+    }
+
+    #[test]
+    fn only_googles_page_that_goes_back_to_agy_is_signed_in_on() {
+        assert!(!page(GOOGLE, CODE_PAGE).unwrap().comes_back());
+        assert!(page(GOOGLE, "http://localhost:4100/auth/callback").unwrap().comes_back());
+        for returns_to in
+            ["https://evil.example/cb", "http://evil.example:80/cb", "http://localhost/cb", "https://localhost:1/cb"]
+        {
+            assert_eq!(page(GOOGLE, returns_to), None, "{returns_to}");
+        }
+        for base in [
+            "http://accounts.google.com/o/oauth2/auth",
+            "https://accounts.google.com.evil.example/o/oauth2/auth",
+            "https://accounts.google.com@evil.example/o/oauth2/auth",
+            "https://accounts.google.com/signin",
+        ] {
+            assert_eq!(page(base, CODE_PAGE), None, "{base}");
+        }
+        assert_eq!(SignInPage::linked("Read https://antigravity.google/docs/plans first"), None);
+    }
+
+    #[test]
+    fn a_sign_in_ends_with_its_own_code_or_address() {
+        let shows_code = page(GOOGLE, CODE_PAGE).unwrap();
+        assert_eq!(shows_code.code(" 4/0Ab-code\n").as_deref(), Some("4/0Ab-code"));
+        let address = format!("{CODE_PAGE}?state=s1&code=4%2F0Ab");
+        assert_eq!(shows_code.code(&address).as_deref(), Some(address.as_str()));
+        for pasted in ["", "two words", "two\nlines", "https://evil.example/?state=s1&code=a"] {
+            assert_eq!(shows_code.code(pasted), None, "{pasted}");
+        }
+
+        let comes_back = page(GOOGLE, "http://localhost:4100/auth/callback").unwrap();
+        assert!(comes_back.end("http://localhost:4100/auth/callback?state=s1&code=a").is_some());
+        assert!(comes_back.end("http://localhost:4100/auth/callback?state=s1&error=access_denied").is_some());
+        for address in [
+            "http://localhost:4100/auth/callback?state=other&code=a",
+            "http://localhost:4100/auth/callback?state=s1&state=other&code=a",
+            "http://localhost:4100/auth/callback?state=s1",
+            "http://localhost:4100/elsewhere?state=s1&code=a",
+            "http://localhost:4101/auth/callback?state=s1&code=a",
+            "http://localhost.evil.example:4100/auth/callback?state=s1&code=a",
+        ] {
+            assert!(comes_back.end(address).is_none(), "{address}");
+        }
     }
 }

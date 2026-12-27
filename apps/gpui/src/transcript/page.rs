@@ -198,6 +198,7 @@ impl PageRoute {
             streaming: !ui.complete,
             ground: None,
             in_control: false,
+            measured: Rc::default(),
             sink,
             store: Some(self.store.clone()),
             transcript: None,

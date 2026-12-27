@@ -14,7 +14,7 @@ pub(crate) mod tests;
 use std::sync::Arc;
 
 use gpui_kit::*;
-use motile_core::render::openui::canvas::{self as core_canvas, Canvas, Scene};
+use motile_core::render::openui::canvas::{Canvas, Scene};
 
 #[cfg(test)]
 use hit::hit;
@@ -26,14 +26,10 @@ use motion::{confetti_frames, flip_scale};
 pub use paint::{Palette, Prepared, learn_icons, paint_scene, paint_stretched};
 pub use view::SceneView;
 
-/// The scene of `{"kind", "props", "width", "text_size"}` as core lays it out; an empty one when
-/// it can't be read. It takes a while for a formula, so it runs off the main thread.
+/// The scene of a [`Canvas`] as core lays it out; an empty one when it can't be read. It takes a
+/// while for a formula, so it runs off the main thread.
 pub fn lay_out(input: serde_json::Value) -> Scene {
-    let Ok(canvas) = serde_json::from_value::<Canvas>(input) else { return Scene::default() };
-    match canvas.props.as_object() {
-        Some(props) => core_canvas::layout(&canvas.kind, props, canvas.width, canvas.text_size),
-        None => core_canvas::layout(&canvas.kind, &Default::default(), canvas.width, canvas.text_size),
-    }
+    serde_json::from_value::<Canvas>(input).map_or_else(|_| Scene::default(), |canvas| canvas.scene())
 }
 
 /// What lays a canvas out for the element `id`, kept from frame to frame.

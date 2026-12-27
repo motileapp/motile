@@ -42,7 +42,7 @@ impl RowModel {
     pub const PENDING_ID: &str = "pending";
 
     /// A message on its way to the server. One sent while the agent works will wait for it, so
-    /// it shows as it will once the server has it: with the chips of the links it has, and of the
+    /// it shows as it will once the server has it: with the chips of the links and the files it has, and of the
     /// skills and the command its composer showed. `queued` is the model it switches to, if any.
     pub fn pending(
         text: String,
@@ -61,7 +61,8 @@ impl RowModel {
                 size: file.size,
             })
             .collect();
-        let mut skills = motile_core::render::rows::skill_chips(&text, &[]);
+        let files: Vec<&str> = attachments.iter().map(|file| file.name.as_str()).collect();
+        let mut skills = motile_core::render::rows::message_chips(&text, &[], &files);
         skills.extend(shown);
         skills.sort_by_key(|chip| chip.start);
         let kind = if let Some(switches_to) = queued {

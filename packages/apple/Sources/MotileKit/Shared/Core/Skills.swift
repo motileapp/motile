@@ -61,7 +61,8 @@ struct GroupAnswering: Equatable {
 }
 
 /// A chip of a text: a skill it starts, where its `$name` is, the side chat command it starts
-/// with, a thread it links to, a reply it quotes or answers, or a model or a server it names.
+/// with, a thread it links to, a reply it quotes or answers, a model or a server it names, or a file
+/// attached to it that it marks.
 struct SkillSpan {
     var range: NSRange
     let label: String
@@ -76,8 +77,10 @@ struct SkillSpan {
     let quote: QuoteLink?
     /// The model, the server or the bot the chip names.
     let mention: ChipMention?
+    /// The attached file a mark's chip opens.
+    let attachment: AttachmentLink?
 
-    /// A link's chip, which is one as soon as the link is whole.
+    /// A link's or a mark's chip, which is one as soon as it is whole.
     var isLink: Bool { kind.isLink || mention?.isLink == true }
 
     /// The chip of the composer that stands at `range` of its written text.
@@ -90,6 +93,7 @@ struct SkillSpan {
         file = nil
         quote = QuoteLink(written: chip.written)
         mention = chip.mention
+        attachment = nil
     }
 
     init(json: JSON) {
@@ -101,6 +105,13 @@ struct SkillSpan {
         self.file = file.map(FileLink.init(json:))
         quote = json.object("quote").flatMap(QuoteLink.init(json:))
         mention = ChipMention(json: json)
+        let marked = json.object("attachment")
+        attachment = marked.map { AttachmentLink(index: $0.int("index")) }
+        if let marked {
+            written = marked.string("written")
+            kind = SkillChip.Kind(marking: written)
+            return
+        }
         kind = quote.map { $0.isReply ? .reply : .quote }
             ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? (json.bool("command") ? .command(json.string("name")) : .skill))
         switch kind {
@@ -109,7 +120,7 @@ struct SkillSpan {
         case .file: written = file?.string("written") ?? ""
         case .model, .server, .member: written = mention?.written ?? ""
         case .command, .fork: written = "/" + json.string("name")
-        case .skill: written = "$" + json.string("name")
+        case .skill, .attachedImage, .attachedVideo, .attachedFile: written = "$" + json.string("name")
         }
     }
 
@@ -124,10 +135,10 @@ struct SkillSpan {
     }
 
     /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a
-    /// quote's or an answer's, or a model's, a server's or a bot's mention.
+    /// quote's or an answer's, a model's, a server's or a bot's mention, or an attached file's mark.
     static func mayBeIn(_ text: String) -> Bool {
         text.contains("$") || text.contains("@") || text.drop { $0.isWhitespace }.hasPrefix("/") || ThreadLink.mayBeIn(text)
-            || QuoteLink.mayBeIn(text) || text.contains("model:") || text.contains("](motile://server/") || text.contains("](motile://server-group/") || text.contains("](motile://bot/")
+            || QuoteLink.mayBeIn(text) || AttachmentMarks.mayBeIn(text) || text.contains("model:") || text.contains("](motile://server/") || text.contains("](motile://server-group/") || text.contains("](motile://bot/")
     }
 }
 
@@ -152,11 +163,15 @@ struct SkillTyping {
     /// The chips of the text, and whether skills still on their way may add to them. With `wait`, once
     /// those came.
     var spans: (_ text: String, _ wait: Bool, @escaping ([SkillSpan], Bool) -> Void) -> Void
-    /// The chips of the text when the store read them before it wrote it.
+    /// The chips of the text known without asking: all when the store read them before it wrote it, else
+    /// those of its attached files.
     var known: (String) -> [SkillSpan]?
     /// The composer's text as it is written and the chips it shows of it, for a message sent to
     /// show them at once.
     var shown: (String, [SkillSpan]) -> Void
+    /// Files were attached whose marks the text is to put in at its cursor, and what they are called, told once.
+    var hasMarks = false
+    var takeMarks: () -> [String] = { [] }
 }
 
 enum SkillMenuKey {
@@ -220,15 +235,21 @@ extension AppStore {
                 }
             },
             spans: { [weak self] text, wait, then in
-                self?.readSkillSpans(in: text, thread: scope == .main ? self?.composerThreadID : nil, wait: wait, then: then)
+                guard let self else { return }
+                let files = attachmentNames(composerKey(scope))
+                readSkillSpans(in: text, files: files, thread: scope == .main ? composerThreadID : nil, wait: wait, then: then)
             },
             known: { [weak self] text in
-                self?.chippedDraft.flatMap { $0.text == text ? $0.spans : nil }
+                guard let self else { return nil }
+                if let chippedDraft, chippedDraft.text == text { return chippedDraft.spans }
+                return AttachmentMarks.spans(in: text, files: attachmentNames(composerKey(scope)))
             },
             shown: { [weak self] text, spans in
                 guard scope == .main else { return }
                 self?.shownChips = (text, spans)
-            }
+            },
+            hasMarks: hasAddedMarks(scope),
+            takeMarks: { [weak self] in self?.takeAddedMarks(scope) ?? [] }
         )
     }
 
@@ -371,12 +392,12 @@ extension AppStore {
         closeSkillMenu()
     }
 
-    /// The skills of the composer's agent that `text` names by their `$name`s, and in a `thread`
-    /// that can have side chats the side chat command it starts with. Answers at once, and says
+    /// The skills of the composer's agent that `text` names by their `$name`s, its marks of the `files`
+    /// attached, and in a `thread` that can have side chats the side chat command it starts with. Answers at once, and says
     /// whether skills never heard yet were left out, which with `wait` it waits for.
-    func readSkillSpans(in text: String, thread: String? = nil, wait: Bool = false, then: @escaping ([SkillSpan], Bool) -> Void) {
+    func readSkillSpans(in text: String, files: [String] = [], thread: String? = nil, wait: Bool = false, then: @escaping ([SkillSpan], Bool) -> Void) {
         guard SkillSpan.mayBeIn(text), let place = composerMenuPlace else { return then([], false) }
-        var fields: JSON = ["server_id": place.server, "project_id": place.project, "account": place.account, "text": text, "wait": wait]
+        var fields: JSON = ["server_id": place.server, "project_id": place.project, "account": place.account, "text": text, "wait": wait, "attachments": files]
         if let thread { fields["thread_id"] = thread }
         core.send("skill_chips", fields) { result in
             guard case .success(let answer) = result else { return then([], false) }

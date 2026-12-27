@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -76,6 +75,8 @@ import app.motile.transcript.LocalTranscriptMoves
 import app.motile.ui.ActionButton
 import app.motile.ui.ButtonVariant
 import app.motile.ui.Spinner
+import app.motile.ui.aspectWithinReach
+import app.motile.ui.heightWithinReach
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -207,9 +208,12 @@ fun UiHtmlView(node: UiNode, kind: UiKind.HtmlView) {
         minOf(kind.height ?: reported.takeIf { it > 0f } ?: page?.start ?: START_HEIGHT, UiPage.maxHeight(window))
     }
     val frame = if (kind.flow) Modifier else Modifier.border(1.dp, surface.border, shape)
-    Column(Modifier.uiNode(node).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(CHIP_GAP)) {
+    Column(
+        Modifier.asksForRow(inCell = anyCellWidth).uiNode(node).fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(CHIP_GAP),
+    ) {
         Box(
-            Modifier.fillMaxWidth().height(height.dp).clip(shape).background(background, shape).then(frame),
+            Modifier.fillMaxWidth().heightWithinReach(height.dp).clip(shape).background(background, shape).then(frame),
             contentAlignment = Alignment.Center,
         ) {
             val loaded = page
@@ -258,7 +262,10 @@ fun UiYouTube(node: UiNode, kind: UiKind.YouTube) {
         }
     }
     var gone by remember(node.id, url) { mutableStateOf(false) }
-    Box(Modifier.uiNode(node).fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(Color.Black, shape), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.asksForRow(inCell = anyCellWidth).uiNode(node).fillMaxWidth().aspectWithinReach(16f / 9f).clip(shape).background(Color.Black, shape),
+        contentAlignment = Alignment.Center,
+    ) {
         val loaded = page
         when {
             gone -> CompositionLocalProvider(LocalPalette provides Palette.dark, LocalDark provides true) {

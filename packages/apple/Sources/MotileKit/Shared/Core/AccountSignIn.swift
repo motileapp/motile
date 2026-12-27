@@ -43,12 +43,18 @@ final class AccountSignIn {
             }
         }
 
+        /// The code to enter on the page is copied here before it opens.
+        var showsCodeFirst: Bool {
+            guard case .enters = self else { return false }
+            return true
+        }
+
         /// What to do on the page.
         var caption: String {
             switch self {
             case .enters: "Sign in on the page and enter the code shown here."
             case .showsCode: "Sign in on the page, then paste the code it shows."
-            case .address: "Sign in on the page, then paste the address it ends on, even if that page doesn't open."
+            case .address: "Sign in on the page. If it ends on one that doesn't open, paste that page's address."
             case .nothing: "Sign in on the page. This finishes by itself."
             }
         }
@@ -134,6 +140,7 @@ final class AccountSignIn {
                 let end = PageEnd(link: answer)
                 step = .waiting(id: answer.string("id"), url: url, end: end)
                 notice = answer.optionalString("notice")
+                if notice == nil, !end.showsCodeFirst { Platform.open(url) }
                 if end.finishesItself { finish(account, in: store, saved: saved) }
                 if end == .address { watch(account, in: store, saved: saved) }
             case .failure(let refusal):

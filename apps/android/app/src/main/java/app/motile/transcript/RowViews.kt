@@ -141,6 +141,7 @@ import app.motile.ui.Text
 import app.motile.ui.balancedWidth
 import app.motile.ui.color
 import app.motile.ui.edgeFade
+import app.motile.ui.linesWithinReach
 import app.motile.ui.proseStyle
 import app.motile.ui.proxied
 import app.motile.ui.symbol
@@ -371,6 +372,8 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     val pending = row.id == RowModel.pendingID
     val hasText = text.isNotEmpty()
     val hasFiles = user.attachments.isNotEmpty()
+    val shownIn = if (pending) null else ShownIn(row.itemID, row.id)
+    if (hasFiles) OpensAttachments(user.text, user.attachments, shownIn)
     val open = actions.isExpanded(row.id)
     val cut = more && !open
     val cutHeight = with(LocalDensity.current) { (Theme.proseLineHeight * Cut.LINES).toDp() }
@@ -417,7 +420,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         CompositionLocalProvider(LocalSurface provides Surface.Bubble) {
-                            if (hasFiles) AttachedFiles(user.attachments, shownIn = if (pending) null else ShownIn(row.itemID, row.id))
+                            if (hasFiles) AttachedFiles(user.attachments, shownIn = shownIn)
                             if (hasText) {
                                 MessageWithMore(more, stamp) {
                                     val shown = if (cut) Modifier.heightIn(max = cutHeight).clipToBounds().edgeFade(above = { 0f }, below = { Float.MAX_VALUE }, length = cutFade) else Modifier
@@ -522,7 +525,8 @@ private fun BotAvatarView(bot: GroupFace, side: Dp) {
 /**
  * A message's text, and under a `more` one the button that shows the rest, whose press takes the
  * strip from the text across the whole bubble. The text is at least as wide as the button's light.
- * In a chat the message's time ends the button's line.
+ * In a chat the message's time ends the button's line, or stands on a line of its own under it where the
+ * widest bubble has no room for both.
  */
 @Composable
 private fun MessageWithMore(more: Boolean, stamp: String?, content: @Composable () -> Unit) {
@@ -534,17 +538,29 @@ private fun MessageWithMore(more: Boolean, stamp: String?, content: @Composable 
         val button = measurables.getOrNull(1)?.takeIf { more }
         val least = button?.let { it.maxIntrinsicWidth(constraints.maxHeight) + Cut.inset.roundToPx() - side * 2 } ?: 0
         val text = measurables[0].measure(constraints.copy(minWidth = 0))
-        val width = maxOf(text.width, least).coerceAtMost(constraints.maxWidth)
+        val inner = maxOf(text.width, least).coerceAtMost(constraints.maxWidth)
+        val ink = stamp?.takeIf { button != null }?.let { BubbleStamp.ink(it, this) }
+        val fit = ink?.takeIf { least + it.width > inner }?.let {
+            val gap = BubbleStamp.gap.roundToPx().coerceAtMost((constraints.maxWidth - least - it.width).coerceAtLeast(0))
+            BubbleStamp.fit(least.toFloat(), it.width, gap, inner, constraints.maxWidth, grows = true)
+        }
+        val width = fit?.inner ?: inner
         val placed = button?.measure(Constraints.fixedWidth(width + side * 2))
         val time = measurables.getOrNull(2)?.measure(Constraints())
-        val after = stamp?.let { BubbleStamp.ink(it, this).after } ?: 0
-        layout(width, text.height + (placed?.height ?: 0)) {
+        val room = ChatText.room(this)
+        val below = if (fit?.ownLine == true) room.stampBelowText.roundToPx() else 0
+        val height = text.height + (placed?.height ?: 0) + below
+        layout(width, height) {
             text.place(0, 0)
             placed?.place(-side, text.height)
-            if (placed == null || time == null) return@layout
+            if (placed == null || time == null || ink == null) return@layout
             val baseline = placed[FirstBaseline]
-            val y = if (baseline == AlignmentLine.Unspecified) (placed.height - time.height) / 2 else baseline - time[FirstBaseline]
-            time.place(width - time.width + after, text.height + y)
+            val y = when {
+                below > 0 -> height - room.baseline.roundToPx() - time[FirstBaseline]
+                baseline == AlignmentLine.Unspecified -> text.height + (placed.height - time.height) / 2
+                else -> text.height + baseline - time[FirstBaseline]
+            }
+            time.place(width - time.width + ink.after, y)
         }
     }
 }
@@ -574,6 +590,7 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
     val text = remember(queued.text, palette) { queued.text.styled.get(palette) }
     val hasText = text.isNotEmpty()
     val hasFiles = queued.attachments.isNotEmpty()
+    if (hasFiles) OpensAttachments(queued.text, queued.attachments)
     val waiting = row.id == RowModel.pendingID
     var switchHeight by remember { mutableIntStateOf(0) }
     val bottom = if (actions.chat) 0.dp else QueuedRow.room
@@ -790,7 +807,7 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, written: (Int) 
             val style = proseStyle.copy(lineHeight = block.lineHeight)
             Row(placed.fillMaxWidth().padding(start = (if (block.marker != null) block.markerIndent else block.indent).dp)) {
                 block.marker?.let { marker ->
-                    Box(Modifier.width((block.indent - block.markerIndent).dp)) {
+                    Box(Modifier.markerRoom(block.markerRoom)) {
                         MarkedText(marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent, sent = { written(block.markerOffset + it) })
                     }
                 }
@@ -810,6 +827,20 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, written: (Int) 
         )
         is TableBlock -> TableView(block, placed, marks, written, onCurrent)
     }
+}
+
+/** A list item's marker with `room` before the item's text. It stands whole on one line however wide it is. */
+fun Modifier.markerRoom(room: Dp): Modifier = layout { measurable, constraints ->
+    val marker = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+    layout(room.roundToPx() + markerOverrun(room, marker.width), marker.height) { marker.placeRelative(0, 0) }
+}
+
+/** How much further in a list item's text starts for a marker `width` wide: not at all where it fits its `room`, or else as many list indents as clear it. In pixels. */
+fun Density.markerOverrun(room: Dp, width: Int): Int {
+    val fits = room.roundToPx()
+    if (width <= fits) return 0
+    val step = Typesetter.LIST_INDENT.dp.roundToPx()
+    return ceil((width + 4.dp.toPx() - fits) / step).toInt() * step
 }
 
 /** Code in a box with its language and a button that copies it, which scrolls sideways when it is wider than the column, or `wraps`. `sent` maps a place in it to the row's text. */
@@ -842,6 +873,7 @@ fun CodeBox(
                     .reportsCurrent(found, style, density, { layout }, onCurrent)
                     .placesPiece(piece),
                 style = style,
+                maxLines = linesWithinReach(shown.length, style),
                 softWrap = wraps,
                 onTextLayout = {
                     layout = it

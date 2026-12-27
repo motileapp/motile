@@ -7,6 +7,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::rc::Rc;
 
+use motile_protocol::attachment_marks;
+
 use crate::media::pictures::{Picture, Pictures};
 use crate::models::{Attachment, UploadState};
 use crate::store::{ComposerScope, Store};
@@ -32,6 +34,14 @@ pub fn attachments(store: &Entity<Store>, scope: &ComposerScope, cx: &mut App) -
     let main = *scope == ComposerScope::Main;
     let attached = store.read(cx).attachments(scope);
     let pictured: Vec<Attachment> = attached.iter().filter(|attachment| attachment.pictured).cloned().collect();
+    let numbers: Vec<String> = attachment_marks::labels(&attached.iter().map(|it| &it.name).collect::<Vec<_>>())
+        .iter()
+        .filter_map(|label| Some(format!("#{}", label.split_once('#')?.1)))
+        .collect();
+    let number = |id: &str| {
+        let index = attached.iter().position(|attachment| attachment.id == id);
+        index.and_then(|index| numbers.get(index).cloned()).unwrap_or_default()
+    };
     let viewed: Vec<_> = pictured.iter().filter_map(Attachment::viewed).collect();
     let mut items: Vec<AnyElement> = Vec::new();
     let continues = store.read(cx).selected_draft().and_then(|draft| draft.from.clone()).filter(|_| main);
@@ -59,12 +69,12 @@ pub fn attachments(store: &Entity<Store>, scope: &ComposerScope, cx: &mut App) -
                 cx.notify();
             })
         });
-        let tile = tile(attachment, store.clone(), open.clone(), cx)
+        let tile = tile(attachment, number(&attachment.id), store.clone(), open.clone(), cx)
             .on_click(move |event, window, cx| open(event, window, cx));
         items.push(tile.into_any_element());
     }
     for attachment in attached.iter().filter(|attachment| !attachment.pictured) {
-        items.push(file_tile(attachment, store.clone(), cx).into_any_element());
+        items.push(file_tile(attachment, &number(&attachment.id), store.clone(), cx).into_any_element());
     }
     div()
         .id("attachments")
@@ -73,8 +83,14 @@ pub fn attachments(store: &Entity<Store>, scope: &ComposerScope, cx: &mut App) -
 }
 
 /// An image or a video: its picture, how far it is on its way to the server, and the button that
-/// removes it.
-fn tile(attachment: &Attachment, store: Entity<Store>, open: Rc<OnClick>, cx: &mut App) -> Stateful<Div> {
+/// removes it, over the `number` its marks call it by.
+fn tile(
+    attachment: &Attachment,
+    number: String,
+    store: Entity<Store>,
+    open: Rc<OnClick>,
+    cx: &mut App,
+) -> Stateful<Div> {
     let picture: Option<AnyElement> = match &attachment.file {
         Some(file) => {
             let (key, max_pixels) = (format!("tile:{}", attachment.id), (TILE * 4.) as u32);
@@ -121,12 +137,18 @@ fn tile(attachment: &Attachment, store: Entity<Store>, open: Rc<OnClick>, cx: &m
             ),
         )
     });
+    let tile = tile.when(!matches!(attachment.state, UploadState::Failed(_)), |tile| {
+        let number = Chip::new(number).compact(true).small(true).surface(Surface::ComposerBox);
+        tile.child(div().absolute().left(px(KIND_INSET)).bottom(px(KIND_INSET)).child(number))
+    });
     finish(tile, attachment, store, cx)
 }
 
-/// A file that isn't shown as a picture: its kind, level with the remove button, and its name.
-fn file_tile(attachment: &Attachment, store: Entity<Store>, cx: &mut App) -> Stateful<Div> {
+/// A file that isn't shown as a picture: its kind and the `number` its marks call it by, level with
+/// the remove button, and its name.
+fn file_tile(attachment: &Attachment, number: &str, store: Entity<Store>, cx: &mut App) -> Stateful<Div> {
     let c = colors(cx);
+    let kind = kind(&attachment.name).map_or(number.to_string(), |kind| format!("{kind} {number}"));
     let tile = frame(attachment, cx)
         .child(
             div().size_full().flex().flex_col().justify_end().px(px(NAME_INSET_X)).py(px(NAME_INSET_Y)).child(
@@ -138,13 +160,13 @@ fn file_tile(attachment: &Attachment, store: Entity<Store>, cx: &mut App) -> Sta
                     .child(attachment.name.clone()),
             ),
         )
-        .children(kind(&attachment.name).map(|kind| {
+        .child(
             div()
                 .absolute()
                 .top(px(KIND_INSET))
                 .left(px(KIND_INSET))
-                .child(Chip::new(kind).surface(Surface::ComposerBox).small(true).max_width(KIND_WIDTH))
-        }));
+                .child(Chip::new(kind).surface(Surface::ComposerBox).small(true).max_width(KIND_WIDTH)),
+        );
     finish(tile, attachment, store, cx)
 }
 

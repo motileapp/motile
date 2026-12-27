@@ -72,8 +72,7 @@ import app.motile.core.Server
 import app.motile.core.ThreadInfo
 import app.motile.core.ThreadSection
 import app.motile.core.isSearchingThreads
-import app.motile.core.jumpHint
-import app.motile.core.jumpThreads
+import app.motile.core.jumpHints
 import app.motile.core.openSearchResult
 import app.motile.core.searchResults
 import app.motile.layout.KeyboardFocus
@@ -224,12 +223,12 @@ fun SidebarScreen(underThread: Boolean) {
     val store = LocalStore.current
     val drawer = LocalDrawer.current
     val focus = LocalFocusManager.current
-    var botsExpanded by remember { mutableStateOf(store.botsShelfExpanded) }
-    var threadsExpanded by remember { mutableStateOf(store.threadsShelfExpanded) }
-    var archivedExpanded by remember { mutableStateOf(Preferences.bool("sidebar.doneExpanded")) }
-    var workingExpanded by remember { mutableStateOf(Preferences.optionalBool("sidebar.workingExpanded") ?: true) }
-    var snoozedExpanded by remember { mutableStateOf(Preferences.bool("sidebar.snoozedExpanded")) }
-    var sleepingExpanded by remember { mutableStateOf(Preferences.optionalBool("sidebar.sleepingExpanded") ?: true) }
+    var botsExpanded by remember { mutableStateOf(store.shelfExpanded(AppStore.BOTS_EXPANDED_KEY)) }
+    var threadsExpanded by remember { mutableStateOf(store.shelfExpanded(AppStore.THREADS_EXPANDED_KEY)) }
+    var archivedExpanded by remember { mutableStateOf(store.shelfExpanded(AppStore.ARCHIVED_EXPANDED_KEY)) }
+    var workingExpanded by remember { mutableStateOf(store.shelfExpanded(AppStore.WORKING_EXPANDED_KEY)) }
+    var snoozedExpanded by remember { mutableStateOf(store.shelfExpanded(AppStore.SNOOZED_EXPANDED_KEY)) }
+    var sleepingExpanded by remember { mutableStateOf(store.shelfExpanded(AppStore.SLEEPING_EXPANDED_KEY)) }
     var serversExpanded by remember { mutableStateOf(Preferences.bool("sidebar.serversExpanded")) }
     var renaming by remember { mutableStateOf<ThreadInfo?>(null) }
     var deleting by remember { mutableStateOf<ThreadInfo?>(null) }
@@ -268,7 +267,7 @@ fun SidebarScreen(underThread: Boolean) {
     KeepsTop(list, shown.map { it.id }, moving = reorder.key != null)
     val gapIndex by rememberUpdatedState(shown.indexOf(SidebarItem.Gap))
     val gap = remember { SectionsGap { gapIndex } }
-    val places = if (store.showsJumpHints) jumpPlaces(store.jumpThreads) else emptyMap()
+    val hints = store.jumpHints
 
     /** The rows the thread's row moves among: those of its list. */
     fun moving(thread: ThreadInfo): Moving {
@@ -288,7 +287,7 @@ fun SidebarScreen(underThread: Boolean) {
             ThreadSection.Snoozed -> snoozedExpanded = expanded
             else -> archivedExpanded = expanded
         }
-        Preferences.set(if (section == ThreadSection.Archived) "sidebar.doneExpanded" else "sidebar.${section.raw}Expanded", expanded)
+        Preferences.set(if (section == ThreadSection.Archived) AppStore.ARCHIVED_EXPANDED_KEY else "sidebar.${section.raw}Expanded", expanded)
     }
 
     fun expanded(shelf: TopShelf) = if (shelf == TopShelf.Bots) botsExpanded else threadsExpanded
@@ -407,8 +406,12 @@ fun SidebarScreen(underThread: Boolean) {
     val revealed = store.revealedThreadID
     val target = when {
         searching -> highlightedID?.let { "result:$it" }
-        revealed == null -> null
-        else -> items.firstOrNull { (it.rowThread?.id ?: it.startingDraft?.id) == revealed }?.id
+        revealed != null -> items.firstOrNull { (it.rowThread?.id ?: it.startingDraft?.id) == revealed }?.id
+        else -> when (val stepped = store.steppedTo) {
+            is Selection.Thread -> items.firstOrNull { it.listedThread?.id == stepped.id }?.id
+            is Selection.Draft -> (items.firstOrNull { it.startingDraft?.id == stepped.id } ?: SidebarItem.Drafts).id
+            null -> null
+        }
     }
     val targetIndex = target?.let { id -> shown.indexOfFirst { it.id == id } } ?: -1
     val revealedSection = if (starting.any { it.id == store.revealedThreadID }) {
@@ -463,14 +466,14 @@ fun SidebarScreen(underThread: Boolean) {
                     val lift = reorder.lift(item.id)
                     Box(Modifier.placed(this, reorder, item.id)) {
                         when (item) {
-                            SidebarItem.Drafts -> DraftRows(swipe = { swipe("draft:$it") }, open = ::open)
+                            SidebarItem.Drafts -> DraftRows(swipe = { swipe("draft:$it") }, jumps = hints, open = ::open)
                             is SidebarItem.Active -> {
                                 val thread = item.thread
                                 val row = @Composable {
                                     MovableRow(store, thread, item.id, !searching && store.moves(thread), reorder, moving(thread), ::beginRename, { deleting = it }) { modifier, content, onLongClick ->
                                         ThreadRow(
                                             thread, store.projectsByID[thread.projectID]?.seen(thread), selected = store.selection == Selection.Thread(thread.id),
-                                            modifier = modifier.peeks(thread.id, peek), contentModifier = content, jump = places[thread.id]?.let(store::jumpHint),
+                                            modifier = modifier.peeks(thread.id, peek), contentModifier = content, jump = hints[Selection.Thread(thread.id)],
                                             lift = lift, onLongClick = onLongClick, open = ::open,
                                         )
                                     }
@@ -492,7 +495,7 @@ fun SidebarScreen(underThread: Boolean) {
                                 WithMenu(menu) { modifier, openMenu ->
                                     SearchResultRow(
                                         result, highlighted = keyboardWithKeys && result.id == highlightedID, modifier = modifier.peeks(null as Peeked?, peek),
-                                        jump = places[result.id]?.let(store::jumpHint), onLongClick = openMenu, open = ::openSearchResult,
+                                        jump = hints[result.selection], onLongClick = openMenu, open = ::openSearchResult,
                                     )
                                 }
                             }
@@ -519,7 +522,7 @@ fun SidebarScreen(underThread: Boolean) {
                                         SlimThreadRow(
                                             thread, store.projectsByID[thread.projectID], selected = store.selection == Selection.Thread(thread.id),
                                             modifier = modifier.fillMaxWidth().height(lineHeight).peeks(thread.id, peek), contentModifier = content,
-                                            lift = lift, onLongClick = onLongClick, open = ::open,
+                                            jump = hints[Selection.Thread(thread.id)], lift = lift, onLongClick = onLongClick, open = ::open,
                                         )
                                     }
                                 }
@@ -530,13 +533,13 @@ fun SidebarScreen(underThread: Boolean) {
                                     RowSwipe(actions, isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange, content = row)
                                 }
                             }
-                            is SidebarItem.Starting -> StartingRow(item.listed, Modifier.fillMaxWidth().height(lineHeight), open = ::open)
+                            is SidebarItem.Starting -> StartingRow(item.listed, Modifier.fillMaxWidth().height(lineHeight), hints[Selection.Draft(item.listed.id)], open = ::open)
                             is SidebarItem.Bot -> {
                                 val bot = item.bot
                                 RowSwipe(swipeActions(bot), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
                                     MovableChatRow(bot.chat, item.id, !searching && store.moves(bot.chat), reorder, moving(bot.chat), { botMenu(store, bot) }) { modifier, content, onLongClick ->
                                         BotRow(
-                                            bot, store.selection == Selection.Thread(bot.chatID), modifier.peeks(Peeked.Bot(bot.id), peek), places[bot.chatID]?.let(store::jumpHint), lift,
+                                            bot, store.selection == Selection.Thread(bot.chatID), modifier.peeks(Peeked.Bot(bot.id), peek), hints[Selection.Thread(bot.chatID)], lift,
                                             onLongClick, content, ::open,
                                         )
                                     }
@@ -547,8 +550,8 @@ fun SidebarScreen(underThread: Boolean) {
                                 RowSwipe(swipeActions(bot), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
                                     MovableChatRow(bot.chat, item.id, !searching && store.moves(bot.chat), reorder, moving(bot.chat), { botMenu(store, bot) }) { modifier, content, onLongClick ->
                                         SlimBotRow(
-                                            bot, store.selection == Selection.Thread(bot.chatID), modifier.fillMaxWidth().height(lineHeight).peeks(Peeked.Bot(bot.id), peek), lift, onLongClick,
-                                            content, ::open,
+                                            bot, store.selection == Selection.Thread(bot.chatID), modifier.fillMaxWidth().height(lineHeight).peeks(Peeked.Bot(bot.id), peek), hints[Selection.Thread(bot.chatID)], lift,
+                                            onLongClick, content, ::open,
                                         )
                                     }
                                 }
@@ -558,7 +561,7 @@ fun SidebarScreen(underThread: Boolean) {
                                 RowSwipe(swipeActions(group), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
                                     MovableChatRow(group.chat, item.id, !searching && store.moves(group.chat), reorder, moving(group.chat), { groupMenu(store, group) }) { modifier, content, onLongClick ->
                                         GroupRow(
-                                            group, store.selection == Selection.Thread(group.chatID), modifier.peeks(Peeked.Group(group.id), peek), places[group.chatID]?.let(store::jumpHint), lift,
+                                            group, store.selection == Selection.Thread(group.chatID), modifier.peeks(Peeked.Group(group.id), peek), hints[Selection.Thread(group.chatID)], lift,
                                             onLongClick, content, ::open,
                                         )
                                     }
@@ -569,8 +572,8 @@ fun SidebarScreen(underThread: Boolean) {
                                 RowSwipe(swipeActions(group), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
                                     MovableChatRow(group.chat, item.id, !searching && store.moves(group.chat), reorder, moving(group.chat), { groupMenu(store, group) }) { modifier, content, onLongClick ->
                                         SlimGroupRow(
-                                            group, store.selection == Selection.Thread(group.chatID), modifier.fillMaxWidth().height(lineHeight).peeks(Peeked.Group(group.id), peek), lift, onLongClick,
-                                            content, ::open,
+                                            group, store.selection == Selection.Thread(group.chatID), modifier.fillMaxWidth().height(lineHeight).peeks(Peeked.Group(group.id), peek), hints[Selection.Thread(group.chatID)], lift,
+                                            onLongClick, content, ::open,
                                         )
                                     }
                                 }
@@ -678,11 +681,6 @@ private fun searchItems(results: List<SearchResult>, searching: Boolean): List<S
     results.isEmpty() -> listOf(SidebarItem.Empty)
     searching -> results.map { SidebarItem.Result(it) } + SidebarItem.Empty
     else -> results.map { SidebarItem.Result(it) }
-}
-
-/** Where each thread is among those the jump keys go through, the first place it has. */
-private fun jumpPlaces(threads: List<ThreadInfo>): Map<String, Int> = buildMap {
-    threads.forEachIndexed { index, thread -> putIfAbsent(thread.id, index) }
 }
 
 /**

@@ -27,7 +27,7 @@ pub enum ParaStyle {
 }
 
 /// A chip of a text, by bytes of it: what it says, what it stands for, and the thread, the reply,
-/// the file or the model's, the server's or the server group's card it opens.
+/// the file, the attachment or the model's, the server's or the server group's card it opens.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chip {
     pub range: Range<usize>,
@@ -46,6 +46,7 @@ impl Chip {
                 Kind::Server(crate::models::mention_icon(&server.icon, server.group))
             }
             _ if chip.member.is_some() => Kind::Member,
+            _ if let Some(attachment) = &chip.attachment => Kind::Attachment(attachment.kind),
             (Some(quote), _, _, _) if quote.kind == quotes::Kind::Reply => Kind::Reply,
             (Some(_), _, _, _) => Kind::Quote,
             (None, Some(_), _, _) => Kind::Thread,
@@ -61,7 +62,8 @@ impl Chip {
             .or_else(|| chip.quote.as_ref().map(crate::transcript::quotes::address))
             .or_else(|| chip.thread.as_ref().map(|thread| thread.url.clone()))
             .or_else(|| chip.file.as_ref().map(crate::transcript::file_links::address))
-            .or_else(|| chip.member.as_ref().map(crate::transcript::mention_cards::chip_url));
+            .or_else(|| chip.member.as_ref().map(crate::transcript::mention_cards::chip_url))
+            .or_else(|| chip.attachment.as_ref().map(crate::transcript::attachment_links::address));
         Self { range, label: chip.label.clone(), kind, url, member: chip.member.clone() }
     }
 }

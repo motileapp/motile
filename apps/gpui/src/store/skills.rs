@@ -10,7 +10,9 @@ use gpui_kit::*;
 use motile_core::api::Command;
 use motile_core::model_mentions::MenuModel;
 use motile_core::render::markdown::utf16_len;
-use motile_core::render::rows::{ChipMember, ChipModel, ChipQuote, ChipServer, ChipThread, SkillChip};
+use motile_core::render::rows::{
+    ChipAttachment, ChipMember, ChipModel, ChipQuote, ChipServer, ChipThread, SkillChip, with_attachment_chips,
+};
 use motile_core::server_mentions::MenuServer;
 use serde::Deserialize;
 
@@ -73,6 +75,26 @@ pub struct SkillSpan {
     pub model: Option<ChipModel>,
     #[serde(default)]
     pub server: Option<ChipServer>,
+    #[serde(default)]
+    pub attachment: Option<ChipAttachment>,
+}
+
+impl SkillSpan {
+    fn of_attachment(chip: SkillChip) -> Self {
+        Self {
+            start: chip.start as usize,
+            len: chip.len as usize,
+            name: chip.name,
+            label: chip.label,
+            command: false,
+            thread: None,
+            quote: None,
+            member: None,
+            model: None,
+            server: None,
+            attachment: chip.attachment,
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -399,7 +421,9 @@ impl Store {
         };
         let thread_id =
             self.selected_thread().filter(|_| *scope == ComposerScope::Main).map(|thread| thread.id.clone());
-        let command = Command::SkillChips { server_id, project_id, account, text: text.clone(), thread_id, wait };
+        let attachments = self.attachment_names(&self.composer_key(scope));
+        let command =
+            Command::SkillChips { server_id, project_id, account, text: text.clone(), thread_id, wait, attachments };
         self.ask(command, move |store, result, cx| {
             let Ok(answer) = result else { return then(store, Vec::new(), false, cx) };
             let chips: Chips = serde_json::from_value(answer).unwrap_or_default();
@@ -410,6 +434,13 @@ impl Store {
                 .collect();
             then(store, spans, chips.waiting, cx);
         });
+    }
+
+    /// The marks `text` has of the composer's attached files, known without asking the core.
+    pub fn attachment_spans(&self, scope: &ComposerScope, text: &str) -> Vec<Spanned> {
+        let chips = with_attachment_chips(Vec::new(), text, &self.attachment_names(&self.composer_key(scope)));
+        let spans = chips.into_iter().map(SkillSpan::of_attachment);
+        spans.filter_map(|span| Some((utf16_range(text, span.start, span.len)?, span))).collect()
     }
 }
 
@@ -431,6 +462,7 @@ impl Store {
             text: text.clone(),
             thread_id: Some(group.chat_id.clone()),
             wait: true,
+            attachments: Vec::new(),
         };
         self.ask(command, move |store, result, cx| {
             let Ok(answer) = result else { return };
@@ -461,10 +493,12 @@ pub fn word_ended(text: &str, end: usize) -> bool {
 }
 
 /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's
-/// or an answer's, or a model's, a server's, a server group's or a bot's mention.
+/// or an answer's, a model's, a server's, a server group's or a bot's mention, or a mark of an
+/// attached file.
 pub fn may_have_chips(text: &str) -> bool {
-    use motile_protocol::{quotes, server_mentions, thread_links};
+    use motile_protocol::{attachment_marks, quotes, server_mentions, thread_links};
     text.contains('$')
+        || attachment_marks::may_be_in(text)
         || text.contains("model:")
         || text.trim_start().starts_with('/')
         || [
@@ -557,6 +591,7 @@ mod tests {
         assert!(may_have_chips("run it on [studio](motile://server/ab12)"));
         assert!(may_have_chips("run it on [Minis](motile://server-group/5f1c-77ab)"));
         assert!(may_have_chips("ask [Scout](motile://bot/ab12/b1)"));
+        assert!(may_have_chips("make it like [Image #1]"));
         assert!(!may_have_chips("see https://motile.app and a/b"));
     }
 
@@ -584,6 +619,7 @@ mod tests {
             member: None,
             model: None,
             server: None,
+            attachment: None,
         };
         assert_eq!(chips_in("run $review", "\n  run $review\n", &[chip(7)]), Some(vec![chip(4)]));
         assert_eq!(chips_in("run $review", "\u{3000}run $review", &[chip(5)]), Some(vec![chip(4)]), "in UTF-16 units");

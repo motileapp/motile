@@ -1,6 +1,7 @@
 //! Media and data: SearchImage and Image, Icon, Table, YouTube (in `web`) and Map (in `map`).
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
@@ -247,25 +248,31 @@ impl Padding {
     }
 }
 
-fn table(
-    element: Stateful<Div>,
-    id: &str,
-    columns: &[TableColumn],
-    rows: &[Vec<TableCell>],
-    cx: &UiCx,
-    window: &mut Window,
-    app: &mut App,
-) -> Stateful<Div> {
-    let c = colors(app);
+/// How wide each of a table's columns is at least and at most, with its sides.
+pub(super) struct Columns {
+    pub least: Vec<f32>,
+    pub most: Vec<f32>,
+}
+
+/// The table's columns, measured once while the program is built.
+pub(super) fn columns_of(columns: &[TableColumn], rows: &[Vec<TableCell>], cx: &UiCx, window: &Window) -> Rc<Columns> {
+    let key = (columns.as_ptr(), rows.as_ptr());
+    if let Some(measured) = cx.measured.tables.borrow().get(&key) {
+        return measured.clone();
+    }
+    let measured = Rc::new(measure(columns, rows, cx, window));
+    cx.measured.tables.borrow_mut().insert(key, measured.clone());
+    measured
+}
+
+fn measure(columns: &[TableColumn], rows: &[Vec<TableCell>], cx: &UiCx, window: &Window) -> Columns {
     let padding = Padding::of(cx.narrow(), columns.len());
-    let header_type = CAPTION;
-    let cell_type = |numeric: bool| Type { digits: numeric, ..SMALL };
     let mut least = Vec::with_capacity(columns.len());
     let mut most = Vec::with_capacity(columns.len());
     for (index, column) in columns.iter().enumerate() {
         let sides = padding.sides(index);
         // A header is one line: all of it is as unbreakable as a word.
-        let header = header_type.width(&column.title, window) + sides;
+        let header = CAPTION.width(&column.title, window) + sides;
         let (mut low, mut high) = (header, header);
         for row in rows {
             let (word, line) = match row.get(index) {
@@ -287,8 +294,27 @@ fn table(
         least.push(low.ceil());
         most.push(high.max(low).ceil());
     }
+    Columns { least, most }
+}
+
+fn cell_type(numeric: bool) -> Type {
+    Type { digits: numeric, ..SMALL }
+}
+
+fn table(
+    element: Stateful<Div>,
+    id: &str,
+    columns: &[TableColumn],
+    rows: &[Vec<TableCell>],
+    cx: &UiCx,
+    window: &mut Window,
+    app: &mut App,
+) -> Stateful<Div> {
+    let c = colors(app);
+    let padding = Padding::of(cx.narrow(), columns.len());
+    let measured = columns_of(columns, rows, cx, window);
     let caps: Vec<f32> = (0..columns.len()).map(|index| SCROLLING_COLUMN + padding.sides(index)).collect();
-    let widths = column_widths(&least, &most, cx.width, &caps, true);
+    let widths = column_widths(&measured.least, &measured.most, cx.width, &caps, true);
     let total: f32 = widths.iter().sum();
     let border = cx.surface.border(c);
     // The lines lie inside the rows, as they do on the Mac, taking no room.
@@ -302,7 +328,7 @@ fn table(
     };
     let header =
         line(rows.is_empty()).children(columns.iter().zip(&widths).enumerate().map(|(index, (column, width))| {
-            header_type
+            CAPTION
                 .text_box()
                 .w(px(*width))
                 .flex_none()

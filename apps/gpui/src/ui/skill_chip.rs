@@ -5,10 +5,12 @@
 //! with the quote's or the reply's symbol, and a file of the thread's folder a reply points at, with
 //! the file's icon. A model a message names is one in the text's colour, with its agent's logo, and
 //! so is a server it names, with the server's icon. A group chat's member an @mention names is one
-//! in its bot's colour, with the member's face.
+//! in its bot's colour, with the member's face. An attached file a message points at is one in the
+//! working colour, with the symbol of its kind.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use motile_protocol::attachment_marks;
 use motile_protocol::wire::Agent;
 
 use motile_core::bots::FaceDrawing;
@@ -28,6 +30,8 @@ pub enum Kind {
     Quote,
     Reply,
     File,
+    /// A file attached to the message.
+    Attachment(attachment_marks::Kind),
     Model(Agent),
     /// A server, by its icon.
     Server(&'static str),
@@ -49,7 +53,9 @@ impl Kind {
             Self::Thread => "message-square",
             Self::Quote => "quote",
             Self::Reply => "reply",
-            Self::File => "file-text",
+            Self::File | Self::Attachment(attachment_marks::Kind::File) => "file-text",
+            Self::Attachment(attachment_marks::Kind::Image) => "image",
+            Self::Attachment(attachment_marks::Kind::Video) => "video",
             Self::Model(_) => SYMBOL,
             Self::Server(icon) => icon,
             Self::Member => "bot-face",
@@ -59,7 +65,13 @@ impl Kind {
     pub fn color(self, c: &Colors) -> Hsla {
         match self {
             Self::Skill => c.skill,
-            Self::Command | Self::Fork | Self::Thread | Self::Quote | Self::Reply | Self::File => c.process,
+            Self::Command
+            | Self::Fork
+            | Self::Thread
+            | Self::Quote
+            | Self::Reply
+            | Self::File
+            | Self::Attachment(_) => c.process,
             Self::Model(_) | Self::Server(_) | Self::Member => c.foreground,
         }
     }

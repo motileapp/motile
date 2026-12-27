@@ -62,6 +62,10 @@ char *motile_snooze(const char *input_json);
 // Free the answer with `motile_free_string`.
 char *motile_markup(const char *input_json);
 
+// Reads or rewrites a message's marks of its attached files (`attachment_marks::marks_json`), on any
+// thread. Free the answer with `motile_free_string`.
+char *motile_attachment_marks(const char *input_json);
+
 // Drives the links canvas (`server_map::server_map_json`) and answers with its frame, on any
 // thread, without waiting for the core. Free the answer with `motile_free_string`.
 char *motile_server_map(const char *input_json);

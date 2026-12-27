@@ -244,6 +244,7 @@ enum Symbol: String {
     case unfoldVertical = "\u{e43e}"
     case userRound = "\u{e468}"
     case users = "\u{e1a4}"
+    case video = "\u{e1a5}"
     case waypoints = "\u{e542}"
     case wholeWord = "\u{e3df}"
     case wrench = "\u{e1b1}"

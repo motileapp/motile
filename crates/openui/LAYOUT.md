@@ -188,10 +188,22 @@ the column (`min-width: 0` everywhere): what is too wide shrinks, wraps or scrol
   | Button, IconButton, Badge, Icon | its own width | no | no |
   | Card, Input, TextArea, Select, DatePicker, Slider | the row's width | no | yes |
   | Box without a width or `flex` that holds one of those | the row's width | no | yes |
-  | Box with a width in % | that share of the row | no | yes |
+  | Box or Svg with a width in % | that share of the row | no | yes |
   | A choice's content beside its checkbox (Pressable) | its widest single-line width | weight 1 | yes |
   | Anything else | its widest single-line width | no | yes |
 
+- A widest single-line width is the width with no text wrapped, never the row's because the child
+  would fill it:
+  - Table: its columns' widest widths together. Carousel: all its items and the gaps between them.
+  - List, ListItem: the marker's lane, its gap and the widest title, description or child.
+  - Flashcard: its wider face with its padding, at least its hint. Timer: with its buttons beside it.
+  - Quote, Code, Markdown: their longest line with their insets. A formula and an Svg: their own.
+  - Col, Box: the widest child and the padding; a Divider in them counts for nothing. A Box with a
+    width in points, `vw` or `vh`: that width.
+  - Row, Box with `direction: row`: their children's widest widths together, of those with `flex` too,
+    and the gaps between them.
+  - What has no width of its own counts the row's width: Chart, Diagram, Heatmap, Grid, Map,
+    YouTube, HtmlView, RadioGroup's cards.
 - Layout: free = row width − base widths − gaps. Free ≥ 0: growing children share it by weight;
   with none, `justify` places the children. Free < 0: shrinking children lose it in proportion to
   their base widths, down to 0; text then wraps at its new width. The row is as tall as its tallest

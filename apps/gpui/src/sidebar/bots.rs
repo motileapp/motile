@@ -6,10 +6,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::bots::FaceDrawing;
 
-use super::rows::thread_status;
+use super::rows::{first_line_jump_hint, slim_jump_hint, thread_status};
 use super::{
-    BOTTOM_PADDING, FIRST_LINE_HEIGHT, LINE_INSET, ROW_PADDING, Sidebar, TOP_PADDING, first_line_button, row_layer,
-    stop_press,
+    BOTTOM_PADDING, FIRST_LINE_HEIGHT, ROW_PADDING, Sidebar, TOP_PADDING, first_line_button, row_layer, stop_press,
 };
 use crate::models::{ThreadInfo, ago};
 use crate::store::Store;
@@ -17,7 +16,7 @@ use crate::theme::{ControlSize, IconSize, Layer, Surface, TextSize, colors};
 use crate::ui::bot_face::{Mood, face_color, group_faces, moving_face};
 use crate::ui::dropdown::{ChoiceDropdown, DropdownChoice};
 use crate::ui::menu::Menu;
-use crate::ui::{ActionButton, KeyCaps, dropdown_list, icons, tooltip};
+use crate::ui::{ActionButton, dropdown_list, icons, tooltip};
 
 /// The room between a face and the lines beside it.
 const FACE_GAP: f32 = 10.;
@@ -279,11 +278,7 @@ impl Sidebar {
         let c = colors(cx);
         let look = ChatLook::of(self.store.read(cx), chat)?;
         let trailing = if let Some(jump) = jump {
-            div()
-                .mr(px(LINE_INSET - ROW_PADDING))
-                .text_color(c.foreground)
-                .child(KeyCaps::new([jump]))
-                .into_any_element()
+            first_line_jump_hint(jump, cx)
         } else if hovering && !look.deleting && !look.out_of_reach {
             let store = self.store.clone();
             let id = chat.id.clone();
@@ -368,21 +363,23 @@ impl Sidebar {
         chat: &ThreadInfo,
         selected: bool,
         hovering: bool,
+        jump: Option<String>,
         cx: &App,
     ) -> Option<AnyElement> {
         let c = colors(cx);
         let look = ChatLook::of(self.store.read(cx), chat)?;
-        let asleep = chat.asleep.filter(|_| !look.deleting);
+        let asleep = chat.asleep.filter(|_| !look.deleting && jump.is_none());
         let layer = row_layer(selected).unwrap_or(Layer::Row);
-        let trailing = match asleep {
-            Some(at) => div()
+        let trailing = match (jump, asleep) {
+            (Some(jump), _) => slim_jump_hint(jump, cx),
+            (None, Some(at)) => div()
                 .text_size(TextSize::Xs)
                 .text_color(c.muted_stronger_foreground)
                 .whitespace_nowrap()
                 .when(hovering, |time| time.opacity(0.))
                 .child(ago(at))
                 .into_any_element(),
-            None => chat_status(&look, chat, cx),
+            (None, None) => chat_status(&look, chat, cx),
         };
         let wake = asleep.filter(|_| hovering).map(|_| {
             let (store, id) = (self.store.clone(), chat.id.clone());

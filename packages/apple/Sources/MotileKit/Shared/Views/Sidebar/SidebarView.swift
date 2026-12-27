@@ -48,10 +48,10 @@ struct SidebarView: View {
     @Environment(AppStore.self) private var store
     @AppStorage(AppStore.botsExpandedKey) private var botsExpanded = true
     @AppStorage(AppStore.threadsExpandedKey) private var threadsExpanded = true
-    @AppStorage("sidebar.doneExpanded") private var archivedExpanded = false
-    @AppStorage("sidebar.workingExpanded") private var workingExpanded = true
-    @AppStorage("sidebar.snoozedExpanded") private var snoozedExpanded = false
-    @AppStorage("sidebar.sleepingExpanded") private var sleepingExpanded = true
+    @AppStorage(AppStore.archivedExpandedKey) private var archivedExpanded = false
+    @AppStorage(AppStore.workingExpandedKey) private var workingExpanded = true
+    @AppStorage(AppStore.snoozedExpandedKey) private var snoozedExpanded = false
+    @AppStorage(AppStore.sleepingExpandedKey) private var sleepingExpanded = true
     /// The list's height as last laid out, which the gap over the sections is worked out from.
     @State private var listHeight: CGFloat = 0
     @State private var renaming: ThreadInfo?
@@ -106,8 +106,7 @@ struct SidebarView: View {
     ) -> some View {
         let searching = store.isSearchingThreads
         let drafts = searching ? [] : store.listedDrafts
-        let jumps = store.jumpThreads
-        let places = store.showsJumpHints ? Dictionary(jumps.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }) : [:]
+        let hints = store.jumpHints
         return VStack(spacing: 0) {
             let items = searching ? searchItems(results) : items(drafts: drafts, lists: lists)
             // A table, which picks its rows up and moves them itself.
@@ -116,7 +115,7 @@ struct SidebarView: View {
                 // The sections at the bottom stand a little apart from the line under them.
                 bottomInset: 4 - rowGap / 2 + (items.contains { $0.isHeader } ? 2 : 0),
                 scrollTarget: searching
-                    ? highlighted.shown.flatMap { results.indices.contains($0) ? SidebarItem.result(results[$0]).id : nil } : store.revealedThreadID,
+                    ? highlighted.shown.flatMap { results.indices.contains($0) ? SidebarItem.result(results[$0]).id : nil } : store.revealedThreadID ?? steppedItem,
                 scrollsTargetToTop: !searching && store.revealedThreadID != nil,
                 scrollAnchor: revealedSection(lists).map { SidebarItem.header($0, 0).id },
                 clicked: { item in
@@ -151,32 +150,32 @@ struct SidebarView: View {
                 switch item {
                 case .drafts:
                     VStack(spacing: 0) {
-                        DraftRows { store.select($0) }
+                        DraftRows(jumps: hints) { store.select($0) }
                     }
                 case .active(let thread):
                     ThreadRow(
                         thread: thread, project: projects[thread.projectID]?.seen(from: thread),
                         selected: selection == .thread(thread.id), rename: beginRename, delete: { deleting = $0 },
-                        jump: places[thread.id].flatMap(store.jumpHint), open: { store.select($0) }
+                        jump: hints[.thread(thread.id)], open: { store.select($0) }
                     )
                     .equatable()
                 case .bot(let bot):
-                    BotRow(bot: bot, selected: selection == .thread(bot.chatID), jump: places[bot.chatID].flatMap(store.jumpHint)) { store.select($0) }
+                    BotRow(bot: bot, selected: selection == .thread(bot.chatID), jump: hints[.thread(bot.chatID)]) { store.select($0) }
                         .equatable()
                 case .slimBot(let bot):
-                    SlimBotRow(bot: bot, selected: selection == .thread(bot.chatID)) { store.select($0) }
+                    SlimBotRow(bot: bot, selected: selection == .thread(bot.chatID), jump: hints[.thread(bot.chatID)]) { store.select($0) }
                         .equatable()
                 case .group(let group):
-                    GroupRow(group: group, selected: selection == .thread(group.chatID), jump: places[group.chatID].flatMap(store.jumpHint)) {
+                    GroupRow(group: group, selected: selection == .thread(group.chatID), jump: hints[.thread(group.chatID)]) {
                         store.select($0)
                     }
                     .equatable()
                 case .slimGroup(let group):
-                    SlimGroupRow(group: group, selected: selection == .thread(group.chatID)) { store.select($0) }
+                    SlimGroupRow(group: group, selected: selection == .thread(group.chatID), jump: hints[.thread(group.chatID)]) { store.select($0) }
                         .equatable()
                 case .result(let result):
                     let index = results.firstIndex { $0.id == result.id } ?? 0
-                    SearchResultRow(result: result, highlighted: index == highlighted.index, jump: places[result.id].flatMap(store.jumpHint))
+                    SearchResultRow(result: result, highlighted: index == highlighted.index, jump: hints[result.selection])
                     .contextMenu {
                         if let thread = result.thread { ThreadMenu(thread: thread, rename: beginRename, delete: { deleting = $0 }) }
                         if let bot = result.bot { RowActionItems(groups: store.botActions(for: bot)) }
@@ -207,11 +206,11 @@ struct SidebarView: View {
                 case .shelved(let thread):
                     SlimThreadRow(
                         thread: thread, project: projects[thread.projectID], selected: selection == .thread(thread.id),
-                        rename: beginRename, delete: { deleting = $0 }
+                        rename: beginRename, delete: { deleting = $0 }, jump: hints[.thread(thread.id)]
                     ) { store.select($0) }
                     .equatable()
                 case .starting(let listed):
-                    StartingRow(listed: listed) { store.select($0) }
+                    StartingRow(listed: listed, jump: hints[.draft(listed.id)]) { store.select($0) }
                 }
             }
             .overlay { ListJumpButtons(jumps: listJumps) }
@@ -270,6 +269,15 @@ struct SidebarView: View {
         let insets = 4 - rowGap / 2 + 2
         let used = (items + shelved).reduce(insets) { $0 + height(of: $1, drafts: drafts.count) }
         return items + [.gap(max(ListDivider.height, (listHeight - used).rounded()))] + shelved
+    }
+
+    /// The list's row that has what the keys last opened. The drafts are one row together.
+    private var steppedItem: SidebarItem.ID? {
+        switch store.steppedTo {
+        case .thread(let id): id
+        case .draft(let id): store.startingDrafts.contains { $0.id == id } ? id : SidebarItem.drafts.id
+        case nil: nil
+        }
     }
 
     /// The shelf the thread the sidebar reveals is on.
@@ -807,6 +815,8 @@ struct DraftRows: View {
     @Environment(AppStore.self) private var store
     /// Whether a draft's row is slid aside to show its discard button, by the draft's id.
     var swiped: (String) -> Binding<Bool> = { _ in .constant(false) }
+    /// The keys that open each, while they are held.
+    var jumps: [Selection: String] = [:]
     var open: (Selection) -> Void = { _ in }
 
     var body: some View {
@@ -823,7 +833,7 @@ struct DraftRows: View {
                         }
                 }
                 #else
-                DraftRow(listed: listed, open: open)
+                DraftRow(listed: listed, jump: jumps[.draft(listed.id)], open: open)
                 #endif
             }
             ListDivider()
@@ -848,6 +858,7 @@ struct ListDivider: View {
 private struct DraftRow: View {
     @Environment(AppStore.self) private var store
     let listed: ListedDraft
+    var jump: String?
     var open: (Selection) -> Void = { _ in }
     @State private var hovering = false
 
@@ -864,7 +875,11 @@ private struct DraftRow: View {
                     .lineLimit(1)
                     .layoutPriority(1)
                 Spacer(minLength: 6)
-                if listed.sending {
+                if let jump {
+                    KeyCaps([jump])
+                        .foregroundStyle(Color.themeForeground)
+                        .padding(.trailing, ThreadRow.lineInset - ThreadRow.sidePadding)
+                } else if listed.sending {
                     HStack(spacing: 3) {
                         Spinner(size: .sm)
                         Text("Sending")
@@ -1092,6 +1107,17 @@ private struct ServersShelf: View {
 
 #endif
 
+/// The keys that open a slim row, as far from its side as from its top.
+struct SlimJumpHint: View {
+    let keys: String
+
+    var body: some View {
+        KeyCaps([keys])
+            .foregroundStyle(Color.themeForeground)
+            .padding(.trailing, ControlSize.insetMargin - sidebarRowPadding)
+    }
+}
+
 /// A thread that is archived or snoozed: one quiet line, with its pull request and when it was
 /// archived or how soon it wakes. It is redrawn only when what it shows changes.
 struct SlimThreadRow: View, Equatable {
@@ -1101,6 +1127,7 @@ struct SlimThreadRow: View, Equatable {
     let selected: Bool
     let rename: (ThreadInfo) -> Void
     let delete: (ThreadInfo) -> Void
+    var jump: String?
     var open: (Selection) -> Void = { _ in }
     @State private var hovering = false
 
@@ -1108,7 +1135,7 @@ struct SlimThreadRow: View, Equatable {
 
     static func == (one: SlimThreadRow, other: SlimThreadRow) -> Bool {
         one.thread == other.thread && one.project?.iconPath == other.project?.iconPath && one.pullRequest == other.pullRequest
-            && one.selected == other.selected
+            && one.selected == other.selected && one.jump == other.jump
     }
 
     private var pullRequest: PullRequest? { project?.pullRequest(of: thread) }
@@ -1124,7 +1151,9 @@ struct SlimThreadRow: View, Equatable {
             if let pullRequest {
                 ThreadPullRequestLabel(thread: thread, pullRequest: pullRequest, colored: false, open: open)
             }
-            if thread.section == .working || thread.deleting {
+            if let jump {
+                SlimJumpHint(keys: jump)
+            } else if thread.section == .working || thread.deleting {
                 ThreadStatus(thread: thread, readOnly: store.onRemovedServer(thread))
             } else {
                 trailing
@@ -1133,7 +1162,7 @@ struct SlimThreadRow: View, Equatable {
         .padding(.horizontal, Self.sidePadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .overlay(alignment: .trailing) {
-            if !store.onRemovedServer(thread) && thread.section != .working && !thread.deleting {
+            if jump == nil && !store.onRemovedServer(thread) && thread.section != .working && !thread.deleting {
                 OnRowSurface {
                     if thread.section == .snoozed {
                         ActionButton(icon: .alarmClockOff, help: "Wake", size: .inset) { store.wake([thread.id]) }
@@ -1344,6 +1373,7 @@ struct ThreadStatus: View {
 struct StartingRow: View {
     @Environment(AppStore.self) private var store
     let listed: ListedDraft
+    var jump: String?
     var open: (Selection) -> Void = { _ in }
     @State private var hovering = false
 
@@ -1355,13 +1385,17 @@ struct StartingRow: View {
                 .lineLimit(1)
                 .rowText()
             Spacer(minLength: 6)
-            HStack(spacing: 3) {
-                Spinner(size: .sm)
-                Text("Sending")
-                    .font(.ui(.xs, weight: .medium))
+            if let jump {
+                SlimJumpHint(keys: jump)
+            } else {
+                HStack(spacing: 3) {
+                    Spinner(size: .sm)
+                    Text("Sending")
+                        .font(.ui(.xs, weight: .medium))
+                }
+                .foregroundStyle(Color.themeMutedForeground)
+                .fixedSize()
             }
-            .foregroundStyle(Color.themeMutedForeground)
-            .fixedSize()
         }
         .padding(.horizontal, sidebarRowPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

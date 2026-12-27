@@ -388,6 +388,16 @@ impl Builder<'_> {
         }
     }
 
+    /// Puts a task's checkbox in the marker's place. In a list with blank lines between its items,
+    /// and in a heading, the paragraph has opened with the item's own marker before it comes.
+    fn mark_task(&mut self, checked: bool) {
+        self.pending_marker = Some(if checked { "☑" } else { "☐" }.to_string());
+        let Some((start, kind)) = self.open_para.take() else { return };
+        self.prose.text.truncate(self.prose.text.rfind('\n').map_or(0, |at| at + 1));
+        self.length = start;
+        self.open(kind);
+    }
+
     fn push_plain(&mut self, text: &str) {
         self.prose.text.push_str(text);
         self.length += utf16_len(text);
@@ -523,9 +533,7 @@ impl Builder<'_> {
                 self.push_plain("\u{a0}");
                 self.close();
             }
-            Event::TaskListMarker(checked) => {
-                self.pending_marker = Some(if checked { "☑" } else { "☐" }.to_string());
-            }
+            Event::TaskListMarker(checked) => self.mark_task(checked),
             Event::FootnoteReference(_) => {}
         }
     }
@@ -698,6 +706,7 @@ impl Builder<'_> {
                             member: None,
                             model: None,
                             server: None,
+                            attachment: None,
                         });
                     }
                     Target::File(file) => {
@@ -752,6 +761,7 @@ impl Builder<'_> {
             member: None,
             model: None,
             server: None,
+            attachment: None,
         });
     }
 
@@ -1018,6 +1028,30 @@ mod tests {
                 &ParaKind::Body,
             ]
         );
+    }
+
+    #[test]
+    fn tasks_with_blank_lines_between_them_show_as_without_while_they_stream_in() {
+        let loose = "- [ ] one **bold** 😀\n\n- [x] `two`\n\n- [ ] שלום";
+        for (end, _) in loose.char_indices().chain([(loose.len(), ' ')]) {
+            let tight = loose[..end].replace("\n\n", "\n");
+            assert_eq!(parse(&loose[..end]), parse(&tight), "{tight:?}");
+            assert_eq!(parse_whole(&loose[..end], &[]), parse_whole(&tight, &[]), "{tight:?}");
+        }
+        assert_eq!(prose(&parse(loose), 0).text, "☐\tone bold 😀\n☑\ttwo\n☐\tשלום");
+        assert_eq!(prose(&parse("> 1. [ ] one\n>\n>    - [x] nested"), 0).text, "☐\tone\n☑\tnested");
+        assert_eq!(prose(&parse("- [x] a heading\n  ---"), 0).text, "☑\ta heading");
+    }
+
+    #[test]
+    fn a_task_of_several_paragraphs_has_its_checkbox_before_the_first() {
+        let blocks = parse("- [ ] one\n\n  more\n\n  ```sh\n  ls\n  ```\n\n- plain\n\n- [x] ![shown](a.png)");
+        let prose = prose(&blocks, 0);
+
+        assert_eq!(prose.text, "☐\tone\nmore\nls\n•\tplain\n☑\tshown");
+        let markers: Vec<bool> =
+            prose.paras.iter().map(|para| matches!(para.kind, ParaKind::ListItem { marker: true, .. })).collect();
+        assert_eq!(markers, [true, false, false, true, true]);
     }
 
     #[test]

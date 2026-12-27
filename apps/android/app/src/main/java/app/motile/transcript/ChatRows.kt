@@ -36,10 +36,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -65,11 +67,13 @@ import app.motile.ui.BotFace
 import app.motile.ui.Icon
 import app.motile.ui.Text
 import app.motile.ui.proseStyle
+import java.util.WeakHashMap
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 
 object ChatBubbleView {
@@ -108,6 +112,7 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
     val member = bubble.member
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val fonts = LocalFontFamilyResolver.current
     val showsName = bubble.showsName && member != null
     val text = row.kind as? RowModel.Kind.Prose
     val blocks = remember(text, palette) { text?.content?.blocks?.get(palette) }
@@ -124,9 +129,13 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                 val measure = { block: TextBlock, space: Int ->
                     measurer.measure(block.text, style.copy(lineHeight = block.lineHeight), constraints = Constraints(maxWidth = space))
                 }
+                val start = { block: TextBlock ->
+                    val marker = block.marker?.let { MarkerWidths.of(it, density, fonts) { measurer.measure(it, style).size.width } }
+                    block.indent.dp.roundToPx() + if (marker != null) markerOverrun(block.markerRoom, marker) else 0
+                }
                 val ink = if (blocks == null || bubble.wide) ChatInk(limit, limit) else {
                     val name = if (showsName && member != null) measurer.measure(member.name, nameStyle).size.width else 0
-                    val ink = textInk(blocks, limit, measure)
+                    val ink = textInk(blocks, limit, start, measure)
                     val least = maxOf(name, 12.dp.roundToPx())
                     ChatInk(maxOf(ink.advance, least).coerceAtMost(limit), maxOf(ink.ink, least).coerceAtMost(limit))
                 }
@@ -135,7 +144,7 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                 if (stamp == null) return@remember PartFit(ink.advance, ink.ink, 0.dp, single)
                 if (blocks == null) return@remember PartFit(ink.advance, ink.ink, room.stampBelowBox, false)
                 val time = BubbleStamp.ink(stamp, density).width
-                val fit = BubbleStamp.fit(lastLineEnd(blocks, limit, measure), time, BubbleStamp.gap.roundToPx(), ink.ink, limit, grows = !bubble.wide)
+                val fit = BubbleStamp.fit(lastLineEnd(blocks, limit, start, measure), time, BubbleStamp.gap.roundToPx(), ink.ink, limit, grows = !bubble.wide)
                 PartFit(ink.advance, fit.inner, if (fit.ownLine) room.stampBelowText else 0.dp, single && !fit.ownLine)
             }
         }
@@ -253,23 +262,31 @@ private fun Modifier.layoutAt(advance: Int): Modifier = layout { measurable, con
     layout(constraints.maxWidth, placeable.height) { placeable.place(0, 0) }
 }
 
-/** The blocks' widths set `limit` wide, or `limit` when one of them isn't text. */
-private fun Density.textInk(blocks: List<ProseBlock>, limit: Int, measure: (TextBlock, Int) -> TextLayoutResult): ChatInk {
+/** The widths of the lists' markers, which are few and come again and again, as long as the system's fonts stay the same. In pixels. */
+private object MarkerWidths {
+    private val widths = WeakHashMap<FontFamily.Resolver, HashMap<Triple<AnnotatedString, Float, Float>, Int>>()
+
+    fun of(marker: AnnotatedString, density: Density, fonts: FontFamily.Resolver, measure: () -> Int): Int =
+        widths.getOrPut(fonts) { HashMap() }.getOrPut(Triple(marker, density.density, density.fontScale), measure)
+}
+
+/** The blocks' widths set `limit` wide, each from its `start`, or `limit` when one of them isn't text. */
+private fun Density.textInk(blocks: List<ProseBlock>, limit: Int, start: (TextBlock) -> Int, measure: (TextBlock, Int) -> TextLayoutResult): ChatInk {
     if (blocks.any { it !is TextBlock }) return ChatInk(limit, limit)
     val laid = blocks.filterIsInstance<TextBlock>().map { block ->
-        val start = block.indent.dp.roundToPx()
-        measure(block, (limit - start).coerceAtLeast(1)) to start
+        val from = start(block)
+        measure(block, (limit - from).coerceAtLeast(1)) to from
     }
     return ChatInk.of(laid, this, Theme.proseSize)
 }
 
 /** Where the last line of the blocks' last one ends when they are set `limit` wide, or `limit` when the last isn't text. */
-private fun Density.lastLineEnd(blocks: List<ProseBlock>, limit: Int, measure: (TextBlock, Int) -> TextLayoutResult): Float {
+private fun lastLineEnd(blocks: List<ProseBlock>, limit: Int, start: (TextBlock) -> Int, measure: (TextBlock, Int) -> TextLayoutResult): Float {
     val last = blocks.lastOrNull() as? TextBlock ?: return limit.toFloat()
-    val start = last.indent.dp.roundToPx()
-    val laid = measure(last, (limit - start).coerceAtLeast(1))
-    if (laid.lineCount == 0) return start.toFloat()
-    return start + laid.getLineRight(laid.lineCount - 1)
+    val from = start(last)
+    val laid = measure(last, (limit - from).coerceAtLeast(1))
+    if (laid.lineCount == 0) return from.toFloat()
+    return from + laid.getLineRight(laid.lineCount - 1)
 }
 
 /** A run of one of the bot's routines, which opens onto what it did when it did something. */

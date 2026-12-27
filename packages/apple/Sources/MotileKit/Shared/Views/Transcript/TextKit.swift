@@ -83,6 +83,33 @@ final class RowLayout: NSObject, NSLayoutManagerDelegate {
 
     func layoutManager(
         _ layoutManager: NSLayoutManager,
+        shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
+        properties: UnsafePointer<NSLayoutManager.GlyphProperty>,
+        characterIndexes: UnsafePointer<Int>,
+        font: PlatformFont,
+        forGlyphRange glyphRange: NSRange
+    ) -> Int {
+        guard let storage = layoutManager.textStorage, glyphRange.length > 0 else { return 0 }
+        let characters = NSRange(location: characterIndexes[0], length: characterIndexes[glyphRange.length - 1] - characterIndexes[0] + 1)
+        var markers: [NSRange] = []
+        storage.enumerateAttribute(.motileMarker, in: characters, options: .longestEffectiveRangeNotRequired) { value, range, _ in
+            if value != nil { markers.append(range) }
+        }
+        guard !markers.isEmpty else { return 0 }
+        var hidden = Array(UnsafeBufferPointer(start: properties, count: glyphRange.length))
+        for index in hidden.indices where markers.contains(where: { NSLocationInRange(characterIndexes[index], $0) }) { hidden[index] = .controlCharacter }
+        layoutManager.setGlyphs(glyphs, properties: hidden, characterIndexes: characterIndexes, font: font, forGlyphRange: glyphRange)
+        return glyphRange.length
+    }
+
+    func layoutManager(
+        _ layoutManager: NSLayoutManager, shouldUse action: NSLayoutManager.ControlCharacterAction, forControlCharacterAt charIndex: Int
+    ) -> NSLayoutManager.ControlCharacterAction {
+        layoutManager.textStorage?.attribute(.motileMarker, at: charIndex, effectiveRange: nil) == nil ? action : .zeroAdvancement
+    }
+
+    func layoutManager(
+        _ layoutManager: NSLayoutManager,
         shouldSetLineFragmentRect rect: UnsafeMutablePointer<CGRect>,
         lineFragmentUsedRect used: UnsafeMutablePointer<CGRect>,
         baselineOffset: UnsafeMutablePointer<CGFloat>,
@@ -189,6 +216,7 @@ final class DecoratingLayoutManager: NSLayoutManager {
 
     override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
         super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        drawMarkers(in: glyphsToShow, at: origin)
         guard let litLink, let storage = textStorage, NSMaxRange(litLink) <= storage.length else { return }
         let glyphs = glyphRange(forCharacterRange: litLink, actualCharacterRange: nil)
         guard let shown = glyphs.intersection(glyphsToShow), shown.length > 0 else { return }
@@ -196,6 +224,31 @@ final class DecoratingLayoutManager: NSLayoutManager {
             guard let onLine = lineGlyphs.intersection(shown), onLine.length > 0 else { return }
             self.underlineGlyphRange(onLine, underlineType: .single, lineFragmentRect: line, lineFragmentGlyphRange: lineGlyphs, containerOrigin: origin)
         }
+    }
+
+    private func drawMarkers(in glyphs: NSRange, at origin: CGPoint) {
+        guard let storage = textStorage, glyphs.length > 0 else { return }
+        storage.enumerateAttribute(.motileMarker, in: characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)) { value, range, _ in
+            guard value != nil, let marker = marker(at: range.location) else { return }
+            // Without the line fragment origin, the rect's origin is the baseline.
+            marker.text.draw(with: CGRect(origin: marker.start, size: .zero).offsetBy(dx: origin.x, dy: origin.y), options: [], context: nil)
+        }
+    }
+
+    /// The marker drawn beside an item that reads from right to left, and where it starts on its
+    /// line's baseline, from the container's corner.
+    func marker(at index: Int) -> (text: NSAttributedString, start: CGPoint, line: CGRect, range: NSRange)? {
+        var range = NSRange()
+        guard let storage = textStorage, index < storage.length,
+            let indent = storage.attribute(.motileMarker, at: index, longestEffectiveRange: &range, in: NSRange(location: 0, length: storage.length)) as? CGFloat,
+            range.length > 1
+        else { return nil }
+        let text = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: NSRange(location: range.location, length: range.length - 1)))
+        text.removeAttribute(.paragraphStyle, range: NSRange(location: 0, length: text.length))
+        let glyph = glyphIndexForCharacter(at: NSMaxRange(range))
+        let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let padding = textContainers.first?.lineFragmentPadding ?? 0
+        return (text, CGPoint(x: line.minX + padding + indent, y: line.minY + location(forGlyphAt: glyph).y), line, range)
     }
 
     override func fillBackgroundRectArray(
@@ -229,7 +282,8 @@ final class DecoratingLayoutManager: NSLayoutManager {
             let file = storage.attribute(.motileFile, at: range.location, effectiveRange: nil) as? String
             let quote = storage.attribute(.motileQuoteLink, at: range.location, effectiveRange: nil) as? String
             let mention = storage.chipMention(at: range.location)
-            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? .skill)
+            let marked = storage.attribute(.motileAttachment, at: range.location, effectiveRange: nil) as? String
+            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? marked.map(SkillChip.Kind.init(marking:)) ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? .skill)
             let lit = self.litChip == range || self.heldChip == range
             for piece in chipPieces(of: range) {
                 SkillChip.drawBox(
@@ -325,17 +379,29 @@ final class DecoratingLayoutManager: NSLayoutManager {
             guard let current = value as? Bool,
                 let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
             else { return }
-            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var words = range
             let unselected = NSRange(location: NSNotFound, length: 0)
             (current ? Theme.findCurrent : Theme.findMatch).setFill()
+            func fill(from left: CGFloat, to right: CGFloat, baseline: CGFloat, in line: CGRect) {
+                let top = max(line.minY, (baseline - font.ascender - 1).rounded())
+                let bottom = min(line.maxY, (baseline - font.descender + 1).rounded())
+                let box = CGRect(x: left - 1, y: top, width: right - left + 2, height: bottom - top)
+                RoundedBox.fill(box.offsetBy(dx: origin.x, dy: origin.y), radius: Radius.xs)
+            }
+            if let marker = marker(at: range.location) {
+                let part = NSIntersectionRange(range, marker.range)
+                let before = marker.text.width(to: part.location - marker.range.location)
+                let end = marker.text.width(to: NSMaxRange(part) - marker.range.location)
+                fill(from: marker.start.x + before, to: marker.start.x + end, baseline: marker.start.y, in: marker.line)
+                words = NSRange(location: NSMaxRange(part), length: range.length - part.length)
+            }
+            guard words.length > 0 else { return }
+            let glyphs = glyphRange(forCharacterRange: words, actualCharacterRange: nil)
             enumerateLineFragments(forGlyphRange: glyphs) { line, _, container, lineGlyphs, _ in
                 guard let onLine = lineGlyphs.intersection(glyphs), onLine.length > 0 else { return }
                 let baseline = line.minY + self.location(forGlyphAt: onLine.location).y
-                let top = max(line.minY, (baseline - font.ascender - 1).rounded())
-                let bottom = min(line.maxY, (baseline - font.descender + 1).rounded())
                 self.enumerateEnclosingRects(forGlyphRange: onLine, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
-                    let box = CGRect(x: rect.minX - 1, y: top, width: rect.width + 2, height: bottom - top)
-                    RoundedBox.fill(box.offsetBy(dx: origin.x, dy: origin.y), radius: Radius.xs)
+                    fill(from: rect.minX, to: rect.maxX, baseline: baseline, in: line)
                 }
             }
         }
@@ -356,6 +422,16 @@ final class DecoratingLayoutManager: NSLayoutManager {
 }
 
 extension NSAttributedString {
+    /// How wide its first `length` characters are, or all of them when it has fewer.
+    fileprivate func width(to length: Int) -> CGFloat {
+        attributedSubstring(from: NSRange(location: 0, length: min(length, self.length))).size().width
+    }
+
+    /// How far its first letter's ink starts from its left.
+    fileprivate var inkStart: CGFloat {
+        CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(self), .useGlyphPathBounds).minX
+    }
+
     /// The whole of the link at the index, unless it is a chip's.
     func linkRange(at index: Int) -> NSRange? {
         guard index < length, attribute(.motileSkill, at: index, effectiveRange: nil) == nil else { return nil }
@@ -364,12 +440,12 @@ extension NSAttributedString {
         return range
     }
 
-    /// The whole of the thread's, the quote's, the file's, the model's or the server's chip at the index, which opens it.
+    /// The whole of the thread's, the quote's, the file's, the attached file's, the model's or the server's chip at the index, which opens it.
     func chipRange(at index: Int) -> NSRange? {
         guard index < length else { return nil }
         var range = NSRange()
         let all = NSRange(location: 0, length: length)
-        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile, .motileMention].first { attribute($0, at: index, effectiveRange: nil) != nil }
+        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile, .motileAttachment, .motileMention].first { attribute($0, at: index, effectiveRange: nil) != nil }
         guard let opens, attribute(opens, at: index, longestEffectiveRange: &range, in: all) != nil else { return nil }
         return range
     }
@@ -568,6 +644,8 @@ final class TextSystem {
                 return
             }
             while line.length > 0, Self.blank(string.character(at: NSMaxRange(line) - 1)) { line.length -= 1 }
+            let marker = (self.layout as? DecoratingLayoutManager)?.marker(at: line.location)
+            if let marker { line = NSRange(location: NSMaxRange(marker.range), length: NSMaxRange(line) - NSMaxRange(marker.range)) }
             guard line.length > 0 else { return }
             let words = self.layout.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
             let sides = levels.map { self.sides(of: words, $0) }
@@ -575,7 +653,8 @@ final class TextSystem {
             advance = max(advance, right)
             wraps = max(wraps, right + (sides?.indent ?? 0))
             ink = max(ink, self.ink(ofGlyph: sides?.last ?? NSMaxRange(words) - 1, in: rect)?.upperBound ?? right)
-            before = min(before, max(0, self.ink(ofGlyph: sides?.first ?? words.location, in: rect)?.lowerBound ?? 0))
+            let first = marker.map { $0.start.x - self.container.lineFragmentPadding + $0.text.inkStart }
+            before = min(before, max(0, first ?? self.ink(ofGlyph: sides?.first ?? words.location, in: rect)?.lowerBound ?? 0))
         }
         let fitted = ChatText.onPixels(advance - 0.001, .up)
         return (min(ChatText.onPixels(ink + before), fitted), max(fitted, ChatText.onPixels(min(width, wraps) - 0.001, .up)))

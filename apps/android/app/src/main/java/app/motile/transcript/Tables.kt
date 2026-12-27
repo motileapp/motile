@@ -24,7 +24,9 @@ import app.motile.platform.Platform.scale
 import app.motile.platform.scaled
 import app.motile.theme.LocalPalette
 import app.motile.ui.ContextMenuArea
+import app.motile.ui.LONGEST_SIDE
 import app.motile.ui.proseStyle
+import app.motile.ui.total
 
 /**
  * A table of a reply: its columns share the width it has without breaking a word, as wide as their widest cell when they all fit.
@@ -83,13 +85,13 @@ fun TableView(
                 index = 0
                 val placed = table.cells.map { row ->
                     row.mapIndexed { column, _ ->
-                        measurables[index++].measure(Constraints.fixedWidth(maxOf(0, widths[column] - 2 * side)))
+                        measurables[index++].measure(Constraints.fixedWidth((widths[column] - 2 * side).coerceIn(0, LONGEST_SIDE)))
                     }
                 }
                 val heights = placed.map { row -> (row.maxOfOrNull { it.height } ?: 0) + 2 * rowPadding + line }
                 rowEnds.clear()
                 heights.runningReduce(Int::plus).forEach { rowEnds += it }
-                layout(widths.sum(), heights.sum().coerceAtMost(constraints.maxHeight)) {
+                layout(widths.toList().total(), heights.total().coerceAtMost(constraints.maxHeight)) {
                     var y = 0
                     placed.forEachIndexed { row, cells ->
                         var x = 0

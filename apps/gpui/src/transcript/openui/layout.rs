@@ -12,11 +12,11 @@ use motile_core::render::openui::tree::{
 };
 
 use super::style::{self, Look};
-use super::{UiCx, framed, node};
+use super::{UiCx, accessible, drawing, framed, node, widths};
 use crate::theme::{Layer, Surface, colors};
 use crate::ui::GlassButton;
 
-const CARD_PADDING: f32 = 16.;
+pub(super) const CARD_PADDING: f32 = 16.;
 const CAROUSEL_SHARE: f32 = 0.85;
 const CAROUSEL_BLEED: f32 = 4.;
 const CAROUSEL_BUTTON_INSET: f32 = 8.;
@@ -34,7 +34,10 @@ pub fn layout(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> S
             let line = Line { gap: *gap, align: *align, justify: *justify, wrap: *wrap };
             row(element, children, sizing, line, cx, window, app)
         }
-        UiKind::Box { .. } => boxed(element, node, cx, window, app),
+        UiKind::Box { width, .. } => {
+            let own_width = width.map_or(cx.width, |width| points(width, cx).min(cx.width));
+            boxed(element, node, own_width, cx, window, app)
+        }
         UiKind::Grid { children, columns, min_child_width, gap } => {
             grid(element, children, *columns, *min_child_width, *gap, cx, window, app)
         }
@@ -106,7 +109,13 @@ pub fn column(
                 UiKind::Box { flex: Some(flex), .. } if fixed_height => Some(*flex),
                 _ => None,
             };
-            let laid = node(child, cx, window, app).max_w_full();
+            let own = (align != Align::Stretch && widths::shares_out(child))
+                .then(|| widths::widest(child, cx, window, app).min(cx.width));
+            let laid = match own {
+                Some(own) => node(child, &cx.within(own), window, app).w(px(own)),
+                None => node(child, cx, window, app),
+            };
+            let laid = laid.max_w_full();
             let laid = match flex {
                 Some(flex) => shared(laid, cx.id(&child.id, "share"), flex, clips),
                 None => laid,
@@ -152,22 +161,39 @@ pub fn row(
     let element = element.flex().flex_row().gap(px(line.gap)).when(line.wrap, |row| row.flex_wrap());
     let element = aligned(element, line.align);
     let element = justified(element, line.justify);
+    let shares = widths::of_row(children, sizing, line, cx, window, app);
     let laid: Vec<AnyElement> = children
         .iter()
         .enumerate()
         .map(|(index, child)| {
-            let sizing = sizing.get(index).copied().unwrap_or(Sizing {
-                basis: Basis::Content,
-                length: None,
-                grow: 0.,
-                shrink: true,
-            });
-            let width = basis_width(&sizing, cx);
-            let laid = sized(node(child, &cx.within(width.unwrap_or(cx.width)), window, app), &sizing, width);
+            let sizing = sizing_at(sizing, index);
+            let (base, width) = match &shares {
+                Some(shares) => (Some(shares[index].0), shares[index].1),
+                None => {
+                    let base = basis_width(&sizing, cx);
+                    (base, base.unwrap_or(cx.width))
+                }
+            };
+            let laid = sized(in_row(child, &cx.within(width), window, app), &sizing, base);
             framed(&child.id, laid)
         })
         .collect();
     element.children(laid)
+}
+
+/// A row's child as wide as `cx`, the width the row gave it, which a Box's or an Svg's own `width` already decided.
+fn in_row(child: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Stateful<Div> {
+    let element = div().id(cx.id(&child.id, "node"));
+    let element = match &child.kind {
+        UiKind::Box { .. } => boxed(element, child, cx.width, cx, window, app),
+        UiKind::Svg { canvas } => drawing::svg(element, &child.id, canvas, true, cx, window, app),
+        _ => return node(child, cx, window, app),
+    };
+    accessible(element, child.a11y.as_ref())
+}
+
+pub(super) fn sizing_at(sizing: &[Sizing], index: usize) -> Sizing {
+    sizing.get(index).copied().unwrap_or(Sizing { basis: Basis::Content, length: None, grow: 0., shrink: true })
 }
 
 fn aligned(element: Stateful<Div>, align: Align) -> Stateful<Div> {
@@ -190,7 +216,7 @@ fn justified(element: Stateful<Div>, justify: Justify) -> Stateful<Div> {
 
 /// The width a row's child starts at when it is known before laying out: a length, or a media
 /// row's image.
-fn basis_width(sizing: &Sizing, cx: &UiCx) -> Option<f32> {
+pub(super) fn basis_width(sizing: &Sizing, cx: &UiCx) -> Option<f32> {
     match sizing.basis {
         Basis::Length => sizing.length.map(|length| points(length, cx)),
         Basis::Media => Some((cx.width / 3.).clamp(120., 200.)),
@@ -198,12 +224,14 @@ fn basis_width(sizing: &Sizing, cx: &UiCx) -> Option<f32> {
     }
 }
 
-fn sized(element: Stateful<Div>, sizing: &Sizing, width: Option<f32>) -> Stateful<Div> {
-    let element = match (sizing.basis, width) {
-        (Basis::Zero, _) => grown(element.flex_basis(px(0.)), sizing.grow),
+fn sized(element: Stateful<Div>, sizing: &Sizing, base: Option<f32>) -> Stateful<Div> {
+    let element = match (sizing.basis, base) {
+        (Basis::Zero, _) => return grown(element.flex_basis(px(0.)).min_w_0(), sizing.grow),
         (Basis::Row, _) => element.flex_basis(relative(1.)),
         (Basis::Length | Basis::Media, Some(width)) => element.w(px(width)).flex_basis(px(width)),
-        (Basis::Content, _) if sizing.grow > 0. => element.flex_grow(sizing.grow),
+        (Basis::Content, base) => element
+            .when(sizing.grow > 0., |element| element.flex_grow(sizing.grow))
+            .when_some(base, |element, base| element.flex_basis(px(base))),
         _ => element,
     };
     match sizing.shrink {
@@ -213,7 +241,7 @@ fn sized(element: Stateful<Div>, sizing: &Sizing, width: Option<f32>) -> Statefu
 }
 
 /// A length in points; a fraction is of `cx.width`.
-fn points(length: Length, cx: &UiCx) -> f32 {
+pub(super) fn points(length: Length, cx: &UiCx) -> f32 {
     match length.unit {
         LengthUnit::Points => length.value,
         LengthUnit::Fraction => length.value * cx.width,
@@ -222,7 +250,15 @@ fn points(length: Length, cx: &UiCx) -> f32 {
     }
 }
 
-fn boxed(element: Stateful<Div>, node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Stateful<Div> {
+/// A Box `own_width` wide, for which it lays out what it holds.
+fn boxed(
+    element: Stateful<Div>,
+    node: &UiNode,
+    own_width: f32,
+    cx: &UiCx,
+    window: &mut Window,
+    app: &mut App,
+) -> Stateful<Div> {
     let UiKind::Box {
         children,
         direction,
@@ -245,7 +281,6 @@ fn boxed(element: Stateful<Div>, node: &UiNode, cx: &UiCx, window: &mut Window, 
         return element;
     };
     let c = colors(app);
-    let own_width = width.map(|width| points(width, cx)).unwrap_or(cx.width).min(cx.width);
     let edge = if *border { 1. } else { 0. };
     let inner = if *inner_surface { cx.surface.in_box() } else { cx.surface };
     let fill = background.as_ref().map(|background| style::color(background, cx, app));
@@ -334,6 +369,10 @@ struct Paging {
     since: Instant,
 }
 
+pub(super) fn carousel_item(item_width: f32, width: f32) -> f32 {
+    item_width.clamp(80., 640.).min(width * CAROUSEL_SHARE)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn carousel(
     element: Stateful<Div>,
@@ -346,7 +385,7 @@ fn carousel(
     window: &mut Window,
     app: &mut App,
 ) -> Stateful<Div> {
-    let item = item_width.clamp(80., 640.).min(cx.width * CAROUSEL_SHARE);
+    let item = carousel_item(item_width, cx.width);
     let track = window.use_keyed_state(cx.id(id, "track"), app, |_, _| Track::default());
     step_paging(&track, window, app);
     let item_cx = cx.within(item);

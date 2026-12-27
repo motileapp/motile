@@ -77,7 +77,8 @@ use crate::render::agents::{self, AgentView, ThreadState};
 use crate::render::highlight::{self, Spans};
 use crate::render::openui::host::{Out, Programs, TimerKey};
 use crate::render::rows::{
-    HandoffLabel, OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, short_model_names, with_mentions,
+    HandoffLabel, OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, short_model_names,
+    with_attachment_chips, with_mentions,
 };
 use crate::render::{diff, diff_colours};
 use crate::ricrac;
@@ -2216,9 +2217,9 @@ impl Core {
         });
     }
 
-    fn begin_sign_in(&mut self) -> Value {
+    fn begin_sign_in(&mut self, page: bool) -> Value {
         let (verifier, state) = (random_token(), random_token());
-        let url = self.auth.sign_in_url(&verifier, &state);
+        let url = self.auth.sign_in_url(&verifier, &state, page);
         self.pending_sign_in = Some((verifier, state));
         json!({ "url": url })
     }
@@ -6402,8 +6403,8 @@ impl Core {
     /// `at` is when the command came, before it waited behind others.
     fn command(&mut self, id: u64, command: Command, at: Instant) {
         match command {
-            Command::BeginSignIn => {
-                let url = self.begin_sign_in();
+            Command::BeginSignIn { page } => {
+                let url = self.begin_sign_in(page);
                 self.reply(id, Ok(url));
             }
             Command::CompleteSignIn { url } => {
@@ -6995,7 +6996,7 @@ impl Core {
                 self.ask_skills(&server_id, &project_id, None);
                 self.reply(id, Ok(json!({})));
             }
-            Command::SkillChips { server_id, project_id, account, text, thread_id, wait } => {
+            Command::SkillChips { server_id, project_id, account, text, thread_id, wait, attachments } => {
                 let members = thread_id.as_deref().and_then(|thread| self.chat_of(thread)).unwrap_or_default();
                 let commands = self.commands_of(&server_id, thread_id.as_deref());
                 let named = self.named();
@@ -7004,11 +7005,13 @@ impl Core {
                 let waiting = !wait && of.as_ref().is_some_and(|of| self.lacks_skills(&server_id, of));
                 let Some(of) = of.filter(|_| !waiting) else {
                     let chips = with_mentions(skills::chips(&text, &[], &named, commands), &text, &members);
+                    let chips = with_attachment_chips(chips, &text, &attachments);
                     return self.reply(id, Ok(json!({ "chips": chips, "waiting": waiting })));
                 };
                 self.answer_with_offers(id, server_id, of, false, move |offered, listed| {
                     let skills: Vec<Skill> = offered.iter().map(|offer| offer.skill.clone()).collect();
                     let chips = with_mentions(skills::chips(&text, &skills, &named, commands), &text, &members);
+                    let chips = with_attachment_chips(chips, &text, &attachments);
                     json!({ "chips": chips, "answering": skills::answering_view(&text, listed) })
                 });
             }

@@ -352,6 +352,8 @@ private fun ThreadServerLabel(serverID: String) {
 @Composable
 fun DraftRows(
     swipe: (String) -> SwipeState = { SwipeState.Closed },
+    /** The keys that open each, while they are held. */
+    jumps: Map<Selection, String> = emptyMap(),
     open: (Selection) -> Unit,
 ) {
     val store = LocalStore.current
@@ -359,8 +361,9 @@ fun DraftRows(
     if (listed.isEmpty()) return
     Column {
         for (draft in listed) {
+            val jump = jumps[Selection.Draft(draft.id)]
             if (draft.sending) {
-                DraftRow(draft, open = open)
+                DraftRow(draft, jump = jump, open = open)
                 continue
             }
             val swiped = swipe(draft.id)
@@ -369,7 +372,7 @@ fun DraftRows(
                 action = { store.discard(draft.draft) },
             ) {
                 WithMenu({ item("Discard Draft", destructive = true) { store.discard(draft.draft) } }) { modifier, openMenu ->
-                    DraftRow(draft, modifier, openMenu, open)
+                    DraftRow(draft, modifier, jump, openMenu, open)
                 }
             }
         }
@@ -395,7 +398,7 @@ class SwipeState(val isOpen: Boolean, val onOpenChange: (Boolean) -> Unit) {
 
 /** A draft, laid out like a thread's row: its project and "Draft", or "Sending" while its first message is on its way, what was written in it, where it will work, its server and its agent. */
 @Composable
-private fun DraftRow(listed: ListedDraft, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, open: (Selection) -> Unit) {
+private fun DraftRow(listed: ListedDraft, modifier: Modifier = Modifier, jump: String? = null, onLongClick: (() -> Unit)? = null, open: (Selection) -> Unit) {
     val store = LocalStore.current
     val palette = Theme.colors
     val project = store.project(listed.draft.projectID)
@@ -423,6 +426,7 @@ private fun DraftRow(listed: ListedDraft, modifier: Modifier = Modifier, onLongC
                     ProjectIcon(project, size = iconSize(text = TextSize.Xs))
                     Text(project?.name ?: "No project", Modifier.weight(1f).padding(horizontal = 6.dp), size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1)
                     when {
+                        jump != null -> KeyCaps(listOf(jump))
                         listed.sending -> Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Spinner(iconSize(text = TextSize.Xs))
                             Text("Sending", size = TextSize.Xs, weight = FontWeight.Medium)
@@ -463,7 +467,7 @@ private fun DraftRow(listed: ListedDraft, modifier: Modifier = Modifier, onLongC
 
 /** A draft whose first message is on its way, on the working shelf until its thread takes its row. */
 @Composable
-fun StartingRow(listed: ListedDraft, modifier: Modifier = Modifier, open: (Selection) -> Unit) {
+fun StartingRow(listed: ListedDraft, modifier: Modifier = Modifier, jump: String? = null, open: (Selection) -> Unit) {
     val store = LocalStore.current
     val hover = remember { MutableInteractionSource() }
     val hovering by hover.collectIsHoveredAsState()
@@ -484,6 +488,7 @@ fun StartingRow(listed: ListedDraft, modifier: Modifier = Modifier, open: (Selec
             ProjectIcon(store.project(listed.draft.projectID), size = iconSize(text = TextSize.Sm))
             Text(listed.preview, Modifier.weight(1f).padding(start = 7.dp, end = 6.dp), size = TextSize.Sm, maxLines = 1, color = rowText())
             CompositionLocalProvider(LocalForeground provides Theme.colors.mutedForeground) {
+                if (jump != null) return@CompositionLocalProvider KeyCaps(listOf(jump))
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Spinner(iconSize(text = TextSize.Xs))
                     Text("Sending", size = TextSize.Xs, weight = FontWeight.Medium)
@@ -500,6 +505,7 @@ fun SlimThreadRow(
     project: Project?,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    jump: String? = null,
     lift: Lift? = null,
     onLongClick: (() -> Unit)? = null,
     /** On what the row shows, inside its press: it sees a touch before the press does. */
@@ -532,6 +538,7 @@ fun SlimThreadRow(
                 project?.pullRequest(thread)?.let { ThreadPullRequestLabel(thread, it, colored = false, open = open) }
                 val until = thread.snoozedUntil
                 when {
+                    jump != null -> CompositionLocalProvider(LocalForeground provides palette.mutedForeground) { KeyCaps(listOf(jump)) }
                     thread.section == ThreadSection.Working || thread.deleting -> ThreadStatus(thread, store.onRemovedServer(thread))
                     thread.section == ThreadSection.Snoozed && until != null -> StatusLabel(
                         Time.left(until, AgoClock.now), palette.mutedStrongerForeground, Modifier.alpha(if (hovering) 0f else 1f),
@@ -543,7 +550,7 @@ fun SlimThreadRow(
                 }
             }
         }
-        if (hovering && !store.onRemovedServer(thread) && thread.section != ThreadSection.Working && !thread.deleting) {
+        if (hovering && jump == null && !store.onRemovedServer(thread) && thread.section != ThreadSection.Working && !thread.deleting) {
             OnRowSurface(Modifier.align(Alignment.CenterEnd).padding(end = sidebarRowInset + ControlSize.insetMargin)) {
                 if (thread.section == ThreadSection.Snoozed) {
                     ActionButton(icon = Symbol.AlarmClockOff, help = "Wake", size = ControlSize.Inset) { store.wake(listOf(thread.id)) }

@@ -98,6 +98,9 @@ impl Sidebar {
                 (Some(jump), _) => div().text_color(c.foreground).child(KeyCaps::new([jump])),
                 (None, status) => div().children(status),
             },
+            SearchResult::Draft(_) if jump.is_some() => {
+                div().text_color(c.foreground).children(jump.map(|jump| KeyCaps::new([jump])))
+            }
             SearchResult::Draft(_) => div()
                 .flex()
                 .items_center()

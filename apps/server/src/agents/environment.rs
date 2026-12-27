@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime};
 
@@ -22,6 +23,8 @@ pub struct Environment {
     pub opencode: Arc<Servers>,
     /// A stand-in for GitHub's `gh` from `MOTILE_GH_PATH`, for the dev apps.
     gh: Option<PathBuf>,
+    /// `agy` was signed in outside Motile when last asked, which its usual account goes on with.
+    pub antigravity_in_terminal: Arc<AtomicBool>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -71,7 +74,13 @@ impl Environment {
         let gh = std::env::var_os("MOTILE_GH_PATH").map(PathBuf::from);
         let mut variables = shell_environment().await;
         with_local_bin(&mut variables);
-        let environment = Self { variables, installed: Arc::default(), opencode: Arc::default(), gh };
+        let environment = Self {
+            variables,
+            installed: Arc::default(),
+            opencode: Arc::default(),
+            gh,
+            antigravity_in_terminal: Arc::default(),
+        };
         environment.refresh().await;
         environment
     }
@@ -83,7 +92,7 @@ impl Environment {
             (agent, Installed { path, version: "test".to_string(), stamp })
         });
         let installed = Arc::new(RwLock::new(installed.collect()));
-        Self { variables, installed, opencode: Arc::default(), gh: None }
+        Self { variables, installed, opencode: Arc::default(), gh: None, antigravity_in_terminal: Arc::default() }
     }
 
     /// Looks for the agents' CLIs again, asking only a new or changed one its version. True when
@@ -307,7 +316,7 @@ async fn shell_environment() -> HashMap<String, String> {
 
     let mut variables: HashMap<String, String> = std::env::vars().collect();
     let shell = variables.get("SHELL").filter(|shell| !shell.is_empty()).cloned().unwrap_or_else(login_shell);
-    let mut command = Command::new(shell);
+    let mut command = crate::platform::command(shell);
     command.args(["-ilc", &format!("printf '{START}'; env; printf '{END}'")]);
     let Some(output) = run(command, Duration::from_secs(5)).await else { return variables };
     let Some(listing) = output.split_once(START).and_then(|(_, rest)| rest.split_once(END)).map(|(listing, _)| listing)

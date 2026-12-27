@@ -304,6 +304,41 @@ pub fn named_copy(file: &Path, name: &str) -> PathBuf {
     if std::fs::copy(file, &copy).is_ok() { copy } else { file.to_path_buf() }
 }
 
+/// The images and the videos among a message's files, as the viewer shows them.
+fn viewed_attached(files: &[AttachedFile], shown_in: &Option<ShownIn>) -> Vec<ViewedMedia> {
+    let viewed = files.iter().filter(|file| file.pictured()).filter_map(|file| {
+        file.media.as_ref().map(|media| ViewedMedia {
+            name: file.name.clone(),
+            video: file.video,
+            source: MediaSource::Media(media.clone()),
+            attachment: None,
+            opens_at: None,
+            pixels: None,
+            shown_in: shown_in.clone(),
+        })
+    });
+    viewed.collect()
+}
+
+/// Opens the file at `index` of a message's: an image or a video in the viewer, and any other as
+/// its card does.
+pub fn open_attached(
+    store: &Entity<Store>,
+    thread_id: Option<&str>,
+    files: &[AttachedFile],
+    index: usize,
+    shown_in: Option<ShownIn>,
+    removed: bool,
+    cx: &mut App,
+) {
+    let Some(file) = files.get(index) else { return };
+    if !file.pictured() {
+        return file::open_attached(store, file, removed, cx);
+    }
+    let before = files[..index].iter().filter(|file| file.pictured()).count();
+    view_from_row(store, thread_id, viewed_attached(files, &shown_in), before, cx);
+}
+
 /// The images, videos and files attached to a message `width` wide at most: tiles of one size with
 /// the whole picture fitted in each, which open in the viewer, and the others under them as cards,
 /// side by side where they fit, in the colours of the `surface` they lie on.
@@ -321,20 +356,7 @@ pub fn attached_files(
     let store = &ctx.store;
     let c = colors(cx);
     let pictured: Vec<&AttachedFile> = files.iter().filter(|file| file.pictured()).collect();
-    let viewed: Vec<ViewedMedia> = pictured
-        .iter()
-        .filter_map(|file| {
-            file.media.as_ref().map(|media| ViewedMedia {
-                name: file.name.clone(),
-                video: file.video,
-                source: MediaSource::Media(media.clone()),
-                attachment: None,
-                opens_at: None,
-                pixels: None,
-                shown_in: shown_in.clone(),
-            })
-        })
-        .collect();
+    let viewed = viewed_attached(files, &shown_in);
     let named: Vec<(usize, &AttachedFile)> = files.iter().enumerate().filter(|(_, file)| !file.pictured()).collect();
     let (columns, card_width) = file::card_grid(named.len(), width);
     let card_lines: Vec<AnyElement> = named
@@ -442,6 +464,15 @@ pub fn attached_files(
             files.child(div().flex().flex_col().items_start().gap(px(TILE_GAP)).children(card_lines))
         })
         .into_any_element()
+}
+
+/// How wide `attached_files` are with `width` to lie in.
+pub fn attached_files_width(files: &[AttachedFile], width: f32) -> f32 {
+    let across = |count: usize, side: f32| (count as f32 * (side + TILE_GAP) - TILE_GAP).clamp(0., width);
+    let pictured = files.iter().filter(|file| file.pictured()).count();
+    let named = files.len() - pictured;
+    let (columns, card_width) = file::card_grid(named, width);
+    across(pictured, TILE).max(across(columns.min(named), card_width))
 }
 
 /// What lies in the middle of a tile, over its picture.

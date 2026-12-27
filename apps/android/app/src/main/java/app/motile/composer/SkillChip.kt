@@ -65,7 +65,8 @@ import kotlin.math.roundToInt
  * reply it quotes or answers is one like a thread's, with the quote's or the reply's symbol, a
  * file a reply points at one with the file symbol, a model a message names one in the text's
  * colour, with its agent's logo, and so is a server it names, with the server's icon. A group chat's
- * member it @mentions is one in the bot's colour, with its face.
+ * member it @mentions is one in the bot's colour, with its face, and a file attached to the message that
+ * it marks is one in the working colour, with its kind's symbol.
  */
 object SkillChip {
     val symbol = Symbol.Box
@@ -79,17 +80,18 @@ object SkillChip {
     private const val noBreakSpace = ' '
 
     /**
-     * What the chip shows in place of its `$name`: the room before its symbol, the symbol, the name
-     * and the room after it, on one line. In a line that has letters that read from right to left, marks that no one sees
-     * keep the rooms beside the name, and the symbol from saying which way the line reads.
+     * What the chip shows in place of its `$name`: the room before its symbol, the symbol, the name and the room after it, on one
+     * line. A mark that no one sees at either end keeps the rooms off the ends of a line, where Android 15 takes half a letter's
+     * spacing away. In a line that has letters that read from right to left, the marks keep the rooms beside the name too, and the
+     * symbol from saying which way the line reads.
      */
     fun shown(label: String, kind: ChipKind = ChipKind.Skill, readsRightToLeft: Boolean = false): String {
         // A symbol drawn rather than set from the font, as a member's face, keeps its character's place, which no one sees.
         val mark = symbol(kind).character ?: noBreakSpace.toString()
         val name = label.replace(' ', noBreakSpace)
-        if (!readsRightToLeft) return "$narrowSpace$mark$noBreakSpace$name$narrowSpace"
+        if (!readsRightToLeft) return "$edgeMark$narrowSpace$mark$noBreakSpace$name$narrowSpace$edgeMark"
         val marks = label.mapNotNull(::directionMark).ifEmpty { listOf(neutralMark) }
-        return "${marks.first()}$narrowSpace\u2068$mark\u2069$noBreakSpace$name$narrowSpace${marks.last()}"
+        return "${marks.first()}$narrowSpace$isolate$mark\u2069$noBreakSpace$name$narrowSpace${marks.last()}"
     }
 
     /** What the chip shows in the `text` it stands in. */
@@ -100,6 +102,9 @@ object SkillChip {
         return shown(chip.label, kind, readsRightToLeft)
     }
 
+    /** A mark a line breaks beside exactly where it does beside the narrow space. */
+    private const val edgeMark = '\u034f'
+    private const val isolate = '\u2068'
     private const val neutralMark = '\u2060'
     private const val leftToRightMark = '\u200e'
     private const val rightToLeftMark = '\u200f'
@@ -113,6 +118,9 @@ object SkillChip {
         else -> null
     }
 
+    /** Whether the part of a chip has more of it than its end's mark, which selecting the word beside it takes along. */
+    fun isSeen(part: String): Boolean = part.any { it != edgeMark }
+
     fun symbol(kind: ChipKind): Symbol = when (kind) {
         ChipKind.Skill -> symbol
         ChipKind.Command -> Symbol.MessagesSquare
@@ -124,6 +132,9 @@ object SkillChip {
         ChipKind.Model -> symbol
         ChipKind.Server -> Symbol.Server
         ChipKind.Member -> Symbol.BotFace
+        ChipKind.AttachedImage -> Symbol.Image
+        ChipKind.AttachedVideo -> Symbol.Video
+        ChipKind.AttachedFile -> Symbol.FileText
     }
 
     /** A chip's colour: a member's is its bot's. */
@@ -181,9 +192,9 @@ object SkillChip {
      */
     fun rooms(shown: String): List<Triple<SpanStyle, Int, Int>> {
         val lead = shown.indexOf(narrowSpace)
+        val name = lead + if (shown[lead + 1] == isolate) 5 else 3
         val end = shown.lastIndexOf(narrowSpace)
-        if (lead == 0) return listOf(Triple(leadRoom, 0, 1), Triple(tiny, 1, 3), Triple(endRoom, end, end + 1))
-        return listOf(Triple(tiny, 0, lead), Triple(leadRoom, lead, lead + 1), Triple(tiny, lead + 1, lead + 5), Triple(endRoom, end, end + 1), Triple(tiny, end + 1, shown.length))
+        return listOf(Triple(tiny, 0, lead), Triple(leadRoom, lead, lead + 1), Triple(tiny, lead + 1, name), Triple(endRoom, end, end + 1), Triple(tiny, end + 1, shown.length))
     }
 
     private val leadRoom by lazy {
@@ -213,9 +224,12 @@ object SkillChip {
         return Lead(room, layout.getBidiRunDirection(at) == ResolvedTextDirection.Rtl)
     }
 
-    /** The chip from `start` to `end` of the text, a piece on each line it lies on, or more where text that reads the other way parts it. */
-    fun pieces(layout: TextLayoutResult, start: Int, end: Int): List<Piece> {
-        if (end <= start || end > layout.layoutInput.text.length) return emptyList()
+    /** The chip from `shownStart` to `shownEnd` of the text, a piece on each line it lies on, or more where text that reads the other way parts it. */
+    fun pieces(layout: TextLayoutResult, shownStart: Int, shownEnd: Int): List<Piece> {
+        val text = layout.layoutInput.text
+        if (shownEnd <= shownStart || shownEnd > text.length) return emptyList()
+        val start = if (text[shownStart] == edgeMark) shownStart + 1 else shownStart
+        val end = if (text[shownEnd - 1] == edgeMark) shownEnd - 1 else shownEnd
         val firstLine = layout.getLineForOffset(start)
         val lastLine = layout.getLineForOffset(end - 1)
         val lead = lead(layout, start)
@@ -314,7 +328,7 @@ object SkillChip {
     }
 }
 
-/** A skill's `$name` in the composer's text that shows as a chip, the side chat command's, a thread's link or a model's, a server's or a member's mention, where it is in the text as written. */
+/** A skill's `$name` in the composer's text that shows as a chip, the side chat command's, a thread's link, a model's, a server's or a member's mention, or an attached file's mark, where it is in the text as written. */
 data class ChipRange(
     val start: Int, val written: String, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val mention: ChipMention? = null,
 ) {

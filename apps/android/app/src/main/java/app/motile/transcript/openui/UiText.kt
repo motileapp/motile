@@ -3,8 +3,8 @@ package app.motile.transcript.openui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,8 +28,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.layout.AlignmentLine
-import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
@@ -38,6 +36,7 @@ import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -54,9 +53,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.motile.theme.TextSize
+import java.text.Bidi
 import kotlin.math.roundToInt
+import app.motile.core.UiCanvas
 import app.motile.core.UiItemMarker
 import app.motile.core.UiKind
 import app.motile.core.UiListMarker
@@ -72,15 +74,20 @@ import app.motile.theme.LocalSurface
 import app.motile.theme.Palette
 import app.motile.theme.Theme
 import app.motile.transcript.CodeBox
+import app.motile.transcript.CodeRooms
 import app.motile.transcript.MarkedText
 import app.motile.transcript.ProseBlockView
 import app.motile.transcript.ProseSource
+import app.motile.transcript.ShownPlaces
 import app.motile.transcript.TextMarks
 import app.motile.transcript.Typesetter
 import app.motile.ui.Chip
 import app.motile.ui.Icon
+import app.motile.ui.TallColumn
 import app.motile.ui.Text
+import app.motile.ui.held
 import app.motile.ui.lined
+import app.motile.ui.sizeWithinReach
 
 private object Runs {
     const val BOLD = 1
@@ -92,8 +99,13 @@ private object Runs {
 /** The tag of an inline component in a Text's text. */
 private const val INLINE = '￼'
 
-/** Core's text with its runs and links, as LAYOUT.md's inline formatting draws it. */
-fun UiRich.annotated(color: Color, palette: Palette, inlines: Int = 0): AnnotatedString {
+/** Core's text with its runs and links, as LAYOUT.md's inline formatting draws it, its lines read from right to left or from left to right. */
+fun UiRich.annotated(color: Color, palette: Palette, inlines: Int = 0, rightToLeft: Boolean = false): AnnotatedString {
+    // Core's line breaks are line separators, which Android has no glyph for and doesn't break a line at.
+    val written = text.replace('\u2028', '\n')
+    val code = runs.filter { it.size == 3 && it[2] and Runs.CODE != 0 && it[0] >= 0 && it[1] > 0 }.map { it[0] to it[0] + it[1] }
+    val places = ShownPlaces(CodeRooms.marks(written, code, if (rightToLeft) Bidi.DIRECTION_RIGHT_TO_LEFT else Bidi.DIRECTION_LEFT_TO_RIGHT))
+    val text = places.shown(written)
     val builder = AnnotatedString.Builder()
     builder.pushStyle(SpanStyle(color = color))
     var inline = 0
@@ -106,27 +118,30 @@ fun UiRich.annotated(color: Color, palette: Palette, inlines: Int = 0): Annotate
         }
     }
     builder.pop()
-    val length = text.length
+    val codes = mutableListOf<IntRange>()
     for (run in runs) {
         if (run.size != 3) continue
-        val (start, count, bits) = Triple(run[0], run[1], run[2])
-        val end = start + count
-        if (start < 0 || count <= 0 || end > length) continue
+        val (from, count, bits) = Triple(run[0], run[1], run[2])
+        if (from < 0 || count <= 0 || from + count > this.text.length) continue
+        val start = places.start(from)
+        val end = places.end(from + count)
         if (bits and Runs.CODE != 0) {
             builder.addStyle(SpanStyle(fontFamily = Theme.mono, fontSize = Theme.inlineCodeFont.fontSize, color = palette.foreground), start, end)
             builder.addStringAnnotation(TextMarks.code, "", start, end)
-            TextMarks.makeRoomAroundCode(builder, text, start, end)
+            codes += start until end
         }
         if (bits and Runs.BOLD != 0) builder.addStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = palette.foreground), start, end)
         if (bits and Runs.ITALIC != 0) builder.addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, end)
         if (bits and Runs.STRIKE != 0) builder.addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), start, end)
     }
+    TextMarks.makeRoomAroundCode(builder, text, codes)
     for (link in links) {
-        val end = link.start + link.len
-        if (link.start < 0 || link.len <= 0 || end > length) continue
+        if (link.start < 0 || link.len <= 0 || link.start + link.len > this.text.length) continue
+        val start = places.start(link.start)
+        val end = places.end(link.start + link.len)
         val style = SpanStyle(color = palette.primary)
-        builder.addStyle(style, link.start, end)
-        builder.addLink(LinkAnnotation.Url(link.url, Typesetter.linkStyles(style)) { Platform.open(link.url) }, link.start, end)
+        builder.addStyle(style, start, end)
+        builder.addLink(LinkAnnotation.Url(link.url, Typesetter.linkStyles(style)) { Platform.open(link.url) }, start, end)
     }
     return builder.toAnnotatedString()
 }
@@ -147,7 +162,8 @@ fun UiRichText(
 ) {
     val palette = LocalPalette.current
     val align = LocalUiTextAlign.current
-    val text = remember(rich, color, palette, inlines.size) { rich.annotated(color, palette, inlines.size) }
+    val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val text = remember(rich, color, palette, inlines.size, rightToLeft) { rich.annotated(color, palette, inlines.size, rightToLeft) }
     val styled = if (align != null) style.copy(textAlign = align) else style
     if (inlines.isEmpty()) {
         if (maxLines == Int.MAX_VALUE) {
@@ -159,6 +175,9 @@ fun UiRichText(
     }
     val density = LocalDensity.current
     val textSize = with(density) { style.fontSize.toPx() }
+    val column = LocalUiExtent.current.column
+    val formulas = inlines.map { node -> node.inlineMath?.let { rememberScene(it, column, style.fontSize.value) } }
+    val baselines = formulas.map { formula -> formula?.scene?.baseline?.let { (it * density.density).roundToInt() } }
     var sizes by remember(inlines.size) { mutableStateOf(List(inlines.size) { InlineSize(0, 0, null) }) }
     val content = inlines.mapIndexed { index, node ->
         val size = sizes.getOrElse(index) { InlineSize(0, 0, null) }
@@ -168,15 +187,22 @@ fun UiRichText(
         }
         "$index" to InlineTextContent(placeholder) {
             Box(Modifier.fillMaxSize().padding(horizontal = 1.dp).wrapContentHeight(Alignment.Top, unbounded = true)) {
-                Box(Modifier.requiredHeight(with(density) { size.height.toDp() })) { UiNodeView(node) }
+                Box(Modifier.requiredHeight(with(density) { size.height.toDp() })) {
+                    // A formula is drawn once the text has made room for it.
+                    if (node.inlineMath == null) UiNodeView(node) else UiInlineMath(node, formulas[index].takeIf { size.width > 0 })
+                }
             }
         }
     }.toMap()
-    val measure = remember(inlines) { InlineMeasure(inlines) { measured -> if (measured != sizes) sizes = measured } }
+    val measure = remember(inlines, baselines) { InlineMeasure(baselines) { measured -> if (measured != sizes) sizes = measured } }
     CompositionLocalProvider(LocalUiTextSize provides style.fontSize.value, LocalForeground provides color) {
         Layout(
             content = {
-                inlines.forEach { node -> Box { UiNodeView(node) } }
+                inlines.forEachIndexed { index, node ->
+                    if (node.inlineMath == null) return@forEachIndexed Box { UiNodeView(node) }
+                    val formula = formulas[index]?.scene
+                    Spacer(Modifier.size(density.sizeWithinReach(formula?.width ?: 0f, formula?.height ?: 0f)))
+                }
                 Text(text, style = styled, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis, inlineContent = content)
             },
             modifier = modifier,
@@ -185,19 +211,23 @@ fun UiRichText(
     }
 }
 
+/** The formula the node is, if it lies on a line of text. */
+private val UiNode.inlineMath: UiCanvas? get() = (kind as? UiKind.Math)?.canvas?.takeIf { it.isInlineMath }
+
 /** An inline component's size, and the baseline a formula shares with the text around it. */
 private data class InlineSize(val width: Int, val height: Int, val baseline: Int?)
 
 /**
  * Measures a text's inline components, which it composes without placing them, for the boxes
- * the text keeps for them, then lays the text out. Its intrinsic sizes are the text's.
+ * the text keeps for them, then lays the text out. Its intrinsic sizes are the text's. A formula's
+ * baseline is its scene's: Compose may throw when it is asked for one of what isn't placed.
  */
-private class InlineMeasure(val inlines: List<UiNode>, val measured: (List<InlineSize>) -> Unit) : MeasurePolicy {
+private class InlineMeasure(val baselines: List<Int?>, val measured: (List<InlineSize>) -> Unit) : MeasurePolicy {
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
         val sizes = measurables.dropLast(1).mapIndexed { index, measurable ->
             val placeable = measurable.measure(Constraints(maxWidth = constraints.maxWidth))
-            val baseline = placeable[FirstBaseline].takeIf { it != AlignmentLine.Unspecified && inlines[index].kind is UiKind.Math }
-            InlineSize(placeable.width, placeable.height, baseline)
+            val held = held(placeable.width, placeable.height)
+            InlineSize(held.maxWidth, held.maxHeight, baselines[index])
         }
         measured(sizes)
         val text = measurables.last().measure(constraints)
@@ -283,7 +313,7 @@ private const val LINK_ARROW = "arrow"
 @Composable
 fun UiQuote(node: UiNode, kind: UiKind.Quote) {
     val palette = LocalPalette.current
-    Column(
+    TallColumn(
         Modifier.uiNode(node).fillMaxWidth().drawBehind {
             drawRect(palette.border, Offset(1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
         }.padding(start = 14.dp),
@@ -308,7 +338,7 @@ fun UiMarkdown(node: UiNode, kind: UiKind.Markdown) {
     val prose = remember(kind, palette) {
         kind.blocks.map { block -> (block as? UiMarkdownBlock.Prose)?.let { Typesetter.prose(ProseSource(it.prose), palette) } }
     }
-    Column(Modifier.uiNode(node).fillMaxWidth()) {
+    TallColumn(Modifier.uiNode(node).fillMaxWidth()) {
         kind.blocks.forEachIndexed { index, block ->
             val top = if (index == 0) 0.dp else 12.dp
             when (block) {
@@ -316,7 +346,7 @@ fun UiMarkdown(node: UiNode, kind: UiKind.Markdown) {
                     val code = remember(block, palette) { Typesetter.code(block.code, block.spans?.toIntArray() ?: IntArray(0), palette) }
                     CodeBox(block.language, block.code, code, Modifier.padding(top = top), wraps = true)
                 }
-                is UiMarkdownBlock.Prose -> Column(Modifier.padding(top = top)) {
+                is UiMarkdownBlock.Prose -> TallColumn(Modifier.padding(top = top)) {
                     for (paragraph in prose[index].orEmpty()) ProseBlockView(paragraph)
                 }
             }
@@ -328,7 +358,7 @@ fun UiMarkdown(node: UiNode, kind: UiKind.Markdown) {
 @Composable
 fun UiList(node: UiNode, kind: UiKind.List) {
     val gap = if (kind.timeline) 0.dp else 10.dp
-    Column(Modifier.uiNode(node).fillMaxWidth()) {
+    TallColumn(Modifier.uiNode(node).fillMaxWidth()) {
         kind.items.forEachIndexed { index, item ->
             val listItem = item.kind as? UiKind.ListItem ?: return@forEachIndexed UiNodeView(item)
             val last = index == kind.items.lastIndex
@@ -414,13 +444,13 @@ private fun UiListItem(node: UiNode, item: UiKind.ListItem, list: UiKind.List, l
                 )
             }
         }
-        Column(Modifier.padding(start = inset.dp)) {
+        TallColumn(Modifier.padding(start = inset.dp)) {
             UiRichText(item.title, style, palette.foreground)
             item.description?.let {
                 UiRichText(it, UiStyle.text(UiTextStyle.Small), palette.mutedForeground, Modifier.padding(top = 2.dp))
             }
             if (item.children.isNotEmpty()) {
-                Column(Modifier.padding(top = 8.dp)) { for (child in item.children) UiNodeView(child) }
+                TallColumn(Modifier.padding(top = 8.dp)) { for (child in item.children) UiNodeView(child) }
             }
         }
     }

@@ -16,7 +16,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -90,13 +89,20 @@ import app.motile.transcript.mediaFile
 import app.motile.ui.Glyph
 import app.motile.ui.Icon
 import app.motile.ui.Spinner
+import app.motile.ui.LARGEST_SIZE
+import app.motile.ui.LONGEST_SIDE
 import app.motile.ui.Text
+import app.motile.ui.aspectWithinReach
 import app.motile.ui.fadesHiddenSides
+import app.motile.ui.reach
+import app.motile.ui.total
+import app.motile.ui.withinReach
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** A photo of the web, fetched once and kept with the transcript's pictures. */
@@ -167,9 +173,10 @@ fun UiImage(node: UiNode, name: String, src: String?, aspect: Float, radius: UiR
     val waiting = picture == null && !failed && (photos.state == UiPhotoState.Waiting || source != null)
     Box(
         Modifier
+            .asksForRow()
             .uiNode(node)
             .fillMaxWidth()
-            .aspectRatio(aspect.coerceIn(0.2f, 5f))
+            .aspectWithinReach(aspect.coerceIn(0.2f, 5f))
             .onGloballyPositioned { coordinates ->
                 if (near) return@onGloballyPositioned
                 val top = coordinates.positionInWindow().y
@@ -268,14 +275,14 @@ fun UiTable(node: UiNode, kind: UiKind.Table) {
                         val numeric = kind.columns[column].numeric
                         val cell = row.getOrNull(column)
                         val line = border.takeIf { index < kind.rows.lastIndex }
-                        Cell(numeric, line, sides[column], vertical, oneLine = cell is UiTableCell.Node && !wrapsInCell(cell.node)) {
+                        Cell(numeric, line, sides[column], vertical, oneLine = cell is UiTableCell.Node && !wrapsInCell(cell.node) && !holdsScene(cell.node)) {
                             when (cell) {
                                 is UiTableCell.Text -> {
                                     val style = UiStyle.text(UiTextStyle.Small).let { if (numeric) it.copy(fontFeatureSettings = "tnum", textAlign = TextAlign.End) else it }
                                     UiRichText(cell.text, style, palette.foreground, maxLines = if (numeric) 1 else Int.MAX_VALUE)
                                 }
                                 is UiTableCell.Node -> UiColumnLayout(listOf(0f), UiAlign.Stretch, listOf(keepsWidth(cell.node)), Modifier.fillMaxWidth()) {
-                                    UiNodeView(cell.node)
+                                    CompositionLocalProvider(LocalUiInCell provides true) { UiNodeView(cell.node) }
                                 }
                                 null -> Unit
                             }
@@ -303,6 +310,7 @@ private fun Cell(trailing: Boolean, line: Color?, sides: CellSides, vertical: Dp
     Box(
         Modifier
             .layoutId(if (oneLine) ONE_LINE else CELL)
+            .withinReach()
             .drawBehind { if (line != null) drawRect(line, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx())) }
             .padding(start = sides.start, end = sides.end, top = vertical, bottom = vertical),
         contentAlignment = if (trailing) Alignment.CenterEnd else Alignment.CenterStart,
@@ -313,6 +321,18 @@ private fun Cell(trailing: Boolean, line: Color?, sides: CellSides, vertical: Dp
 private fun wrapsInCell(node: UiNode): Boolean = when (val kind = node.kind) {
     is UiKind.Link -> true
     is UiKind.Text -> kind.inlines.isEmpty()
+    else -> false
+}
+
+/** Whether a chart, a drawing or a page is in a cell's component, which narrows with its column. */
+private fun holdsScene(node: UiNode): Boolean = when (val kind = node.kind) {
+    is UiKind.Chart, is UiKind.Diagram, is UiKind.Heatmap, is UiKind.Svg, is UiKind.YouTube, is UiKind.HtmlView -> true
+    is UiKind.Col -> kind.children.any(::holdsScene)
+    is UiKind.Row -> kind.children.any(::holdsScene)
+    is UiKind.Box -> kind.children.any(::holdsScene)
+    is UiKind.Grid -> kind.children.any(::holdsScene)
+    is UiKind.Card -> kind.children.any(::holdsScene)
+    is UiKind.Pressable -> kind.children.any(::holdsScene)
     else -> false
 }
 
@@ -342,15 +362,15 @@ private class TablePolicy(val columns: Int, val caps: List<Float>) : MeasurePoli
 
     private fun widths(measurables: List<IntrinsicMeasurable>): IntArray {
         val (least, most) = bounds(measurables)
-        return TableColumns.widths(least, most, room.shown, caps, stretches = true)
+        return TableColumns.widths(least, most, room.shown, caps, stretches = true).apply { forEachIndexed { column, width -> this[column] = min(width, LONGEST_SIDE) } }
     }
 
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
         val widths = widths(measurables)
         val rows = measurables.indices.chunked(columns)
         val heights = rows.map { row -> row.maxOf { measurables[it].maxIntrinsicHeight(widths[it % columns]) } }
-        val placeables = measurables.mapIndexed { index, cell -> cell.measure(Constraints.fixed(widths[index % columns], heights[index / columns])) }
-        return layout(widths.sum(), heights.sum().coerceAtMost(constraints.maxHeight)) {
+        val placeables = measurables.mapIndexed { index, cell -> cell.measure(reach(widths[index % columns], widths[index % columns], heights[index / columns], heights[index / columns])) }
+        return layout(widths.toList().total(), heights.total().coerceAtMost(constraints.maxHeight)) {
             var y = 0
             rows.forEachIndexed { row, cells ->
                 var x = 0
@@ -364,30 +384,30 @@ private class TablePolicy(val columns: Int, val caps: List<Float>) : MeasurePoli
     }
 
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
-        bounds(measurables).second.sum().roundToInt()
+        min(bounds(measurables).second.sum().roundToInt(), LARGEST_SIZE)
 
     override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
-        bounds(measurables).first.sum().roundToInt()
+        min(bounds(measurables).first.sum().roundToInt(), LARGEST_SIZE)
 
     override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
         maxIntrinsicHeight(measurables, width)
 
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int {
         val widths = widths(measurables)
-        return measurables.indices.chunked(columns).sumOf { row -> row.maxOf { measurables[it].maxIntrinsicHeight(widths[it % columns]) } }
+        return measurables.indices.chunked(columns).map { row -> row.maxOf { measurables[it].maxIntrinsicHeight(widths[it % columns]) } }.total()
     }
 }
 
 /** A program's map, whose pins, filter and cover send their events to the program; only laid out where there is no host. */
 @Composable
-fun UiMap(node: UiNode, kind: UiKind.Map) {
+fun UiMap(node: UiNode, kind: UiKind.Map, modifier: Modifier) {
     val host = LocalUiHost.current
     UiMapView(
         kind,
         streaming = LocalUiStreaming.current,
         onSelect = { label -> host?.send(node.id, "select", "value" to label) },
         onFilter = { category -> host?.send(node.id, "filter", "category" to category) },
-        modifier = Modifier.uiNode(node),
+        modifier = modifier.uiNode(node),
         onExpand = { open -> host?.send(node.id, "expand", "open" to open) },
         engine = host != null,
     )

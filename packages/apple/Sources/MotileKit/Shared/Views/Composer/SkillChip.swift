@@ -11,12 +11,15 @@ import UIKit
 /// symbol and its name in the skill colour, on its wash. The command of Motile's own a message starts
 /// with is one in the working colour, with the side chat's or the fork's symbol, and so is a thread it links to,
 /// with its project's icon, a reply it quotes or answers, with the quote's or the reply's symbol, and
-/// a file of the thread's folder a reply points at, with the file symbol. A model a message names
+/// a file of the thread's folder a reply points at, with the file symbol, and a file attached to the
+/// message that it marks, with its kind's. A model a message names
 /// is one in the text's colour, with its agent's logo in the agent's colour, and so is a server it
 /// names, with the server's icon. A bot it names is one in its colour, with its face.
 enum SkillChip {
     enum Kind {
         case skill, command, fork, thread, quote, reply, file, model, server, member
+        /// The files attached to the message, by their marks.
+        case attachedImage, attachedVideo, attachedFile
 
         var symbol: Symbol {
             switch self {
@@ -30,14 +33,24 @@ enum SkillChip {
             case .model: .box
             case .server: .server
             case .member: .bot
+            case .attachedImage: .image
+            case .attachedVideo: .video
+            case .attachedFile: .fileText
             }
         }
 
         /// The kind of the chip of one of Motile's own commands.
         static func command(_ name: String) -> Self { name == "fork" ? .fork : .command }
 
-        /// A link's chip, which is one as soon as the link is whole.
-        var isLink: Bool { self == .thread || self == .quote || self == .reply || self == .server }
+        /// A link's or a mark's chip, which is one as soon as it is whole.
+        var isLink: Bool { self == .thread || self == .quote || self == .reply || self == .server || marksAttachment }
+
+        var marksAttachment: Bool { self == .attachedImage || self == .attachedVideo || self == .attachedFile }
+
+        /// The kind of the chip of an attached file's mark, as written.
+        init(marking written: String) {
+            self = written.hasPrefix("[Image") ? .attachedImage : written.hasPrefix("[Video") ? .attachedVideo : .attachedFile
+        }
 
         /// The kind of a quote's or an answer's chip, by its link as written.
         init(quoting written: String) {
@@ -272,7 +285,8 @@ enum SkillChip {
         attributes[.motileFile] = span.file?.path
         attributes[.motileQuoteLink] = span.quote?.written
         attributes[.motileMention] = span.mention?.address
-        let url = span.thread.flatMap(URL.init(string:)) ?? span.quote?.url ?? span.file?.url ?? span.mention?.url
+        attributes[.motileAttachment] = span.attachment.map { _ in span.written }
+        let url = span.thread.flatMap(URL.init(string:)) ?? span.quote?.url ?? span.file?.url ?? span.mention?.url ?? span.attachment?.url
         #if os(macOS)
         attributes[.link] = url
         attributes[.toolTip] = span.file?.summary
@@ -368,6 +382,8 @@ extension NSAttributedString.Key {
     static let motileFile = NSAttributedString.Key("motile.file")
     /// A quote's or an answer's chip in a message, by its link as written.
     static let motileQuoteLink = NSAttributedString.Key("motile.quoteLink")
+    /// The chip of an attached file's mark in a message, by the mark as written.
+    static let motileAttachment = NSAttributedString.Key("motile.attachment")
     /// A model's or a server's chip in a message, by the address that opens its card.
     static let motileMention = NSAttributedString.Key("motile.mention")
     /// What a chip opens, on iOS, where a `.link` would have UIKit light the chip a third of a
@@ -390,7 +406,7 @@ extension NSRange {
 
 extension NSString {
     /// Whether the first letter there is one that reads from right to left.
-    fileprivate func readsRightToLeft(in range: NSRange) -> Bool {
+    func readsRightToLeft(in range: NSRange) -> Bool {
         let first = rangeOfCharacter(from: TextSystem.directed, range: range)
         return first.length > 0 && rangeOfCharacter(from: TextSystem.rightToLeft, range: first).length > 0
     }
@@ -480,6 +496,21 @@ final class SkillChipAttachment: NSTextAttachment {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// The mark of the attached file called `label`.
+    convenience init(marking label: String, beside text: PlatformFont) {
+        let written = AttachmentMarks.written(label)
+        self.init(label: label, kind: SkillChip.Kind(marking: written), written: written, beside: text)
+    }
+
+    /// The chip with the spaces that keep it apart from the words around `place` in `text`.
+    func apart(at place: Int, in text: NSString) -> NSMutableAttributedString {
+        let isSpace = { (at: Int) in UnicodeScalar(text.character(at: at)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false }
+        let chipped = NSMutableAttributedString(attachment: self)
+        if place > 0, !isSpace(place - 1) { chipped.insert(NSAttributedString(string: " "), at: 0) }
+        if place == text.length || !isSpace(place) { chipped.append(NSAttributedString(string: " ")) }
+        return chipped
+    }
 
     #if os(iOS)
     // Drawn each time it shows, in the light or the dark it shows in.

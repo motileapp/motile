@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod alerts;
+pub mod attachment_marks;
 pub mod auth_api;
 #[cfg(feature = "auth-client")]
 pub mod auth_client;

@@ -37,6 +37,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -58,6 +59,7 @@ import app.motile.theme.Theme
 import app.motile.ui.DropdownCard
 import app.motile.ui.Text
 import app.motile.ui.lined
+import app.motile.ui.sizeWithinReach
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -70,15 +72,19 @@ import kotlinx.serialization.json.JsonObject
 
 /** Lays canvas components out through the core: Chart, Svg, Math, Celebration and Flashcard. */
 object Canvases {
-    /** Core's scene for the component at a column `width`, ready to paint. Blocks: call it off the main thread. */
-    fun layout(kind: String, props: JsonObject, width: Float, textSize: Float, text: CanvasText): CanvasScene? {
-        val input = json("kind" to kind, "props" to props, "width" to width, "text_size" to textSize).toString()
+    /** Core's scene for the component at a column `width`, or `sized` to it by a row, ready to paint. Blocks: call it off the main thread. */
+    fun layout(kind: String, props: JsonObject, width: Float, textSize: Float, text: CanvasText, sized: Boolean = false): CanvasScene? {
+        val input = json("kind" to kind, "props" to props, "width" to width, "text_size" to textSize, "sized" to sized).toString()
         val scene = Scene.parse(Native.uiLayout(input)) ?: return null
         return CanvasScene(scene, text)
     }
 
-    suspend fun laidOut(kind: String, props: JsonObject, width: Float, textSize: Float, text: CanvasText): CanvasScene? =
-        withContext(Dispatchers.Default) { layout(kind, props, width, textSize, text) }
+    /** How wide core lays the component out in a column `column` wide. Quick for props without a drawing's shapes. */
+    fun width(kind: String, props: JsonObject, column: Float): Float? =
+        Scene.parse(Native.uiLayout(json("kind" to kind, "props" to props, "width" to column).toString()))?.width
+
+    suspend fun laidOut(kind: String, props: JsonObject, width: Float, textSize: Float, text: CanvasText, sized: Boolean): CanvasScene? =
+        withContext(Dispatchers.Default) { layout(kind, props, width, textSize, text, sized) }
 }
 
 /** The taps anywhere in the window, where they land in its root, which let go of the scenes they miss. */
@@ -231,10 +237,11 @@ private fun ScenePlot(
     var bounds by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(canvas) { SceneTaps.taps.collect { if (!bounds.contains(it)) lit = null } }
     if (shown != null) LaunchedEffect(canvas) { snapshotFlow { shown() }.drop(1).collect { lit = null } }
-    Box(modifier.size(scene.width.dp, scene.height.dp).onGloballyPositioned { bounds = it.boundsInRoot() }) {
+    val size = LocalDensity.current.sizeWithinReach(scene.width, scene.height)
+    Box(modifier.size(size).onGloballyPositioned { bounds = it.boundsInRoot() }) {
         Canvas(
             Modifier
-                .size(scene.width.dp, scene.height.dp)
+                .size(size)
                 .then(if (scene.hits.isEmpty()) Modifier else Modifier.pointerInput(canvas, scrubs) {
                     fun at(position: Offset) = scene.hit(position.x / density, position.y / density)
                     awaitEachGesture {

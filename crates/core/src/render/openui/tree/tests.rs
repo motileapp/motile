@@ -219,6 +219,17 @@ fn lengths_and_steps_are_points() {
 }
 
 #[test]
+fn a_drawings_share_of_a_row_is_the_rows_to_give() {
+    let svg = |width: &str| format!(r#"Svg([], "0 0 100 50", {width})"#);
+    let widths = [r#""50%""#, r#""120%""#, "120", r#""50vw""#, "null"].map(svg).join(", ");
+    let UiKind::Row { sizing, .. } = tree(&format!("root = Row([{widths}])")).kind else { panic!() };
+    let share = |value| Some(Length { unit: LengthUnit::Fraction, value });
+    assert_eq!(sizing.iter().map(|size| size.length).collect::<Vec<_>>(), [share(0.5), share(1.0), None, None, None]);
+    assert_eq!(sizing[0], Sizing { basis: Basis::Length, length: share(0.5), grow: 0.0, shrink: true });
+    assert_eq!(sizing[2].basis, Basis::Content);
+}
+
+#[test]
 fn text_lists_lay_their_components_in_the_run() {
     let program =
         r#"root = Col([Text([Icon("clock", "sm"), "  25   min · ", Badge("Easy", "success"), " **fast**"], "sm")])"#;

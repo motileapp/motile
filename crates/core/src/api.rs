@@ -109,8 +109,12 @@ pub struct Envelope {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
-    /// Answers with the `url` to open in a browser.
-    BeginSignIn,
+    /// Answers with the `url` to open in a browser. With `page` it ends on a page that opens the
+    /// client, for one that opens it in the user's own browser.
+    BeginSignIn {
+        #[serde(default)]
+        page: bool,
+    },
     /// Given the `motile://auth?…` address the browser was sent back to.
     CompleteSignIn {
         url: String,
@@ -266,6 +270,7 @@ pub enum Command {
     /// it links to, and in a `thread_id` that can have side chats the `/side` or `/btw` it starts
     /// with. Answers with them as `chips`, each a `SkillChip`. Skills this device never heard are
     /// left out and the answer says it is `waiting` for them; with `wait` it comes once they have.
+    /// The text's marks of the `attachments`, the names of the files attached to it, are chips too.
     SkillChips {
         server_id: String,
         project_id: String,
@@ -275,6 +280,8 @@ pub enum Command {
         thread_id: Option<String>,
         #[serde(default)]
         wait: bool,
+        #[serde(default)]
+        attachments: Vec<String>,
     },
     /// Picks what the thread's next message runs with, which its view then has as `pick`. Nothing
     /// is changed on its server until that message is sent, which carries it, as `continue` does.

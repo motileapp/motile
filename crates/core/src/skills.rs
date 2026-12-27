@@ -522,6 +522,7 @@ pub fn chips(text: &str, skills: &[Skill], named: &Named, commands: Commands) ->
             member: None,
             model: None,
             server: None,
+            attachment: None,
         },
     );
     chips

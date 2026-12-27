@@ -387,6 +387,14 @@ final class FileCard: FlippedView {
         icon.tint = litTile ? Theme.foreground : Theme.mutedForeground
     }
 
+    /// Opens the file, or downloads it first. One on its way goes on.
+    func open() {
+        guard kept, let content, let owner else { return }
+        show()
+        guard !isFetching else { return }
+        FileDownloads.press(content, owner: owner, from: self)
+    }
+
     private func press(at point: CGPoint) {
         guard let content, let owner else { return }
         show()

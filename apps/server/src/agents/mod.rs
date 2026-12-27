@@ -527,6 +527,19 @@ impl Parser {
             Self::OpenCode(parser) => parser.parse(line),
         }
     }
+
+    /// The agent hasn't said yet whether it is signed in.
+    pub fn is_signing_in(&self) -> bool {
+        matches!(self, Self::Antigravity(parser) if parser.is_signing_in())
+    }
+
+    /// The agent waited for a sign-in that doesn't come.
+    pub fn never_signed_in(&mut self) -> Vec<AgentEvent> {
+        match self {
+            Self::Antigravity(parser) => parser.signed_out(),
+            Self::Claude(_) | Self::Codex(_) | Self::OpenCode(_) => vec![],
+        }
+    }
 }
 
 pub fn executable_name(agent: Agent) -> &'static str {

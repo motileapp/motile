@@ -93,7 +93,43 @@ impl Composer {
                 store.close_skill_menu(cx);
             }
         });
+        self.chip_marks(window, cx);
         self.chipify(true, false, window, cx);
+    }
+
+    fn chip_marks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text.read(cx).value().to_string();
+        let spans = self.store.read(cx).attachment_spans(&self.scope, &text);
+        if !spans.is_empty() {
+            put_chips(&self.text, &text, spans, true, window, cx);
+        }
+    }
+
+    /// Puts the marks of the files just attached at the cursor, each as its chip apart from the
+    /// words around it.
+    pub(super) fn put_added_marks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let scope = self.scope.clone();
+        if !self.store.read(cx).has_added_marks(&scope) {
+            return;
+        }
+        let labels = self.store.update(cx, |store, _| store.take_added_marks(&scope));
+        self.text.update(cx, |text, cx| {
+            for label in labels {
+                let end = text.selected_range().end;
+                text.set_selected_range(end..end, cx);
+                if text.value()[..end].chars().next_back().is_some_and(|before| !before.is_whitespace()) {
+                    text.insert(" ", window, cx);
+                }
+                let at = text.cursor();
+                let mark = token(motile_protocol::attachment_marks::written(&label), label);
+                if text.replace_range_with_token(at..at, mark, window, cx).is_err() {
+                    continue;
+                }
+                if !text.value()[text.cursor()..].starts_with(char::is_whitespace) {
+                    text.insert(" ", window, cx);
+                }
+            }
+        });
     }
 
     /// After an edit, the `$name`s of skills and the threads' links that a space or a line follows
@@ -385,8 +421,11 @@ fn mention_token(member: &ChipMember, label: impl Into<SharedString>) -> InlineT
 }
 
 /// A chip of `spans`: a server's or a model's stands for its mention, a member's for its `@name`,
-/// a bot's, a thread's, a quote's or an answer's for its link.
+/// a bot's, a thread's, a quote's or an answer's for its link, an attached file's for its mark.
 fn span_token(span: SkillSpan) -> InlineToken {
+    if let Some(attachment) = span.attachment {
+        return token(attachment.written, span.label);
+    }
     if let Some(server) = span.server {
         return token(server.written, span.label);
     }
@@ -420,6 +459,7 @@ fn skill_chip(text: &str, range: Range<usize>, token: &InlineToken, cx: &App) ->
         member: None,
         model: None,
         server: None,
+        attachment: None,
     })
 }
 
@@ -462,7 +502,7 @@ pub(super) fn chip_lead(token: &InlineToken, kind: skill_chip::Kind, cx: &App) -
 }
 
 /// What the chip stands for: a member by its bot, or by what it writes: `/name`, a model's or a
-/// server's mention, a quote's, an answer's or a thread's link, or `$name`.
+/// server's mention, a quote's, an answer's or a thread's link, an attached file's mark, or `$name`.
 pub(super) fn kind_of(token: &InlineToken, cx: &App) -> skill_chip::Kind {
     if crate::transcript::mention_cards::is_member(token.id()) {
         return skill_chip::Kind::Member;
@@ -473,6 +513,9 @@ pub(super) fn kind_of(token: &InlineToken, cx: &App) -> skill_chip::Kind {
     }
     if let Some(mention) = motile_protocol::server_mentions::mentions(text).first().filter(|it| it.range.start == 0) {
         return skill_chip::Kind::Server(server_icon(mention.key, mention.group, cx));
+    }
+    if let Some(kind) = motile_protocol::attachment_marks::kind_of(text) {
+        return skill_chip::Kind::Attachment(kind);
     }
     match text.chars().next() {
         Some('/') => skill_chip::Kind::command(&text[1..]),
@@ -525,4 +568,45 @@ pub(super) fn put_chips(
             text.set_selected_range(selection, cx);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+    use crate::store::Store;
+
+    #[test]
+    fn attached_files_are_chips_where_the_cursor_is_apart_from_the_words_around_it() {
+        let Some((mut cx, _)) = crate::ui::rich_text::tests::headless_window(|_| Empty) else { return };
+        let folder = std::env::temp_dir().join(format!("motile-marks-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let prefs = crate::prefs::Prefs::load(folder.join("prefs"));
+        let store = cx.update(|cx| cx.new(|cx| Store::with_prefs(prefs, true, None, cx)));
+        let scope = ComposerScope::Main;
+        cx.update(|cx| store.update(cx, |store, _| store.set_draft(&scope, "Make itlook new".into())));
+        let window = cx
+            .open_window(size(px(400.), px(200.)), |window, cx| {
+                cx.new(|cx| Composer::new(store.clone(), ComposerScope::Main, window, cx))
+            })
+            .expect("a window");
+        let written = cx
+            .update_window(window.into(), |view, window, cx| {
+                let composer = view.downcast::<Composer>().unwrap();
+                composer.update(cx, |composer, cx| {
+                    composer.text.update(cx, |text, cx| text.set_selected_range(7..7, cx));
+                    composer
+                        .store
+                        .update(cx, |store, _| store.attach_uploaded(&["/up/a.png", "/up/notes.txt"], &scope));
+                    composer.follow_store(window, cx);
+                    composer.follow_store(window, cx);
+                    let text = composer.text.read(cx);
+                    (text.value().to_string(), text.cursor(), text.tokens().len())
+                })
+            })
+            .expect("the composer");
+        assert_eq!(written, ("Make it [Image #1] [File #1] look new".into(), 29, 2));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

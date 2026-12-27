@@ -12,6 +12,7 @@ pub mod patch;
 pub(super) mod style;
 mod text;
 mod web;
+mod widths;
 
 use std::rc::Rc;
 
@@ -65,6 +66,8 @@ pub struct UiCx {
     pub ground: Option<Hsla>,
     /// The node lies in a control that is pressed as a whole, whose cursor its text keeps.
     pub in_control: bool,
+    /// What a row measured of its children, for the rows and the tables in them.
+    pub measured: Rc<widths::Measured>,
     pub sink: Sink,
     pub store: Option<Entity<Store>>,
     /// The transcript the row lies in, which a web view over the row keeps clear of.
@@ -130,6 +133,7 @@ pub fn ui_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut 
         streaming: !ui.complete,
         ground: None,
         in_control: false,
+        measured: Rc::default(),
         sink,
         store: Some(ctx.store.clone()),
         transcript: Some(ctx.view.clone()),

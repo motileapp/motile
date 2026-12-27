@@ -352,6 +352,11 @@ impl SignInLink {
     pub fn finishes_by_itself(&self) -> bool {
         self.device_code.is_some() || self.ends_with == SignInEnd::Nothing
     }
+
+    /// The page opens as soon as it is known, unless the user has something to read or copy first.
+    pub fn opens_by_itself(&self) -> bool {
+        self.device_code.is_none() && self.notice.is_none()
+    }
 }
 
 /// The account a sign-in saved, by its id, and who signed in.
@@ -796,6 +801,12 @@ mod tests {
         assert_eq!(link(page(json!({"code": "AB-12"}))), (Some("AB-12".into()), SignInEnd::Code, true));
         assert_eq!(link(page(json!({"ends_with": "address"}))), (None, SignInEnd::Address, false));
         assert_eq!(link(page(json!({"ends_with": "nothing"}))), (None, SignInEnd::Nothing, true));
+        let opens = |answer: Value| match sign_in_started(&answer, Agent::Antigravity) {
+            Ok(SignInStarted::Link(link)) => link.opens_by_itself(),
+            other => panic!("{other:?}"),
+        };
+        assert!(opens(page(json!({}))) && opens(page(json!({"ends_with": "address"}))));
+        assert!(!opens(page(json!({"code": "AB-12"}))) && !opens(page(json!({"notice": "Read this"}))));
         let done = json!({"type": "signed_in", "account": "opencode", "email": "OpenAI, OpenRouter", "plan": null});
         let signed_in = SignedIn { account: "opencode".into(), who: "OpenAI, OpenRouter".into() };
         assert_eq!(sign_in_started(&done, Agent::OpenCode), Ok(SignInStarted::Done(signed_in)));

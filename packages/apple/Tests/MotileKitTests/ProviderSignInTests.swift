@@ -70,5 +70,6 @@ final class ProviderSignInTests: XCTestCase {
         XCTAssertEqual(end(["ends_with": "nothing"]), .nothing)
         XCTAssertEqual(end(["code": "ABCD-1234"]), .enters("ABCD-1234"))
         XCTAssertEqual([.showsCode, .address, .nothing, .enters("A")].map(\AccountSignIn.PageEnd.finishesItself), [false, false, true, true])
+        XCTAssertEqual([.showsCode, .address, .nothing, .enters("A")].map(\AccountSignIn.PageEnd.showsCodeFirst), [false, false, false, true])
     }
 }

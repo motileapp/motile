@@ -119,35 +119,35 @@ private fun ChatRow(
 /** A bot that works or sleeps: one quiet line with its face, its name and the routine it runs, and how long it has been working or asleep. */
 @Composable
 fun SlimBotRow(
-    bot: BotInfo, selected: Boolean, modifier: Modifier = Modifier, lift: Lift? = null, onLongClick: (() -> Unit)? = null,
+    bot: BotInfo, selected: Boolean, modifier: Modifier = Modifier, jump: String? = null, lift: Lift? = null, onLongClick: (() -> Unit)? = null,
     contentModifier: Modifier = Modifier, open: (Selection) -> Unit,
 ) {
     val store = LocalStore.current
     val detail = bot.working?.takeIf { !bot.isAsleep }
     SlimChatRow(
-        bot.card, detail, bot.isAsleep && !bot.deleting, bot.asleepAt ?: bot.createdAt, { store.wake(bot) }, selected, modifier, lift, onLongClick,
-        contentModifier, open,
+        bot.card, detail, bot.isAsleep && !bot.deleting, bot.asleepAt ?: bot.createdAt, { store.wake(bot) }, selected, modifier, jump, lift,
+        onLongClick, contentModifier, open,
     ) { BotFace(bot, IconSize.Md, moving = true) }
 }
 
 /** A group chat that works or sleeps: one quiet line with its faces, its title and who answers. */
 @Composable
 fun SlimGroupRow(
-    group: GroupInfo, selected: Boolean, modifier: Modifier = Modifier, lift: Lift? = null, onLongClick: (() -> Unit)? = null,
+    group: GroupInfo, selected: Boolean, modifier: Modifier = Modifier, jump: String? = null, lift: Lift? = null, onLongClick: (() -> Unit)? = null,
     contentModifier: Modifier = Modifier, open: (Selection) -> Unit,
 ) {
     val store = LocalStore.current
     val detail = group.speakingName?.takeIf { !group.isAsleep }
     SlimChatRow(
-        group.card, detail, group.isAsleep, group.asleepAt ?: group.createdAt, { store.wake(group) }, selected, modifier, lift, onLongClick,
-        contentModifier, open,
+        group.card, detail, group.isAsleep, group.asleepAt ?: group.createdAt, { store.wake(group) }, selected, modifier, jump, lift,
+        onLongClick, contentModifier, open,
     ) { GroupFaces(group.faces, IconSize.Md) }
 }
 
 @Composable
 private fun SlimChatRow(
-    card: ChatCard, detail: String?, asleep: Boolean, since: Double, wake: () -> Unit, selected: Boolean, modifier: Modifier, lift: Lift?,
-    onLongClick: (() -> Unit)?, contentModifier: Modifier, open: (Selection) -> Unit, face: @Composable () -> Unit,
+    card: ChatCard, detail: String?, asleep: Boolean, since: Double, wake: () -> Unit, selected: Boolean, modifier: Modifier, jump: String?,
+    lift: Lift?, onLongClick: (() -> Unit)?, contentModifier: Modifier, open: (Selection) -> Unit, face: @Composable () -> Unit,
 ) {
     val palette = Theme.colors
     val hover = remember { MutableInteractionSource() }
@@ -162,13 +162,15 @@ private fun SlimChatRow(
                 Text(card.title, Modifier.weight(1f, fill = false), size = TextSize.Sm, maxLines = 1, color = rowText())
                 detail?.let { Text(" · $it", size = TextSize.Sm, maxLines = 1, color = palette.mutedStrongerForeground) }
             }
-            if (asleep) {
+            if (jump != null) {
+                CompositionLocalProvider(LocalForeground provides palette.mutedForeground) { KeyCaps(listOf(jump)) }
+            } else if (asleep) {
                 Text(Time.ago(since, AgoClock.now), Modifier.alpha(if (hovering) 0f else 1f), size = TextSize.Xs, color = palette.mutedStrongerForeground)
             } else {
                 ChatStatus(card)
             }
         }
-        if (hovering && asleep) {
+        if (hovering && asleep && jump == null) {
             OnRowSurface(Modifier.align(Alignment.CenterEnd).padding(end = sidebarRowInset + ControlSize.insetMargin)) {
                 ActionButton(icon = Symbol.Undo2, help = "Wake", size = ControlSize.Inset, onClick = wake)
             }

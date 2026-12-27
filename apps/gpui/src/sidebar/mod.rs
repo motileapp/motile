@@ -40,7 +40,9 @@ pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};
 use crate::models::{Server, ThreadInfo};
 use crate::store::settings::SettingsSection;
-use crate::store::{ComposerScope, CustomSnooze, ListedDraft, PanelPage, SearchResult, SidebarList, Store, UndoNotice};
+use crate::store::{
+    ComposerScope, CustomSnooze, ListedDraft, PanelPage, SearchResult, Selection, SidebarList, Store, UndoNotice,
+};
 use crate::theme::{self, ControlSize, Layer, colors};
 use crate::thread::prompts::ThreadPrompts;
 use crate::ui::menu::Menu;
@@ -309,8 +311,8 @@ struct Plan {
     gap: Option<usize>,
     movable: Vec<Option<SidebarList>>,
     row_threads: Vec<Option<(SidebarList, String)>>,
-    /// Where each thread the jump keys go through is among them, while their keys show.
-    jumps: HashMap<String, usize>,
+    /// The keys that open each of the first rows, while they are held.
+    jumps: HashMap<Selection, String>,
     /// Some thread works, so the times in the rows go on every second.
     running: bool,
 }
@@ -728,17 +730,6 @@ impl Sidebar {
             .iter()
             .map(|item| row_thread(item).map(|thread| (SidebarList::of(thread), thread.id.clone())))
             .collect();
-        let mut jumps = HashMap::new();
-        if store.shows_jump_hints {
-            let threads: Vec<&ThreadInfo> = if searching {
-                results.iter().filter_map(SearchResult::thread).collect()
-            } else {
-                store.top_threads().collect()
-            };
-            for (at, thread) in threads.into_iter().enumerate() {
-                jumps.entry(thread.id.clone()).or_insert(at);
-            }
-        }
         // The sections at the bottom stand a little apart from the line under them.
         let bottom = 4. - ROW_GAP / 2. + if gap.is_some() { 2. } else { 0. };
         Plan {
@@ -752,7 +743,7 @@ impl Sidebar {
             items,
             movable,
             row_threads,
-            jumps,
+            jumps: store.jump_hints(),
         }
     }
 
@@ -768,6 +759,15 @@ impl Sidebar {
             Item::Starting(at) => (plan.starting[at].draft.id == revealed).then_some(Shelf::Working),
             _ => None,
         })
+    }
+
+    /// The list's row that has what the keys last opened. The drafts are one row together.
+    fn stepped_item(&self, plan: &Plan, cx: &App) -> Option<String> {
+        match self.store.read(cx).sidebar.stepped_to.clone().filter(|_| !plan.searching)? {
+            Selection::Thread(id) => Some(id),
+            Selection::Draft(id) if plan.starting.iter().any(|listed| listed.draft.id == id) => Some(id),
+            Selection::Draft(_) => Some(self.item_id(Item::Drafts, plan, cx)),
+        }
     }
 
     fn item_id(&self, item: Item, plan: &Plan, cx: &App) -> String {
@@ -831,27 +831,28 @@ impl Sidebar {
             self.store.read(cx).sidebar.revealed_thread_id.clone()
         };
         let to_top = !plan.searching && target.is_some();
+        let target = target.or_else(|| self.stepped_item(plan, cx));
         let shelf = self.revealed_shelf(plan, cx);
         self.list.follow(target.as_deref(), to_top, shelf.map(Shelf::group), layout, window);
-        let jump_hint = |id: &str, store: &Store| plan.jumps.get(id).and_then(|index| store.jump_hint(*index));
+        let jump_hint = |id: &str| plan.jumps.get(&Selection::Thread(id.to_string())).cloned();
         let mut rows = Vec::new();
         for index in self.list.visible(layout, window) {
             let Some(shift) = self.reorder.shift(index) else { continue };
             let element = match plan.items[index] {
                 Item::Bot(at) => {
                     let Some(thread) = self.store.read(cx).bot_chats().get(at).cloned() else { continue };
-                    let jump = jump_hint(&thread.id, self.store.read(cx));
+                    let jump = jump_hint(&thread.id);
                     self.thread_row(&thread, index, plan.movable[index].is_some(), jump, cx)
                 }
-                Item::Drafts => self.draft_rows(&plan.drafts, cx),
+                Item::Drafts => self.draft_rows(&plan.drafts, &plan.jumps, cx),
                 Item::Active(at) => {
                     let Some(thread) = self.store.read(cx).active_threads().get(at).cloned() else { continue };
-                    let jump = jump_hint(&thread.id, self.store.read(cx));
+                    let jump = jump_hint(&thread.id);
                     self.thread_row(&thread, index, plan.movable[index].is_some(), jump, cx)
                 }
                 Item::Result(at) => {
                     let result = &plan.results[at];
-                    let jump = result.thread().and_then(|thread| jump_hint(&thread.id, self.store.read(cx)));
+                    let jump = plan.jumps.get(&result.selection()).cloned();
                     self.result_row(result, at, at == self.highlighted, jump, cx)
                 }
                 Item::Empty => self.empty_line(cx),
@@ -860,9 +861,13 @@ impl Sidebar {
                 Item::Section(shelf) => self.section_row(shelf, cx),
                 Item::Shelved(shelf, at) => {
                     let Some(thread) = shelf.threads(self.store.read(cx)).get(at).cloned() else { continue };
-                    self.slim_row(&thread, index, plan.movable[index].is_some(), cx)
+                    self.slim_row(&thread, index, plan.movable[index].is_some(), jump_hint(&thread.id), cx)
                 }
-                Item::Starting(at) => self.starting_row(&plan.starting[at], cx),
+                Item::Starting(at) => {
+                    let listed = &plan.starting[at];
+                    let jump = plan.jumps.get(&Selection::Draft(listed.draft.id.clone())).cloned();
+                    self.starting_row(listed, jump, cx)
+                }
             };
             rows.push(place(layout, index, shift, element));
         }

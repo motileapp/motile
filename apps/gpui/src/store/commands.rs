@@ -1,6 +1,7 @@
 //! What the keyboard shortcuts' commands do, what their conditions ask about the app, the
 //! threads' keys in the sidebar, and what Esc does when nothing focused claims it.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
@@ -97,30 +98,26 @@ impl Store {
         context
     }
 
-    /// The threads ⌘1 to ⌘9 and the next and previous thread go through: the sidebar's, as it
+    /// The threads Send and Go to Next Thread goes on through: the top of the sidebar's, as it
     /// lists them, or what its search found.
-    pub fn jump_threads(&self) -> Vec<ThreadInfo> {
+    pub(super) fn next_threads(&self) -> Vec<ThreadInfo> {
         if !self.is_searching_threads() {
             return self.top_threads().cloned().collect();
         }
         self.search_results().into_iter().filter_map(|result| result.thread().cloned()).collect()
     }
 
-    /// Whether there is any thread for the jump keys, without listing them.
-    pub fn has_jump_threads(&self) -> bool {
-        if !self.is_searching_threads() {
-            return self.top_threads().next().is_some();
+    /// The keys that open each of the sidebar's first rows, while they are held.
+    pub fn jump_hints(&self) -> HashMap<Selection, String> {
+        if !self.shows_jump_hints {
+            return HashMap::new();
         }
-        self.found_threads()
-    }
-
-    /// The keys that open the thread at `index` among `jump_threads`, drawn on its row while
-    /// they are held.
-    pub fn jump_hint(&self, index: usize) -> Option<String> {
-        if !self.shows_jump_hints || index >= 9 {
-            return None;
+        let mut hints = HashMap::new();
+        for (index, row) in self.sidebar_rows(None).into_iter().take(9).enumerate() {
+            let Some(keys) = self.shortcuts.label(&format!("thread.jump.{}", index + 1)) else { continue };
+            hints.entry(row).or_insert(keys);
         }
-        self.shortcuts.label(&format!("thread.jump.{}", index + 1))
+        hints
     }
 
     /// The modifiers held changed: once those of the threads' keys are held alone for a moment,
@@ -448,26 +445,34 @@ impl Store {
     }
 
     fn show_thread_at(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        let Some(id) = self.jump_threads().get(index).map(|thread| thread.id.clone()) else { return false };
-        self.select(Selection::Thread(id), cx);
+        let Some(row) = self.sidebar_rows(None).into_iter().nth(index) else { return false };
+        self.uncover(row, cx);
         true
     }
 
-    /// Opens the thread `offset` places from the open one in the sidebar. From a draft, the
-    /// next is the first and the previous the last.
+    /// Opens the row in place of the settings or whatever else covers the threads, and keeps it in
+    /// sight in the sidebar.
+    fn uncover(&mut self, row: Selection, cx: &mut Context<Self>) {
+        self.close_route();
+        self.select(row.clone(), cx);
+        self.sidebar.stepped_to = Some(row);
+    }
+
+    /// Opens the row `offset` places from the open one in the sidebar, round from either end. From
+    /// what the sidebar doesn't list, the next is the first and the previous the last.
     fn show_thread_offset(&mut self, offset: isize, cx: &mut Context<Self>) -> bool {
-        let threads = self.jump_threads();
-        if threads.is_empty() {
+        let mut rows = self.sidebar_rows(Some(&self.selection));
+        if rows.is_empty() {
             return false;
         }
-        let last = threads.len() - 1;
-        let open = self.selected_thread().and_then(|open| threads.iter().position(|thread| thread.id == open.id));
-        let index = match open {
-            Some(index) => index.saturating_add_signed(offset).min(last),
+        let index = match rows.iter().position(|row| row == &self.selection) {
+            Some(open) => open as isize + offset,
             None if offset > 0 => 0,
-            None => last,
+            None => -1,
         };
-        self.show_thread_at(index, cx)
+        let row = rows.swap_remove(index.rem_euclid(rows.len() as isize) as usize);
+        self.uncover(row, cx);
+        true
     }
 
     /// The pull request the right panel shows, while its tab is the one in front.

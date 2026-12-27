@@ -2,6 +2,8 @@
 //! snoozed or archived thread on one quiet line, a draft being sent on the working shelf, the offer to start a thread, the line that says
 //! there is nothing, and what a thread is up to.
 
+use std::collections::HashMap;
+
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Section;
@@ -38,6 +40,20 @@ fn sending_status(cx: &App) -> AnyElement {
         .child(Spinner::new(IconSize::Sm).render(cx))
         .child(div().text_size(TextSize::Xs).font_weight(FontWeight::MEDIUM).child("Sending"))
         .into_any_element()
+}
+
+/// The keys that open a row, at the end of its first line in place of its status.
+pub(super) fn first_line_jump_hint(keys: String, cx: &App) -> AnyElement {
+    jump_hint(keys, LINE_INSET, cx)
+}
+
+/// The keys that open a slim row, as far from its side as from its top.
+pub(super) fn slim_jump_hint(keys: String, cx: &App) -> AnyElement {
+    jump_hint(keys, ControlSize::INSET_MARGIN, cx)
+}
+
+fn jump_hint(keys: String, inset: f32, cx: &App) -> AnyElement {
+    div().mr(px(inset - ROW_PADDING)).text_color(colors(cx).foreground).child(KeyCaps::new([keys])).into_any_element()
 }
 
 /// The light under a row: the row layer when the pointer is over it, the selected one when it is
@@ -121,11 +137,7 @@ impl Sidebar {
         let read_only = store.on_removed_server(thread);
         let pull_request = project.as_ref().and_then(|project| project.pull_request(thread)).filter(|_| !read_only);
         let status = if let Some(jump) = jump {
-            div()
-                .mr(px(LINE_INSET - ROW_PADDING))
-                .text_color(c.foreground)
-                .child(KeyCaps::new([jump]))
-                .into_any_element()
+            first_line_jump_hint(jump, cx)
         } else if hovering && (!thread.unfinished() || store.snoozes(thread)) && !read_only && !thread.deleting {
             first_line_button(self.row_buttons(thread, selected, cx), 0.).into_any_element()
         } else {
@@ -305,15 +317,24 @@ impl Sidebar {
     }
 
     /// The threads that haven't been sent yet, above the others, with a line under them.
-    pub(super) fn draft_rows(&self, drafts: &[ListedDraft], cx: &mut Context<Self>) -> AnyElement {
-        let rows: Vec<AnyElement> = drafts.iter().map(|listed| self.draft_row(listed, cx)).collect();
+    pub(super) fn draft_rows(
+        &self,
+        drafts: &[ListedDraft],
+        jumps: &HashMap<Selection, String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut rows = Vec::new();
+        for listed in drafts {
+            let jump = jumps.get(&Selection::Draft(listed.draft.id.clone())).cloned();
+            rows.push(self.draft_row(listed, jump, cx));
+        }
         div().flex().flex_col().children(rows).child(list_divider(cx)).into_any_element()
     }
 
     /// A draft, laid out like a thread's row: its project and "Draft", or "Sending" while its
     /// first message is on its way, on the first line, what was written in it on the second,
     /// where it will work, its server and its agent on the third.
-    fn draft_row(&self, listed: &ListedDraft, cx: &mut Context<Self>) -> AnyElement {
+    fn draft_row(&self, listed: &ListedDraft, jump: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let store = self.store.read(cx);
         let project = store.project(listed.draft.project_id.as_deref()).cloned();
@@ -322,7 +343,9 @@ impl Sidebar {
         let key = format!("draft-{}", listed.draft.id);
         let hovering = self.hovering(&key);
         let id = listed.draft.id.clone();
-        let status = if listed.sending {
+        let status = if let Some(jump) = jump {
+            first_line_jump_hint(jump, cx)
+        } else if listed.sending {
             sending_status(cx)
         } else if hovering {
             let (store, draft) = (self.store.clone(), listed.draft.clone());
@@ -459,14 +482,15 @@ impl Sidebar {
         thread: &ThreadInfo,
         index: usize,
         movable: bool,
+        jump: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.store.read(cx).selection == Selection::Thread(thread.id.clone());
         let key = format!("slim-{}", thread.id);
         let hovering = self.hovering(&key);
-        let content = match self.slim_chat_content(thread, selected, hovering, cx) {
+        let content = match self.slim_chat_content(thread, selected, hovering, jump.clone(), cx) {
             Some(content) => content,
-            None => self.slim_row_content(thread, selected, hovering, cx),
+            None => self.slim_row_content(thread, selected, hovering, jump, cx),
         };
         let carded = Some(thread.id.clone());
         let (menu_id, id) = (thread.id.clone(), thread.id.clone());
@@ -511,6 +535,7 @@ impl Sidebar {
         thread: &ThreadInfo,
         selected: bool,
         hovering: bool,
+        jump: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = colors(cx);
@@ -519,11 +544,12 @@ impl Sidebar {
         let pull_request = project.as_ref().and_then(|project| project.pull_request(thread));
         let removed = store.on_removed_server(thread);
         let layer = row_layer(selected).unwrap_or(crate::theme::Layer::Row);
-        let back = self.bring_back_button(thread, layer).filter(|_| !thread.deleting);
-        let trailing = match (thread.section, thread.snoozed_until) {
+        let back = self.bring_back_button(thread, layer).filter(|_| !thread.deleting && jump.is_none());
+        let trailing = match (jump, thread.section, thread.snoozed_until) {
+            (Some(jump), ..) => slim_jump_hint(jump, cx),
             _ if thread.deleting => thread_status(thread, removed, cx),
-            (Section::Working, _) => thread_status(thread, removed, cx),
-            (Section::Snoozed, Some(until)) => div()
+            (_, Section::Working, _) => thread_status(thread, removed, cx),
+            (_, Section::Snoozed, Some(until)) => div()
                 .id(SharedString::from(format!("wakes-{}", thread.id)))
                 .flex()
                 .items_center()
@@ -581,7 +607,12 @@ impl Sidebar {
 
     /// A draft whose first message is on its way, on the working shelf until its thread takes its
     /// row: one quiet line, like the thread's.
-    pub(super) fn starting_row(&self, listed: &ListedDraft, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn starting_row(
+        &self,
+        listed: &ListedDraft,
+        jump: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let store = self.store.read(cx);
         let selected = store.selection == Selection::Draft(listed.draft.id.clone());
@@ -589,6 +620,7 @@ impl Sidebar {
         let key = format!("slim-{}", listed.draft.id);
         let hovering = self.hovering(&key);
         let (select, id) = (self.store.clone(), listed.draft.id.clone());
+        let status = jump.map_or_else(|| sending_status(cx), |jump| slim_jump_hint(jump, cx));
         let margin = row_margin();
         div()
             .id(SharedString::from(key.clone()))
@@ -617,7 +649,7 @@ impl Sidebar {
                             .child(listed.preview.clone()),
                     )
                     .child(div().flex_1().min_w(px(6.)))
-                    .child(div().flex_shrink_0().text_color(c.muted_foreground).child(sending_status(cx))),
+                    .child(div().flex_shrink_0().text_color(c.muted_foreground).child(status)),
             )
             .on_hover(self.row_hover(key, None, cx))
             .on_click(move |_, _, cx| {

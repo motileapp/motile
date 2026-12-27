@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -110,7 +111,8 @@ fun DropdownCard(modifier: Modifier = Modifier, radius: Dp = DropdownList.radius
  * over everything else. A press anywhere else closes it, and so does back or Esc. `at` puts it at a
  * point of the view instead, as a menu held open on a row is. It takes the keys while open, and
  * gives them to `onKey` first; what had them gets them back once it closes. In a transcript it
- * lines up with the view's edge that keeps more of it in the column.
+ * lines up with the view's edge that keeps more of it in the column. Its words stay out of the
+ * selection of what it drops from, which can't reach into another window.
  */
 @Composable
 fun Dropdown(expanded: Boolean, onDismiss: () -> Unit, at: IntOffset? = null, onKey: ((KeyEvent) -> Boolean)? = null, content: @Composable () -> Unit) {
@@ -133,7 +135,7 @@ fun Dropdown(expanded: Boolean, onDismiss: () -> Unit, at: IntOffset? = null, on
                     .focusRequester(focus)
                     .focusable()
                     .padding(shadowRoom),
-            ) { CompositionLocalProvider(LocalDropdownColumn provides null) { content() } }
+            ) { CompositionLocalProvider(LocalDropdownColumn provides null) { DisableSelection { content() } } }
             LaunchedEffect(focus) { focus.requestFocus() }
         }
     }

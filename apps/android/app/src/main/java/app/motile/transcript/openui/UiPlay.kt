@@ -16,13 +16,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -42,9 +49,14 @@ import app.motile.theme.Surface
 import app.motile.transcript.canvas.Celebrations
 import app.motile.transcript.canvas.Confetti
 import app.motile.transcript.canvas.Flip
+import app.motile.transcript.canvas.FlipLook
 import app.motile.transcript.canvas.rememberFlip
+import app.motile.ui.LONGEST_SIDE
 import app.motile.ui.Text
+import app.motile.ui.held
+import app.motile.ui.withinReach
 import kotlin.math.max
+import kotlin.math.min
 
 /** A flip that swaps the faces at once, until core's comes. */
 private val instantFlip = Flip(0f, FloatArray(0), 0f, emptyList())
@@ -60,7 +72,8 @@ fun UiFlashcard(node: UiNode, kind: UiKind.Flashcard) {
     val surface = LocalSurface.current
     val host = LocalUiHost.current
     val scene = rememberScene(kind.canvas, LocalUiExtent.current.column, LocalUiTextSize.current)
-    val look by rememberFlip(scene?.scene?.motion as? Flip ?: instantFlip, kind.flipped)
+    val flip = rememberFlip(scene?.scene?.motion as? Flip ?: instantFlip, kind.flipped)
+    val look by flip
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val border = if (hovered) palette.borderAccent else surface.border(palette)
@@ -82,12 +95,30 @@ fun UiFlashcard(node: UiNode, kind: UiKind.Flashcard) {
                 selected = kind.flipped
                 shown.text?.text?.let { contentDescription = it }
             },
-    ) { measurables, constraints ->
-        val width = constraints.maxWidth
-        val height = max(max(168.dp.roundToPx(), constraints.minHeight), measurables.maxOf { it.maxIntrinsicHeight(width) })
-        val face = measurables[if (look.back) 1 else 0].measure(Constraints.fixed(width, height))
-        layout(width, height.coerceAtMost(constraints.maxHeight)) { face.place(0, 0) }
+        measurePolicy = remember(flip) { FlashcardPolicy(flip) },
+    )
+}
+
+/** Lays out the face that shows. Without a limit to its width, a card is as wide as its wider face on one line. */
+private class FlashcardPolicy(val look: State<FlipLook>) : MeasurePolicy {
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else min(maxIntrinsicWidth(measurables, Constraints.Infinity), LONGEST_SIDE)
+        val height = max(constraints.minHeight, maxIntrinsicHeight(measurables, width))
+        val face = measurables[if (look.value.back) 1 else 0].measure(held(width, height))
+        return layout(width, height.coerceAtMost(constraints.maxHeight)) { face.place(0, 0) }
     }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
+        measurables.maxOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
+        measurables.maxOf { it.minIntrinsicWidth(Constraints.Infinity) }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
+        max(168.dp.roundToPx(), measurables.maxOf { it.maxIntrinsicHeight(width) })
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
+        maxIntrinsicHeight(measurables, width)
 }
 
 /** A face: its words or components centred both ways, and the hint under them on the front. */
@@ -95,7 +126,7 @@ fun UiFlashcard(node: UiNode, kind: UiKind.Flashcard) {
 private fun FlashcardFace(slot: UiSlot, hint: String?, fill: Color, border: Color, radius: Dp) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(radius)
-    Box(Modifier.background(fill, shape).border(1.dp, border, shape)) {
+    Box(Modifier.withinReach().background(fill, shape).border(1.dp, border, shape)) {
         CompositionLocalProvider(LocalUiTextAlign provides TextAlign.Center) {
             Column(
                 Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 30.dp),

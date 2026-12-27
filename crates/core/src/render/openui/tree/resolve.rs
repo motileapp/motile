@@ -842,6 +842,12 @@ fn sizing_of(value: &Value) -> Sizing {
                 None => content,
             }
         }
+        "Svg" => match element.prop("width").and_then(length) {
+            Some(Length { unit: unit @ LengthUnit::Fraction, value }) => {
+                Sizing { basis: Basis::Length, length: Some(Length { unit, value: value.min(1.0) }), ..content }
+            }
+            _ => content,
+        },
         _ => content,
     }
 }

@@ -46,13 +46,16 @@ data class GroupAnswering(
 
 /**
  * What a chip stands for: a skill by its `$name`, Motile's own side chat or fork command, a thread a link names, a reply a link quotes or answers, a file
- * of the thread's folder a reply points at, a model or a server a message names, or a bot an @mention or its link names.
+ * of the thread's folder a reply points at, a model or a server a message names, a bot an @mention or its link names, or a file
+ * attached to the message that it marks.
  */
 enum class ChipKind {
-    Skill, Command, Fork, Thread, Quote, Reply, File, Model, Server, Member;
+    Skill, Command, Fork, Thread, Quote, Reply, File, Model, Server, Member, AttachedImage, AttachedVideo, AttachedFile;
 
-    /** A link's chip, which is one as soon as the link is whole. */
-    val isLink: Boolean get() = this == Thread || this == Quote || this == Reply || this == Server
+    /** A link's or a mark's chip, which is one as soon as it is whole. */
+    val isLink: Boolean get() = this == Thread || this == Quote || this == Reply || this == Server || marksAttachment
+
+    val marksAttachment: Boolean get() = this == AttachedImage || this == AttachedVideo || this == AttachedFile
 
     companion object {
         /** The kind of the chip of one of Motile's own commands. */
@@ -67,18 +70,20 @@ data class ChipFile(val path: String, val line: Int? = null, val endLine: Int? =
 
 /**
  * A chip of a text, in UTF-16 units as Kotlin's strings count: a skill it starts by its `$name`, the command of Motile's own it starts with,
- * a thread it links to, with the `url` that opens it, a reply it quotes or answers, a file a reply points at, or a model or a server it
- * names. `written` is what a thread's, a quote's, a file's, a model's or a server's chip stands for in the text, which copying gives.
+ * a thread it links to, with the `url` that opens it, a reply it quotes or answers, a file a reply points at, a model or a server it
+ * names, or the `attachment` it marks, by its place among the message's. `written` is what a thread's, a quote's, a file's, a model's or a server's chip stands for in the text, which copying gives.
  */
 data class SkillSpan(
     val start: Int, val length: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val url: String? = null,
     val file: ChipFile? = null, val written: String? = null, val quote: ChipQuote? = null, val mention: ChipMention? = null,
+    val attachment: Int? = null,
 ) {
     constructor(json: JSON) : this(json, json.obj("quote")?.let(ChipQuote::of), ChipMention.of(json))
 
     private constructor(json: JSON, quote: ChipQuote?, mention: ChipMention?) : this(
         json.int("start"), json.int("len"), json.string("name"), json.string("label"),
         when {
+            json.obj("attachment") != null -> AttachmentMarks.kind(json.obj("attachment")?.string("written") ?: "")
             quote != null -> if (quote.reply) ChipKind.Reply else ChipKind.Quote
             json.obj("thread") != null -> ChipKind.Thread
             json.obj("file") != null -> ChipKind.File
@@ -89,9 +94,10 @@ data class SkillSpan(
         json.obj("thread")?.string("url"),
         json.obj("file")?.let(::ChipFile),
         quote?.written ?: json.obj("thread")?.optionalString("written") ?: json.obj("file")?.optionalString("written")
-            ?: mention?.written,
+            ?: mention?.written ?: json.obj("attachment")?.optionalString("written"),
         quote,
         mention,
+        json.obj("attachment")?.int("index"),
     )
 
     val end: Int get() = start + length
@@ -109,9 +115,10 @@ data class SkillSpan(
     fun ended(text: String, atEnd: Boolean): Boolean = isLink || atEnd || (end until text.length).any { text[it].isWhitespace() }
 
     companion object {
-        /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, or a model's, a server's or a bot's mention. */
+        /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, a model's, a server's or a bot's mention, or an attached file's mark. */
         fun mayBeIn(text: String): Boolean =
             text.contains('$') || text.contains('@') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME) || ChipQuote.mayBeIn(text) ||
+                AttachmentMarks.mayBeIn(text) ||
                 text.contains("model:") || text.contains("](motile://server/") ||
                 text.contains("](motile://server-group/") || text.contains("](motile://bot/")
     }
@@ -268,7 +275,7 @@ fun AppStore.skillKey(key: SkillMenuKey, orElse: (() -> Unit)? = null) = when (k
 }
 
 /**
- * The skills of the composer's agent that `text` names by their `$name`s, the threads it links to, and in the open thread's composer
+ * The skills of the composer's agent that `text` names by their `$name`s, the threads it links to, the attached files it marks, and in the open thread's composer
  * the side chat command it starts with; none when they can't be read. Answers at once, and says whether skills never heard yet were left
  * out, which with `wait` it waits for.
  */
@@ -277,7 +284,7 @@ fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.M
     val place = composerMenuPlace(scope) ?: return then(emptyList(), false)
     val fields = mapOf(
         "server_id" to place.server, "project_id" to place.project, "account" to place.account, "text" to text, "thread_id" to composerThreadID(scope),
-        "wait" to wait,
+        "wait" to wait, "attachments" to attachmentNames(composerKey(scope)),
     )
     core.send("skill_chips", fields) { result ->
         val answer = result.getOrNull() ?: return@send then(emptyList(), false)

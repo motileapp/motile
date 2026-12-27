@@ -16,6 +16,7 @@ use gpui_kit::base::{
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::transcript::rows::{MARKER_INDENT, marker_overrun};
 use crate::ui::skill_chip::{self, Kind};
 
 /// Opens a link of the text.
@@ -212,6 +213,8 @@ fn with_links(text: &str, range: Range<usize>, links: &[(Range<usize>, String)])
             copied.push_str(&file.written);
         } else if let Some(quote) = crate::transcript::quotes::parse(url) {
             copied.push_str(&quote.written);
+        } else if let Some(attachment) = crate::transcript::attachment_links::parse(url) {
+            copied.push_str(attachment.written);
         } else if let Some((bot_id, server)) = crate::transcript::mention_cards::member_of(url) {
             let name = text[link.clone()].trim_matches(['\u{a0}', '\u{202f}', ' ']);
             match server {
@@ -308,6 +311,14 @@ impl RichText {
     pub fn fitted(mut self) -> Self {
         self.fitted = true;
         self
+    }
+
+    /// How wide it is when it is `fitted`, its letters `size` big and its lines wrapping at `width`.
+    pub fn fitted_width(&self, size: Pixels, width: Pixels, window: &Window) -> Pixels {
+        let system = window.text_system();
+        let (runs, spacing, kept) = (self.runs.as_deref().unwrap_or_default(), self.tint_room(), self.kept_chips());
+        let lines = system.shape_text_spaced(self.text.clone(), size, runs, &spacing, &kept, Some(width), None);
+        lines.unwrap_or_default().iter().map(|line| line.fitted_width(system).0.ceil()).fold(px(0.), Pixels::max)
     }
 
     /// Keeps room after its last line for what is drawn at its end, as a chat's time.
@@ -890,13 +901,14 @@ pub fn left_of(layout: &TextLayout, range: Range<usize>) -> Option<Point<Pixels>
     spans.first().map(|(left, _, top)| point(*left, *top))
 }
 
-/// Whether the address is a chip's: a thread's, a reply's, a file's, a model's, a server's or a
-/// group chat member's, which opens in the app.
+/// Whether the address is a chip's: a thread's, a reply's, a file's, an attachment's, a model's, a
+/// server's or a group chat member's, which opens in the app.
 fn is_chip(url: &str) -> bool {
     url.starts_with(motile_protocol::thread_links::SCHEME)
         || crate::transcript::mention_cards::opens(url)
         || crate::transcript::file_links::parse(url).is_some()
         || crate::transcript::quotes::parse(url).is_some()
+        || crate::transcript::attachment_links::parse(url).is_some()
 }
 
 /// The thread whose chip is at `position`, and where the box of the piece under it is.
@@ -1123,16 +1135,17 @@ pub fn prose_blocks(
                 let element = match &para.style {
                     ParaStyle::ListItem { depth, marker, quote } => {
                         let quote_indent = *quote as f32 * 14.;
+                        let overrun = marker.as_ref().map_or(0., |marker| marker_overrun(marker, text_size, 20., cx));
                         div()
                             .relative()
-                            .pl(px(quote_indent + *depth as f32 * 20.))
+                            .pl(px(quote_indent + *depth as f32 * 20. + overrun))
                             .when(*quote > 0, |item| item.child(quote_bars(*quote)))
                             .when_some(marker.clone(), |item, marker| {
                                 item.child(
                                     div()
                                         .absolute()
                                         .top_0()
-                                        .left(px(quote_indent + (*depth as f32 - 1.) * 20. + 4.))
+                                        .left(px(quote_indent + (*depth as f32 - 1.) * 20. + MARKER_INDENT))
                                         .text_size(text_size)
                                         .line_height(px(text_line))
                                         .text_color(color)
