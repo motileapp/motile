@@ -334,7 +334,7 @@ extension AppStore {
     /// The bots and the active threads in the sidebar's order, those of the shelves that are open.
     var listedTop: [ThreadInfo] {
         guard showsTopShelves else { return listedBots + listedActive }
-        return (botsShelfExpanded ? listedBots : []) + (threadsShelfExpanded ? listedActive : [])
+        return (shelfExpanded(Self.botsExpandedKey) ? listedBots : []) + (shelfExpanded(Self.threadsExpandedKey) ? listedActive : [])
     }
     /// The working threads and the working bots' chats, as the working shelf lists them.
     var listedWorking: [ThreadInfo] { Self.merged(workingThreads, workingBots.map(\.chat) + workingGroups.map(\.chat)) }

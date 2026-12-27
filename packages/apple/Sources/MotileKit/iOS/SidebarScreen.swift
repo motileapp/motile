@@ -10,10 +10,10 @@ struct SidebarScreen: View {
     var underThread = true
     @AppStorage(AppStore.botsExpandedKey) private var botsExpanded = true
     @AppStorage(AppStore.threadsExpandedKey) private var threadsExpanded = true
-    @AppStorage("sidebar.doneExpanded") private var archivedExpanded = false
-    @AppStorage("sidebar.workingExpanded") private var workingExpanded = true
-    @AppStorage("sidebar.snoozedExpanded") private var snoozedExpanded = false
-    @AppStorage("sidebar.sleepingExpanded") private var sleepingExpanded = true
+    @AppStorage(AppStore.archivedExpandedKey) private var archivedExpanded = false
+    @AppStorage(AppStore.workingExpandedKey) private var workingExpanded = true
+    @AppStorage(AppStore.snoozedExpandedKey) private var snoozedExpanded = false
+    @AppStorage(AppStore.sleepingExpandedKey) private var sleepingExpanded = true
     @AppStorage("sidebar.serversExpanded") private var serversExpanded = false
     @State private var height: CGFloat = 0
     @State private var renaming: ThreadInfo?
@@ -53,7 +53,7 @@ struct SidebarScreen: View {
             RecycledList(
                 items: items, bottomInset: 12,
                 scrollTarget: searching
-                    ? highlighted.shown.flatMap { results.indices.contains($0) ? "result:\(results[$0].id)" : nil } : revealedIndex.map { items[$0].id },
+                    ? highlighted.shown.flatMap { results.indices.contains($0) ? "result:\(results[$0].id)" : nil } : revealedIndex.map { items[$0].id } ?? steppedItem(in: items),
                 scrollsTargetToTop: !searching && store.revealedThreadID != nil,
                 scrollAnchor: revealedAnchor,
                 scrolled: { self.swiped = nil },
@@ -203,6 +203,15 @@ struct SidebarScreen: View {
             }
         }
         return items
+    }
+
+    /// The list's row that has what the keys last opened. The drafts are one row together.
+    private func steppedItem(in items: [SidebarItem]) -> SidebarItem.ID? {
+        switch store.steppedTo {
+        case .thread(let id): items.first { $0.listedThread?.id == id }?.id
+        case .draft(let id): items.first { $0.startingDraft?.id == id }?.id ?? SidebarItem.drafts.id
+        case nil: nil
+        }
     }
 
     private func expanded(_ section: ThreadSection) -> Binding<Bool> {
