@@ -176,7 +176,7 @@ fn measured(item: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> f32
         UiKind::Card { children, padding, .. } => {
             stacked(children, cx, window, app) + 2. * padding.unwrap_or(layout::CARD_PADDING)
         }
-        UiKind::Box { width: Some(width), .. } if width.unit == LengthUnit::Points => width.value,
+        UiKind::Box { width: Some(width), .. } if width.unit != LengthUnit::Fraction => layout::points(*width, cx),
         UiKind::Box { children, direction, sizing, gap, padding, border, .. } => {
             let content = match direction {
                 Direction::Col => stacked(children, cx, window, app),

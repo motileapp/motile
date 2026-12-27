@@ -20,32 +20,33 @@ import kotlinx.serialization.json.JsonObject
 object UiScenes {
     private val kept = LruCache<String, CanvasScene>(64)
 
-    fun key(canvas: UiCanvas, width: Float, textSize: Float, text: CanvasText): String =
-        "${canvas.kind} ${canvas.props} $width $textSize ${text.density.density}"
+    fun key(canvas: UiCanvas, width: Float, textSize: Float, text: CanvasText, sized: Boolean): String =
+        "${canvas.kind} ${canvas.props} $width $textSize ${text.density.density} $sized"
 
     fun kept(key: String): CanvasScene? = kept.get(key)
 
-    suspend fun laidOut(key: String, canvas: UiCanvas, width: Float, textSize: Float, text: CanvasText): CanvasScene? {
+    suspend fun laidOut(key: String, canvas: UiCanvas, width: Float, textSize: Float, text: CanvasText, sized: Boolean): CanvasScene? {
         val props = canvas.props as? JsonObject ?: JsonObject(emptyMap())
-        return Canvases.laidOut(canvas.kind, props, width, textSize, text)?.also { kept.put(key, it) }
+        return Canvases.laidOut(canvas.kind, props, width, textSize, text, sized)?.also { kept.put(key, it) }
     }
 }
 
 /**
  * The node's scene at a `width` and with text `textSize` points tall, laid out off the main thread:
- * none until the first one is, and the one before while the next one is.
+ * none until the first one is, and the one before while the next one is. A row that gave the node its
+ * width has it `sized`.
  */
 @Composable
-fun rememberScene(canvas: UiCanvas, width: Float, textSize: Float): CanvasScene? {
+fun rememberScene(canvas: UiCanvas, width: Float, textSize: Float, sized: Boolean = false): CanvasScene? {
     val context = LocalContext.current
     val density = LocalDensity.current
     val text = remember(density) { CanvasText.of(context, density) }
-    val key = remember(canvas, width, textSize, text) { UiScenes.key(canvas, width, textSize, text) }
+    val key = remember(canvas, width, textSize, text, sized) { UiScenes.key(canvas, width, textSize, text, sized) }
     var latest by remember { mutableStateOf<CanvasScene?>(null) }
     val kept = UiScenes.kept(key)
     SideEffect { if (kept != null) latest = kept }
     LaunchedEffect(key) {
-        if (kept == null) UiScenes.laidOut(key, canvas, width, textSize, text)?.let { latest = it }
+        if (kept == null) UiScenes.laidOut(key, canvas, width, textSize, text, sized)?.let { latest = it }
     }
     return kept ?: latest
 }

@@ -41,6 +41,25 @@ final class ProgramRowsTests: XCTestCase {
         XCTAssertEqual(ProgramFrames.frames(tree: Self.numbered(centered), width: 390)["children/0"]?[2], own, "a row in a centred column")
     }
 
+    /// The column's width is known however little what holds the box asks for.
+    func testABoxWithAShareOfTheColumnsWidthKeepsItInWhatIsAsWideAsItsContent() {
+        let half = Self.box(Self.text("Half"), ["width": ["unit": "column", "value": 0.5]])
+        let column = Self.node("Col", ["children": [half], "align": "stretch", "spacing": [0]])
+        let line = Self.row([half, Self.text("Hi")], gap: 8)
+        XCTAssertEqual(Self.widths([column, Self.text("Hi")], in: 390)[0], 195, "a column in a row")
+        XCTAssertEqual(Self.widths([line, Self.text("Hi")], in: 390)[0], 195 + 8 + Self.widest(Self.text("Hi")), "a row in a row")
+        let centered = Self.node("Col", ["children": [line], "align": "center", "spacing": [0]])
+        XCTAssertEqual(ProgramFrames.frames(tree: Self.numbered(centered), width: 390)["children/0/children/0"]?[2], 195, "a row in a centred column")
+    }
+
+    func testADrawingWithAShareOfTheRowsWidthTakesItOnce() {
+        for width in ["50%", "50vw"] {
+            let canvas: JSON = ["kind": "Svg", "props": ["children": [], "viewBox": "0 0 100 40", "width": width]]
+            let frames = ProgramFrames.frames(tree: Self.numbered(Self.row([Self.node("Svg", ["canvas": canvas]), Self.text("Hi")])), width: 390)
+            XCTAssertEqual(frames["children/0"].map { Array($0[2...]) }, [195, 78], width)
+        }
+    }
+
     /// A row asks for its table's width at every layout, which must not measure the table's cells again.
     func testATablesColumnsAreMeasuredOnceUntilItChanges() throws {
         let cache = ProgramCache()
@@ -104,11 +123,12 @@ final class ProgramRowsTests: XCTestCase {
         return node("Box", own.merging(props) { $1 })
     }
 
-    /// How the core sizes a row's children: a Box with `flex` starts at nothing and grows.
+    /// How the core sizes a row's children: a Box with `flex` starts at nothing and grows, one with a `width` at it.
     private static func sizing(_ children: [JSON]) -> [JSON] {
         children.map { child in
-            guard let flex = child["flex"] else { return ["basis": "content", "grow": 0, "shrink": true] }
-            return ["basis": "zero", "grow": flex, "shrink": false]
+            if let flex = child["flex"] { return ["basis": "zero", "grow": flex, "shrink": false] }
+            guard let width = child["width"] else { return ["basis": "content", "grow": 0, "shrink": true] }
+            return ["basis": "length", "length": width, "grow": 0, "shrink": true]
         }
     }
 

@@ -72,9 +72,9 @@ import kotlinx.serialization.json.JsonObject
 
 /** Lays canvas components out through the core: Chart, Svg, Math, Celebration and Flashcard. */
 object Canvases {
-    /** Core's scene for the component at a column `width`, ready to paint. Blocks: call it off the main thread. */
-    fun layout(kind: String, props: JsonObject, width: Float, textSize: Float, text: CanvasText): CanvasScene? {
-        val input = json("kind" to kind, "props" to props, "width" to width, "text_size" to textSize).toString()
+    /** Core's scene for the component at a column `width`, or `sized` to it by a row, ready to paint. Blocks: call it off the main thread. */
+    fun layout(kind: String, props: JsonObject, width: Float, textSize: Float, text: CanvasText, sized: Boolean = false): CanvasScene? {
+        val input = json("kind" to kind, "props" to props, "width" to width, "text_size" to textSize, "sized" to sized).toString()
         val scene = Scene.parse(Native.uiLayout(input)) ?: return null
         return CanvasScene(scene, text)
     }
@@ -83,8 +83,8 @@ object Canvases {
     fun width(kind: String, props: JsonObject, column: Float): Float? =
         Scene.parse(Native.uiLayout(json("kind" to kind, "props" to props, "width" to column).toString()))?.width
 
-    suspend fun laidOut(kind: String, props: JsonObject, width: Float, textSize: Float, text: CanvasText): CanvasScene? =
-        withContext(Dispatchers.Default) { layout(kind, props, width, textSize, text) }
+    suspend fun laidOut(kind: String, props: JsonObject, width: Float, textSize: Float, text: CanvasText, sized: Boolean): CanvasScene? =
+        withContext(Dispatchers.Default) { layout(kind, props, width, textSize, text, sized) }
 }
 
 /** The taps anywhere in the window, where they land in its root, which let go of the scenes they miss. */

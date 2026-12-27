@@ -209,7 +209,7 @@ fun UiNodeView(node: UiNode, inRow: Boolean = false) {
         is UiKind.YouTube -> UiYouTube(node, kind)
         is UiKind.Flashcard -> DisableSelection { UiFlashcard(node, kind) }
         is UiKind.Celebration -> UiCelebration(node, kind)
-        is UiKind.Svg -> UiCanvasView(node, kind.canvas)
+        is UiKind.Svg -> UiCanvasView(node, kind.canvas, inRow)
         is UiKind.G, is UiKind.Circle, is UiKind.Ellipse, is UiKind.Rect, is UiKind.Line, is UiKind.Path,
         is UiKind.Polyline, is UiKind.Polygon, is UiKind.SvgText -> Unit
         is UiKind.HtmlView -> UiHtmlView(node, kind)
