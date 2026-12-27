@@ -277,6 +277,7 @@ final class DecoratingLayoutManager: NSLayoutManager {
         let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         let unselected = NSRange(location: NSNotFound, length: 0)
         let font = Typesetter.messageFont
+        let padded = paddedCharacter(of: range, in: storage)
         var pieces: [ChipPiece] = []
         enumerateLineFragments(forGlyphRange: glyphs) { line, used, container, lineGlyphs, _ in
             guard let onLine = lineGlyphs.intersection(glyphs), onLine.length > 0 else { return }
@@ -286,14 +287,25 @@ final class DecoratingLayoutManager: NSLayoutManager {
             guard piece.length > 0 else { return }
             let baseline = line.minY + self.location(forGlyphAt: piece.location).y
             let characters = self.characterRange(forGlyphRange: onLine, actualGlyphRange: nil)
-            self.enumerateEnclosingRects(forGlyphRange: piece, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
-                let left = cutBefore ? rect.minX - SkillChip.padding : rect.minX
-                let right = cutAfter ? rect.maxX + SkillChip.padding : rect.maxX
-                let box = SkillChip.box(from: left, to: right, baseline: baseline, beside: font, within: used)
-                pieces.append(ChipPiece(box: box, characters: characters, cutBefore: cutBefore, cutAfter: cutAfter))
-            }
+            // A title that mixes directions has a rect for each part, which touch.
+            var rect = CGRect.null
+            self.enumerateEnclosingRects(forGlyphRange: piece, withinSelectedGlyphRange: unselected, in: container) { part, _ in rect = rect.union(part) }
+            guard !rect.isNull else { return }
+            let left = cutBefore ? rect.minX - SkillChip.padding : rect.minX
+            let right = NSLocationInRange(padded, characters) ? rect.maxX : rect.maxX + SkillChip.padding
+            let box = SkillChip.box(from: left, to: right, baseline: baseline, beside: font, within: used)
+            pieces.append(ChipPiece(box: box, characters: characters, cutBefore: cutBefore, cutAfter: cutAfter))
         }
         return pieces
+    }
+
+    /// The character of a chip that has the padding after its title.
+    private func paddedCharacter(of chip: NSRange, in storage: NSTextStorage) -> Int {
+        var padded = NSMaxRange(chip) - 1
+        storage.enumerateAttribute(.kern, in: NSRange(location: chip.location + 1, length: chip.length - 1)) { value, range, _ in
+            if value != nil { padded = range.location }
+        }
+        return padded
     }
 
     /// The glyphs without the spaces a line ends in, which the line's break leaves past the text.
@@ -587,10 +599,16 @@ final class TextSystem {
         return layout.boundingRect(forGlyphRange: glyphs, in: container).maxX - container.lineFragmentPadding
     }
 
-    private static let rightToLeft = CharacterSet(charactersIn: "\u{590}"..."\u{8FF}")
+    static let rightToLeft = CharacterSet(charactersIn: "\u{590}"..."\u{8FF}")
         .union(CharacterSet(charactersIn: "\u{FB1D}"..."\u{FDFF}")).union(CharacterSet(charactersIn: "\u{FE70}"..."\u{FEFC}"))
         .union(CharacterSet(charactersIn: "\u{10800}"..."\u{10FFF}")).union(CharacterSet(charactersIn: "\u{1E800}"..."\u{1EFFF}"))
         .union(CharacterSet(charactersIn: "\u{200F}\u{202B}\u{202E}\u{2067}"))
+
+    /// The letters and the numbers that read from left to right.
+    static let leftToRight = CharacterSet.alphanumerics.subtracting(rightToLeft).union(.decimalDigits)
+
+    /// The characters that say which way a paragraph reads, by the first of them.
+    static let directed = CharacterSet.letters.union(CharacterSet(charactersIn: "\u{200E}\u{200F}"))
 
     /// Which way each letter reads, when any of the text reads from right to left. Such letters stand
     /// in another order than they are written in, and with any of them TextKit's bounding rects are
