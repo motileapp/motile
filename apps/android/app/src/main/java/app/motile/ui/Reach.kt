@@ -51,21 +51,25 @@ fun Density.reachPx(points: Float): Float = min(points * density, LONGEST_SIDE.t
 /** A length in points, at most the longest side. */
 fun Density.reachDp(points: Float): Dp = min(points, LONGEST_SIDE / density).dp
 
-/** The most height it asks for at a width, itself asked at a width that Constraints hold. */
-private fun IntrinsicMeasurable.heightWithin(width: Int, height: IntrinsicMeasurable.(Int) -> Int): Int {
-    if (width != Constraints.Infinity) return height(min(width, LONGEST_SIDE))
-    return height(if (maxIntrinsicWidth(Constraints.Infinity) > LONGEST_SIDE) LONGEST_SIDE else width)
-}
-
 private fun widthAt(height: Int): Int = if (height > LONGEST_SIDE) Constraints.Infinity else height
 
-/** Has a part of a program ask and answer only sizes that Compose holds. */
-fun Modifier.withinReach(): Modifier = then(WithinReach)
+/**
+ * Has a part of a program ask and answer only sizes that Compose holds. One that `holdsLines` is asked how tall it is
+ * without a limit at the longest side when its line is longer. What holds other parts leaves that to them: asking for
+ * its width first would double the work at every level.
+ */
+fun Modifier.withinReach(holdsLines: Boolean = false): Modifier = then(WithinReach(holdsLines))
 
-private object WithinReach : LayoutModifier {
+private data class WithinReach(val holdsLines: Boolean) : LayoutModifier {
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
         val placeable = measurable.measure(constraints)
         return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+
+    private fun widthFor(measurable: IntrinsicMeasurable, width: Int): Int = when {
+        width != Constraints.Infinity -> min(width, LONGEST_SIDE)
+        holdsLines && measurable.maxIntrinsicWidth(width) > LONGEST_SIDE -> LONGEST_SIDE
+        else -> width
     }
 
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
@@ -75,10 +79,10 @@ private object WithinReach : LayoutModifier {
         min(measurable.minIntrinsicWidth(widthAt(height)), LARGEST_SIZE)
 
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int =
-        min(measurable.heightWithin(width) { maxIntrinsicHeight(it) }, LARGEST_SIZE)
+        min(measurable.maxIntrinsicHeight(widthFor(measurable, width)), LARGEST_SIZE)
 
     override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int =
-        min(measurable.heightWithin(width) { minIntrinsicHeight(it) }, LARGEST_SIZE)
+        min(measurable.minIntrinsicHeight(widthFor(measurable, width)), LARGEST_SIZE)
 }
 
 /** Compose's `aspectRatio`, as large as Constraints hold. */
@@ -162,7 +166,7 @@ private data class HeightWithinReach(val height: Dp) : LayoutModifier {
 
 /** A size in points, as much of it as Constraints hold. */
 fun Density.sizeWithinReach(width: Float, height: Float): DpSize {
-    val (wide, tall) = width.dp.roundToPx() to height.dp.roundToPx()
+    val (wide, tall) = max(0, width.dp.roundToPx()) to max(0, height.dp.roundToPx())
     val held = held(wide, tall)
     if (held.maxWidth == wide && held.maxHeight == tall) return DpSize(width.dp, height.dp)
     return DpSize(held.maxWidth.toDp(), held.maxHeight.toDp())
@@ -195,7 +199,7 @@ private data class StackPolicy(val spacing: Dp) : MeasurePolicy {
 
     /** As Compose's `Column` asks it: each child's width beside the height it has on one line. */
     private fun widest(measurables: List<IntrinsicMeasurable>, height: Int, width: IntrinsicMeasurable.(Int) -> Int): Int =
-        measurables.maxOfOrNull { child -> child.width(min(widthAt(child.heightWithin(Constraints.Infinity) { maxIntrinsicHeight(it) }), height)) } ?: 0
+        measurables.maxOfOrNull { child -> child.width(min(widthAt(child.maxIntrinsicHeight(Constraints.Infinity)), height)) } ?: 0
 
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
         widest(measurables, height) { maxIntrinsicWidth(it) }

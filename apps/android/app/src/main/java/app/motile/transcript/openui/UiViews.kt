@@ -266,10 +266,16 @@ private fun Aligned(align: UiAlign, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalUiTextAlign provides text, content = content)
 }
 
+private fun holdsNodes(kind: UiKind): Boolean = when (kind) {
+    is UiKind.Col, is UiKind.Row, is UiKind.Box, is UiKind.Grid, is UiKind.Card, is UiKind.Form, is UiKind.Pressable, is UiKind.Carousel,
+    is UiKind.List, is UiKind.ListItem, is UiKind.Table, is UiKind.Flashcard, is UiKind.Popover -> true
+    else -> false
+}
+
 /** The node's frame for the dumps, and what accessibility is told of it. */
 @Composable
 fun Modifier.uiNode(node: UiNode): Modifier {
-    val framed = withinReach().uiFrame(node.id, node.a11y?.label)
+    val framed = withinReach(holdsLines = !holdsNodes(node.kind)).uiFrame(node.id, node.a11y?.label)
     val a11y = node.a11y ?: return framed
     return when (a11y.role) {
         UiRole.Hidden -> framed.clearAndSetSemantics {}

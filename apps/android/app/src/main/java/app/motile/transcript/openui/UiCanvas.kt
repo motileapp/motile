@@ -62,7 +62,7 @@ private fun UiScene(node: UiNode, canvas: UiCanvas) {
     var width by remember { mutableFloatStateOf(0f) }
     val scene = if (width > 0) rememberScene(canvas, width, LocalUiTextSize.current) else null
     val natural = if (LocalUiInCell.current) Modifier.cellWidth(canvas) else Modifier
-    Box(Modifier.withinReach().then(natural).fillMaxWidth().onSizeChanged { width = it.width / density.density }, contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.withinReach(holdsLines = true).then(natural).fillMaxWidth().onSizeChanged { width = it.width / density.density }, contentAlignment = Alignment.TopCenter) {
         val laid = scene ?: return@Box
         if (laid.scene.width <= width + 0.5f) {
             SceneView(laid, Modifier.uiNode(node))

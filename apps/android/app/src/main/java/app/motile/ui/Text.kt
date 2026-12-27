@@ -40,7 +40,7 @@ fun Text(
     val base = style ?: Theme.ui(size, weight)
     BasicText(
         text = text,
-        modifier = if (text.length < LONG_LINE) modifier else Modifier.withinReach().then(modifier),
+        modifier = if (text.length < LONG_LINE) modifier else Modifier.withinReach(holdsLines = true).then(modifier),
         style = base.copy(color = color, textAlign = align ?: base.textAlign, lineHeightStyle = base.lineHeightStyle ?: CentredLines),
         maxLines = linesWithinReach(text.length, base, maxLines),
         overflow = overflow,
@@ -65,7 +65,7 @@ fun Text(
     val base = style ?: Theme.ui(size, weight)
     BasicText(
         text = text,
-        modifier = if (text.length < LONG_LINE) modifier else Modifier.withinReach().then(modifier),
+        modifier = if (text.length < LONG_LINE) modifier else Modifier.withinReach(holdsLines = true).then(modifier),
         style = base.copy(color = color, textAlign = align ?: base.textAlign, lineHeightStyle = base.lineHeightStyle ?: CentredLines),
         maxLines = linesWithinReach(text.length, base, maxLines),
         overflow = overflow,
@@ -78,7 +78,12 @@ fun Text(
 @Composable
 fun linesWithinReach(length: Int, style: TextStyle, maxLines: Int = Int.MAX_VALUE): Int {
     if (length < LONG_TEXT) return maxLines
-    val line = with(LocalDensity.current) { if (style.lineHeight.isSp) style.lineHeight.toPx() else style.fontSize.toPx() * 2 }
+    val height = when {
+        style.lineHeight.isSp -> style.lineHeight
+        style.fontSize.isSp -> style.fontSize * 2
+        else -> return maxLines
+    }
+    val line = with(LocalDensity.current) { height.toPx() }
     return minOf(maxLines, (LARGEST_SIZE / line).toInt())
 }
 
