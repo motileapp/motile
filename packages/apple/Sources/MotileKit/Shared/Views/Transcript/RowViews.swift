@@ -377,9 +377,9 @@ class RowView: FlippedView {
         case .foldEnd:
             return row.above + FoldRule.height
         case .fork(let fork):
-            return NoteLineRowView.height(label: fork.label, width: width, apart: row.apart)
+            return NoteLineRowView.height(label: fork.label, width: width, link: true, apart: row.apart)
         case .moved(let moved):
-            return NoteLineRowView.height(label: moved.label, width: width, apart: row.apart)
+            return NoteLineRowView.height(label: moved.label, width: width, link: true, apart: row.apart)
         case .routine(let run):
             return NoteLineRowView.height(label: run.label, width: width, chevron: run.folds, apart: row.apart)
         case .gap:
@@ -2829,8 +2829,9 @@ final class CompactionRowView: RowView {
 
 /// A line across, broken by a symbol, a label and a chevron, which light together as a tool call's
 /// line does and take the pointer. A link's stand in a box of its colour, as a thread's chip does,
-/// with an arrow for the chevron. Its label wraps rather than push the line off either side; then
-/// it starts each line at its start, with the symbol and the chevron beside its first line.
+/// with an arrow for the chevron, and the line keeps as far from that box as from the words of the
+/// others. Its label wraps rather than push the line off either side; then it starts each line at
+/// its start, with the symbol and the chevron beside its first line.
 class NoteLineRowView: RowView {
     override var spansFaces: Bool { true }
 
@@ -2845,8 +2846,13 @@ class NoteLineRowView: RowView {
     private static let shortestLine = scaled(24)
     private static let lineHeight = ceil(label("A", color: Theme.foreground).size().height)
 
-    static func height(label: String, width: CGFloat, chevron: Bool = true, apart: Bool = false) -> CGFloat {
-        let text = size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron).height
+    /// From the symbols to the line: a link's box, which always shows, stands between them.
+    private static func reach(link: Bool) -> CGFloat {
+        lineGap + (link ? bleed : 0)
+    }
+
+    static func height(label: String, width: CGFloat, chevron: Bool = true, link: Bool = false, apart: Bool = false) -> CGFloat {
+        let text = size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron, link: link).height
         return CompactionRowView.height(apart: apart) + max(0, text - lineHeight)
     }
 
@@ -2859,8 +2865,8 @@ class NoteLineRowView: RowView {
 
     /// The label's room leaves the lines' shortest on both sides, its symbol, and its chevron
     /// where it has one. Balanced, it wraps in as many lines, as alike in length as they can be.
-    private static func size(of text: NSAttributedString, width: CGFloat, chevron: Bool, balanced: Bool = false) -> CGSize {
-        let room = max(0, width - (shortestLine + lineGap) * 2 - (symbolSide + symbolGap) * (chevron ? 2 : 1))
+    private static func size(of text: NSAttributedString, width: CGFloat, chevron: Bool, link: Bool, balanced: Bool = false) -> CGSize {
+        let room = max(0, width - (shortestLine + reach(link: link)) * 2 - (symbolSide + symbolGap) * (chevron ? 2 : 1))
         let wrap = balanced ? text.balancedWidth(within: room) : room
         let box = text.boundingRect(with: CGSize(width: wrap, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
         return CGSize(width: min(ceil(box.width), wrap), height: ceil(box.height))
@@ -2911,7 +2917,7 @@ class NoteLineRowView: RowView {
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        let height = Self.height(label: label, width: width, chevron: chevron != nil, apart: apart)
+        let height = Self.height(label: label, width: width, chevron: chevron != nil, link: link, apart: apart)
         header.frame = light(width: width, height: height)
         return height
     }
@@ -2940,7 +2946,7 @@ class NoteLineRowView: RowView {
         let label = label
         let chevron = chevron != nil
         if let measured, measured.label == label, measured.width == width, measured.chevron == chevron { return measured.size }
-        let size = Self.size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron, balanced: true)
+        let size = Self.size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron, link: link, balanced: true)
         measured = (label, width, chevron, size)
         return size
     }
@@ -2960,8 +2966,9 @@ class NoteLineRowView: RowView {
 
         Theme.border.setFill()
         let lineY = (bounds.height / 2).rounded()
-        CGRect(x: 0, y: lineY, width: max(0, x - Self.lineGap), height: 1).fillCurrent()
-        let rightLine = x + fixed + size.width + Self.lineGap
+        let reach = Self.reach(link: link)
+        CGRect(x: 0, y: lineY, width: max(0, x - reach), height: 1).fillCurrent()
+        let rightLine = x + fixed + size.width + reach
         CGRect(x: rightLine, y: lineY, width: max(0, bounds.width - rightLine), height: 1).fillCurrent()
 
         let box = light(width: bounds.width, height: bounds.height)
