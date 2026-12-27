@@ -71,10 +71,23 @@ final class MessageFitTests: XCTestCase {
         }
     }
 
-    /// Where the parts of a message of `line`s and a short last one are in its row: its bubble, what its button shows,
+    /// The last line of a cut message is hidden, or stands over the button's line once it is open, so the time
+    /// needs no room beside it.
+    func testACutMessagesLongLastLineDoesNotWidenItsBubble() throws {
+        let last = "This is the longest of its lines."
+        for open in [false, true] {
+            let alone = try cutMessage("A line", last: last, width: 600, open: open, chat: false)
+            let timed = try cutMessage("A line", last: last, width: 600, open: open)
+            XCTAssertGreaterThanOrEqual(alone.time, alone.button.maxX, "open \(open)")
+            XCTAssertEqual(timed.bubble.width, alone.bubble.width, "open \(open)")
+            XCTAssertLessThan(timed.stamp.minY, timed.button.maxY, "open \(open)")
+        }
+    }
+
+    /// Where the parts of a message of `line`s and a `last` one are in its row: its bubble, what its button shows,
     /// the time, and where the time's ink starts, or would.
-    private func cutMessage(_ line: String, width: CGFloat, open: Bool, chat: Bool = true) throws -> (bubble: CGRect, button: CGRect, stamp: CGRect, time: CGFloat) {
-        let (view, _, transcript, _) = try shown(String(repeating: line + "\n", count: 12) + "No", width: width, chat: chat)
+    private func cutMessage(_ line: String, last: String = "No", width: CGFloat, open: Bool, chat: Bool = true) throws -> (bubble: CGRect, button: CGRect, stamp: CGRect, time: CGFloat) {
+        let (view, _, transcript, _) = try shown(String(repeating: line + "\n", count: 12) + last, width: width, chat: chat)
         if open { transcript.rowToggledExpansion(id: "a") }
         _ = view.place(width: width)
         let bubble = try XCTUnwrap(view.subviews.first { $0 is SurfaceView })
