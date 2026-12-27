@@ -17,9 +17,12 @@ import app.motile.settings.ROW_TEXT
 import app.motile.settings.SettingsBar
 import app.motile.settings.SettingsList
 import app.motile.settings.SettingsRow
+import app.motile.theme.LocalPalette
+import app.motile.theme.Palette
 import app.motile.thread.effortLabel
 import app.motile.thread.effortSymbol
 import app.motile.ui.BalancedText
+import app.motile.ui.color
 
 /**
  * What a thread's Details open from its menu: what its card says beside its row where a pointer rests on it, its whole title,
@@ -29,19 +32,20 @@ import app.motile.ui.BalancedText
 @Composable
 fun ThreadDetailsSheet(thread: ThreadInfo) {
     val store = LocalStore.current
+    val palette = LocalPalette.current
     Column(Modifier.fillMaxWidth()) {
         CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Thread Details") }
         SettingsList(fits = true) {
             group {
                 row { SettingsRow { BalancedText(thread.title, size = ROW_TEXT) } }
-                for (detail in store.details(thread)) row { DetailRow(detail) }
+                for (detail in store.details(thread, palette)) row { DetailRow(detail) }
             }
         }
     }
 }
 
 /** The thread's facts, in the order its card says them. */
-fun AppStore.details(thread: ThreadInfo): List<Detail> = buildList {
+fun AppStore.details(thread: ThreadInfo, palette: Palette): List<Detail> = buildList {
     val project = project(thread.projectID)?.seen(thread)
     add(Detail("Project", project?.name ?: lastComponent(thread.cwd), Detail.Icon.ProjectOf(project)))
     val branch = project?.branch
@@ -56,5 +60,5 @@ fun AppStore.details(thread: ThreadInfo): List<Detail> = buildList {
         add(Detail("Reasoning", effortLabel(it), Detail.Icon.Of(effortSymbol(it))))
     }
     server(thread.serverID)?.let { add(Detail("Server", serverLabel(thread, it.shortName), Detail.Icon.Of(it.icon.symbol))) }
-    project?.pullRequest(thread)?.let { add(Detail("Pull Request", "#${it.number}", Detail.Icon.Of(it.state.symbol))) }
+    project?.pullRequest(thread)?.let { add(Detail("Pull Request", "#${it.number}", Detail.Icon.Of(it.state.symbol, it.state.color(palette)))) }
 }

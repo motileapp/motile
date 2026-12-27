@@ -469,7 +469,7 @@ struct SettingsPage: View {
             .settingsTarget("full-disk-access")
         }
         if !store.removedServers.isEmpty {
-            Section(titled: "Unlinked") {
+            Section(titled: "Unlinked Servers") {
                 ForEach(store.removedServers) { server in
                     NavigationLink {
                         ServerSettingsPage(serverID: server.id, removed: true).glassBackButton()

@@ -36,7 +36,7 @@ import kotlin.math.ceil
  */
 class Detail(val title: String, val value: String, val icon: Icon, val tone: Color? = null) {
     sealed interface Icon {
-        class Of(val symbol: Symbol) : Icon
+        class Of(val symbol: Symbol, val tint: Color? = null) : Icon
         class AgentOf(val agent: Agent) : Icon
         class ProjectOf(val project: Project?) : Icon
     }
@@ -57,7 +57,7 @@ fun DetailRow(detail: Detail) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
                 Box(Modifier.height(line), contentAlignment = Alignment.Center) {
                     when (val icon = detail.icon) {
-                        is Detail.Icon.Of -> Icon(icon.symbol, IconSize.Md, color = color)
+                        is Detail.Icon.Of -> Icon(icon.symbol, IconSize.Md, color = icon.tint ?: color)
                         is Detail.Icon.AgentOf -> AgentIcon(icon.agent, size = IconSize.Md)
                         is Detail.Icon.ProjectOf -> ProjectIcon(icon.project, size = IconSize.Md)
                     }

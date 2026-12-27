@@ -6,7 +6,7 @@ import SwiftUI
 /// rather than being cut.
 struct Detail: Identifiable {
     enum Icon {
-        case symbol(Symbol)
+        case symbol(Symbol, tint: Color? = nil)
         case agent(Agent)
         case project(Project?)
     }
@@ -48,7 +48,7 @@ struct DetailRow: View {
 
     @ViewBuilder private var icon: some View {
         switch detail.icon {
-        case .symbol(let symbol): Image(symbol, size: .md)
+        case .symbol(let symbol, let tint): Image(symbol, size: .md).foregroundStyle(tint ?? detail.tone)
         case .agent(let agent): AgentIcon(agent: agent, size: .md)
         case .project(let project): ProjectIcon(project: project, size: .md)
         case nil: EmptyView()

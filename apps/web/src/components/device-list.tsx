@@ -75,7 +75,7 @@ export function RemovedServerList({
   return (
     <div className="flex flex-col gap-2">
       <h3 className="px-2 text-sm font-medium text-muted-foreground">
-        Unlinked
+        Unlinked Servers
       </h3>
       <ItemGroup className="gap-2">
         {servers.map((server) => (

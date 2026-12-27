@@ -202,7 +202,7 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
     relay(store, navigator, remove)
     for (setting in ServersSetting.entries) serversSetting(setting, store, navigator)
     fullDiskAccess(store)
-    group("removed-servers", header = "Unlinked") {
+    group("removed-servers", header = "Unlinked Servers") {
         for (server in store.removedServers) row {
             SettingsLink({ navigator.push(SettingsRoute.ServerPage(server.id, removed = true)) }) {
                 SettingsItem(server.name, if (server.deleting) "Deleting" else "Its threads stay readable from the copies") { SettingsTile(server.icon.symbol) }
