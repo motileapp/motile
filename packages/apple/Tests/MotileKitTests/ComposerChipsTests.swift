@@ -46,9 +46,10 @@ final class ComposerChipsTests: XCTestCase {
     #if os(macOS)
     private typealias Asked = (text: String, wait: Bool, then: ([SkillSpan], Bool) -> Void)
 
-    private func composer(_ text: String, asked: @escaping (Asked) -> Void) -> (ComposerNSTextView, ComposerTextView.Coordinator) {
+    private func composer(_ text: String, marks: [String] = [], asked: @escaping (Asked) -> Void) -> (ComposerNSTextView, ComposerTextView.Coordinator) {
         let skills = SkillTyping(
-            takesKeys: { false }, pick: nil, typing: { _ in }, key: { _ in }, spans: { asked(($0, $1, $2)) }, known: { _ in nil }, shown: { _, _ in }
+            takesKeys: { false }, pick: nil, typing: { _ in }, key: { _ in }, spans: { asked(($0, $1, $2)) }, known: { _ in nil }, shown: { _, _ in },
+            hasMarks: !marks.isEmpty, takeMarks: { marks }
         )
         let parent = ComposerTextView(text: .constant(text), height: .constant(0), placeholder: "", skills: skills)
         let view = ComposerNSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
@@ -73,6 +74,15 @@ final class ComposerChipsTests: XCTestCase {
         XCTAssertEqual(view.textStorage?.skillSpans.map(\.kind), [.skill, .model, .model, .model])
         XCTAssertEqual(view.text, Self.pasted)
         XCTAssertEqual(view.selectedRange(), NSRange(location: 2, length: 0))
+    }
+
+    func testAttachedFilesAreMarkedAtTheCursorApartFromTheWordsAroundIt() {
+        let (view, coordinator) = composer("Make itlook new", marks: ["Image #1", "File #1"]) { _ in }
+        view.setSelectedRange(NSRange(location: 7, length: 0))
+        coordinator.putMarks()
+        XCTAssertEqual(view.text, "Make it [Image #1] [File #1] look new")
+        XCTAssertEqual(view.textStorage?.skillSpans.map(\.kind), [.attachedImage, .attachedFile])
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 12, length: 0), "the cursor is after the last one")
     }
 
     func testASkillHeardAfterMoreWasTypedIsStillMadeAChip() throws {

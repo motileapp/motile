@@ -76,7 +76,8 @@ use crate::render::agents::{self, AgentView, ThreadState};
 use crate::render::highlight::{self, Spans};
 use crate::render::openui::host::{Out, Programs, TimerKey};
 use crate::render::rows::{
-    HandoffLabel, OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, short_model_names, with_mentions,
+    HandoffLabel, OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, short_model_names,
+    with_attachment_chips, with_mentions,
 };
 use crate::render::{diff, diff_colours};
 use crate::ricrac;
@@ -6889,7 +6890,7 @@ impl Core {
                 self.ask_skills(&server_id, &project_id, None);
                 self.reply(id, Ok(json!({})));
             }
-            Command::SkillChips { server_id, project_id, account, text, thread_id, wait } => {
+            Command::SkillChips { server_id, project_id, account, text, thread_id, wait, attachments } => {
                 let members = thread_id.as_deref().and_then(|thread| self.chat_of(thread)).unwrap_or_default();
                 let side_chats = thread_id.as_ref().is_some_and(|thread| self.can_have_side_chats(&server_id, thread));
                 let named = self.named();
@@ -6898,11 +6899,13 @@ impl Core {
                 let waiting = !wait && of.as_ref().is_some_and(|of| self.lacks_skills(&server_id, of));
                 let Some(of) = of.filter(|_| !waiting) else {
                     let chips = with_mentions(skills::chips(&text, &[], &named, side_chats), &text, &members);
+                    let chips = with_attachment_chips(chips, &text, &attachments);
                     return self.reply(id, Ok(json!({ "chips": chips, "waiting": waiting })));
                 };
                 self.answer_with_offers(id, server_id, of, false, move |offered, listed| {
                     let skills: Vec<Skill> = offered.iter().map(|offer| offer.skill.clone()).collect();
                     let chips = with_mentions(skills::chips(&text, &skills, &named, side_chats), &text, &members);
+                    let chips = with_attachment_chips(chips, &text, &attachments);
                     json!({ "chips": chips, "answering": skills::answering_view(&text, listed) })
                 });
             }

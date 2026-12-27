@@ -76,6 +76,7 @@ pub fn chip(text: &str, mention: &Mention<'_>) -> SkillChip {
             written: text[mention.range.clone()].to_string(),
         }),
         server: None,
+        attachment: None,
     }
 }
 

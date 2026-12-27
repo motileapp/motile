@@ -376,6 +376,9 @@ enum Breaks {
     Bubble(Option<TrailingRoom>),
 }
 
+/// Opens the file at a place among a message's attached files.
+type OpensAttachment = Rc<dyn Fn(usize, &mut App)>;
+
 /// Plain text, selectable, with its web addresses clickable and the names of its skills on chips,
 /// its lines apart as `breaks` says. Each line is text of its own, and the blank lines after it go
 /// with it, so that a copied selection has them. `sent` says where its bytes are in the text its
@@ -393,6 +396,7 @@ fn plain(
     breaks: Breaks,
     key: u64,
     quote: Option<Quoting>,
+    opens_attachment: Option<OpensAttachment>,
     cx: &App,
 ) -> Div {
     let column = div().flex().flex_col();
@@ -435,7 +439,14 @@ fn plain(
         let text = crate::ui::rich_text::RichText::with_runs(SharedString::from(format!("{id}-{index}")), words, runs)
             .row(key)
             .quote(quote.clone())
-            .links(links, open_link)
+            .links(links, {
+                let opens_attachment = opens_attachment.clone();
+                move |url, window, cx| match (super::attachment_links::parse(url), &opens_attachment) {
+                    (Some(link), Some(open)) => open(link.index, cx),
+                    (Some(_), None) => {}
+                    (None, _) => open_link(url, window, cx),
+                }
+            })
             .skills(skills)
             .faces(faces)
             .found(found, cx)
@@ -1534,6 +1545,15 @@ fn bubble_content(
     let cut = if collapsible { cut_height(&shown.text, widest, window) } else { None };
     let more = cut.is_some();
     let one_line = !footed && !has_files && !more && is_one_line(&shown.text, widest, trailing, cx);
+    let shown_in = (matches!(model.row.kind, RowKind::User { .. }) && !model.is_pending())
+        .then(|| ShownIn { item: model.row.item.clone(), row: model.row.id.clone() });
+    let opens_attachment = has_files.then(|| {
+        let (store, thread_id, files) = (ctx.store.clone(), ctx.thread_id.clone(), attachments.to_vec());
+        let (shown_in, removed) = (shown_in.clone(), ctx.removed);
+        Rc::new(move |index: usize, cx: &mut App| {
+            crate::media::open_attached(&store, thread_id.as_deref(), &files, index, shown_in.clone(), removed, cx)
+        }) as OpensAttachment
+    });
     let bubble = div()
         .px(px(BUBBLE_PADDING))
         .pt(px(if has_files { BUBBLE_PADDING_Y } else { ChatText::of(one_line, cx).top }))
@@ -1541,8 +1561,7 @@ fn bubble_content(
         .flex_col()
         .gap(px(if has_files && !text.is_empty() { 8. } else { 0. }))
         .when(has_files, |bubble| {
-            let shown_in = (matches!(model.row.kind, RowKind::User { .. }) && !model.is_pending())
-                .then(|| ShownIn { item: model.row.item.clone(), row: model.row.id.clone() });
+            let shown_in = shown_in.clone();
             bubble.child(crate::media::attached_files(
                 &model.row.id,
                 shown_in,
@@ -1568,6 +1587,7 @@ fn bubble_content(
                 Breaks::Bubble(trailing.filter(|_| !more)),
                 row_key(&model.row.id),
                 quote,
+                opens_attachment,
                 cx,
             ));
             let fade = || cut_fade(surface.color(colors(cx)));
@@ -2737,6 +2757,7 @@ pub fn error_box(
                     c.destructive,
                     Breaks::Lines(PLAIN_PARAGRAPH_GAP),
                     key,
+                    None,
                     None,
                     cx,
                 )))

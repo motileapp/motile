@@ -564,6 +564,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
     var onThreadLink: ((ThreadLink) -> Void)?
     /// Brings the reply a quote's or an answer's chip points at into sight.
     var onQuoteLink: ((QuoteLink) -> Void)?
+    var onAttachmentLink: ((AttachmentLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
     /// Opens a link before anything else does, saying whether it did.
@@ -783,6 +784,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
             onFileLink?(file)
         } else if let quote = system.storage.quoteLink(to: url) {
             onQuoteLink?(quote)
+        } else if let attachment = AttachmentLink(url: url) {
+            onAttachmentLink?(attachment)
         } else if let link = ThreadLink(url: url), let onThreadLink {
             onThreadLink(link)
         } else {

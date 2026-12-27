@@ -237,6 +237,7 @@ enum class Symbol(val character: String?) {
     UnfoldVertical("\uE43E"),
     UserRound("\uE468"),
     Users("\uE1A4"),
+    Video("\uE1A5"),
     Waypoints("\uE542"),
     WholeWord("\uE3DF"),
     Wrench("\uE1B1"),

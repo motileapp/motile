@@ -112,7 +112,7 @@ struct OutgoingMessage: Equatable {
         return ["attachments": files]
     }
 
-    var preview: String { AppStore.preview(text: text, attachments: attachments.count) ?? "" }
+    var preview: String { AppStore.preview(text: text, attachments: attachments.map(\.name)) ?? "" }
 
     var activity: Activity {
         var activity = Activity.starting
@@ -720,6 +720,8 @@ final class AppStore {
             refreshDraftPreviews()
         }
     }
+    /// The attachments whose marks their composers are yet to put in.
+    private(set) var addedMarks: Set<String> = []
     /// The threads whose message was begun while a turn ran, which sending it doesn't leave.
     @ObservationIgnored private(set) var followUps: Set<String> = []
     /// The images and videos the viewer has open over the window.
@@ -1687,10 +1689,10 @@ final class AppStore {
         return startingDrafts.contains { $0.id == id } ? .working : nil
     }
 
-    /// The first line of what was written in a draft, or what is attached to it. Nothing for a
-    /// draft that is still empty.
+    /// The first line of what was written in a draft without its marks of the files attached, or how
+    /// many are. Nothing for a draft that is still empty.
     private func preview(of draft: ThreadDraft) -> String? {
-        Self.preview(text: drafts[draft.id] ?? "", attachments: attachmentsByKey[draft.id]?.count ?? 0)
+        Self.preview(text: drafts[draft.id] ?? "", attachments: attachmentNames(draft.id))
     }
 
     private func refreshDraftPreviews() {
@@ -1699,11 +1701,11 @@ final class AppStore {
         if draftPreviews != previews { draftPreviews = previews }
     }
 
-    static func preview(text: String, attachments: Int) -> String? {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    static func preview(text: String, attachments: [String]) -> String? {
+        let text = AttachmentMarks.plain(text, files: attachments).trimmingCharacters(in: .whitespacesAndNewlines)
         if let line = text.split(separator: "\n").first { return String(line) }
-        guard attachments > 0 else { return nil }
-        return attachments == 1 ? "1 attachment" : "\(attachments) attachments"
+        guard !attachments.isEmpty else { return nil }
+        return attachments.count == 1 ? "1 attachment" : "\(attachments.count) attachments"
     }
 
     func isSending(_ draft: ThreadDraft) -> Bool {
@@ -2293,7 +2295,7 @@ final class AppStore {
     /// again, or has something in it.
     private func usedElsewhere(_ draft: ThreadDraft) -> Bool {
         shownElsewhere(draft.id) || windows.reopening.contains(draft.id)
-            || Self.preview(text: draftTexts.text(for: draft.id) ?? "", attachments: 0) != nil
+            || Self.preview(text: draftTexts.text(for: draft.id) ?? "", attachments: []) != nil
             || windows.open.allObjects.contains { $0 !== self && ($0.preview(of: draft) != nil || $0.isSending(draft)) }
     }
 
@@ -4070,19 +4072,20 @@ final class AppStore {
     }
 
     /// Puts a message that won't be sent back in the composer it was written in, before what was
-    /// written there since.
+    /// written and attached there since, whose marks count on from the message's files.
     private func putBack(_ message: OutgoingMessage, attachments: [Attachment]? = nil) {
         let key = message.threadID
         takeLatest(key)
         if message.startsThread { sendingDrafts[key] = nil }
         if restoredPendingID == message.id { restoredPendingID = nil }
-        // Every window's store hears that the core gave it back, the first one's before the others.
-        if isPrimary || attachments != nil {
-            let written = (drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            setText(written.isEmpty ? message.text : "\(message.text)\n\n\(written)", for: key)
-        }
         let back = attachments
             ?? zip(message.paths, message.attachments).map { Attachment(path: $0, shown: $1, serverID: message.serverID) }
+        // Every window's store hears that the core gave it back, the first one's before the others.
+        if isPrimary || attachments != nil {
+            let since = (drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let written = AttachmentMarks.after(back.map(\.markedName), in: since, files: attachmentNames(key))
+            setText(written.isEmpty ? message.text : "\(message.text)\n\n\(written)", for: key)
+        }
         attachmentsByKey[key] = back + (attachmentsByKey[key] ?? [])
         if attachmentsByKey[key]?.isEmpty == true { attachmentsByKey[key] = nil }
         guard draftKey == key else { return }
@@ -4241,9 +4244,10 @@ final class AppStore {
         let key = thread.id
         request(thread.serverID, ["type": "cancel_queued", "thread_id": thread.id, "message_id": messageID], done: { [weak self] in
             guard let self else { return }
-            let written = [self.drafts[key] ?? "", message.text].filter { !$0.isEmpty }
-            self.setText(written.joined(separator: "\n\n"), for: key)
             let back = message.attachments.map { Attachment(path: $0, shown: message.media[$0], serverID: thread.serverID) }
+            let text = AttachmentMarks.after(self.attachmentNames(key), in: message.text, files: back.map(\.markedName))
+            let written = [self.drafts[key] ?? "", text].filter { !$0.isEmpty }
+            self.setText(written.joined(separator: "\n\n"), for: key)
             let attached = (self.attachmentsByKey[key] ?? []) + back
             self.attachmentsByKey[key] = attached.isEmpty ? nil : attached
             if let runsWith = message.runsWith, let thread = self.anyThread(key) { self.pick(runsWith, for: thread) }
@@ -4726,9 +4730,14 @@ final class AppStore {
     func attach(_ urls: [URL], in scope: ComposerScope = .main) {
         guard let server = composerServer(scope), !server.removed else { return }
         let key = composerKey(scope)
-        for url in urls where url.isFileURL && !attachments(scope).contains(where: { $0.file == url }) {
+        for url in urls where url.isFileURL {
+            if let attached = attachments(scope).first(where: { $0.file == url }) {
+                addedMarks.insert(attached.id)
+                continue
+            }
             let attachment = Attachment(file: url, serverID: server.id)
             attachmentsByKey[key, default: []].append(attachment)
+            addedMarks.insert(attachment.id)
             upload(attachment.id)
         }
         focusComposer(scope)
@@ -4743,11 +4752,13 @@ final class AppStore {
         attachment.markup = result.saved
         let replaced = id.flatMap { id in attachments.firstIndex { $0.id == id } }
         let earlier = replaced.flatMap { attachments[$0].markup?.notes }
-        if let replaced, let id {
-            removeAttachment(id)
-            attachmentsByKey[key, default: []].insert(attachment, at: min(replaced, attachmentsByKey[key]?.count ?? 0))
+        if let replaced {
+            // It is called as the one it replaces, whose marks point at it now.
+            cancelUpload(attachments[replaced])
+            attachmentsByKey[key]?[replaced] = attachment
         } else {
             attachmentsByKey[key, default: []].append(attachment)
+            addedMarks.insert(attachment.id)
         }
         upload(attachment.id)
         draft = MarkupSession.placingNotes(result.notes, over: earlier, in: draft)
@@ -4759,13 +4770,14 @@ final class AppStore {
         guard let server = composerServer(scope), !server.removed else { return nil }
         let attachment = Attachment(preparing: video, serverID: server.id)
         attachmentsByKey[composerKey(scope), default: []].append(attachment)
+        addedMarks.insert(attachment.id)
         focusComposer(scope)
         return attachment.id
     }
 
     /// Starts sending a prepared file, or drops its tile when the photo library couldn't write it.
     func prepared(_ id: String, file: URL?) {
-        guard let file else { return removePreparing(id) }
+        guard let file else { return removeAttachment(id) }
         var found = false
         changeAttachment(id) {
             $0.prepared(file)
@@ -4778,20 +4790,44 @@ final class AppStore {
         upload(id)
     }
 
-    private func removePreparing(_ id: String) {
-        for key in attachmentsByKey.keys {
-            attachmentsByKey[key]?.removeAll { $0.id == id }
-            if attachmentsByKey[key]?.isEmpty == true { attachmentsByKey[key] = nil }
-        }
+    /// The names of the files attached to what is written under the key, by which its marks count them.
+    func attachmentNames(_ key: String) -> [String] {
+        (attachmentsByKey[key] ?? []).map(\.markedName)
     }
 
+    /// Whether the composer has marks to put in. One that writes an answer to a question has none: they
+    /// wait for its message.
+    func hasAddedMarks(_ scope: ComposerScope) -> Bool {
+        !addedMarks.isEmpty && asking(scope) == nil && attachments(scope).contains { addedMarks.contains($0.id) }
+    }
+
+    /// What the files whose marks the composer is to put in are called, once.
+    func takeAddedMarks(_ scope: ComposerScope) -> [String] {
+        guard hasAddedMarks(scope) else { return [] }
+        let labels = AttachmentMarks.labels(attachmentNames(composerKey(scope)))
+        let added = zip(attachments(scope), labels).filter { attachment, _ in addedMarks.contains(attachment.id) }
+        for (attachment, _) in added { addedMarks.remove(attachment.id) }
+        return added.map { $0.1 }
+    }
+
+    private func cancelUpload(_ attachment: Attachment) {
+        guard case .uploading = attachment.state else { return }
+        core.send("cancel_upload", ["key": attachment.id])
+    }
+
+    /// Takes the attachment out of the composer it is in, and its marks out of the text, where the
+    /// others count anew.
     func removeAttachment(_ id: String) {
-        guard let key = attachmentsByKey.first(where: { $0.value.contains { $0.id == id } })?.key else { return }
-        if case .uploading = attachmentsByKey[key]?.first(where: { $0.id == id })?.state {
-            core.send("cancel_upload", ["key": id])
+        for (key, attached) in attachmentsByKey {
+            guard let index = attached.firstIndex(where: { $0.id == id }) else { continue }
+            cancelUpload(attached[index])
+            addedMarks.remove(id)
+            let written = drafts[key] ?? ""
+            let left = AttachmentMarks.without(index, in: written, files: attachmentNames(key))
+            attachmentsByKey[key] = attached.count == 1 ? nil : attached.filter { $0.id != id }
+            if left != written { setText(left, for: key) }
+            return
         }
-        attachmentsByKey[key]?.removeAll { $0.id == id }
-        if attachmentsByKey[key]?.isEmpty == true { attachmentsByKey[key] = nil }
     }
 
     func retryAttachment(_ id: String) {

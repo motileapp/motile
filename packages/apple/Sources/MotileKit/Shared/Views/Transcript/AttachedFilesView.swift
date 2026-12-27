@@ -111,6 +111,14 @@ final class AttachedFilesView: FlippedView {
     /// Another image or video is lit instead: none of the tiles rings for this one anymore.
     func forgetLighting() { tiles.forEach { $0.forgetLighting() } }
 
+    /// Opens the file a mark of the message points at, as a press on its tile or its card does.
+    func open(_ link: AttachmentLink) {
+        guard files.indices.contains(link.index) else { return }
+        let before = files[..<link.index].filter(\.pictured).count
+        guard !files[link.index].pictured else { return open(before) }
+        cards[link.index - before].open()
+    }
+
     private func open(_ index: Int) {
         let viewed = files.filter(\.pictured).compactMap { $0.viewed(shownIn: shownIn) }
         owner?.view(viewed, at: index)

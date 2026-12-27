@@ -106,7 +106,7 @@ data class SendingDraft(
     val serverID: String,
     val startedAt: Double,
 ) {
-    val preview: String get() = AppStore.preview(text, attachments.size) ?: ""
+    val preview: String get() = AppStore.preview(text, attachments.map { it.name }) ?: ""
     val activity: Activity get() = Activity.starting.copy(startedAt = startedAt)
 
     companion object {
@@ -663,6 +663,8 @@ class AppStore(private val context: Context) {
     /** The main composer's text and the chips it shows, which the message sent from it shows at once. */
     var shownChips: Pair<String, List<SkillSpan>>? = null
     private var attachmentsByKey by mutableStateOf(mapOf<String, List<Attachment>>())
+    /** The attachments whose marks their composers are yet to put in. */
+    private var addedMarks by mutableStateOf(emptySet<String>())
     /** The images and videos the viewer has open over the window. */
     var viewing by mutableStateOf<Viewing?>(null)
         private set
@@ -1624,8 +1626,8 @@ class AppStore(private val context: Context) {
         return if (startingDrafts.any { it.id == id }) ThreadSection.Working else null
     }
 
-    /** The first line of what was written in a draft, or what is attached to it. Nothing for a draft that is still empty. */
-    private fun preview(draft: ThreadDraft): String? = preview(drafts[draft.id] ?: "", attachmentsByKey[draft.id]?.size ?: 0)
+    /** The first line of what was written in a draft without its marks of the files attached, or how many are. Nothing for a draft that is still empty. */
+    private fun preview(draft: ThreadDraft): String? = preview(drafts[draft.id] ?: "", attachmentNames(draft.id))
 
     fun isSending(draft: ThreadDraft): Boolean = sendingDrafts[draft.id] != null
 
@@ -3762,7 +3764,7 @@ class AppStore(private val context: Context) {
         core.send("send", command) { result ->
             val error = result.coreError ?: return@send
             alert(error)
-            val written = written(key).trim()
+            val written = AttachmentMarks.after(attached.map { it.markedName }, written(key).trim(), attachmentNames(key))
             setText(if (written.isEmpty()) text else "$text\n\n$written", key)
             val back = attached + attachmentsByKey[key].orEmpty()
             if (back.isNotEmpty()) attachmentsByKey = attachmentsByKey + (key to back)
@@ -3992,9 +3994,9 @@ class AppStore(private val context: Context) {
         transcript.changeActivity(activity)
     }
 
-    /** Puts a message back in the composer under `key`, before what was written there since. */
+    /** Puts a message back in the composer under `key`, before what was written and attached there since, whose marks count on from its files. */
     private fun putBack(key: String, text: String, paths: List<String>, shown: List<AttachedFile>, serverID: String) {
-        val written = drafts[key].orEmpty().trim()
+        val written = AttachmentMarks.after(paths.map(ServerPath::name), drafts[key].orEmpty().trim(), attachmentNames(key))
         setText(if (written.isEmpty()) text else "$text\n\n$written", key)
         val back = paths.zip(shown) { path, file -> Attachment.of(path, file, serverID) } + attachmentsByKey[key].orEmpty()
         attachmentsByKey = if (back.isEmpty()) attachmentsByKey - key else attachmentsByKey + (key to back)
@@ -4122,7 +4124,8 @@ class AppStore(private val context: Context) {
         val message = (if (ofThread) activity else model.activity).queued.firstOrNull { it.id == queued } ?: return
         val key = thread.id
         request(thread.serverID, mapOf("type" to "cancel_queued", "thread_id" to thread.id, "message_id" to queued), done = {
-            val written = listOf(drafts[key] ?: "", message.text).filter { it.isNotEmpty() }
+            val text = AttachmentMarks.after(attachmentNames(key), message.text, message.attachments.map(ServerPath::name))
+            val written = listOf(drafts[key] ?: "", text).filter { it.isNotEmpty() }
             setText(written.joinToString("\n\n"), key)
             val back = message.attachments.map { Attachment.of(it, message.media[it], thread.serverID) }
             val attached = (attachmentsByKey[key] ?: emptyList()) + back
@@ -4568,9 +4571,14 @@ class AppStore(private val context: Context) {
         if (server.removed) return
         val key = composerKey(scope)
         for (file in files) {
-            if (attachments(scope).any { it.file == file }) continue
+            val attached = attachments(scope).firstOrNull { it.file == file }
+            if (attached != null) {
+                addedMarks = addedMarks + attached.id
+                continue
+            }
             val attachment = Attachment.of(file, server.id)
             attachmentsByKey = attachmentsByKey + (key to (attachmentsByKey[key] ?: emptyList()) + attachment)
+            addedMarks = addedMarks + attachment.id
             upload(attachment.id)
         }
         focusAfterAttaching(scope)
@@ -4591,9 +4599,15 @@ class AppStore(private val context: Context) {
         val attachment = Attachment.of(result.file, server.id).copy(markup = result.saved)
         val replaced = replacing?.let { id -> attachments.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
         val earlier = replaced?.let { attachments[it].markup?.notes }
-        if (replaced != null) removeAttachment(attachments[replaced].id)
         val attached = attachmentsByKey[key].orEmpty().toMutableList()
-        attached.add(replaced?.coerceAtMost(attached.size) ?: attached.size, attachment)
+        if (replaced != null) {
+            // It is called as the one it replaces, whose marks point at it now.
+            cancelUpload(attached[replaced])
+            attached[replaced] = attachment
+        } else {
+            attached += attachment
+            addedMarks = addedMarks + attachment.id
+        }
         attachmentsByKey = attachmentsByKey + (key to attached)
         upload(attachment.id)
         draft = MarkupSession.placingNotes(result.notes, earlier, draft)
@@ -4607,16 +4621,14 @@ class AppStore(private val context: Context) {
         val key = composerKey(scope)
         val attachment = Attachment.preparing(video, server.id)
         attachmentsByKey = attachmentsByKey + (key to (attachmentsByKey[key] ?: emptyList()) + attachment)
+        addedMarks = addedMarks + attachment.id
         focusAfterAttaching(scope)
         return attachment.id
     }
 
     /** Starts sending a prepared file, or drops its tile when it couldn't be copied. */
     fun prepared(id: String, file: File?) {
-        if (file == null) {
-            attachmentsByKey = attachmentsByKey.mapValues { (_, attached) -> attached.filter { it.id != id } }.filterValues { it.isNotEmpty() }
-            return
-        }
+        if (file == null) return removeAttachment(id)
         if (attachmentsByKey.values.none { attached -> attached.any { it.id == id } }) {
             file.parentFile?.deleteRecursively()
             return
@@ -4625,12 +4637,35 @@ class AppStore(private val context: Context) {
         upload(id)
     }
 
-    fun removeAttachment(id: String, scope: ComposerScope = ComposerScope.Main) {
-        val key = composerKey(scope)
-        val attached = attachments(scope)
-        if (attached.firstOrNull { it.id == id }?.state is Attachment.State.Uploading) core.send("cancel_upload", json("key" to id))
-        val left = attached.filter { it.id != id }
-        attachmentsByKey = if (left.isEmpty()) attachmentsByKey - key else attachmentsByKey + (key to left)
+    /** The names of the files attached to what is written under `key`, by which its marks count them. */
+    fun attachmentNames(key: String): List<String> = attachmentsByKey[key].orEmpty().map { it.markedName }
+
+    /** Whether the composer has marks to put in. One that writes an answer to a question has none: they wait for its message. */
+    fun hasAddedMarks(scope: ComposerScope): Boolean =
+        addedMarks.isNotEmpty() && asking(scope) == null && attachments(scope).any { it.id in addedMarks }
+
+    /** What the files whose marks the composer is to put in are called, once. */
+    fun takeAddedMarks(scope: ComposerScope): List<String> {
+        if (!hasAddedMarks(scope)) return emptyList()
+        val added = attachments(scope).zip(AttachmentMarks.labels(attachmentNames(composerKey(scope)))).filter { (attachment, _) -> attachment.id in addedMarks }
+        addedMarks = addedMarks - added.map { (attachment, _) -> attachment.id }.toSet()
+        return added.map { (_, label) -> label }
+    }
+
+    private fun cancelUpload(attachment: Attachment) {
+        if (attachment.state is Attachment.State.Uploading) core.send("cancel_upload", json("key" to attachment.id))
+    }
+
+    /** Takes the attachment out of the composer it is in, and its marks out of the text, where the others count anew. */
+    fun removeAttachment(id: String) {
+        val (key, attached) = attachmentsByKey.entries.firstOrNull { (_, attached) -> attached.any { it.id == id } } ?: return
+        val index = attached.indexOfFirst { it.id == id }
+        cancelUpload(attached[index])
+        addedMarks = addedMarks - id
+        val written = written(key)
+        val left = AttachmentMarks.without(index, written, attachmentNames(key))
+        attachmentsByKey = if (attached.size == 1) attachmentsByKey - key else attachmentsByKey + (key to attached.filter { it.id != id })
+        if (left != written) setText(left, key)
         dropEmptyFollowUps()
     }
 
@@ -4814,11 +4849,11 @@ class AppStore(private val context: Context) {
             }
         }
 
-        fun preview(text: String, attachments: Int): String? {
-            val trimmed = text.trim()
+        fun preview(text: String, attachments: List<String>): String? {
+            val trimmed = AttachmentMarks.plain(text, attachments).trim()
             trimmed.split('\n').firstOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
-            if (attachments <= 0) return null
-            return if (attachments == 1) "1 attachment" else "$attachments attachments"
+            if (attachments.isEmpty()) return null
+            return if (attachments.size == 1) "1 attachment" else "${attachments.size} attachments"
         }
     }
 }

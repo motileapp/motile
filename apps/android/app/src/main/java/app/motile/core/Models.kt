@@ -1903,6 +1903,9 @@ data class Attachment(
         data class Failed(val message: String) : State
     }
 
+    /** The name its marks count it by. The photo picker names a picked one only once it is copied. */
+    val markedName: String get() = if (state != State.Preparing) name else if (video) "video.mp4" else "photo.jpg"
+
     val attached: AttachedFile get() = AttachedFile(name, media, media != null && video, poster)
 
     val viewed: ViewedMedia?

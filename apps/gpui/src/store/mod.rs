@@ -211,7 +211,7 @@ pub struct SendingDraft {
 
 impl SendingDraft {
     fn preview(&self) -> String {
-        preview_of(&self.text, self.attachments.len()).unwrap_or_default()
+        preview_of(&self.text, &self.paths).unwrap_or_default()
     }
 
     pub fn activity(&self) -> Activity {
@@ -234,12 +234,14 @@ fn shown_files(shown: &Value) -> Vec<AttachedFile> {
     serde_json::from_value(shown.clone()).unwrap_or_default()
 }
 
-/// The first line of what was written, or what is attached. Nothing for a draft that is empty.
-fn preview_of(text: &str, attachments: usize) -> Option<String> {
-    if let Some(line) = text.trim().split('\n').find(|line| !line.is_empty()) {
+/// The first line of what was written without its marks of the files attached, or how many are.
+/// Nothing for a draft that is empty.
+fn preview_of(text: &str, attachments: &[String]) -> Option<String> {
+    let text = motile_protocol::attachment_marks::plain(text, attachments);
+    if let Some(line) = text.split('\n').find(|line| !line.is_empty()) {
         return Some(line.to_string());
     }
-    match attachments {
+    match attachments.len() {
         0 => None,
         1 => Some("1 attachment".into()),
         count => Some(format!("{count} attachments")),
@@ -544,6 +546,8 @@ pub struct Store {
     /// Unknown until Settings asks for it.
     pub media_storage: Option<MediaStorage>,
     attachments_by_key: HashMap<String, Vec<Attachment>>,
+    /// The attachments whose marks their composers are yet to put in.
+    added_marks: Vec<String>,
     /// The images and videos the viewer has open over the window.
     pub viewing: Option<Viewing>,
     /// Those of the thread around the one the viewer shows, when it was opened from the thread.
@@ -793,6 +797,7 @@ impl Store {
             account_picture: None,
             media_storage: None,
             attachments_by_key: HashMap::new(),
+            added_marks: Vec::new(),
             viewing: None,
             viewer_media: None,
             media_progress: HashMap::new(),
@@ -1484,7 +1489,7 @@ impl Store {
     /// The first line of what was written in a draft, or what is attached to it. Nothing for a
     /// draft that is still empty.
     fn preview(&self, draft: &ThreadDraft) -> Option<String> {
-        preview_of(&self.text(&draft.id), self.attachments_by_key.get(&draft.id).map_or(0, Vec::len))
+        preview_of(&self.text(&draft.id), &self.attachment_names(&draft.id))
     }
 
     pub fn is_sending(&self, draft_id: &str) -> bool {
@@ -1775,7 +1780,7 @@ impl Store {
         self.prefs.remove("sendingDrafts");
         for (draft_id, sending) in legacy {
             let Some(text) = sending.get("text").and_then(|text| text.as_str()) else { continue };
-            self.put_text_back(&draft_id, text);
+            self.put_text_back(&draft_id, text, &[]);
         }
     }
 

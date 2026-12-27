@@ -229,7 +229,8 @@ final class DecoratingLayoutManager: NSLayoutManager {
             let file = storage.attribute(.motileFile, at: range.location, effectiveRange: nil) as? String
             let quote = storage.attribute(.motileQuoteLink, at: range.location, effectiveRange: nil) as? String
             let mention = storage.chipMention(at: range.location)
-            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? .skill)
+            let marked = storage.attribute(.motileAttachment, at: range.location, effectiveRange: nil) as? String
+            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? marked.map(SkillChip.Kind.init(marking:)) ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? .skill)
             let lit = self.litChip == range || self.heldChip == range
             for piece in chipPieces(of: range) {
                 SkillChip.drawBox(
@@ -364,12 +365,12 @@ extension NSAttributedString {
         return range
     }
 
-    /// The whole of the thread's, the quote's, the file's, the model's or the server's chip at the index, which opens it.
+    /// The whole of the thread's, the quote's, the file's, the attached file's, the model's or the server's chip at the index, which opens it.
     func chipRange(at index: Int) -> NSRange? {
         guard index < length else { return nil }
         var range = NSRange()
         let all = NSRange(location: 0, length: length)
-        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile, .motileMention].first { attribute($0, at: index, effectiveRange: nil) != nil }
+        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile, .motileAttachment, .motileMention].first { attribute($0, at: index, effectiveRange: nil) != nil }
         guard let opens, attribute(opens, at: index, longestEffectiveRange: &range, in: all) != nil else { return nil }
         return range
     }

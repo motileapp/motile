@@ -370,6 +370,8 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     val pending = row.id == RowModel.pendingID
     val hasText = text.isNotEmpty()
     val hasFiles = user.attachments.isNotEmpty()
+    val shownIn = if (pending) null else ShownIn(row.itemID, row.id)
+    if (hasFiles) OpensAttachments(user.text, user.attachments, shownIn)
     val open = actions.isExpanded(row.id)
     val cut = more && !open
     val cutHeight = with(LocalDensity.current) { (Theme.proseLineHeight * Cut.LINES).toDp() }
@@ -416,7 +418,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         CompositionLocalProvider(LocalSurface provides Surface.Bubble) {
-                            if (hasFiles) AttachedFiles(user.attachments, shownIn = if (pending) null else ShownIn(row.itemID, row.id))
+                            if (hasFiles) AttachedFiles(user.attachments, shownIn = shownIn)
                             if (hasText) {
                                 MessageWithMore(more, stamp) {
                                     val shown = if (cut) Modifier.heightIn(max = cutHeight).clipToBounds().edgeFade(above = { 0f }, below = { Float.MAX_VALUE }, length = cutFade) else Modifier
@@ -586,6 +588,7 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
     val text = remember(queued.text, palette) { queued.text.styled.get(palette) }
     val hasText = text.isNotEmpty()
     val hasFiles = queued.attachments.isNotEmpty()
+    if (hasFiles) OpensAttachments(queued.text, queued.attachments)
     val waiting = row.id == RowModel.pendingID
     var switchHeight by remember { mutableIntStateOf(0) }
     val bottom = if (actions.chat) 0.dp else QueuedRow.room

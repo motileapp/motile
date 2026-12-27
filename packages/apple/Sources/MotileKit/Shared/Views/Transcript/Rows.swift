@@ -366,7 +366,7 @@ final class RowModel {
         afterOwn: Bool = false, switchesTo: HandoffEnd? = nil
     ) -> RowModel {
         let typeset = NSMutableAttributedString(attributedString: Typesetter.chat(text, color: queued ? Theme.mutedForeground : Theme.foreground))
-        SkillChip.set(skills, in: typeset)
+        SkillChip.set(skills.filter { !$0.kind.marksAttachment } + AttachmentMarks.spans(in: text, files: attachments.map(\.name)), in: typeset)
         let above = afterOwn ? ProseRowView.runGap : ProseRowView.speakerGap
         guard !queued else {
             let content = QueuedContent(text: typeset, attachments: attachments, switchesTo: switchesTo)

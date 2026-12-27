@@ -193,6 +193,14 @@ pub extern "C" fn motile_markup(input_json: *const c_char) -> *mut c_char {
     CString::new(answer).unwrap_or_default().into_raw()
 }
 
+/// Reads or rewrites a message's marks of its attached files (`attachment_marks::marks_json`): JSON
+/// in, JSON out, on any thread. The answer is the caller's to free with `motile_free_string`.
+#[unsafe(no_mangle)]
+pub extern "C" fn motile_attachment_marks(input_json: *const c_char) -> *mut c_char {
+    let answer = crate::attachment_marks::marks_json(&text(input_json).unwrap_or_default());
+    CString::new(answer).unwrap_or_default().into_raw()
+}
+
 /// Drives the links canvas (`server_map::server_map_json`): JSON in, a frame as JSON out, on any
 /// thread, without waiting for the core. The answer is the caller's to free with
 /// `motile_free_string`.

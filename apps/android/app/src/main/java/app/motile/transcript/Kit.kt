@@ -460,7 +460,7 @@ fun MarkedText(
     val palette = LocalPalette.current
     val dark = LocalDark.current
     val marks = remember(text) {
-        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.quote, TextMarks.reply, TextMarks.file, TextMarks.model, TextMarks.server, TextMarks.member)
+        TextMarks.all
             .flatMap { text.getStringAnnotations(it, 0, text.length) }
     }
     val mentions = remember(marks) { marks.filter { it.tag in TextMarks.mentions } }
@@ -672,6 +672,9 @@ private fun chipKind(tag: String): ChipKind? = when (tag) {
     TextMarks.model -> ChipKind.Model
     TextMarks.server -> ChipKind.Server
     TextMarks.member -> ChipKind.Member
+    TextMarks.attachedImage -> ChipKind.AttachedImage
+    TextMarks.attachedVideo -> ChipKind.AttachedVideo
+    TextMarks.attachedFile -> ChipKind.AttachedFile
     else -> null
 }
 

@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use motile_protocol::attachment_marks;
 use motile_protocol::link::{BOTH_WAYS, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
 use motile_protocol::models;
 use motile_protocol::quotes;
@@ -1660,7 +1661,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         nested: false,
         kind: {
             let text = with_side_chats(&message.text, &message.side_chats);
-            let skills = skill_chips(&text, &message.skills);
+            let skills = message_chips(&text, &message.skills, &message.attachments);
             let (status, sends) = waits(message.held, message.switches_to.is_some());
             RowKind::Queued {
                 text,
@@ -2516,10 +2517,10 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             std::iter::once(row(0, note)).chain(read).collect()
         }
         ItemKind::User { text, attachments, skills, by, side_chats, .. } => {
-            let attachments = attached(attachments, &item.media);
             let text = with_side_chats(text, side_chats);
             let links = markdown::links_in(&text);
-            let skills = with_mentions(skill_chips(&text, skills), &text, started.members());
+            let skills = with_mentions(message_chips(&text, skills, attachments), &text, started.members());
+            let attachments = attached(attachments, &item.media);
             let collapsible = collapses(&text, &skills);
             let at = item.created_at;
             let avatar = MessageAvatar::of(by);
@@ -2768,6 +2769,18 @@ pub struct SkillChip {
     /// The server a server's chip names, whose card it opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<ChipServer>,
+    /// The attached file an attachment's chip points at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<ChipAttachment>,
+}
+
+/// The attached file a message's mark points at, by its place among the message's files, and the
+/// mark as the text writes it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ChipAttachment {
+    pub index: usize,
+    pub kind: attachment_marks::Kind,
+    pub written: String,
 }
 
 /// The member of a group chat an @mention names: its face and name.
@@ -2824,6 +2837,7 @@ pub fn mention_chips(text: &str, members: &[MemberView]) -> Vec<SkillChip> {
             }),
             model: None,
             server: None,
+            attachment: None,
         });
     }
     chips
@@ -2917,6 +2931,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
         member: None,
         model: None,
         server: None,
+        attachment: None,
     });
     let threads =
         threads.iter().filter(|link| !pointers.iter().any(|pointer| pointer.range.contains(&link.range.start)));
@@ -2935,6 +2950,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
         member: None,
         model: None,
         server: None,
+        attachment: None,
     });
     let quoted = pointers.iter().map(|pointer| SkillChip {
         start: markdown::utf16_len(&text[..pointer.range.start]),
@@ -2954,6 +2970,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
         member: None,
         model: None,
         server: None,
+        attachment: None,
     });
     let mentions = motile_protocol::model_mentions::mentions(text);
     let models = mentions.iter().filter(|mention| !in_link(mention.range.start));
@@ -2964,6 +2981,44 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
     let bots = bots.iter().map(|mention| crate::bot_mentions::chip(text, mention));
     let mut chips: Vec<SkillChip> =
         skills.chain(threads).chain(quoted).chain(models).chain(servers).chain(bots).collect();
+    chips.sort_by_key(|chip| chip.start);
+    chips
+}
+
+/// The chips of a message with `files` attached: `skill_chips`, and its marks of the files.
+pub fn message_chips<Name: AsRef<str>>(text: &str, skills: &[SkillMention], files: &[Name]) -> Vec<SkillChip> {
+    with_attachment_chips(skill_chips(text, skills), text, files)
+}
+
+/// `chips` of `text` with those of its marks of the `files` attached to it.
+pub fn with_attachment_chips<Name: AsRef<str>>(
+    mut chips: Vec<SkillChip>,
+    text: &str,
+    files: &[Name],
+) -> Vec<SkillChip> {
+    let marks = attachment_marks::marks(text, files);
+    if marks.is_empty() {
+        return chips;
+    }
+    let labels = attachment_marks::labels(files);
+    chips.extend(marks.into_iter().map(|mark| SkillChip {
+        start: markdown::utf16_len(&text[..mark.range.start]),
+        len: markdown::utf16_len(&text[mark.range.clone()]),
+        name: labels[mark.file].clone(),
+        label: labels[mark.file].clone(),
+        command: false,
+        thread: None,
+        file: None,
+        quote: None,
+        member: None,
+        model: None,
+        server: None,
+        attachment: Some(ChipAttachment {
+            index: mark.file,
+            kind: attachment_marks::Kind::of(files[mark.file].as_ref()),
+            written: text[mark.range].to_string(),
+        }),
+    }));
     chips.sort_by_key(|chip| chip.start);
     chips
 }
@@ -6411,6 +6466,18 @@ mod tests {
         far.load((0..100).map(|seq| assistant(&format!("i{seq}"), seq, "Said")).collect());
         let splices = far.upsert_all(vec![assistant("i1", 1, "Said again"), assistant("new", 200, "New")], false);
         assert_eq!(splices.iter().map(|splice| splice.rows.len()).sum::<usize>(), 2);
+    }
+
+    #[test]
+    fn a_message_s_marks_of_its_files_are_chips_that_know_their_file() {
+        let skills = [SkillMention { name: "review".into(), label: "Review".into() }];
+        let files = ["/up/a.png", "/up/spec.pdf", "/up/b.png"];
+        let chips = message_chips("é $review [Image #2] with [File #1], not [Image #3]", &skills, &files);
+        let shown: Vec<(u32, u32, &str, Option<usize>)> = chips
+            .iter()
+            .map(|chip| (chip.start, chip.len, chip.label.as_str(), chip.attachment.as_ref().map(|it| it.index)))
+            .collect();
+        assert_eq!(shown, [(2, 7, "Review", None), (10, 10, "Image #2", Some(2)), (26, 9, "File #1", Some(1))]);
     }
 
     #[test]

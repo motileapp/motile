@@ -96,7 +96,7 @@ extension AppStore {
         let draft = drafts[key] ?? ""
         let space = draft.isEmpty || draft.last?.isWhitespace == true ? "" : " "
         let text = draft + space + link + " "
-        readSkillSpans(in: text, thread: selectedThread?.id) { [weak self] spans, _ in
+        readSkillSpans(in: text, files: attachmentNames(key), thread: selectedThread?.id) { [weak self] spans, _ in
             guard let self else { return }
             self.chippedDraft = (text, spans)
             self.setText(text, for: key)

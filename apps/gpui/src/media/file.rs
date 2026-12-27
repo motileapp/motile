@@ -371,6 +371,30 @@ pub fn card_grid(count: usize, width: f32) -> (usize, f32) {
     (columns, share.min(WIDEST))
 }
 
+/// The attached file as a sent one, and whether its server kept it.
+fn sent_file(attached: &AttachedFile) -> (SentFile, bool) {
+    let file = SentFile {
+        id: attached.media.clone().unwrap_or_default(),
+        bytes: attached.size,
+        alt: String::new(),
+        name: attached.name.clone(),
+    };
+    (file, attached.file && attached.media.is_some())
+}
+
+/// Opens the attached file, or downloads it first, as a click on its card does.
+pub fn open_attached(store: &Entity<Store>, attached: &AttachedFile, removed: bool, cx: &mut App) {
+    let (file, kept) = sent_file(attached);
+    if !kept {
+        return;
+    }
+    let state = FileDownloads::state(store, &file.id, cx);
+    if removed && matches!(state, Download::Failed(_)) {
+        return;
+    }
+    open_or_download(store, &file, &state, cx);
+}
+
 /// A file attached to a message, as the card a file a reply sends is, `width` wide in its bubble.
 #[allow(clippy::too_many_arguments)]
 pub fn attached_card(
@@ -383,13 +407,7 @@ pub fn attached_card(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let kept = attached.file && attached.media.is_some();
-    let file = SentFile {
-        id: attached.media.clone().unwrap_or_default(),
-        bytes: attached.size,
-        alt: String::new(),
-        name: attached.name.clone(),
-    };
+    let (file, kept) = sent_file(attached);
     file_card(key.into(), store, &file, kept, removed, surface, window, cx).w(px(width)).max_w_full().into_any_element()
 }
 

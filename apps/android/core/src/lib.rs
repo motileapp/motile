@@ -331,6 +331,21 @@ pub extern "system" fn Java_app_motile_core_Native_markup<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// Reads or rewrites a message's marks of its attached files (`attachment_marks::marks_json`), JSON
+/// in and out. Synchronous, on any thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_motile_core_Native_attachmentMarks<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    input: JString<'caller>,
+) -> JString<'caller> {
+    env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+        let answer = motile_core::attachment_marks::marks_json(&input.to_string());
+        JString::from_str(env, answer)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// Drives the links canvas (`server_map::server_map_json`), JSON in and a frame as JSON out.
 /// Synchronous, on any thread, without waiting for the core.
 #[unsafe(no_mangle)]

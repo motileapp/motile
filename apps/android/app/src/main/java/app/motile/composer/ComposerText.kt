@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.motile.LocalStore
 import app.motile.core.AppStore
+import app.motile.core.AttachmentMarks
 import app.motile.core.ChipKind
 import app.motile.core.ComposerScope
 import app.motile.core.DictationModel
@@ -142,8 +143,8 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         key = draftKey
         synced = draft
         if (state.text.toString() != draft) state.setTextAndPlaceCursorAtEnd(draft)
-        val known = store.chippedDraft?.takeIf { it.first == draft }?.second
-        chips = known?.let { chipRanges(draft, it) }.orEmpty()
+        val known = store.chippedDraft?.takeIf { it.first == draft }?.second ?: AttachmentMarks.spans(draft, store.attachmentNames(draftKey))
+        chips = chipRanges(draft, known)
         chipify(atEnd = true)
     }
 
@@ -183,6 +184,20 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         replace(selection.min, selection.max, typed)
     }
 
+    /** Puts the marks of the files just attached at the cursor, each as its chip apart from the words around it, once the text is the one they are for. */
+    fun putMarks() {
+        if (key != store.composerKey(scope) || state.text.toString() != store.draft(scope)) return
+        for (label in store.takeAddedMarks(scope)) {
+            val text = state.text
+            val at = state.selection.max
+            val written = AttachmentMarks.written(label)
+            val before = if (at > 0 && !text[at - 1].isWhitespace()) " " else ""
+            val after = if (at < text.length && text[at].isWhitespace()) "" else " "
+            replace(at, at, "$before$written$after")
+            chips = chips + ChipRange(at + before.length, written, label, label, AttachmentMarks.kind(written))
+        }
+    }
+
     /** Puts the picked skill, command, thread, model or server in place of the word typed before the cursor, as its chip. */
     fun put(pick: SkillPick?) {
         if (pick == null || pick.id == picked) return
@@ -193,7 +208,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         val written = when (pick.kind) {
             ChipKind.Thread, ChipKind.Quote, ChipKind.Reply -> pick.link ?: return
             ChipKind.Command -> "/" + pick.name
-            ChipKind.Skill, ChipKind.File -> "$" + pick.name
+            ChipKind.Skill, ChipKind.File, ChipKind.AttachedImage, ChipKind.AttachedVideo, ChipKind.AttachedFile -> "$" + pick.name
             ChipKind.Model, ChipKind.Server, ChipKind.Member -> pick.mention?.written ?: return
         }
         replace(word.first, word.last + 1, "$written ")
@@ -346,6 +361,12 @@ fun ComposerTextField(model: ComposerTextModel, placeholder: String, focusReques
     }
     LaunchedEffect(store.skillPick) { model.put(store.skillPick) }
     val heard = store.dictation.pending(model.scope)
+    val marks = store.hasAddedMarks(model.scope) && heard.isEmpty()
+    LaunchedEffect(model, marks) {
+        if (!marks) return@LaunchedEffect
+        // What is typed reaches the store a moment later, and another draft's text the model.
+        snapshotFlow { Triple(store.composerKey(model.scope), store.draft(model.scope), model.state.text.toString()) }.collect { model.putMarks() }
+    }
     LaunchedEffect(heard) { model.pending.show(heard) }
 
     BasicTextField(
