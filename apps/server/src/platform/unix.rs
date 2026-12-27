@@ -82,6 +82,39 @@ pub fn lower_child_priority(command: &mut tokio::process::Command) {
     }
 }
 
+/// Has the child close everything but its stdin, stdout and stderr as its program starts. macOS can't
+/// make a pipe that closes by itself in one step, so a child forked in between would hold another's
+/// pipes open for as long as it runs, and the spawn that waits for its own to close would wait too.
+#[cfg(target_os = "macos")]
+pub(super) fn inherit_only_stdio(command: &mut tokio::process::Command) {
+    unsafe {
+        command.pre_exec(|| {
+            close_on_exec();
+            Ok(())
+        });
+    }
+}
+
+/// Runs between fork and exec, so it only makes system calls.
+#[cfg(target_os = "macos")]
+fn close_on_exec() {
+    let mark = |descriptor| {
+        if descriptor > libc::STDERR_FILENO {
+            unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+    };
+    let mut open = [libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; 4096];
+    let size = size_of_val(&open) as i32;
+    let listed =
+        unsafe { libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, open.as_mut_ptr().cast(), size) };
+    // Not listed, or more than there is room for.
+    if listed <= 0 || listed == size {
+        return (0..unsafe { libc::getdtablesize() }).for_each(mark);
+    }
+    let listed = listed as usize / size_of::<libc::proc_fdinfo>();
+    open[..listed].iter().for_each(|open| mark(open.proc_fd));
+}
+
 /// The machine's hostname, without the `.local` a Mac adds when no hostname is set.
 pub fn hostname() -> String {
     let mut buffer = [0u8; 256];
@@ -247,7 +280,7 @@ impl Group {
 }
 
 pub(super) fn shell(script: &str) -> io::Result<tokio::process::Command> {
-    let mut command = tokio::process::Command::new("/bin/sh");
+    let mut command = super::command("/bin/sh");
     command.args(["-c", script]);
     Ok(command)
 }
@@ -268,4 +301,37 @@ pub fn drives() -> Vec<String> {
 /// Only Windows needs Git Bash found for it.
 pub fn git_bash() -> Option<PathBuf> {
     None
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    /// A pipe as another spawn has just made it, before it is marked to close by itself.
+    fn unmarked_pipe() -> (std::fs::File, std::fs::File) {
+        let mut ends = [0; 2];
+        assert_eq!(unsafe { libc::pipe(ends.as_mut_ptr()) }, 0);
+        unsafe { (std::fs::File::from_raw_fd(ends[0]), std::fs::File::from_raw_fd(ends[1])) }
+    }
+
+    #[tokio::test]
+    async fn a_child_that_runs_on_holds_no_pipe_another_spawn_was_making() {
+        let mut agent = crate::platform::command("/bin/sleep");
+        agent.arg("30");
+        crate::platform::lower_child_priority(&mut agent);
+        let script = crate::platform::shell_script("sleep 30").unwrap();
+        for mut command in [agent, script] {
+            let (mut reads, writes) = unmarked_pipe();
+            let (_child, group) =
+                crate::platform::spawn_group(command.stdin(Stdio::null()).kill_on_drop(true)).unwrap();
+            drop(writes);
+            let closed = tokio::task::spawn_blocking(move || reads.read(&mut [0; 1]).unwrap());
+            let closed = tokio::time::timeout(Duration::from_secs(10), closed).await;
+            crate::platform::stop_group(group.process_id(), crate::platform::Stop::Kill);
+            assert_eq!(closed.expect("the child holds the pipe open").unwrap(), 0);
+        }
+    }
 }

@@ -320,7 +320,7 @@ pub fn is_older(version: &str, latest: &str) -> bool {
 
 #[cfg(unix)]
 fn installer_shell(command: &str) -> Command {
-    let mut shell = Command::new("/bin/sh");
+    let mut shell = crate::platform::command("/bin/sh");
     shell.args(["-c", &format!("{command} 2>&1")]);
     shell
 }

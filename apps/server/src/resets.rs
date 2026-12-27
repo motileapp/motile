@@ -108,7 +108,7 @@ async fn keychain_token(environment: &Environment, folder: Option<&str>) -> Opti
         true => user,
         false => "claude-code-user",
     };
-    let found = tokio::process::Command::new("security")
+    let found = crate::platform::command("security")
         .args(["find-generic-password", "-a", user, "-w", "-s", &keychain_service(folder)])
         .output();
     let found = tokio::time::timeout(Duration::from_secs(5), found).await.ok()?.ok()?;
