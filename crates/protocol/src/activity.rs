@@ -133,6 +133,7 @@ pub const FEATURES: &[Feature] = &[
     feature("agent.check_ui", "Programs checked", Group::Agents),
     feature("agent.send_to_user", "Messages sent mid-turn", Group::Agents),
     feature("agent.highlight_for_user", "Highlights made", Group::Agents),
+    feature("agent.list_highlights", "Highlights listed", Group::Agents),
 ];
 
 pub fn find(id: &str) -> Option<&'static Feature> {

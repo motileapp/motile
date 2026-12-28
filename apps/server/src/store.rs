@@ -297,6 +297,9 @@ fn due_media(row: &rusqlite::Row) -> rusqlite::Result<DueMedia> {
     Ok(DueMedia { id: row.get(0)?, server: row.get(1)?, large: row.get(2)? })
 }
 
+/// Read from `items_highlighted` alone, however many items there are.
+const HIGHLIGHTED_THREADS: &str = "SELECT DISTINCT thread_id FROM items WHERE highlighted";
+
 impl Store {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let connection = Connection::open(path)?;
@@ -933,6 +936,26 @@ impl Store {
             Ok(true)
         })?;
         Ok(highlights)
+    }
+
+    /// The items with highlights of `threads`, each with the id of its thread, a fork's with those before
+    /// it was forked.
+    pub fn highlighted_items(&self, threads: &[Thread]) -> rusqlite::Result<Vec<(String, Item)>> {
+        let holders: HashSet<String> = {
+            let connection = self.reader();
+            let mut statement = connection.prepare_cached(HIGHLIGHTED_THREADS)?;
+            statement.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        let has_some = |thread: &&Thread| {
+            let history = thread.forked_from.iter().flat_map(|forked| &forked.history);
+            holders.contains(&thread.id) || history.into_iter().any(|part| holders.contains(&part.thread_id))
+        };
+        let mut items = Vec::new();
+        for thread in threads.iter().filter(has_some) {
+            let highlighted = self.picked_items(&thread.id, "highlighted", u64::MAX)?;
+            items.extend(highlighted.into_iter().map(|item| (thread.id.clone(), item)));
+        }
+        Ok(items)
     }
 
     /// Hands `each` what the user and the agent said in the thread, the latest first, until it answers false.

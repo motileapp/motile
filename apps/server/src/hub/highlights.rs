@@ -1,17 +1,22 @@
-//! A thread's highlights: the user's, and those the agents make with `highlight_for_user`, which names
-//! a passage by its first and last words.
+//! The threads' highlights: the user's, and those the agents make with `highlight_for_user`, which names
+//! a passage by its first and last words. The agents find them all with `list_highlights`.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use motile_protocol::highlights::{self, Place, Said};
-use motile_protocol::wire::{Actor, HIGHLIGHT_TOOL, Highlight, HighlightAt, Item, ItemKind, Message, ToolStatus};
+use motile_protocol::search::Matcher;
+use motile_protocol::wire::{
+    Actor, HIGHLIGHT_TOOL, Highlight, HighlightAt, Item, ItemKind, Message, Thread, ToolStatus,
+};
 use serde_json::{Value, json};
 
+use super::threads::{LISTED, MOST_LISTED, time_text};
 use super::{Caller, Highlighted, Hub, Live, new_id, now};
-use crate::mcp::{HighlightForUser, Where};
+use crate::mcp::{HighlightForUser, Highlighter, ListHighlights, PAGE_BYTES, Where, cut, json_bytes};
 use crate::store::Store;
 
 /// How long the call that highlights is waited for: what the agent said before it is in the thread by then.
@@ -20,6 +25,9 @@ const LOOK_EVERY: Duration = Duration::from_millis(25);
 /// How many places an agent is told of when what it quotes is in several.
 const MOST_TOLD: usize = 8;
 const GONE: &str = "That thread is no longer on your server.";
+/// The caller's own thread, as `list_highlights` takes it.
+const CURRENT: &str = "current";
+const PASSAGE_CHARS: usize = 2000;
 
 /// A passage as an agent names it.
 #[derive(Clone)]
@@ -145,6 +153,57 @@ impl Hub {
         Ok(json!({ "status": "highlighted", "item_id": item.id, "passage": words }))
     }
 
+    /// The highlights of the threads the caller may read, or of those `list` picks, the latest first.
+    pub async fn list_highlights(&self, caller: &Caller, list: ListHighlights) -> anyhow::Result<Value> {
+        let thread_id = match list.thread_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+            Some(CURRENT) if caller.remote.is_none() => Some(caller.thread_id.clone()),
+            Some(CURRENT) => bail!("The thread you work in is on your own server. Leave out `server`."),
+            Some(given) => Some(self.readable_thread(caller, given)?),
+            None => None,
+        };
+        let project_id = match list.project.as_deref().filter(|named| !named.trim().is_empty()) {
+            Some(named) => Some(self.project_named(named).await?.id),
+            None => None,
+        };
+        let mut threads: Vec<Thread> = self
+            .lock_threads()
+            .iter()
+            .filter(|(id, slot)| match &thread_id {
+                Some(thread_id) => *id == thread_id,
+                // What read_thread doesn't read of another group chat isn't listed either.
+                None => slot.group.is_none() || (caller.remote.is_none() && **id == caller.thread_id),
+            })
+            .map(|(_, slot)| slot.announced().clone())
+            .collect();
+        threads.retain(|thread| project_id.as_ref().is_none_or(|id| *id == thread.project_id));
+        // What a fork shares with the thread it is from is listed once, as the older one's.
+        threads.sort_by(|a, b| a.created_at.total_cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+
+        let _turn = self.thread_reads.acquire().await?;
+        let store = self.store.clone();
+        let (page, threads) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let items = store.highlighted_items(&threads)?;
+            Ok((page_of(items, &list), threads))
+        })
+        .await??;
+        let projects = self.project_names().await;
+        let shown: HashSet<&str> = page.listed.iter().filter_map(|listed| listed["thread_id"].as_str()).collect();
+        let threads: Vec<Value> = threads
+            .iter()
+            .filter(|thread| shown.contains(thread.id.as_str()))
+            .map(|thread| {
+                json!({
+                    "id": thread.id,
+                    "title": thread.title,
+                    "link": self.thread_link(&thread.id, &thread.title),
+                    "project": projects.get(&thread.project_id),
+                    "archived": thread.archived_at.is_some(),
+                })
+            })
+            .collect();
+        Ok(json!({"highlights": page.listed, "threads": threads, "total": page.total, "next_offset": page.next}))
+    }
+
     /// Waits until the agent's own call is in its transcript, with what it said before it.
     async fn wait_for_highlight_call(&self, caller: &str, start: &str) -> anyhow::Result<()> {
         let since = Instant::now();
@@ -156,6 +215,52 @@ impl Hub {
         }
         Ok(())
     }
+}
+
+/// A page of the highlights an agent lists, and how many there are.
+struct Page {
+    listed: Vec<Value>,
+    total: usize,
+    next: Option<usize>,
+}
+
+/// The highlights in `items` that `list` picks, each once, the latest first.
+fn page_of(items: Vec<(String, Item)>, list: &ListHighlights) -> Page {
+    let matcher = list.query.as_deref().filter(|query| !query.trim().is_empty()).map(Matcher::new);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut found: Vec<(&str, &Item, &Highlight, String)> = Vec::new();
+    for (thread_id, item) in &items {
+        for (highlight, passage) in highlights::passages(item) {
+            let picked = list.by.is_none_or(|by| by == Highlighter::of(&highlight.by))
+                && matcher.as_ref().is_none_or(|matcher| matcher.grade(&passage).is_some());
+            if picked && seen.insert(highlight.id.clone()) {
+                found.push((thread_id, item, highlight, passage));
+            }
+        }
+    }
+    found.sort_by(|a, b| latest(a.2, b.2));
+    let offset = list.offset.unwrap_or(0);
+    let limit = list.limit.unwrap_or(LISTED).clamp(1, MOST_LISTED);
+    let mut listed: Vec<Value> = Vec::new();
+    let mut bytes = 0;
+    for (thread_id, item, highlight, passage) in found.iter().skip(offset).take(limit) {
+        let entry = json!({
+            "passage": cut(passage, PASSAGE_CHARS),
+            "by": Highlighter::of(&highlight.by),
+            "at": time_text(highlight.at),
+            "said_by": if matches!(item.kind, ItemKind::User { .. }) { "user" } else { "agent" },
+            "thread_id": thread_id,
+            "item_id": item.id,
+            "position": item.seq,
+        });
+        bytes += json_bytes(&entry);
+        if bytes > PAGE_BYTES && !listed.is_empty() {
+            break;
+        }
+        listed.push(entry);
+    }
+    let reached = offset + listed.len();
+    Page { next: (reached < found.len()).then_some(reached), total: found.len(), listed }
 }
 
 /// The latest first.
@@ -350,5 +455,72 @@ impl Live {
             return Ok(());
         }
         self.replace(store, item)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(thread_id: &str, id: &str, text: &str, highlights: Value) -> (String, Item) {
+        let item = json!({"id": id, "seq": 1, "rev": 1, "created_at": 0.0, "type": "assistant", "text": text,
+                          "highlights": highlights});
+        (thread_id.to_string(), serde_json::from_value(item).unwrap())
+    }
+
+    fn passages(page: &Page) -> Vec<&str> {
+        page.listed.iter().map(|listed| listed["passage"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn highlights_are_listed_once_the_latest_first_a_page_at_a_time() {
+        let user = json!({"type": "user", "client": {"type": "device", "key": "phone"}});
+        let agent = json!({"type": "agent", "thread_id": "t1", "agent": "claude", "account": "claude"});
+        let shared = json!([{"id": "a", "start": 0, "end": 12, "by": user, "at": 10.0}]);
+        let items = || {
+            vec![
+                message("t1", "m1", "Back up the **database** first", shared.clone()),
+                message("fork", "m1", "Back up the **database** first", shared.clone()),
+                message(
+                    "t2",
+                    "m2",
+                    "Rotate the `database` password",
+                    json!([
+                        {"id": "b", "start": 0, "end": 30, "by": agent, "at": 20.0},
+                        {"id": "c", "start": 22, "end": 30, "by": user, "at": 30.0},
+                    ]),
+                ),
+            ]
+        };
+        let all = page_of(items(), &ListHighlights::default());
+        assert_eq!(passages(&all), ["password", "Rotate the database password", "Back up the"]);
+        assert_eq!((all.total, all.next, &all.listed[2]["thread_id"]), (3, None, &json!("t1")));
+
+        let picked = |list: ListHighlights| page_of(items(), &list);
+        let query = |query: &str| ListHighlights { query: Some(query.into()), ..Default::default() };
+        assert_eq!(passages(&picked(query("PASSWORD database"))), ["Rotate the database password"]);
+        assert!(picked(query("first")).listed.is_empty(), "in the message, not in the passage");
+        let by_agents = ListHighlights { by: Some(Highlighter::Agent), ..Default::default() };
+        assert_eq!(passages(&picked(by_agents)), ["Rotate the database password"]);
+        let page = |offset| ListHighlights { limit: Some(2), offset: Some(offset), ..Default::default() };
+        assert_eq!((picked(page(0)).next, passages(&picked(page(2)))), (Some(2), vec!["Back up the"]));
+        assert_eq!((picked(page(9)).listed.len(), picked(page(9)).next), (0, None));
+    }
+
+    #[test]
+    fn a_page_of_long_highlights_stays_small_and_the_next_ones_hold_the_rest() {
+        let long = "word ".repeat(1000);
+        let highlight = |at: usize| json!({"id": at.to_string(), "start": 0, "end": 4999, "at": at});
+        let items: Vec<_> = (0..40).map(|at| message("t", &at.to_string(), &long, json!([highlight(at)]))).collect();
+        let (mut offset, mut seen) = (0, 0);
+        loop {
+            let list = ListHighlights { limit: Some(100), offset: Some(offset), ..Default::default() };
+            let page = page_of(items.clone(), &list);
+            assert!(page.listed.iter().map(json_bytes).sum::<usize>() <= PAGE_BYTES);
+            seen += page.listed.len();
+            let Some(next) = page.next else { break };
+            offset = next;
+        }
+        assert_eq!(seen, 40);
     }
 }

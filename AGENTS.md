@@ -146,8 +146,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   follow, only what changed for one that comes back. `hub/children.rs` is the agents an agent
   starts, `hub/asks.rs` the bots and the threads it didn't start that an agent asks, whose replies
   come back to it, `hub/threads.rs` the motile tools that find and change threads, `hub/highlights.rs`
-  the highlights, the agents' found in the thread's messages or as they write them, `hub/side_chats.rs` the
-  side chats the user starts beside a thread, `hub/forks.rs` the forks of a thread and merging them back, and
+  the highlights, the agents' found in the thread's messages or as they write them, and the agents' lists of
+  them across threads, `hub/side_chats.rs` the side chats the user starts beside a thread, `hub/forks.rs` the forks of a thread and merging them back, and
   `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
   one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server, its

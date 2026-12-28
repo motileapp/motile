@@ -6613,6 +6613,53 @@ async fn words_the_user_highlights_are_kept_once_grow_and_a_fork_keeps_its_own()
 }
 
 #[tokio::test]
+async fn an_agent_lists_the_highlights_of_every_thread_or_of_one() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let first = send(&connection, None, new_thread, "Highlight the version").await;
+    finished_transcript(&connection, &first).await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let second = send(&connection, None, new_thread, "What does the note say?").await;
+    let transcript = finished_transcript(&connection, &second).await;
+    let mine = transcript.items.iter().find(|item| matches!(item.kind, ItemKind::User { .. })).unwrap();
+    let add = Request::AddHighlight {
+        thread_id: second.clone(),
+        item_id: mine.id.clone(),
+        highlight_id: "note".into(),
+        start: 10,
+        end: 18,
+        replaces: Vec::new(),
+    };
+    assert_eq!(connection.request(&add).await.unwrap(), Message::Ok);
+    let fork = fork(&connection, &second, None).await;
+    let archive = ThreadChange { archived: Some(true), ..ThreadChange::default() };
+    harness.hub.update(&first, archive, Actor::Unknown).await.unwrap();
+
+    let caller = Caller::local(second.clone());
+    let list = async |arguments| harness.hub.run_tool(&caller, "list_highlights", arguments).await.unwrap();
+    let all = list(json!({})).await;
+    let found: Vec<_> = all["highlights"].as_array().unwrap().iter().map(|h| (&h["thread_id"], &h["by"])).collect();
+    assert_eq!(found, [(&json!(second), &json!("user")), (&json!(first), &json!("agent"))], "a fork's once");
+    assert_eq!(all["highlights"][0]["item_id"], json!(mine.id));
+    let archived = |id: &str| {
+        let thread = all["threads"].as_array().unwrap().iter().find(|thread| thread["id"] == id);
+        thread.unwrap()["archived"].clone()
+    };
+    assert_eq!((archived(&first), archived(&second)), (json!(true), json!(false)));
+
+    let passage = |listed: &serde_json::Value| {
+        assert_eq!(listed["total"], 1, "{listed}");
+        listed["highlights"][0]["passage"].as_str().unwrap().to_string()
+    };
+    assert_eq!(passage(&list(json!({"thread_id": "current"})).await), "the note");
+    assert_eq!(passage(&list(json!({"thread_id": fork})).await), "the note", "a fork has what it was forked with");
+    assert!(passage(&list(json!({"thread_id": first[..8]})).await).starts_with("All three services run 1.4.2"));
+    assert_eq!(passage(&list(json!({"query": "note"})).await), "the note");
+    assert_eq!(list(json!({"project": "project"})).await["total"], 2);
+}
+
+#[tokio::test]
 async fn an_agent_highlights_any_message_it_can_name() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;

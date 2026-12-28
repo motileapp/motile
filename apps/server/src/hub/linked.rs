@@ -348,6 +348,7 @@ impl Hub {
                 self.merge_thread_back(caller, &self.thread_id_of(&request.thread_id)?).await?
             }
             "list_threads" => self.list_threads(read(arguments)?).await?,
+            "list_highlights" => self.list_highlights(caller, read(arguments)?).await?,
             "update_thread" => {
                 let mut request: UpdateThread = read(arguments)?;
                 request.thread_id = thread_id(request.thread_id.take())?;
