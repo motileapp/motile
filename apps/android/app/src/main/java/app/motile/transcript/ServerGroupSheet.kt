@@ -14,6 +14,8 @@ import app.motile.core.Server
 import app.motile.core.ServerGroup
 import app.motile.core.labelOf
 import app.motile.core.members
+import app.motile.settings.Detail
+import app.motile.settings.DetailRow
 import app.motile.settings.LocalBarBack
 import app.motile.settings.RowText
 import app.motile.settings.SettingsBar
@@ -21,26 +23,27 @@ import app.motile.settings.SettingsList
 import app.motile.settings.SettingsRow
 import app.motile.settings.SettingsTile
 import app.motile.settings.offLabel
-import app.motile.theme.LocalPalette
 import app.motile.ui.ServerSymbol
 
 /**
- * What a server group's chip opens, as a server's chip opens the server's sheet: each of its servers with its icon and how it is,
- * in the settings' grouped list, in a sheet titled with its name.
+ * What a server group's chip opens, as a server's chip opens the server's sheet: its name with its icon, and each of its servers
+ * with its icon and how it is, in the settings' grouped list.
  */
 @Composable
 fun ServerGroupSheet(group: ServerGroup) {
     val store = LocalStore.current
-    val muted = LocalPalette.current.mutedForeground
     Column(Modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(store.labelOf(group), subtitle = "Server Group") }
+        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Server Group Details") }
         SettingsList(fits = true) {
             group {
+                row { DetailRow(Detail("Name", store.labelOf(group), Detail.Icon.Of(group.symbol))) }
+            }
+            group(header = "Servers") {
                 for (server in store.members(group)) row {
                     SettingsRow {
                         Box(Modifier.size(SettingsTile.size.dp), contentAlignment = Alignment.Center) { ServerSymbol(server, SettingsTile.symbolSize) }
                         RowText(server.shortName, Modifier.weight(1f), maxLines = 1)
-                        RowText(server.groupLine, color = muted, maxLines = 1)
+                        RowText(server.groupLine, maxLines = 1)
                     }
                 }
             }

@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// What a bot's sheet says of it on iOS: how it is, the model and effort it last ran with, its
+/// What a bot's sheet says of it on iOS: its name and what it is for, how it is, the model and effort it last ran with, its
 /// access, its server and its next routine.
 enum BotFacts {
     #if os(iOS)
     @MainActor static func details(of bot: BotInfo, store: AppStore) -> [Detail] {
         let ran = bot.chat.ran
-        var details = [state(of: bot)]
+        var details = [Detail(title: "Name", value: bot.name, icon: .bot(bot))]
+        if !bot.description.isEmpty { details.append(Detail(title: "Description", value: bot.description, icon: .symbol(.info), isProse: true)) }
+        details.append(state(of: bot))
         details.append(Detail(title: "Model", value: store.modelLabel(ran.model, account: ran.account, of: ran.agent, on: bot.serverID), icon: .agent(ran.agent)))
         if let effort = store.effort(ran.effort, of: ran.model, account: ran.account, of: ran.agent, on: bot.serverID) {
             details.append(Detail(title: "Reasoning", value: ComposerView.effortLabel(effort), icon: .symbol(ComposerView.effortSymbol(effort))))
@@ -90,8 +92,7 @@ struct BotChipCard: View {
 }
 #else
 /// A bot's sheet, from its chip in a message or its Details, as a model's chip opens the model's:
-/// its name in the bar with what it is for under it (under its facts before iOS 26), what its card on
-/// the Mac says, and the way to its chat and its settings, as tall as what it shows.
+/// its name with its face, what it is for, what its card on the Mac says, and the way to its chat and its settings, as tall as what it shows.
 struct BotChipSheet: View {
     private static let listMargin: CGFloat = 24
     private static let sectionGap: CGFloat = 24
@@ -112,8 +113,6 @@ struct BotChipSheet: View {
             SettingsList {
                 Section {
                     ForEach(details) { DetailRow(detail: $0) }
-                } footer: {
-                    if !BarSubtitle.shown && !bot.description.isEmpty { Text(bot.description) }
                 }
                 Section {
                     Button { store.openChat(of: bot) } label: {
@@ -131,8 +130,7 @@ struct BotChipSheet: View {
             .listSectionSpacing(Self.sectionGap)
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
             .measuresListHeight($listHeight)
-            .navigationTitle(bot.name)
-            .barSubtitle(bot.description)
+            .navigationTitle("Bot Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
