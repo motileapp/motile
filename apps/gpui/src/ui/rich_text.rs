@@ -17,7 +17,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::store::highlights::HighlightChange;
-use crate::transcript::rows::{MARKER_INDENT, marker_overrun};
+use crate::transcript::rows::{marker_overrun, quote_bars};
 use crate::ui::skill_chip::{self, Kind};
 
 /// Opens a link of the text.
@@ -1291,7 +1291,10 @@ pub fn prose_blocks(
                         (heading, (heading.points() * 1.25).round(), FontWeight::SEMIBOLD, c.foreground, 6.)
                     }
                     ParaStyle::Body => (size, line, FontWeight::NORMAL, c.prose_foreground, 8.),
-                    ParaStyle::ListItem { .. } => (size, line, FontWeight::NORMAL, c.prose_foreground, 3.),
+                    ParaStyle::ListItem { .. } => {
+                        let color = if para.style.is_quoted() { c.muted_foreground } else { c.prose_foreground };
+                        (size, line, FontWeight::NORMAL, color, 3.)
+                    }
                     ParaStyle::Quote(_) => (size, line, FontWeight::NORMAL, c.muted_foreground, 6.),
                 };
                 let body = div()
@@ -1299,30 +1302,20 @@ pub fn prose_blocks(
                     .line_height(px(text_line))
                     .text_color(color)
                     .child(prose_paragraph(block_id.into(), para, color, weight, &on_link, cx));
-                let quote_bars = |depth: u8| {
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(px(1.))
-                        .flex()
-                        .gap(px(12.))
-                        .children((0..depth).map(|_| div().w(px(2.)).h_full().bg(c.border)))
-                };
                 let element = match &para.style {
-                    ParaStyle::ListItem { depth, marker, quote } => {
-                        let quote_indent = *quote as f32 * 14.;
+                    ParaStyle::ListItem { marker, .. } => {
                         let overrun = marker.as_ref().map_or(0., |marker| marker_overrun(marker, text_size, 20., cx));
+                        let indents = para.style.indents(20., overrun);
                         div()
                             .relative()
-                            .pl(px(quote_indent + *depth as f32 * 20. + overrun))
-                            .when(*quote > 0, |item| item.child(quote_bars(*quote)))
+                            .pl(px(indents.text))
+                            .children(quote_bars(&indents.bars, c.border))
                             .when_some(marker.clone(), |item, marker| {
                                 item.child(
                                     div()
                                         .absolute()
                                         .top_0()
-                                        .left(px(quote_indent + (*depth as f32 - 1.) * 20. + MARKER_INDENT))
+                                        .left(px(indents.marker))
                                         .text_size(text_size)
                                         .line_height(px(text_line))
                                         .text_color(color)
@@ -1331,8 +1324,9 @@ pub fn prose_blocks(
                             })
                             .child(body)
                     }
-                    ParaStyle::Quote(depth) => {
-                        div().relative().pl(px(*depth as f32 * 14.)).child(quote_bars(*depth)).child(body)
+                    ParaStyle::Quote(_) => {
+                        let indents = para.style.indents(20., 0.);
+                        div().relative().pl(px(indents.text)).children(quote_bars(&indents.bars, c.border)).child(body)
                     }
                     _ => body,
                 };

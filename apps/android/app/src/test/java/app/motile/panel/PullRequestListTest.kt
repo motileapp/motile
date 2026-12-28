@@ -59,7 +59,7 @@ class PullRequestListTest {
     private fun laidOut(marker: String, scale: Float): Pair<Laid, Laid> {
         fontScale = scale
         val block = """{"kind": "prose", "text": "$marker\tAn item", "runs": [],
-            "paras": [{"start": 0, "len": ${marker.length + 8}, "kind": "list_item", "depth": 1, "marker": true, "quote": 0}]}"""
+            "paras": [{"start": 0, "len": ${marker.length + 8}, "kind": "list_item", "depth": 1, "marker": true, "quotes": []}]}"""
         blocks = PullRequestText.blocks(listOf(Json.parseToJsonElement(block).jsonObject))
         compose.waitForIdle()
         val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().map { node ->

@@ -1099,9 +1099,6 @@ impl ProseSet {
     }
 }
 
-/// How far in a list item's marker stands from where its list starts.
-pub const MARKER_INDENT: f32 = 4.;
-
 /// How much further in a list item's text starts for its `marker`: not at all where it fits the
 /// list's `indent`, or else as many indents as clear it, as the Mac's tab stops have it. Every digit
 /// counts as a zero, so that the texts of "10." and "11." start under each other.
@@ -1113,7 +1110,7 @@ pub fn marker_overrun(marker: &str, size: TextSize, indent: f32, cx: &App) -> f3
         .map(|c| if c.is_ascii_digit() { '0' } else { c })
         .map(|c| system.advance(id, size.into(), c).map_or(0., |advance| f32::from(advance.width)))
         .sum();
-    ((MARKER_INDENT + width) / indent).floor() * indent
+    ((prose::MARKER_INDENT + width) / indent).floor() * indent
 }
 
 /// Prose's blocks as a column, its code boxes with the copy buttons `copy` makes, its words quoted
@@ -1164,7 +1161,10 @@ pub fn prose_blocks(
                         (size, size.points() * 1.2 + 3., FontWeight::SEMIBOLD, strong, before, 8. + 3.)
                     }
                     ParaStyle::Body => (set.size, set.line, FontWeight::NORMAL, body, 0., set.paragraph),
-                    ParaStyle::ListItem { .. } => (set.size, set.line, FontWeight::NORMAL, body, 0., set.item),
+                    ParaStyle::ListItem { .. } => {
+                        let color = if para.style.is_quoted() { c.muted_foreground } else { body };
+                        (set.size, set.line, FontWeight::NORMAL, color, 0., set.item)
+                    }
                     ParaStyle::Quote(_) => (set.size, set.line, FontWeight::NORMAL, c.muted_foreground, 0., set.quote),
                 };
                 let heading = matches!(para.style, ParaStyle::Heading(_));
@@ -1184,20 +1184,19 @@ pub fn prose_blocks(
                 let text = paragraph(id, para, look, marks, cx);
                 let body = text_box(size, line).text_color(color).child(text);
                 let element = match &para.style {
-                    ParaStyle::ListItem { depth, marker, quote } => {
-                        let quote_indent = *quote as f32 * 14.;
+                    ParaStyle::ListItem { marker, .. } => {
                         let overrun = marker.as_ref().map_or(0., |marker| marker_overrun(marker, size, 22., cx));
-                        let indent = quote_indent + *depth as f32 * 22. + overrun;
+                        let indents = para.style.indents(22., overrun);
                         div()
                             .relative()
-                            .pl(px(indent))
-                            .when(*quote > 0, |item| item.child(quote_bars(*quote, c)))
+                            .pl(px(indents.text))
+                            .children(quote_bars(&indents.bars, c.border))
                             .when_some(marker.clone(), |item, marker| {
                                 item.child(
                                     div()
                                         .absolute()
                                         .top_0()
-                                        .left(px(quote_indent + (*depth as f32 - 1.) * 22. + MARKER_INDENT))
+                                        .left(px(indents.marker))
                                         .text_size(size)
                                         .line_height(px(line))
                                         .text_color(color)
@@ -1207,12 +1206,15 @@ pub fn prose_blocks(
                             .child(body)
                             .into_any_element()
                     }
-                    ParaStyle::Quote(depth) => div()
-                        .relative()
-                        .pl(px(*depth as f32 * 14.))
-                        .child(quote_bars(*depth, c))
-                        .child(body)
-                        .into_any_element(),
+                    ParaStyle::Quote(_) => {
+                        let indents = para.style.indents(22., 0.);
+                        div()
+                            .relative()
+                            .pl(px(indents.text))
+                            .children(quote_bars(&indents.bars, c.border))
+                            .child(body)
+                            .into_any_element()
+                    }
                     _ => body.into_any_element(),
                 };
                 div()
@@ -1261,15 +1263,9 @@ pub fn prose_blocks(
     column.when(below > 0., |column| column.pb(px(below)))
 }
 
-fn quote_bars(depth: u8, c: &Colors) -> impl IntoElement {
-    div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(px(1.))
-        .flex()
-        .gap(px(12.))
-        .children((0..depth).map(|_| div().w(px(2.)).h_full().bg(c.border)))
+/// The bars beside quoted text, each as far in as it says.
+pub fn quote_bars(bars: &[f32], color: Hsla) -> impl Iterator<Item = Div> {
+    bars.iter().map(move |left| div().absolute().top_0().bottom_0().left(px(*left)).w(px(2.)).bg(color))
 }
 
 /// Where a table is: its row, its place among the row's blocks, and what quotes its words.

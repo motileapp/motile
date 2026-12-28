@@ -25,7 +25,7 @@ fun ExcerptView(parts: List<ProsePart.Paragraph>, lines: Int, modifier: Modifier
             var left = lines
             parts.mapNotNull { part ->
                 if (left <= 0) return@mapNotNull null
-                val room = (width - with(density) { part.textStart.dp.roundToPx() }).coerceAtLeast(1)
+                val room = (width - with(density) { part.indents.text.dp.roundToPx() }).coerceAtLeast(1)
                 val count = measurer.measure(part.text, TextStyle(lineHeight = part.lineHeight), constraints = Constraints(maxWidth = room)).lineCount
                 minOf(count, left).also { left -= it }
             }

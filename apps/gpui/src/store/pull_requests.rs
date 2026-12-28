@@ -429,7 +429,7 @@ enum RawParaKind {
     ListItem {
         depth: u8,
         marker: bool,
-        quote: u8,
+        quotes: Vec<u8>,
     },
     Quote {
         depth: u8,
@@ -457,7 +457,7 @@ impl RawParaKind {
         match self {
             RawParaKind::Body => markdown::ParaKind::Body,
             RawParaKind::Heading { level } => markdown::ParaKind::Heading { level },
-            RawParaKind::ListItem { depth, marker, quote } => markdown::ParaKind::ListItem { depth, marker, quote },
+            RawParaKind::ListItem { depth, marker, quotes } => markdown::ParaKind::ListItem { depth, marker, quotes },
             RawParaKind::Quote { depth } => markdown::ParaKind::Quote { depth },
             RawParaKind::Pre { depth, language, spans } => {
                 markdown::ParaKind::Pre { depth, language, code: String::new(), spans: spans.map(std::sync::Arc::new) }

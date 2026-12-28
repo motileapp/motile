@@ -11,11 +11,10 @@ use gpui_kit::*;
 use super::rich_text::{RichText, TINT_PAD, prose_runs, tint_room};
 use crate::fonts;
 use crate::theme::{TextSize, colors};
-use crate::transcript::prose::{self, ParaStyle, PreparedProse, ProseBlock, TextPara};
-use crate::transcript::rows::{MARKER_INDENT, marker_overrun};
+use crate::transcript::prose::{self, Indents, ParaStyle, PreparedProse, ProseBlock, TextPara};
+use crate::transcript::rows::{marker_overrun, quote_bars};
 
 const LIST_INDENT: f32 = 20.;
-const QUOTE_INDENT: f32 = 14.;
 const ELLIPSIS: &str = "…";
 
 pub struct Excerpt {
@@ -54,9 +53,8 @@ pub struct Piece {
     text: SharedString,
     runs: Vec<TextRun>,
     code: Vec<Range<usize>>,
-    marker: Option<(SharedString, f32)>,
-    indent: f32,
-    quote: u8,
+    marker: Option<SharedString>,
+    indents: Indents,
     above: f32,
     after: f32,
 }
@@ -64,21 +62,16 @@ pub struct Piece {
 impl Piece {
     fn of(para: &TextPara, size: TextSize, cx: &App) -> Self {
         let c = colors(cx);
-        let (mut marker, mut indent, mut quote, mut after, mut color) = (None, 0., 0, 8., c.prose_foreground);
-        match &para.style {
-            ParaStyle::ListItem { depth, marker: mark, quote: quotes } => {
-                let edge = *quotes as f32 * QUOTE_INDENT;
-                let overrun = mark.as_ref().map_or(0., |mark| marker_overrun(mark, size, LIST_INDENT, cx));
-                marker = mark.clone().map(|mark| (mark, edge + (*depth as f32 - 1.) * LIST_INDENT + MARKER_INDENT));
-                (indent, quote, after) = (edge + *depth as f32 * LIST_INDENT + overrun, *quotes, 3.);
-            }
-            ParaStyle::Quote(depth) => {
-                (indent, quote, after, color) = (*depth as f32 * QUOTE_INDENT, *depth, 6., c.muted_foreground);
-            }
-            ParaStyle::Body | ParaStyle::Heading(_) => {}
-        }
+        let (marker, after) = match &para.style {
+            ParaStyle::ListItem { marker, .. } => (marker.clone(), 3.),
+            ParaStyle::Quote(_) => (None, 6.),
+            ParaStyle::Body | ParaStyle::Heading(_) => (None, 8.),
+        };
+        let overrun = marker.as_ref().map_or(0., |marker| marker_overrun(marker, size, LIST_INDENT, cx));
+        let indents = para.style.indents(LIST_INDENT, overrun);
+        let color = if para.style.is_quoted() { c.muted_foreground } else { c.prose_foreground };
         let runs = prose_runs(para, color, FontWeight::NORMAL, cx);
-        Self { text: para.text.clone(), runs, code: Vec::new(), marker, indent, quote, above: 0., after }
+        Self { text: para.text.clone(), runs, code: Vec::new(), marker, indents, above: 0., after }
     }
 
     fn set_code(&mut self, para: &TextPara, size: TextSize) {
@@ -94,7 +87,7 @@ impl Piece {
     }
 
     fn lines(&self, size: Pixels, width: Pixels, window: &Window) -> usize {
-        let width = (width - px(self.indent)).max(px(1.));
+        let width = (width - px(self.indents.text)).max(px(1.));
         let room = tint_room(&self.text, &self.code);
         let system = window.text_system();
         let shaped = system.shape_text_spaced(self.text.clone(), size, &self.runs, &room, &[], Some(width), None);
@@ -199,16 +192,13 @@ impl Element for Excerpt {
         let texts: Vec<StyledText> = texts.map(|(index, piece)| piece.text(more && index + 1 == shown.len())).collect();
         let layouts = texts.iter().map(|text| text.layout().clone()).collect();
         let rows = pieces.iter().zip(&shown).zip(texts).map(|((piece, lines), text)| {
-            let bars = (0..piece.quote).map(|_| div().w(px(2.)).h_full().bg(border));
             div()
                 .relative()
                 .mt(px(piece.above))
-                .pl(px(piece.indent))
-                .when(piece.quote > 0, |row| {
-                    row.child(div().absolute().top_0().bottom_0().left(px(1.)).flex().gap(px(12.)).children(bars))
-                })
-                .when_some(piece.marker.clone(), |row, (marker, left)| {
-                    row.child(div().absolute().top_0().left(px(left)).child(marker))
+                .pl(px(piece.indents.text))
+                .children(quote_bars(&piece.indents.bars, border))
+                .when_some(piece.marker.clone(), |row, marker| {
+                    row.child(div().absolute().top_0().left(px(piece.indents.marker)).child(marker))
                 })
                 .child(div().line_clamp(*lines).child(text))
         });

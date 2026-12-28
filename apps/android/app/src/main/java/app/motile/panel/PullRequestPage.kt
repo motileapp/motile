@@ -31,6 +31,7 @@ import app.motile.theme.TextSize
 import app.motile.theme.fontSize
 import app.motile.theme.Theme
 import app.motile.theme.proseForeground
+import app.motile.transcript.Indents
 import app.motile.transcript.TableBlock
 import app.motile.transcript.TextMarks
 import app.motile.transcript.Typesetter
@@ -325,18 +326,14 @@ sealed interface ProsePart {
     /** How far it is from what is above it, in points. */
     val above: Float
 
-    /** A paragraph. A list item's marker stands apart, `indent` points in, with the text after it. */
+    /** A paragraph. A list item's marker stands apart, with the text after it. */
     class Paragraph(
         val text: AnnotatedString,
         val lineHeight: TextUnit,
         override val above: Float,
-        val indent: Float,
-        val marker: AnnotatedString?,
-        val quote: Int,
-    ) : ProsePart {
-        /** How far in its text starts, in points. */
-        val textStart: Float get() = quote * Typesetter.QUOTE_INDENT + indent + if (marker != null) Typesetter.LIST_INDENT else 0f
-    }
+        val indents: Indents = Indents(),
+        val marker: AnnotatedString? = null,
+    ) : ProsePart
 
     class Rule(override val above: Float, val quote: Int) : ProsePart
 
@@ -386,7 +383,7 @@ private object ProseSetter {
 
     /** The list, quote or table a paragraph is part of. */
     private fun block(para: JSON): String = when (para.string("kind")) {
-        "list_item" -> if (para.int("quote") > 0) "quote" else "list"
+        "list_item" -> if (para.ints("quotes").isNotEmpty()) "quote" else "list"
         "quote" -> "quote"
         "cell" -> "table ${para.int("table")}"
         else -> ""
@@ -417,7 +414,7 @@ private object ProseSetter {
         }
         if (paras.isEmpty()) {
             val trimmed = whole.subSequence(0, text.trimEnd('\n').length)
-            return if (trimmed.isEmpty()) emptyList() else listOf(ProsePart.Paragraph(trimmed, lineHeight(7f), 0f, 0f, null, 0))
+            return if (trimmed.isEmpty()) emptyList() else listOf(ProsePart.Paragraph(trimmed, lineHeight(7f), 0f))
         }
         val parts = mutableListOf<ProsePart>()
         var table: MutableMap<Int, MutableMap<Int, AnnotatedString>>? = null
@@ -450,19 +447,18 @@ private object ProseSetter {
             }
             if (kind != "cell" || para.int("table") != tableIndex) endTable()
             when (kind) {
-                "heading" -> parts += ProsePart.Paragraph(piece, lineHeight(3f, headingSize(para.int("level"))), above, 0f, null, 0)
+                "heading" -> parts += ProsePart.Paragraph(piece, lineHeight(3f, headingSize(para.int("level"))), above)
                 "list_item" -> {
                     val depth = maxOf(1, para.int("depth"))
-                    val quote = para.int("quote")
+                    val quotes = para.ints("quotes").toList()
                     val tab = piece.indexOf('\t')
                     val marked = para.bool("marker") && tab >= 0
-                    val indent = (depth - 1) * Typesetter.LIST_INDENT
                     parts += ProsePart.Paragraph(
                         if (marked) piece.subSequence(tab + 1, piece.length) else piece, lineHeight(7f), above,
-                        if (marked) indent else indent + Typesetter.LIST_INDENT, if (marked) piece.subSequence(0, tab) else null, quote,
+                        Indents(depth, quotes, marked), if (marked) piece.subSequence(0, tab) else null,
                     )
                 }
-                "quote" -> parts += ProsePart.Paragraph(piece, lineHeight(7f), above, 0f, null, para.int("depth"))
+                "quote" -> parts += ProsePart.Paragraph(piece, lineHeight(7f), above, Indents(quotes = List(para.int("depth")) { 0 }))
                 "pre" -> parts += ProsePart.Code(piece, above, para.int("depth") * Typesetter.LIST_INDENT, 0)
                 "rule" -> parts += ProsePart.Rule(above, 0)
                 "cell" -> {
@@ -476,7 +472,7 @@ private object ProseSetter {
                     aligns[column] = para.int("align").coerceIn(0, 2)
                     if (para.bool("header")) headerRows += para.int("row")
                 }
-                else -> parts += ProsePart.Paragraph(piece, lineHeight(7f), above, 0f, null, 0)
+                else -> parts += ProsePart.Paragraph(piece, lineHeight(7f), above)
             }
         }
         endTable()

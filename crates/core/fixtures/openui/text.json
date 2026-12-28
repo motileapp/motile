@@ -469,7 +469,7 @@
                 "kind": "list_item",
                 "depth": 1,
                 "marker": true,
-                "quote": 0
+                "quotes": []
               },
               {
                 "start": 75,
@@ -477,7 +477,7 @@
                 "kind": "list_item",
                 "depth": 1,
                 "marker": true,
-                "quote": 0
+                "quotes": []
               },
               {
                 "start": 92,

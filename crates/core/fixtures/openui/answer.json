@@ -152,7 +152,7 @@
                 "kind": "list_item",
                 "depth": 1,
                 "marker": true,
-                "quote": 0
+                "quotes": []
               },
               {
                 "start": 43,
@@ -160,7 +160,7 @@
                 "kind": "list_item",
                 "depth": 1,
                 "marker": true,
-                "quote": 0
+                "quotes": []
               },
               {
                 "start": 100,
@@ -168,7 +168,7 @@
                 "kind": "list_item",
                 "depth": 1,
                 "marker": true,
-                "quote": 0
+                "quotes": []
               }
             ]
           }

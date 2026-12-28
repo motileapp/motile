@@ -18,13 +18,59 @@ pub enum ParaStyle {
     Body,
     Heading(u8),
     /// A list item, its marker apart from its text. Without a marker it is a further paragraph
-    /// of the item.
+    /// of the item. `quotes` has, for each quote it is in, how many lists that quote is in.
     ListItem {
         depth: u8,
         marker: Option<SharedString>,
-        quote: u8,
+        quotes: Vec<u8>,
     },
     Quote(u8),
+}
+
+const QUOTE_INDENT: f32 = 14.;
+/// How far in a list item's marker is from where its list starts.
+pub const MARKER_INDENT: f32 = 4.;
+
+/// How far in a paragraph's text and marker are, and the bars of the quotes it is in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Indents {
+    pub text: f32,
+    pub marker: f32,
+    pub bars: Vec<f32>,
+}
+
+impl ParaStyle {
+    /// Its indents in lists `list_indent` apart, its text `overrun` further in for a wide marker.
+    pub fn indents(&self, list_indent: f32, overrun: f32) -> Indents {
+        let bar = |level: usize, lists: u8| level as f32 * QUOTE_INDENT + f32::from(lists) * list_indent + 1.;
+        match self {
+            Self::ListItem { depth, quotes, .. } => {
+                let around = quotes.iter().filter(|lists| *lists < depth).count();
+                let bars = quotes.iter().enumerate();
+                Indents {
+                    text: quotes.len() as f32 * QUOTE_INDENT + f32::from(*depth) * list_indent + overrun,
+                    marker: around as f32 * QUOTE_INDENT + f32::from(*depth - 1) * list_indent + MARKER_INDENT,
+                    bars: bars
+                        .map(|(level, lists)| bar(level, *lists) + if level < around { 0. } else { overrun })
+                        .collect(),
+                }
+            }
+            Self::Quote(depth) => Indents {
+                text: f32::from(*depth) * QUOTE_INDENT,
+                marker: 0.,
+                bars: (0..usize::from(*depth)).map(|level| bar(level, 0)).collect(),
+            },
+            Self::Body | Self::Heading(_) => Indents::default(),
+        }
+    }
+
+    pub fn is_quoted(&self) -> bool {
+        match self {
+            Self::ListItem { quotes, .. } => !quotes.is_empty(),
+            Self::Quote(_) => true,
+            Self::Body | Self::Heading(_) => false,
+        }
+    }
 }
 
 /// A chip of a text, by bytes of it: what it says, what it stands for, and the thread, the reply,
@@ -184,7 +230,7 @@ fn trimmed_end(piece: &mut Piece) {
 
 fn block_of(kind: &ParaKind) -> String {
     match kind {
-        ParaKind::ListItem { quote, .. } if *quote > 0 => "quote".into(),
+        ParaKind::ListItem { quotes, .. } if !quotes.is_empty() => "quote".into(),
         ParaKind::ListItem { .. } => "list".into(),
         ParaKind::Quote { .. } => "quote".into(),
         ParaKind::Cell { table, .. } => format!("table {table}"),
@@ -319,7 +365,7 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
                 let mut chips = chips;
                 let mut highlights = highlights;
                 let mut source = start;
-                if let ParaStyle::ListItem { marker: Some(_), depth, quote } = &style {
+                if let ParaStyle::ListItem { marker: Some(_), depth, quotes } = &style {
                     // The text starts with the marker and a tab.
                     if let Some(tab) = text.find('\t') {
                         let marker: String = text[..tab].to_string();
@@ -348,7 +394,8 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
                             .map(|(range, id)| (shift(range), id.clone()))
                             .filter(|(range, _)| !range.is_empty())
                             .collect();
-                        style = ParaStyle::ListItem { depth: *depth, marker: Some(marker.into()), quote: *quote };
+                        style =
+                            ParaStyle::ListItem { depth: *depth, marker: Some(marker.into()), quotes: quotes.clone() };
                     }
                 }
                 blocks.push(ProseBlock::Para(TextPara {
@@ -370,10 +417,10 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
 fn style_of(kind: &ParaKind) -> ParaStyle {
     match kind {
         ParaKind::Heading { level } => ParaStyle::Heading(*level),
-        ParaKind::ListItem { depth, marker, quote } => ParaStyle::ListItem {
+        ParaKind::ListItem { depth, marker, quotes } => ParaStyle::ListItem {
             depth: (*depth).max(1),
             marker: marker.then(|| SharedString::from("")),
-            quote: *quote,
+            quotes: quotes.clone(),
         },
         ParaKind::Quote { depth } => ParaStyle::Quote(*depth),
         _ => ParaStyle::Body,
@@ -560,6 +607,29 @@ mod tests {
         assert!(
             matches!(&item.style, ParaStyle::ListItem { marker: Some(marker), depth: 1, .. } if marker.as_ref() == "•")
         );
+    }
+
+    #[test]
+    fn a_quote_s_bar_is_beside_what_it_quotes() {
+        let indents = |text: &str| -> Vec<(f32, Vec<f32>)> {
+            let blocks = prose(text).blocks;
+            let paras = blocks.iter().filter_map(|block| match block {
+                ProseBlock::Para(para) => Some(para.style.indents(22., 0.)),
+                _ => None,
+            });
+            paras.map(|indents| (indents.text, indents.bars)).collect()
+        };
+        assert_eq!(indents("1. one\n\n   > quoted"), [(22., vec![]), (36., vec![23.])]);
+        assert_eq!(indents("> 1. one"), [(36., vec![1.])]);
+        assert_eq!(indents("> - one\n>\n>   > inner"), [(36., vec![1.]), (50., vec![1., 37.])]);
+        assert_eq!(indents("> one\n>\n> > two"), [(14., vec![1.]), (28., vec![1., 15.])]);
+    }
+
+    #[test]
+    fn a_marker_is_outside_the_quote_its_item_starts_with() {
+        let ProseBlock::Para(item) = &prose("- > quoted").blocks[0] else { panic!("not a paragraph") };
+        assert_eq!(item.style.indents(22., 0.), Indents { text: 36., marker: 4., bars: vec![23.] });
+        assert_eq!(item.style.indents(22., 22.), Indents { text: 58., marker: 4., bars: vec![45.] });
     }
 
     #[test]

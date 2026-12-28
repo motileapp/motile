@@ -849,21 +849,23 @@ private class QuoteFirstMenu(private val platform: TextContextMenuProvider, priv
 @Composable
 fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, written: (Int) -> Int = { it }, onCurrent: ((Rect, Rect) -> Unit)? = null) {
     val palette = LocalPalette.current
-    val bars = Modifier.quoteBars(block.quote, palette.border)
-    val placed = if (block.joined) bars.padding(top = block.top.dp) else Modifier.padding(top = block.top.dp).then(bars)
+    val placed = Modifier.padding(top = block.top.dp)
     when (block) {
         is TextBlock -> {
             val style = proseStyle.copy(lineHeight = block.lineHeight)
-            Row(placed.fillMaxWidth().padding(start = (if (block.marker != null) block.markerIndent else block.indent).dp)) {
+            val indents = block.indents
+            val barred = Modifier.quoteBars(indents.bars, palette.border, block.joined, block.top.dp)
+            Row(barred.then(placed).fillMaxWidth().padding(start = indents.marker.dp)) {
                 block.marker?.let { marker ->
-                    Box(Modifier.markerRoom(block.markerRoom)) {
+                    Box(Modifier.markerRoom(indents.markerRoom)) {
                         MarkedText(
                             marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent,
                             sent = { written(block.markerOffset + it) }, underlinesHighlights = false,
                         )
                     }
                 }
-                MarkedText(block.text, style, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent, sent = { written(block.offset + it) })
+                val inner = Modifier.quoteBars(indents.innerBars, palette.border).padding(start = indents.inner.dp)
+                MarkedText(block.text, style, inner, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent, sent = { written(block.offset + it) })
             }
         }
         is CodeBlock -> Box(placed.fillMaxWidth().padding(start = block.indent.dp)) {

@@ -321,12 +321,13 @@ fun Modifier.dashedDivider(color: Color, dash: Dp = 2.dp, gap: Dp = 3.dp, at: ()
     drawLine(color, Offset(0f, y), Offset(size.width, y), 1.dp.toPx(), pathEffect = dashes)
 }
 
-/** The bars beside quoted text, one for each level. */
-fun Modifier.quoteBars(depth: Int, color: Color): Modifier {
-    if (depth <= 0) return this
+/** The bars beside quoted text, each as far in as it says. All but the first `joined` start `top` further down. */
+fun Modifier.quoteBars(bars: List<Float>, color: Color, joined: Int = bars.size, top: Dp = 0.dp): Modifier {
+    if (bars.isEmpty()) return this
     return drawBehind {
-        for (level in 0 until depth) {
-            drawRect(color, Offset((level * 14 + 1).dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
+        for ((level, bar) in bars.withIndex()) {
+            val from = if (level < joined) 0f else top.toPx()
+            drawRect(color, Offset(bar.dp.toPx(), from), Size(2.dp.toPx(), size.height - from))
         }
     }
 }

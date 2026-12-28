@@ -75,7 +75,7 @@ class ListMarkerTest {
         row = RowModel.parse(
             Json.parseToJsonElement(
                 """{"id": "a", "item": "a", "kind": "prose", "text": "$item\n", "runs": [],
-                    "paras": [{"start": 0, "len": ${marker.length + 9}, "kind": "list_item", "depth": 1, "marker": true, "quote": 0}]$bubble}""",
+                    "paras": [{"start": 0, "len": ${marker.length + 9}, "kind": "list_item", "depth": 1, "marker": true, "quotes": []}]$bubble}""",
             ).jsonObject,
         )
         compose.waitForIdle()
@@ -106,6 +106,18 @@ class ListMarkerTest {
         val starts = listOf("10.", "11.", "99.").map { laidOut(it, 1f).third.left }
         assertEquals(1, starts.distinct().size)
         assertTrue(starts.first() > indent)
+    }
+
+    private fun indents(depth: Int, quotes: List<Int>, marked: Boolean) =
+        Indents(depth, quotes, marked).let { listOf(it.marker, it.text) to listOf(it.bars, it.innerBars) }
+
+    @Test
+    fun aQuotesBarsStandBesideWhatItQuotes() {
+        assertEquals("a quote in an item", listOf(36f, 36f) to listOf(listOf(23f), emptyList()), indents(1, listOf(1), marked = false))
+        assertEquals("a quote an item starts with", listOf(4f, 36f) to listOf(emptyList(), listOf(1f)), indents(1, listOf(1), marked = true))
+        assertEquals("a list in a quote", listOf(18f, 36f) to listOf(listOf(1f), emptyList()), indents(1, listOf(0), marked = true))
+        assertEquals("a quote in it", listOf(50f, 50f) to listOf(listOf(1f, 37f), emptyList()), indents(1, listOf(0, 1), marked = false))
+        assertEquals("a quote in a quote", listOf(28f, 28f) to listOf(listOf(1f, 15f), emptyList()), indents(0, listOf(0, 0), marked = false))
     }
 
     @Test
