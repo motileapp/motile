@@ -34,19 +34,13 @@ private struct RicracConnect: View {
                 Text("Connect Ricrac")
                     .font(.ui(.lg, weight: .semibold))
                     .foregroundStyle(Color.themeForeground)
-                Text("See your issues and hand them to your agents. The connection is kept on your server.")
-                    .font(.ui(.xs))
-                    .foregroundStyle(Color.themeMutedForeground)
-                    .multilineTextAlignment(.center)
+                PanelText(text: "See your issues and hand them to your agents. The connection is kept on your server.")
             }
             ActionButton("Connect Ricrac", variant: .primary, pending: ricrac.connecting == target.serverID) {
                 ricrac.connect(target.serverID)
             }
             if let error = ricrac.error {
-                Text(error)
-                    .font(.ui(.xs))
-                    .foregroundStyle(Color.themeDestructive)
-                    .multilineTextAlignment(.center)
+                PanelText(text: error, failed: true)
                     .textSelection(.enabled)
             }
         }

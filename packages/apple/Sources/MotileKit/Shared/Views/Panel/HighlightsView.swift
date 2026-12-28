@@ -10,7 +10,10 @@ struct HighlightsSurface: View {
             HighlightList(kept: store.threadHighlights[threadID], threadID: threadID)
                 .id(threadID)
         } else {
-            NoHighlights()
+            VStack(spacing: 0) {
+                PanelTitleBar("0 highlights")
+                NoHighlights()
+            }
         }
     }
 }
@@ -29,34 +32,35 @@ private struct HighlightList: View {
     @State private var wanted = ThreadHighlights.wanted(from: 0)
 
     var body: some View {
-        list.panelTask(id: wanted) { store.listHighlights(threadID, count: wanted) }
+        VStack(spacing: 0) {
+            PanelTitleBar(title)
+            list
+        }
+        .panelTask(id: wanted) { store.listHighlights(threadID, count: wanted) }
+    }
+
+    private var title: String {
+        guard let kept, kept.loaded || kept.total > 0 else { return "Highlights" }
+        return kept.total == 1 ? "1 highlight" : "\(kept.total) highlights"
     }
 
     @ViewBuilder private var list: some View {
         if let kept, !kept.highlights.isEmpty {
-            VStack(spacing: 0) {
-                PanelBar {
-                    Text(kept.total == 1 ? "1 highlight" : "\(kept.total) highlights")
-                        .font(.ui(.xs, weight: .medium))
-                        .foregroundStyle(Color.themeMutedForeground)
-                    Spacer()
-                }
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(kept.highlights.enumerated()), id: \.element.id) { index, highlight in
-                            HighlightRow(highlight: highlight) { store.showInChat(highlight, of: threadID) }
-                                .contextMenu { HighlightMenu(highlight: highlight, threadID: threadID) }
-                                .onAppear { wanted = max(wanted, ThreadHighlights.wanted(from: index)) }
-                        }
-                        if kept.highlights.count < kept.total {
-                            Spinner(size: ControlSize.large.symbol)
-                                .foregroundStyle(Color.themeMutedStrongerForeground)
-                                .padding(.top, panelEndRoom)
-                        }
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(kept.highlights.enumerated()), id: \.element.id) { index, highlight in
+                        HighlightRow(highlight: highlight) { store.showInChat(highlight, of: threadID) }
+                            .contextMenu { HighlightMenu(highlight: highlight, threadID: threadID) }
+                            .onAppear { wanted = max(wanted, ThreadHighlights.wanted(from: index)) }
                     }
-                    .padding(6)
-                    .padding(.bottom, panelEndRoom - 6)
+                    if kept.highlights.count < kept.total {
+                        Spinner(size: ControlSize.large.symbol)
+                            .foregroundStyle(Color.themeMutedStrongerForeground)
+                            .padding(.top, panelEndRoom)
+                    }
                 }
+                .padding(6)
+                .padding(.bottom, panelEndRoom - 6)
             }
         } else if let error = kept?.error {
             PanelMessage(text: error, failed: true)

@@ -308,7 +308,6 @@ impl PanelDetail {
 pub static LAUNCHER: [PanelTab; 13] = [
     PanelTab::Agents,
     PanelTab::NEW_SIDE_CHAT,
-    PanelTab::Highlights,
     PanelTab::Files,
     PanelTab::NEW_TERMINAL,
     PanelTab::Diff,
@@ -318,15 +317,16 @@ pub static LAUNCHER: [PanelTab; 13] = [
     PanelTab::Linear,
     PanelTab::Ricrac,
     PanelTab::Media,
+    PanelTab::Highlights,
     PanelTab::Screen,
 ];
 
 /// A bot's tabs, in the order they open in until the user moves them, alike for every bot.
 pub static BOT_TABS: [PanelTab; 8] = [
     PanelTab::Routines,
+    PanelTab::Pages,
     PanelTab::Media,
     PanelTab::Highlights,
-    PanelTab::Pages,
     PanelTab::Agents,
     PanelTab::Screen,
     PanelTab::Memory,
@@ -1766,9 +1766,9 @@ mod tests {
             saved(&[
                 "agents",
                 "side_chat",
-                "highlights",
                 "ricrac",
                 "media",
+                "highlights",
                 "screen",
                 "diff",
                 "files",
@@ -1794,7 +1794,6 @@ mod tests {
                 "ricrac",
                 "agents",
                 "side_chat",
-                "highlights",
                 "files",
                 "terminal",
                 "diff",
@@ -1803,27 +1802,7 @@ mod tests {
                 "actions",
                 "linear",
                 "media",
-                "screen"
-            ])
-        );
-
-        let mut order = LAUNCHER.to_vec();
-        place_in_order(&mut order, &shown, &PanelTab::Agents, 8);
-        assert_eq!(
-            ids(&order),
-            saved(&[
-                "side_chat",
                 "highlights",
-                "files",
-                "terminal",
-                "diff",
-                "pull_request",
-                "pull_requests",
-                "actions",
-                "linear",
-                "ricrac",
-                "agents",
-                "media",
                 "screen"
             ])
         );
@@ -1834,7 +1813,27 @@ mod tests {
             ids(&order),
             saved(&[
                 "side_chat",
+                "files",
+                "terminal",
+                "diff",
+                "pull_request",
+                "pull_requests",
+                "actions",
+                "linear",
+                "ricrac",
+                "agents",
+                "media",
                 "highlights",
+                "screen"
+            ])
+        );
+
+        let mut order = LAUNCHER.to_vec();
+        place_in_order(&mut order, &shown, &PanelTab::Agents, 6);
+        assert_eq!(
+            ids(&order),
+            saved(&[
+                "side_chat",
                 "files",
                 "terminal",
                 "diff",
@@ -1845,12 +1844,13 @@ mod tests {
                 "agents",
                 "ricrac",
                 "media",
+                "highlights",
                 "screen"
             ])
         );
 
         let mut order = LAUNCHER.to_vec();
-        place_in_order(&mut order, &shown, &PanelTab::Files, 3);
+        place_in_order(&mut order, &shown, &PanelTab::Files, 2);
         assert_eq!(order, LAUNCHER.to_vec());
     }
 
@@ -1873,7 +1873,7 @@ mod tests {
         let order = saved_order(&BOT_TABS, &[]);
         assert_eq!(
             ids(&order),
-            saved(&["routines", "media", "highlights", "pages", "agents", "screen", "memory", "files"])
+            saved(&["routines", "pages", "media", "highlights", "agents", "screen", "memory", "files"])
         );
         let shown: Vec<PanelTab> = order.iter().filter(|tab| **tab != PanelTab::Screen).cloned().collect();
 
@@ -1881,14 +1881,14 @@ mod tests {
         place_in_order(&mut moved, &shown, &PanelTab::Files, 0);
         assert_eq!(
             ids(&moved),
-            saved(&["files", "routines", "media", "highlights", "pages", "agents", "screen", "memory"])
+            saved(&["files", "routines", "pages", "media", "highlights", "agents", "screen", "memory"])
         );
 
         let mut moved = order.clone();
         place_in_order(&mut moved, &shown, &PanelTab::Routines, 6);
         assert_eq!(
             ids(&moved),
-            saved(&["media", "highlights", "pages", "agents", "screen", "memory", "files", "routines"])
+            saved(&["pages", "media", "highlights", "agents", "screen", "memory", "files", "routines"])
         );
     }
 

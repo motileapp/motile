@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_protocol::wire::{LinearChange, LinearState, LinearStateKind, LinearTeam, LinearUser, NewLinearIssue};
 
-use super::pull_request::text_blocks;
+use super::pull_request::{panel_text, text_blocks};
 use super::state::{Loaded, PanelTarget};
 use super::view::{BAR_BUTTON_INSET, BAR_GAP, BAR_HEIGHT, BAR_TEXT_INSET};
 use crate::format::capitalized;
@@ -532,8 +532,10 @@ impl LinearView {
                                     .text_color(c.foreground)
                                     .child("Connect Linear"),
                             )
-                            .child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).text_center().child(
+                            .child(panel_text(
                                 "See your issues and hand them to your agents. The connection is kept on your server.",
+                                false,
+                                cx,
                             )),
                     )
                     .child({
@@ -557,9 +559,7 @@ impl LinearView {
                             },
                         ))
                     })
-                    .when_some(error, |column, error| {
-                        column.child(div().text_size(TextSize::Xs).text_color(c.destructive).text_center().child(error))
-                    }),
+                    .when_some(error, |column, error| column.child(panel_text(error, true, cx))),
             )
             .into_any_element()
     }

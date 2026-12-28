@@ -259,9 +259,9 @@ struct PanelOrder {
     let defaults: [PanelTab]
 
     static let launcher = PanelOrder(defaults: [
-        .agents, .newSideChat, .highlights, .files, .newTerminal, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media, .screen,
+        .agents, .newSideChat, .files, .newTerminal, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media, .highlights, .screen,
     ])
-    static let bot = PanelOrder(defaults: [.routines, .media, .highlights, .pages, .agents, .screen, .memory, .files])
+    static let bot = PanelOrder(defaults: [.routines, .pages, .media, .highlights, .agents, .screen, .memory, .files])
 
     /// The saved order without what isn't offered, and with what is new in its place.
     func loaded(_ ids: [String]) -> [PanelTab] {

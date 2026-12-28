@@ -170,8 +170,14 @@ pub fn shown_in(shown: &Shown) -> ShownIn {
     ShownIn { item: shown.item.clone(), row: shown.row.clone() }
 }
 
+/// The summary of a thread without any.
+pub const NO_MEDIA: &str = "0 images · 0 videos";
+
 /// "20 images · 1 video", leaving out what there is none of.
 pub fn summary(media: &ThreadMedia) -> String {
+    if media.count() == 0 {
+        return NO_MEDIA.to_string();
+    }
     [(media.count() - media.videos.min(media.count()), "image"), (media.videos, "video")]
         .into_iter()
         .filter(|(count, _)| *count > 0)
@@ -383,6 +389,7 @@ mod tests {
         assert_eq!(summary(&media(175, 11)), "165 images · 11 videos");
         assert_eq!(summary(&media(0, 0)), "1 image");
         assert_eq!(summary(&media(1, 2)), "2 videos");
+        assert_eq!(summary(&ThreadMedia { items: Vec::new(), older: 0, newer: 0, videos: 0 }), "0 images · 0 videos");
     }
 
     #[test]

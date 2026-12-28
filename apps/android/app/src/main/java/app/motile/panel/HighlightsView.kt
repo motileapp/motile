@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -32,7 +31,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
@@ -64,7 +62,12 @@ private const val NO_HIGHLIGHTS = "Select words in the chat to highlight them, o
 /** The thread's highlights, the latest first. A tap shows one in the chat. */
 @Composable
 fun HighlightsSurface(threadID: String?) {
-    if (threadID == null) return PanelMessage(NO_HIGHLIGHTS)
+    if (threadID == null) {
+        return Column(Modifier.fillMaxSize()) {
+            PanelTitleBar("0 highlights")
+            PanelMessage(NO_HIGHLIGHTS)
+        }
+    }
     key(threadID) { HighlightList(LocalStore.current.threadHighlights[threadID], threadID) }
 }
 
@@ -82,20 +85,27 @@ private fun HighlightList(kept: ThreadHighlights?, threadID: String) {
         if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
         onDispose {}
     }
-    if (highlights.isEmpty()) {
-        kept?.error?.let { return PanelMessage(it, failed = true) }
-        return if (kept?.loaded == true) PanelMessage(NO_HIGHLIGHTS) else PanelLoading()
-    }
+    val total = kept?.total ?: 0
     Column(Modifier.fillMaxSize()) {
-        PanelBar {
-            val total = kept?.total ?: 0
-            val count = if (total == 1) "1 highlight" else "$total highlights"
-            Text(count, size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground)
-            Spacer(Modifier.weight(1f))
+        PanelTitleBar(
+            when {
+                total == 0 && kept?.loaded != true -> "Highlights"
+                total == 1 -> "1 highlight"
+                else -> "$total highlights"
+            },
+        )
+        if (highlights.isEmpty()) {
+            val error = kept?.error
+            when {
+                error != null -> PanelMessage(error, failed = true)
+                kept?.loaded == true -> PanelMessage(NO_HIGHLIGHTS)
+                else -> PanelLoading()
+            }
+            return@Column
         }
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 6.dp, bottom = panelEndRoom)) {
             items(highlights, key = { it.id }) { HighlightRow(it, threadID) }
-            if (highlights.size < (kept?.total ?: 0)) {
+            if (highlights.size < total) {
                 item(key = "loading") {
                     Box(Modifier.fillMaxWidth().padding(top = panelEndRoom), contentAlignment = Alignment.Center) {
                         Spinner(ControlSize.Large.symbol, color = LocalPalette.current.mutedStrongerForeground)

@@ -28,7 +28,10 @@ struct AgentsSurface: View {
                     .putAway(thread != open)
             }
             if open == nil {
-                PanelMessage(text: "The agents this thread starts show up here.")
+                VStack(spacing: 0) {
+                    PanelTitleBar(Self.summary(of: []))
+                    PanelMessage(text: "The agents this thread starts show up here.")
+                }
             }
         }
         .onChange(of: open, initial: true) { _, open in
@@ -40,7 +43,7 @@ struct AgentsSurface: View {
     /// "1 waiting · 2 working · 1 done · $4.20", leaving out what there is none of, each count
     /// in its state's colour.
     static func summary(of agents: [AgentInfo]) -> Text {
-        guard !agents.isEmpty else { return Text(verbatim: "No agents") }
+        guard !agents.isEmpty else { return Text(verbatim: "0 agents") }
         let words: [(AgentState, String)] = [(.waiting, "waiting"), (.working, "working"), (.limited, "limited"), (.done, "done"), (.failed, "failed"), (.stopped, "stopped")]
         let counts = words.compactMap { state, word -> Text? in
             let count = agents.count { $0.state == state }
@@ -65,19 +68,14 @@ private struct AgentsList: View {
     var body: some View {
         let agents = store.agents(of: threadID)
         let parent = store.anyThread(threadID)?.parentID.flatMap { store.anyThread($0) }
-        if agents.isEmpty && parent == nil {
-            PanelMessage(text: store.selectedBot == nil ? "The agents this thread starts show up here." : "The agents this bot starts show up here.")
-        } else {
-            let working = agents.filter { !$0.previous }
-            let ended = agents.filter(\.previous)
-            let shown = showsEnded ?? working.isEmpty
-            VStack(spacing: 0) {
-                PanelBar {
-                    AgentsSurface.summary(of: agents)
-                        .font(.ui(.xs, weight: .medium))
-                        .foregroundStyle(Color.themeMutedForeground)
-                    Spacer()
-                }
+        VStack(spacing: 0) {
+            PanelTitleBar(AgentsSurface.summary(of: agents))
+            if agents.isEmpty && parent == nil {
+                PanelMessage(text: store.selectedBot == nil ? "The agents this thread starts show up here." : "The agents this bot starts show up here.")
+            } else {
+                let working = agents.filter { !$0.previous }
+                let ended = agents.filter(\.previous)
+                let shown = showsEnded ?? working.isEmpty
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if let parent { ParentRow(thread: parent) }

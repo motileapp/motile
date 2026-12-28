@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,6 +72,7 @@ import app.motile.sidebar.placed
 import app.motile.sidebar.rememberReorder
 import app.motile.sidebar.reorders
 import app.motile.theme.TextSize
+import app.motile.theme.Theme
 import app.motile.theme.iconSize
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalForeground
@@ -88,6 +90,7 @@ import app.motile.ui.KeyCaps
 import app.motile.ui.MenuPopup
 import app.motile.ui.Spinner
 import app.motile.ui.Text
+import app.motile.ui.lined
 import app.motile.ui.beside
 import app.motile.ui.onEscape
 import app.motile.ui.pressPosition
@@ -176,13 +179,19 @@ object PanelLine {
 /** How far what a tab shows when it has nothing to show keeps from the panel's edges. */
 val panelEmptyPadding = 48.dp
 
+/** The words a tab says in the middle of the panel, on lines about 1.4 times as tall as they are. */
+@Composable
+fun PanelText(text: String, failed: Boolean = false) {
+    val palette = LocalPalette.current
+    Text(text, style = Theme.ui(TextSize.Xs).lined(17f), color = if (failed) palette.destructive else palette.mutedForeground, align = TextAlign.Center)
+}
+
 /** What a tab says in the middle of the panel when it has nothing to show. */
 @Composable
 fun PanelMessage(text: String, failed: Boolean = false) {
-    val palette = LocalPalette.current
     Box(Modifier.fillMaxSize().padding(panelEmptyPadding), contentAlignment = Alignment.Center) {
         SelectionContainer {
-            Text(text, size = TextSize.Xs, color = if (failed) palette.destructive else palette.mutedForeground, align = TextAlign.Center)
+            PanelText(text, failed)
         }
     }
 }
@@ -196,7 +205,7 @@ internal fun NoRepositoryMessage(projectID: String) {
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("This folder isn't a git repository.", size = TextSize.Xs, color = LocalPalette.current.mutedForeground, align = TextAlign.Center)
+        PanelText("This folder isn't a git repository.")
         val project = store.project(projectID)
         if (project != null && store.canInitializeGit(project)) {
             ActionButton("Initialize Git", Symbol.GitBranch, pending = project.id in store.initializingGit) { store.initializeGit(project) }
@@ -226,6 +235,17 @@ fun PanelBar(leadsWithButton: Boolean = false, content: @Composable RowScope.() 
         PanelLine()
     }
 }
+
+/** The bar of a tab that lists things, there however many it has: it says how many, or the tab's name until that is known. */
+@Composable
+fun PanelTitleBar(title: AnnotatedString) {
+    PanelBar {
+        Text(title, Modifier.weight(1f), size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground, maxLines = 1)
+    }
+}
+
+@Composable
+fun PanelTitleBar(title: String) = PanelTitleBar(AnnotatedString(title))
 
 /** A bar of controls over a list on two rows, whose buttons at either end are as far from the sides as from the top and bottom. */
 @Composable

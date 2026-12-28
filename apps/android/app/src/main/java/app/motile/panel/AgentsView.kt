@@ -83,9 +83,6 @@ fun AgentsSurface() {
     val key = store.panelTarget?.key
     val agents = key?.let(store::agentsOf) ?: store.agents
     val parent = store.parentThread
-    if (agents.isEmpty() && parent == null) {
-        return PanelMessage(if (store.selectedBot == null) "The agents this thread starts show up here." else "The agents this bot starts show up here.")
-    }
     val palette = LocalPalette.current
     // Whether the agents that ended are shown, once the user has said. Until then they are while none works.
     var showsEnded by remember { mutableStateOf<Boolean?>(null) }
@@ -95,8 +92,10 @@ fun AgentsSurface() {
     // Each thread's list is kept, so that it is where it was left when the thread shows it again.
     val list = remember(key) { key?.let(store.rightPanel::agentList) ?: LazyListState() }
     Column(Modifier.fillMaxSize()) {
-        PanelBar {
-            Text(AgentsSummary.styled(agents, palette), Modifier.weight(1f), size = TextSize.Xs, weight = FontWeight.Medium, color = palette.mutedForeground, maxLines = 1)
+        PanelTitleBar(AgentsSummary.styled(agents, palette))
+        if (agents.isEmpty() && parent == null) {
+            PanelMessage(if (store.selectedBot == null) "The agents this thread starts show up here." else "The agents this bot starts show up here.")
+            return@Column
         }
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -120,7 +119,7 @@ fun AgentsSurface() {
 object AgentsSummary {
     /** "1 waiting · 2 working · 1 done · $4.20", leaving out what there is none of, each count with its state. */
     fun parts(agents: List<AgentInfo>): List<Pair<String, AgentState?>> {
-        if (agents.isEmpty()) return listOf("No agents" to null)
+        if (agents.isEmpty()) return listOf("0 agents" to null)
         val counts = listOf(AgentState.Waiting, AgentState.Working, AgentState.Limited, AgentState.Done, AgentState.Failed, AgentState.Stopped)
             .map { state -> agents.count { it.state == state } to state }
             .filter { it.first > 0 }

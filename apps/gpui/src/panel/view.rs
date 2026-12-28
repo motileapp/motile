@@ -12,7 +12,9 @@ use motile_core::render::agents::{AgentState, AgentView};
 use motile_protocol::wire::{DiffScope, Side, ToolStatus};
 
 use super::actions::{ActionRunView, ActionsListView};
+use super::bot::{bar_title, counted};
 use super::code_view::{CodeActions, CodeSnapshot, CodeView, counts_text};
+use super::pull_request::panel_text;
 use super::state::{
     CodeDocument, CodeMarks, CodeMedia, FileContent, FileNode, Loaded, PanelDetail, PanelTab, PanelTarget, REMOVED,
     file_symbol,
@@ -29,6 +31,7 @@ use crate::panel::ricrac::RicracView;
 use crate::panel::side_chat::SideChatView;
 use crate::panel::terminal::TerminalView;
 use crate::screen::picture::ScreenPicture;
+use crate::store::gallery;
 use crate::store::screen::ScreenPlace;
 use crate::store::{ComposerScope, Store};
 use crate::theme::{self, Colors, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
@@ -724,7 +727,6 @@ impl RightPanelView {
     /// What the changes tab says of a folder that is no git repository, with the button that
     /// makes it one.
     fn no_repository(&self, project_id: &str, cx: &App) -> AnyElement {
-        let c = colors(cx);
         let store = self.store.read(cx);
         let project = store.project(Some(project_id)).filter(|project| store.can_initialize_git(project)).cloned();
         let pending = project.as_ref().is_some_and(|project| store.initializing_git.contains(&project.id));
@@ -736,13 +738,7 @@ impl RightPanelView {
             .items_center()
             .justify_center()
             .gap(px(12.))
-            .child(
-                div()
-                    .text_size(TextSize::Xs)
-                    .text_color(c.muted_foreground)
-                    .text_center()
-                    .child("This folder isn't a git repository."),
-            )
+            .child(panel_text("This folder isn't a git repository.", false, cx))
             .when_some(project, |message, project| {
                 message.child(
                     ActionButton::new("initialize-git-panel", "Initialize Git")
@@ -1637,14 +1633,7 @@ impl RightPanelView {
             self.agents_restored = false;
         }
         let ready = !agents.is_empty();
-        if agents.is_empty() && parent.is_none() {
-            let text = match store.selected_bot() {
-                Some(_) => "The agents this bot starts show up here.",
-                None => "The agents this thread starts show up here.",
-            };
-            return Self::message(text, false, cx);
-        }
-        let said = if agents.is_empty() { StyledText::new("No agents") } else { summary(&agents, c) };
+        let said = if agents.is_empty() { StyledText::new("0 agents") } else { summary(&agents, c) };
         let bar = Self::bar(
             div().flex().w_full().child(
                 div()
@@ -1655,6 +1644,13 @@ impl RightPanelView {
             ),
             cx,
         );
+        if agents.is_empty() && parent.is_none() {
+            let text = match store.selected_bot() {
+                Some(_) => "The agents this bot starts show up here.",
+                None => "The agents this thread starts show up here.",
+            };
+            return Self::surface(bar, Self::message(text, false, cx));
+        }
         let (working, ended): (Vec<AgentView>, Vec<AgentView>) = agents.into_iter().partition(|agent| !agent.previous);
         let shown = self.shows_ended.unwrap_or(working.is_empty());
         let mut entries: Vec<AgentEntry> = parent.into_iter().map(AgentEntry::Parent).collect();
@@ -1801,7 +1797,8 @@ impl RightPanelView {
     /// The thread's images and videos, or what a draft says it will have.
     fn media_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(thread_id) = self.store.read(cx).panel_target().and_then(|target| target.thread_id) else {
-            return Self::message(media::EMPTY, false, cx);
+            let bar = Self::bar(bar_title(gallery::NO_MEDIA.to_string(), cx), cx);
+            return Self::surface(bar, Self::message(media::EMPTY, false, cx));
         };
         let view = match &self.media {
             Some((shown, view)) if *shown == thread_id => view.clone(),
@@ -1818,7 +1815,8 @@ impl RightPanelView {
     /// The thread's highlights, or what a draft says of them.
     fn highlights_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(thread_id) = self.store.read(cx).panel_target().and_then(|target| target.thread_id) else {
-            return Self::message(highlights::EMPTY, false, cx);
+            let bar = Self::bar(bar_title(counted(0, "highlight"), cx), cx);
+            return Self::surface(bar, Self::message(highlights::EMPTY, false, cx));
         };
         let view = match &self.highlights {
             Some((shown, view)) if *shown == thread_id => view.clone(),
@@ -2149,8 +2147,10 @@ impl RightPanelView {
                                     .text_color(c.foreground)
                                     .child("Connect Linear"),
                             )
-                            .child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).text_center().child(
+                            .child(panel_text(
                                 "See your issues and hand them to your agents. The connection is kept on your server.",
+                                false,
+                                cx,
                             )),
                     )
                     .child(
@@ -2159,11 +2159,7 @@ impl RightPanelView {
                             .pending(connecting)
                             .on_click(act(&self.store, move |store, _| store.linear_connect(&server_id))),
                     )
-                    .when_some(error, |prompt, error| {
-                        prompt.child(
-                            div().w_full().text_size(TextSize::Xs).text_color(c.destructive).text_center().child(error),
-                        )
-                    }),
+                    .when_some(error, |prompt, error| prompt.child(panel_text(error, true, cx).w_full())),
             )
             .into_any_element()
     }
@@ -2211,8 +2207,10 @@ impl RightPanelView {
                                     .text_color(c.foreground)
                                     .child("Connect Ricrac"),
                             )
-                            .child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).text_center().child(
+                            .child(panel_text(
                                 "See your issues and hand them to your agents. The connection is kept on your server.",
+                                false,
+                                cx,
                             )),
                     )
                     .child(
@@ -2221,11 +2219,7 @@ impl RightPanelView {
                             .pending(connecting)
                             .on_click(act(&self.store, move |store, _| store.ricrac_connect(&server_id))),
                     )
-                    .when_some(error, |prompt, error| {
-                        prompt.child(
-                            div().w_full().text_size(TextSize::Xs).text_color(c.destructive).text_center().child(error),
-                        )
-                    }),
+                    .when_some(error, |prompt, error| prompt.child(panel_text(error, true, cx).w_full())),
             )
             .into_any_element()
     }

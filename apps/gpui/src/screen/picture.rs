@@ -11,7 +11,7 @@ use motile_core::screen::{ScreenStatus, ScreenView};
 use motile_protocol::screen::ScreenInput;
 
 use super::keys;
-use crate::panel::pull_request::{panel_loading, panel_message};
+use crate::panel::pull_request::{panel_loading, panel_message, panel_text};
 use crate::store::Store;
 use crate::store::screen::ScreenPlace;
 use crate::theme::{ControlSize, IconSize, Opacity, Radius, Surface, TextSize, colors};
@@ -423,9 +423,7 @@ impl ScreenPicture {
             .items_center()
             .justify_center()
             .gap(px(12.))
-            .child(
-                div().text_size(TextSize::Xs).text_color(c.muted_foreground).text_center().child(setup.message.clone()),
-            )
+            .child(panel_text(setup.message.clone(), false, cx))
             .when_some(setup.command.clone(), |message, command| {
                 message
                     .child(div().w_full().max_w(px(520.)).child(CommandBox::new("screen-setup-command", Some(command))))

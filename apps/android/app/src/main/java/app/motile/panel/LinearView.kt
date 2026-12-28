@@ -34,7 +34,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.theme.TextSize
@@ -87,14 +86,11 @@ private fun LinearConnect(target: PanelTarget) {
             Icon(Symbol.Linear, IconSize.Display, color = palette.foreground)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Connect Linear", size = TextSize.Lg, weight = FontWeight.SemiBold, color = palette.foreground)
-                Text(
-                    "See your issues and hand them to your agents. The connection is kept on your server.",
-                    size = TextSize.Xs, color = palette.mutedForeground, align = TextAlign.Center,
-                )
+                PanelText("See your issues and hand them to your agents. The connection is kept on your server.")
             }
             ActionButton("Connect Linear", variant = ButtonVariant.Primary, pending = linear.connecting == target.serverID) { linear.connect(target.serverID) }
             linear.error?.let { error ->
-                SelectionContainer { Text(error, size = TextSize.Xs, color = palette.destructive, align = TextAlign.Center) }
+                SelectionContainer { PanelText(error, failed = true) }
             }
         }
     }
