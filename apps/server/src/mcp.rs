@@ -1777,6 +1777,7 @@ mod tests {
             agent: None,
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         };
         let kinds = [
             ItemKind::User {

@@ -499,7 +499,7 @@ fn palette(index: u32, c: &Colors) -> Hsla {
     }
 }
 
-fn color(value: Option<u32>, default: Hsla, c: &Colors) -> Hsla {
+pub(crate) fn color(value: Option<u32>, default: Hsla, c: &Colors) -> Hsla {
     match value {
         None => default,
         Some(value) if value >= RGB => rgb(value - RGB).into(),

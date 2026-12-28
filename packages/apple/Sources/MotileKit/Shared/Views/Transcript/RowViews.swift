@@ -16,6 +16,8 @@ protocol RowOwner: AnyObject {
     /// Opens or closes a group or a fold, whose rows the core adds and removes.
     func toggleRow(id: String)
     func isExpanded(id: String) -> Bool
+    /// Opens or closes a part of an open row, such as a long command.
+    func partToggled(id: String, rowID: String)
     func copyReply(endingAt rowID: String)
     /// Hands over the file of an image or a video, or nothing when it can't be had.
     func media(id: String, done: @escaping (URL?) -> Void)
@@ -1438,7 +1440,7 @@ final class CodeRowView: RowView {
         header.show(language: content.language, code: content.code)
         found.show(content.attributed, in: text)
         marks = nil
-        widestLine = Self.columns(of: content.code)
+        widestLine = CodeSize.of(content.code).columns
     }
 
     /// Only the colours changed; the layout stays.
@@ -1458,23 +1460,6 @@ final class CodeRowView: RowView {
 
     override func textOffset(below y: CGFloat) -> Int {
         found.offset(below: convert(CGPoint(x: 0, y: y), to: text).y, in: text)
-    }
-
-    /// The length of the longest line in columns, counting what is wider than a letter as two.
-    private static func columns(of code: String) -> Int {
-        var widest = 0
-        var current = 0
-        for unit in code.utf16 {
-            switch unit {
-            case 10:
-                widest = max(widest, current)
-                current = 0
-            case 9: current += 4
-            case 0..<0x2e80: current += 1
-            default: current += 2
-            }
-        }
-        return max(widest, current)
     }
 
     override func layout(width column: CGFloat) -> CGFloat {
@@ -1563,6 +1548,10 @@ final class ToolRowView: RowView {
     private let detailSurface = SurfaceView()
     private let detail = RowTextView.make()
     private let detailHeaders = CodeHeaders()
+    private var parts: [ToolPart] = []
+    private var partViews: [ToolPartView] = []
+    /// The row the parts were last shown for, whose boxes stay where they were scrolled to.
+    private var partsRowID = ""
     private var detailText: (() -> NSAttributedString)?
     private var imageBoxes: [MediaBox] = []
     private var shownImages: [MediaContent] = []
@@ -1595,6 +1584,7 @@ final class ToolRowView: RowView {
 
         detailSurface.fill = Theme.backgroundSecondary
         detailSurface.radius = 8
+        detailSurface.clipsContent()
         detailSurface.isHidden = true
         addSubview(detailSurface)
         detailSurface.addSubview(detail)
@@ -1630,6 +1620,7 @@ final class ToolRowView: RowView {
         startedAt = nil
         folds = false
         shownImages = []
+        parts = []
         switch row.kind {
         case .tool(let tool):
             icon.show(tool.symbol, size: Self.iconSize)
@@ -1642,7 +1633,8 @@ final class ToolRowView: RowView {
                 setTitle(questions: tool.verb, answer: tool.target, skipped: tool.status == .failed)
             }
             hasDetail = tool.hasDetail
-            detailText = { tool.detail() }
+            detailText = { tool.answers() }
+            parts = tool.parts
             shownImages = tool.images
         case .thinking(let thought, _):
             icon.show(.brain, size: Self.iconSize)
@@ -1778,6 +1770,7 @@ final class ToolRowView: RowView {
         if !loadedDetail {
             detail.content = detailText?() ?? NSAttributedString()
             detail.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
+            showParts()
             showImages()
             loadedDetail = true
         }
@@ -1789,6 +1782,14 @@ final class ToolRowView: RowView {
         detail.place(CGRect(x: 12, y: padding, width: inner, height: textHeight))
         detailHeaders.place(in: detail)
         var bottom = padding + textHeight
+        var top: CGFloat = 0
+        for (index, view) in partViews.enumerated() {
+            let height = view.layout(width: width - detailX, open: owner?.isExpanded(id: partID(index)) ?? false)
+            view.frame = CGRect(x: 0, y: top, width: width - detailX, height: height)
+            top += height
+        }
+        // A part keeps its own room above and under it.
+        if !partViews.isEmpty { bottom = top - padding }
         for (box, image) in zip(imageBoxes, shownImages) {
             let size = image.box(width: inner)
             let top = bottom > padding ? bottom + 10 : bottom
@@ -1800,7 +1801,38 @@ final class ToolRowView: RowView {
         return Self.rowHeight + above + 3 + detailHeight + 2 * padding + (gapBelow ? gap : 6)
     }
 
-    override func clearSelection() { detail.clearSelection() }
+    override func clearSelection() {
+        detail.clearSelection()
+        partViews.forEach { $0.clearSelection() }
+    }
+
+    private func partID(_ index: Int) -> String { "\(rowID)/part/\(index)" }
+
+    private func showParts() {
+        while partViews.count > parts.count { partViews.removeLast().removeFromSuperview() }
+        while partViews.count < parts.count { addPartView() }
+        let fresh = partsRowID != rowID
+        partsRowID = rowID
+        for (view, part) in zip(partViews, parts) {
+            view.show(part, follows: running, fresh: fresh)
+        }
+    }
+
+    private func addPartView() {
+        let view = ToolPartView()
+        let index = partViews.count
+        view.onSelect = { [weak self, weak view] in
+            guard let self else { return }
+            self.owner?.rowWillSelect(self)
+            for other in self.partViews where other !== view { other.clearSelection() }
+        }
+        view.onToggle = { [weak self] in
+            guard let self else { return }
+            self.owner?.partToggled(id: self.partID(index), rowID: self.rowID)
+        }
+        partViews.append(view)
+        detailSurface.addSubview(view)
+    }
 
     /// A box for each image its result showed the agent, under the text.
     private func showImages() {

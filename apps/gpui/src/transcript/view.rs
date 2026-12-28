@@ -15,6 +15,7 @@ use gpui_kit::*;
 use motile_core::api::{Command, Lit};
 
 use motile_core::render::rows::{ChipMember, RowKind};
+use motile_protocol::wire::ToolStatus;
 
 use super::model::{FADE, Item, Revealing, RowModel, Transcript};
 use super::rows::{self, META_FADE, RowContext};
@@ -50,7 +51,6 @@ pub struct TranscriptView {
     /// The gap rows and cut tool calls asked for, each once.
     fetched: HashSet<String>,
     /// The rows went: the cut tool calls open among those that come are asked for again.
-    fetches_open: bool,
     requested_highlight: HashSet<String>,
     /// The rows that came into view needing highlighting, to ask for after the frame.
     needs_highlight: Rc<RefCell<Vec<String>>>,
@@ -116,7 +116,6 @@ impl TranscriptView {
             if shown.rows.is_empty() {
                 this.lit_media = None;
                 this.fetched.clear();
-                this.fetches_open = true;
                 this.hovered = None;
                 this.meta_fades.clear();
                 this.requested_highlight.clear();
@@ -124,10 +123,9 @@ impl TranscriptView {
                 this.loading_start = false;
                 this.trimming = false;
                 this.set_glide(None, cx);
-            } else if std::mem::take(&mut this.fetches_open) {
-                for row_id in shown.expanded.clone() {
-                    this.load_whole(&row_id, cx);
-                }
+            }
+            for row_id in model.read(cx).expanded.clone() {
+                this.complete(&row_id, cx);
             }
             this.follow_stream(cx);
             this.measures_after_layout = true;
@@ -151,7 +149,6 @@ impl TranscriptView {
             side_chat: false,
             in_panel: false,
             fetched: HashSet::new(),
-            fetches_open: false,
             requested_highlight: HashSet::new(),
             needs_highlight: Rc::default(),
             drawn: Rc::default(),
@@ -540,8 +537,25 @@ impl TranscriptView {
         let closed = self.model.update(cx, |model, _| model.expanded.remove(row_id));
         if !closed {
             self.model.update(cx, |model, _| model.expanded.insert(row_id.to_string()));
-            self.load_whole(row_id, cx);
+            self.complete(row_id, cx);
+        } else {
+            self.leave(row_id, cx);
         }
+        self.measure_again(row_id, cx);
+    }
+
+    /// Opens or closes a part of an open tool row, such as a long command.
+    pub fn toggle_part(&mut self, part_id: &str, row_id: &str, cx: &mut Context<Self>) {
+        self.let_revealed_go(cx);
+        self.model.update(cx, |model, _| {
+            if !model.expanded.remove(part_id) {
+                model.expanded.insert(part_id.to_string());
+            }
+        });
+        self.measure_again(row_id, cx);
+    }
+
+    fn measure_again(&mut self, row_id: &str, cx: &mut Context<Self>) {
         self.hold_still(cx);
         let model = self.model.read(cx);
         if let Some(index) = model.row_index(row_id) {
@@ -553,17 +567,38 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Fetches the whole input and output of the tool call the row opens, when it came cut.
-    fn load_whole(&mut self, row_id: &str, cx: &mut Context<Self>) {
+    /// Fetches the whole input and output of the open tool call when it came cut, follows what one that
+    /// runs prints, and asks for the colours of what has none yet.
+    fn complete(&mut self, row_id: &str, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let Some(row) = model.row_index(row_id).and_then(|index| model.rows.get(index)).cloned() else { return };
+        let RowKind::Tool { tool } = &row.row.kind else { return };
+        let Some(thread_id) = model.thread_id.clone() else { return };
+        let item_id = row.row.item.clone();
+        let runs = tool.status == ToolStatus::Running;
+        let key = if runs { format!("runs/{item_id}") } else { format!("tool/{item_id}") };
+        if (runs || tool.cut) && self.fetched.insert(key) {
+            let thread_id = thread_id.clone();
+            self.store.update(cx, |store, _| store.send(Command::LoadToolCall { thread_id, item_id }));
+        }
+        let mut asks = false;
+        for (index, part) in tool.parts.iter().enumerate().filter(|(_, part)| part.is_uncoloured()) {
+            asks |= self.requested_highlight.insert(format!("{row_id}/{index}/{}", part.text.len()));
+        }
+        if asks {
+            let row_ids = vec![row_id.to_string()];
+            self.store.update(cx, |store, _| store.send(Command::Highlight { thread_id, row_ids }));
+        }
+    }
+
+    /// Stops following what the tool call of a row that closed prints.
+    fn leave(&mut self, row_id: &str, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
         let Some(row) = model.row_index(row_id).and_then(|index| model.rows.get(index)) else { return };
-        let RowKind::Tool { tool } = &row.row.kind else { return };
-        let Some(thread_id) = model.thread_id.clone().filter(|_| tool.cut) else { return };
-        let item_id = row.row.item.clone();
-        if !self.fetched.insert(format!("tool/{item_id}")) {
-            return;
+        let (Some(thread_id), item_id) = (model.thread_id.clone(), row.row.item.clone()) else { return };
+        if self.fetched.remove(&format!("runs/{item_id}")) {
+            self.store.update(cx, |store, _| store.send(Command::LeaveToolCall { thread_id, item_id }));
         }
-        self.store.update(cx, |store, _| store.send(Command::LoadToolCall { thread_id, item_id }));
     }
 
     /// Fetches the turns of a gap row that shows, once for each of its ids.

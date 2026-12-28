@@ -1091,8 +1091,13 @@ pub enum Command {
         thread_id: String,
         row_id: String,
     },
-    /// Fetches the whole input and output of a tool row that came `cut`, as it opens.
+    /// A tool row is open: fetches the whole input and output of one that came `cut`, and follows what
+    /// one that runs prints until `LeaveToolCall`. Sent again each time such a row changes.
     LoadToolCall {
+        thread_id: String,
+        item_id: String,
+    },
+    LeaveToolCall {
         thread_id: String,
         item_id: String,
     },

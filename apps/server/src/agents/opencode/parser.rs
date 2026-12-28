@@ -536,6 +536,9 @@ impl Parser {
         if data["metadata"]["sessionID"].is_string() && data["metadata"]["status"] == "running" {
             output.clear();
         }
+        if let Some(code) = data["metadata"]["exit"].as_i64() {
+            events.push(AgentEvent::ToolExit { id: id.clone(), code: code as i32 });
+        }
         events.push(AgentEvent::ToolResult { id: id.clone(), output, is_error });
         if !images.is_empty() {
             events.push(AgentEvent::ToolImages { id, images });

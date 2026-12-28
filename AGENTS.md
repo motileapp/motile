@@ -271,7 +271,8 @@ for tests. `api.rs` is the JSON the client and the core exchange.
 - `terminal.rs`: a thread's terminal a view shows, as `terminal` events with what changed of it.
 - `screen.rs`: a watched server's screen: its state as `screen` events, its frames to the client's
   decoder by a way of their own (`motile_screen_frames`), not as JSON.
-- `render/`: transcripts as rows ready to draw. `render/openui/` runs the programs and resolves
+- `render/`: transcripts as rows ready to draw. `tool_parts.rs` is what an opened tool call shows,
+  `shell.rs` finds the scripts inside a command and `ansi.rs` reads an output's colours. `render/openui/` runs the programs and resolves
   them into the trees the clients draw; `canvas/` lays out charts and drawings, `map.rs` the map's
   camera. The golden trees are `fixtures/openui` (`OPENUI_BLESS=1` rewrites them). After changing
   the types or the font, run `scripts/ui-types.sh` and `scripts/lucide-names.mjs`.
@@ -524,6 +525,8 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "send the screenshot along the way" | Makes an image, sends it with `send_to_user`, runs the tests and ends with a short reply |
 | "show the logo" | Writes an SVG and shows it |
 | "point at the files" | Writes `lib/greeting.py`, `cd`s into a style guide outside its folder, and answers with links to them and their lines, paths in code, a bare file name found by searching, a path of no file and a link that opens nothing, which show as file chips and text |
+| "try every tool" | Writes a file with a heredoc, runs scripts inside commands, fails a command, reads a file, asks an MCP server and prints a long log in colours, for what an opened tool call shows (Claude Code) |
+| "watch the tests" | Runs a command that prints a test every tenth of a second, `FAKE_AGENT_PRINTS` of them, and fails (Codex) |
 | "show the icons" | Writes three 24-point SVG icons drawn in `currentColor`, a black one and a white one, and shows them on lines of their own |
 | "show the recording" | Shows a video with its preview image |
 | "send the report" | Sends a file to download |

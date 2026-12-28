@@ -4174,7 +4174,10 @@ class AppStore(private val context: Context) {
             val attached = (attachmentsByKey[key] ?: emptyList()) + back
             attachmentsByKey = if (attached.isEmpty()) attachmentsByKey - key else attachmentsByKey + (key to attached)
             message.runsWith?.let { runsWith -> anyThread(key)?.let { pick(runsWith, it) } }
-            if (ofThread) composerFocus += 1 else sideChats.focus()
+            when {
+                ofThread -> if (selectedThread?.id == key) focusComposer()
+                model.threadID == key -> sideChats.focus()
+            }
         })
     }
 

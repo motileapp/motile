@@ -119,6 +119,10 @@ struct TranscriptRepresentable {
             guard let threadID = model.threadID else { return }
             store.core.send("load_tool_call", ["thread_id": threadID, "item_id": itemID])
         }
+        view.onLeaveToolCall = { itemID in
+            guard let threadID = model.threadID else { return }
+            store.core.send("leave_tool_call", ["thread_id": threadID, "item_id": itemID])
+        }
         if !ofAgent && page == nil {
             view.onLoadGap = { rowID in
                 guard let threadID = model.threadID else { return }

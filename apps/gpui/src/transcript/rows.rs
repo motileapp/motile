@@ -22,6 +22,7 @@ use super::kit::{GrowthFade, RowButton, Shimmer, Sideways, TailLine, dashed_divi
 use super::model::RowModel;
 use super::prose::{self, CodeBox, ParaStyle, ProseBlock, TableCell, TextPara};
 use super::sender::{BotAvatar, SenderAvatar, agent_of};
+use super::tool_parts::{PartContext, tool_part};
 use super::view::{LitMedia, TranscriptView};
 use crate::models::{AttachedFile, ShownIn, duration, elapsed};
 use crate::panel::state::PanelTab;
@@ -117,6 +118,11 @@ pub struct RowContext {
     pub in_bubble: bool,
     /// The image or the video Show in Chat lit, whose ring grows, holds, then shrinks away.
     pub lit_media: Option<LitMedia>,
+}
+
+/// What a part of an open tool row is known by among the opened rows.
+pub fn part_id(row_id: &str, index: usize) -> String {
+    format!("{row_id}/part/{index}")
 }
 
 /// What the text of a row is known by, so that a selection keeps to the row.
@@ -2147,41 +2153,6 @@ struct ToolLine {
     open: bool,
 }
 
-/// What opening a tool call shows: the input, then what came back, with the colours of each.
-fn tool_detail(tool: &Tool, c: &Colors) -> Vec<(String, Hsla)> {
-    let mut parts = Vec::new();
-    if !tool.input.is_empty() {
-        if tool.input_language == "diff" {
-            for (index, line) in tool.input.split('\n').enumerate() {
-                let color = if line.starts_with('+') {
-                    c.syntax[10]
-                } else if line.starts_with('-') {
-                    c.syntax[11]
-                } else {
-                    c.foreground
-                };
-                parts.push((if index == 0 { line.to_string() } else { format!("\n{line}") }, color));
-            }
-        } else {
-            parts.push((tool.input.clone(), c.foreground));
-        }
-    }
-    if let Some(output) = tool.output.as_ref().filter(|output| !output.is_empty()) {
-        if !parts.is_empty() {
-            parts.push(("\n\n".into(), c.muted_foreground));
-        }
-        // The first lines of long output; the rest is in the transcript on the server.
-        let lines: Vec<&str> = output.split('\n').collect();
-        let clipped = if lines.len() > 60 {
-            format!("{}\n… {} more lines", lines[..60].join("\n"), lines.len() - 60)
-        } else {
-            output.clone()
-        };
-        parts.push((clipped, if tool.status == ToolStatus::Failed { c.destructive } else { c.muted_foreground }));
-    }
-    parts
-}
-
 /// What opening a question shows: each question over its answer, which stands in under it.
 fn answers(tool: &Tool, c: &Colors) -> Div {
     let skipped = tool.status == ToolStatus::Failed;
@@ -2201,29 +2172,48 @@ fn answers(tool: &Tool, c: &Colors) -> Div {
 
 /// The box under an open tool row, with its detail. It starts where the row's title does.
 fn detail_box(inset: f32, detail: impl IntoElement, cx: &App) -> Div {
-    let c = colors(cx);
+    bare_detail_box(inset, cx).px(px(12.)).py(px(8.)).child(detail)
+}
+
+/// The box without room around what it holds, as the parts of a tool call have their own.
+fn bare_detail_box(inset: f32, cx: &App) -> Div {
     div()
         .ml(px(inset + IconSize::Md.side() + TOOL_ICON_GAP))
         .mt(px(3.))
         .mb(px(6.))
-        .px(px(12.))
-        .py(px(8.))
-        .bg(c.background_secondary)
-        .rounded(px(8.))
-        .child(detail)
+        .bg(colors(cx).background_secondary)
+        .rounded(px(Radius::MD))
 }
 
-/// A tool call's input and output, in the code font.
-fn tool_detail_text(row_id: &str, parts: Vec<(String, Hsla)>, key: u64) -> Div {
-    let text: String = parts.iter().map(|(part, _)| part.as_str()).collect();
-    let runs = parts
-        .iter()
-        .filter(|(part, _)| !part.is_empty())
-        .map(|(part, color)| run(part.len(), font(theme::mono_font(), FontWeight::NORMAL, false), *color))
-        .collect();
-    text_box(TextSize::Xs, theme::CODE_LINE_HEIGHT).child(
-        crate::ui::rich_text::RichText::with_runs(SharedString::from(format!("{row_id}-detail")), text, runs).row(key),
-    )
+/// What opening a tool call shows: its parts, one under the other.
+fn detail_parts(
+    row_id: &str,
+    tool: &Tool,
+    width: f32,
+    ctx: &RowContext,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let last = tool.parts.len().saturating_sub(1);
+    let mut parts = Vec::new();
+    for (index, part) in tool.parts.iter().enumerate() {
+        let id = part_id(row_id, index);
+        let (view, toggled, row) = (ctx.view.clone(), id.clone(), row_id.to_string());
+        let part_ctx = PartContext {
+            key: row_key(row_id),
+            width,
+            open: ctx.expanded.contains(&id),
+            running: tool.status == ToolStatus::Running,
+            first: index == 0,
+            last: index == last && tool.images.is_empty(),
+            toggle: Rc::new(move |cx| {
+                let _ = view.update(cx, |view, cx| view.toggle_part(&toggled, &row, cx));
+            }),
+            id,
+        };
+        parts.push(tool_part(part, &part_ctx, window, cx));
+    }
+    parts
 }
 
 /// A tool call or the agent's thinking: one line, which opens to show the detail. A running
@@ -2251,8 +2241,8 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
             if expanded_here && asks {
                 detail = Some(detail_box(inset, answers(tool, c), cx));
             } else if expanded_here {
-                let parts = tool_detail(tool, c);
-                let text = (!parts.is_empty()).then(|| tool_detail_text(&row_id, parts, row_key(&row_id)));
+                let width = ctx.width - inset - IconSize::Md.side() - TOOL_ICON_GAP;
+                let parts = detail_parts(&row_id, tool, width, ctx, window, cx);
                 let images: Vec<AnyElement> = tool
                     .images
                     .iter()
@@ -2274,8 +2264,9 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
                         crate::media::picture_box(shown, ctx, window, cx)
                     })
                     .collect();
-                let shown = div().flex().flex_col().gap(px(10.)).children(text).children(images);
-                detail = Some(detail_box(inset, shown, cx));
+                let pictures = (!images.is_empty())
+                    .then(|| div().flex().flex_col().gap(px(10.)).px(px(12.)).py(px(8.)).children(images));
+                detail = Some(bare_detail_box(inset, cx).children(parts).children(pictures));
             }
             ToolLine {
                 symbol: Some(icons::tool_symbol(tool.icon)),
@@ -2286,7 +2277,7 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
                 // A call whose server is out of reach has no start: it may not run anymore.
                 running: tool.status == ToolStatus::Running && tool.started_at.is_some(),
                 started_at: tool.started_at,
-                opens: asks || !tool.input.is_empty() || tool.output.is_some() || !tool.images.is_empty(),
+                opens: asks || !tool.parts.is_empty() || !tool.images.is_empty(),
                 open: false,
             }
         }
