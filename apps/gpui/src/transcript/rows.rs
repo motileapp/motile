@@ -3784,6 +3784,7 @@ mod tests {
                 deleting: false,
                 children: None,
                 moved: None,
+                moving_to: None,
                 read_only: false,
                 out_of_reach: false,
                 long: false,

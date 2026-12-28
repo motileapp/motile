@@ -83,6 +83,8 @@ struct ComposerView: View {
             WaitingStrip(approval: approval, count: activity.approvals.count)
         } else if scope != .main {
             EmptyView()
+        } else if let thread = store.selectedThread, let moving = thread.moving {
+            MovingStrip(thread: thread, moving: moving)
         } else if let group = store.selectedGroup, let answering = store.composerAnswering {
             AnsweringStrip(answering: answering, faces: group.faces.filter { answering.bots.contains($0.botID) })
         } else if let thread = store.selectedThread, !thread.dialogs.isEmpty {

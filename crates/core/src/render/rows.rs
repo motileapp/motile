@@ -16,8 +16,8 @@ use motile_protocol::quotes;
 use motile_protocol::thread_links;
 use motile_protocol::wire::{
     Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, ModelInfo,
-    PLAN_TOOL, QUESTION_TOOL, Queued, RunOutcome, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt,
-    ToolCall, ToolStatus, TurnChanges, is_pull_request_news,
+    Moving, PLAN_TOOL, QUESTION_TOOL, Queued, RunOutcome, ServerReason, SideChatMention, SkillMention, Thread,
+    ThreadAt, ToolCall, ToolStatus, TurnChanges, is_pull_request_news,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -589,6 +589,29 @@ impl Moved {
     }
 }
 
+/// Where a thread goes that its agent moves to another server and isn't there yet.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct MovingTo {
+    /// "Moving to workshop once this turn ends", "Moving to workshop".
+    pub label: String,
+    /// It is on its way, and takes no messages. Else it waits for the turn to end.
+    pub under_way: bool,
+    pub server_id: String,
+    pub server: String,
+}
+
+impl MovingTo {
+    pub fn of(thread: &Thread, server_name: impl Fn(&str) -> String) -> Option<Self> {
+        let Moving { to, under_way } = thread.moving.clone()?;
+        let server = server_name(&to);
+        let label = match under_way {
+            true => format!("Moving to {server}"),
+            false => format!("Moving to {server} once this turn ends"),
+        };
+        Some(Self { label, under_way, server_id: to, server })
+    }
+}
+
 /// The servers a transcript names, and where its thread went on or came from.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Places {
@@ -707,7 +730,7 @@ impl AskCard {
     fn words(&self) -> (String, &'static str, &'static str) {
         match self {
             Self::Link { from_name, to_name, .. } => (format!("Link {from_name} to {to_name}"), "Link", "Refuse"),
-            Self::Move { to_name, .. } => (format!("Move to {to_name}"), "Move", "Keep here"),
+            Self::Move { to_name, .. } => (format!("Move to {to_name}"), "Move", "Keep Here"),
         }
     }
 
@@ -5913,7 +5936,7 @@ mod tests {
         let input = serde_json::json!({"to": "w", "linked": false});
         let approval = Approval { id: "r2".into(), tool_name: MOVE_ASK_TOOL.into(), input: input.to_string() };
         let waiting = transcript.waiting(&approval);
-        assert_eq!((waiting.title.as_str(), waiting.allow, waiting.refuse), ("Move to workshop", "Move", "Keep here"));
+        assert_eq!((waiting.title.as_str(), waiting.allow, waiting.refuse), ("Move to workshop", "Move", "Keep Here"));
         let card = serde_json::to_value(&waiting.card).unwrap();
         assert_eq!(
             (&card["kind"], &card["from_name"], &card["links_first"]),

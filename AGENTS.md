@@ -537,7 +537,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "ask another server" | Lists the servers with `list_servers`, starts an agent on the first one its server links to that looks over greet.py, waits for it and says what it found (Claude Code) |
 | "list the other server's projects" | Lists the projects of the first other server (Claude Code) |
 | "ask an unlinked server" | Lists the projects of the first server its server doesn't link to, which asks the user to link them first (Claude Code) |
-| "move to the other server" | Asks to move its thread to the first other server with `move_thread`, and ends (Claude Code) |
+| "move to the other server" | Asks to move its thread to the first other server with `move_thread`, and ends; "slowly" has it run the tests for a while first (Claude Code) |
 | "ask three agents" | Starts three agents through `start_agent`, the last of which fails (Claude Code) |
 | "ask sixty agents" | Starts fifty-four agents that say hello and six that look over greet.py slowly, through `start_agent` (Claude Code) |
 | "ask a supervised agent" | Starts a supervised agent that runs greet.py, which waits for the user's approval (Claude Code) |

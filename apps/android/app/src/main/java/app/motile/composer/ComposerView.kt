@@ -172,6 +172,7 @@ fun ComposerView(modifier: Modifier = Modifier) {
                                 OfflineStrip(store.server(thread.serverID))
                             thread != null && approval != null -> WaitingStrip(approval, activity.approvals.size, Modifier.weight(1f, fill = false))
                             !main -> {}
+                            thread != null && thread.moving != null -> MovingStrip(thread, thread.moving)
                             group != null && answering != null -> AnsweringStrip(answering, group.faces.filter { it.botID in answering.bots })
                             thread != null && thread.dialogs.isNotEmpty() -> DialogStrip(thread)
                             waitingChild != null && waitingText != null -> ChildrenStrip(waitingText, waitingChild, children.waiting.size)

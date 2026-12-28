@@ -68,6 +68,11 @@ data class ServerLinks(
 /** The thread the move sheet is open for, and the server picked first. */
 data class MoveChoice(val threadID: String, val to: String? = null)
 
+/** Where a thread goes: "Moving to workshop once this turn ends", or on its way there. */
+data class MovingThread(val label: String, val underWay: Boolean) {
+    constructor(json: JSON) : this(json.string("label"), json.bool("under_way"))
+}
+
 /** A thread moved to another server, or came from one: "Moved to workshop", and the thread there. */
 data class MovedThread(val label: String, val to: Boolean, val serverID: String, val server: String, val threadID: String) {
     companion object {

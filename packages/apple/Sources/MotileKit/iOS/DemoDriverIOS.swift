@@ -45,6 +45,7 @@ import UserNotifications
 ///     rotate left|right|portrait        turns the phone to the left, its island then on the left, or the right
 ///     usage activity|cost|tokens|limits  picks a tab of the usage sheet: cost and tokens are Spend
 ///     answer <allow|refuse>             answers the first approval
+///     answer move <allow|refuse>        answers the first approval's move card
 ///     gateway sign-in claude|codex        starts signing an account in on the gateway
 ///     gateway code <code>                 finishes Claude's sign-in with the code
 ///     view [n]|close                    opens the thread's images in the viewer, at the nth, or closes it
@@ -503,6 +504,7 @@ enum DemoDriver {
             scene?.requestGeometryUpdate(.iOS(interfaceOrientations: orientations))
         case "answer":
             guard let approval = store.activity.approvals.first else { return }
+            if rest.hasPrefix("move ") { return store.answerMove(approval, allow: rest == "move allow") }
             store.answer(approval, allow: rest == "allow")
         case "pick":
             guard let asking = store.asking, let option = store.question(asking).options.first(where: { $0.label == rest }) else { return }
