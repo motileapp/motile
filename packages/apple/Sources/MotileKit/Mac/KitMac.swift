@@ -1048,6 +1048,74 @@ final class SidewaysScrollView: NSScrollView {
     }
 }
 
+/// Shows what is wider or taller than its box and scrolls it both ways.
+final class BoxScrollView: NSScrollView {
+    /// Whether the gesture under way scrolls the box rather than the transcript, as it set out.
+    private var takesGesture: Bool?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        drawsBackground = false
+        hasHorizontalScroller = true
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        scrollerStyle = .overlay
+        horizontalScrollElasticity = .none
+        verticalScrollElasticity = .none
+        automaticallyAdjustsContentInsets = false
+        contentView.drawsBackground = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private var most: CGPoint {
+        let size = documentView?.frame.size ?? .zero
+        return CGPoint(x: max(0, size.width - contentView.bounds.width), y: max(0, size.height - contentView.bounds.height))
+    }
+
+    var isAtEnd: Bool { contentView.bounds.minY >= most.y - 2 }
+
+    func setContent(_ view: NSView, size: NSSize) {
+        if documentView !== view { documentView = view }
+        tile()
+        view.frame = NSRect(origin: .zero, size: size)
+        let shown = contentView.bounds.origin
+        scroll(to: CGPoint(x: min(shown.x, most.x), y: min(shown.y, most.y)))
+    }
+
+    func rewind() { scroll(to: .zero) }
+
+    func scrollToEnd() { scroll(to: CGPoint(x: contentView.bounds.minX, y: most.y)) }
+
+    private func scroll(to point: CGPoint) {
+        guard point != contentView.bounds.origin else { return }
+        contentView.scroll(to: point)
+        reflectScrolledClipView(contentView)
+    }
+
+    /// Whether there is more the way the event scrolls.
+    private func scrolls(_ event: NSEvent) -> Bool {
+        let (x, y) = (event.scrollingDeltaX, event.scrollingDeltaY)
+        let shown = contentView.bounds.origin
+        if abs(x) > abs(y) { return most.x > 0 }
+        return y > 0 ? shown.y > 0.5 : shown.y < most.y - 0.5
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        // A wheel that isn't a gesture says where it goes with every notch.
+        if event.phase.isEmpty && event.momentumPhase.isEmpty || event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            takesGesture = nil
+        }
+        if takesGesture == nil, event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { takesGesture = scrolls(event) }
+        guard takesGesture == true else {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        super.scrollWheel(with: event)
+    }
+}
+
 /// The scroll view the transcript's rows are in, as the transcript drives it.
 final class TranscriptScroller: NSView {
     let document = FlippedView()

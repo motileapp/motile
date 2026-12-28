@@ -20,6 +20,7 @@ pub mod rows;
 pub mod selection_bar;
 pub mod sender;
 pub mod thread_links;
+pub mod tool_parts;
 pub mod view;
 
 use gpui_kit::*;

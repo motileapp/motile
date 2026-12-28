@@ -179,10 +179,19 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
         store.core.send("load_gap", mapOf("thread_id" to threadID, "row_id" to id))
     }
 
-    /** Fetches the whole input and output of the item's tool call, which came cut. */
-    fun loadToolCall(itemID: String) {
+    /** Completes an open tool row: fetches the rest of one that came cut, follows what one that runs prints, and asks for the colours it has none of yet. */
+    fun complete(row: RowModel, tool: ToolContent) {
         val threadID = model.threadID ?: return
-        store.core.send("load_tool_call", mapOf("thread_id" to threadID, "item_id" to itemID))
+        if (tool.cut || tool.status == ToolContent.Status.Running) {
+            store.core.send("load_tool_call", mapOf("thread_id" to threadID, "item_id" to row.itemID))
+        }
+        if (tool.parts.any { it.uncoloured }) store.core.send("highlight", mapOf("thread_id" to threadID, "row_ids" to listOf(row.id)))
+    }
+
+    /** Stops following what a running call prints. */
+    fun leaveToolCall(itemID: String) {
+        val threadID = model.threadID ?: return
+        store.core.send("leave_tool_call", mapOf("thread_id" to threadID, "item_id" to itemID))
     }
 
     /** Opens or closes a folder among a turn's changed files. */

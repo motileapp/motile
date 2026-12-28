@@ -88,7 +88,7 @@ private val TERMINAL_INSET = 4.dp
 /** How long a size has to last before the server is told it, so a keyboard that slides in doesn't resize the terminal on the way. */
 private const val RESIZE_SETTLE_MS = 150L
 /** How strong dim text is. */
-private const val DIM_ALPHA = 0.6f
+internal const val DIM_ALPHA = 0.6f
 
 /** The Terminal tab: a shell of the thread's server in the thread's folder, watched while it is in view. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -174,7 +174,7 @@ private fun rememberTerminalMetrics(fontSize: Float): TerminalMetrics {
 }
 
 /** The colours of the theme's palette as the terminal's 256, with its foreground and background. */
-private class TerminalColors(palette: Palette) {
+internal class TerminalColors(palette: Palette) {
     val foreground = palette.foreground.toArgb()
     val background = palette.background.toArgb()
     val selection = palette.terminalSelection.toArgb()

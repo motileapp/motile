@@ -6,6 +6,9 @@ use std::time::Duration;
 /// Blocks that finish sooner than this after the last ones wait and go together.
 pub const DELIVER_EVERY: Duration = Duration::from_millis(400);
 
+/// What a watched command prints within this goes together.
+pub const PRINT_EVERY: Duration = Duration::from_millis(200);
+
 /// How much of `text`, from its start, is finished: paragraphs closed by a blank line, list
 /// items and what precedes a heading or a code block, and inside a code block every whole line.
 pub fn settled_len(text: &str) -> usize {

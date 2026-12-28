@@ -4282,7 +4282,9 @@ final class AppStore {
             let attached = (self.attachmentsByKey[key] ?? []) + back
             self.attachmentsByKey[key] = attached.isEmpty ? nil : attached
             if let runsWith = message.runsWith, let thread = self.anyThread(key) { self.pick(runsWith, for: thread) }
-            self.composerFocus += 1
+            if let sideChat = self.sideChat, sideChat.threadID == key { return self.focusComposer(.sideChat(sideChat)) }
+            guard self.selectedThread?.id == key else { return }
+            self.focusComposer()
         })
     }
 

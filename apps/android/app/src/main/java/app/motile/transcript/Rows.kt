@@ -198,6 +198,9 @@ class RowModel(
     companion object {
         const val pendingID = "pending"
 
+        /** Between a row's id and a part's in what is open. */
+        const val PART = "/part/"
+
         fun parse(json: JSON): RowModel? {
             val underLine = json.bool("under_line")
             val bubble = json.obj("bubble")?.let { ChatBubble.of(it, underLine) }
@@ -564,25 +567,21 @@ class ToolContent(json: JSON) {
         "failed" -> Status.Failed
         else -> Status.Succeeded
     }
-    val input = json.string("input")
-    val inputLanguage = json.string("input_language")
-    val output = json.optionalString("output")
+    /** What opening the row shows, but for the questions and the images. */
+    val parts = json.objects("parts").map(::ToolPart).onEach { it.text.warm() }
     /** When it started, while it runs. */
     val startedAt = json.optionalDouble("started_at")
     /** The questions it asked the user, each with its answer: null until there is one, or when it was skipped. */
     val asked = json.objects("asked").map { Asked(it.string("question"), it.optionalString("answer")) }
     /** The images its result showed the agent. */
     val images = json.objects("images").map(::MediaContent)
-    /** The input and output are only their start; opening the row fetches the rest. */
+    /** The parts are only their start; opening the row fetches the rest. */
     val cut = json.bool("cut")
 
     class Asked(val question: String, val answer: String?)
 
     val symbol: Symbol get() = symbol(icon)
-    val hasDetail: Boolean get() = input.isNotEmpty() || output != null || asked.isNotEmpty() || images.isNotEmpty()
-
-    /** What opening the row shows: the input, then what came back. The images go under it. */
-    val detail = Typeset { palette -> Typesetter.toolDetail(this, palette) }
+    val hasDetail: Boolean get() = parts.isNotEmpty() || asked.isNotEmpty() || images.isNotEmpty()
 
     companion object {
         fun symbol(icon: String): Symbol = when (icon) {
@@ -597,13 +596,6 @@ class ToolContent(json: JSON) {
             "question" -> Symbol.MessageCircleQuestionMark
             "todo" -> Symbol.ListChecks
             else -> Symbol.Wrench
-        }
-
-        /** The first lines of long output; the rest is in the transcript on the server. */
-        fun clipped(output: String): String {
-            val lines = output.split("\n")
-            if (lines.size <= 60) return output
-            return lines.take(60).joinToString("\n") + "\n… ${lines.size - 60} more lines"
         }
     }
 }

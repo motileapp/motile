@@ -1093,8 +1093,9 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// 7: a dialog the server told the agent of. 8: the files of the thread's folder a reply points at.
 /// 9: the home and the ghost shapes of a bot's face. 10: the scroll and the spool shapes. 11: the face
 /// of a bot that asks with ask_bot, and the bot a notice of its reply is of. 12: the effort an agent
-/// that acts from another thread ran at. 14: forks and what was merged back of them.
-pub const ITEMS_FORMAT: u32 = 14;
+/// that acts from another thread ran at. 14: forks and what was merged back of them. 15: the exit codes
+/// of commands.
+pub const ITEMS_FORMAT: u32 = 15;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -1506,6 +1507,9 @@ pub struct ToolCall {
     /// `Request::ToolCall` fetches it whole.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
+    /// What the command ended with, when its agent says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 impl ToolCall {
@@ -1768,6 +1772,12 @@ pub enum Request {
     },
     /// The tool call of the item in full, as `Item` answers.
     ToolCall {
+        thread_id: String,
+        item_id: String,
+    },
+    /// `ToolCall` for one that still runs: after its `Item`, what it prints comes as `ToolOutput`
+    /// until it ends.
+    WatchToolCall {
         thread_id: String,
         item_id: String,
     },
@@ -5411,6 +5421,11 @@ pub enum Message {
         #[serde(skip)]
         whole: Option<Box<Item>>,
     },
+    /// More of what a running tool call printed, for the clients that watch it.
+    ToolOutput {
+        id: String,
+        text: String,
+    },
     Activity {
         activity: Activity,
     },
@@ -5803,7 +5818,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (14, "543799c85104868a".to_string()),
+            (15, "11f79b430b3f662a".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

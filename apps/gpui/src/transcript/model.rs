@@ -831,7 +831,7 @@ impl Transcript {
                     true => HashSet::new(),
                     false => self.rows.iter().chain(&self.pending).map(|row| row.row.id.as_str()).collect(),
                 };
-                self.expanded.retain(|id| shown.contains(id.as_str()));
+                self.expanded.retain(|id| shown.contains(id.split("/part/").next().unwrap_or_default()));
             }
             if std::mem::take(&mut self.keeps_rows) {
                 self.activity = std::mem::take(&mut self.opened_activity);

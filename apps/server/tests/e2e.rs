@@ -1208,6 +1208,7 @@ fn lengthen(store: &Store, thread_id: &str, turns: u64) -> u64 {
                     agent: None,
                     decided_by: Actor::Unknown,
                     cut: false,
+                    exit_code: None,
                 },
             });
         }
@@ -3259,6 +3260,50 @@ async fn a_message_codex_refuses_as_its_turn_ends_starts_the_next_turn() {
     );
     assert_eq!(transcript.texts().len(), 2, "both messages were answered");
     assert_eq!(harness.recorded_turns().len(), 1, "the process that worked takes the message");
+}
+
+#[tokio::test]
+async fn a_command_that_runs_is_followed_as_it_prints_until_it_ends() {
+    let harness = Harness::start_with(fixture(Agent::Codex), "0", &[("FAKE_AGENT_PRINTS", "12")]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Codex).await.unwrap();
+    let new_thread = NewThread { access: AgentAccess::Full, ..new_thread };
+    let thread_id = send(&connection, None, Some(new_thread), "Watch the tests").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let item_id = loop {
+        let call = transcript.items.iter().find(|item| matches!(item.kind, ItemKind::Tool { .. }));
+        if let Some(call) = call {
+            break call.id.clone();
+        }
+        transcript.apply(next(&mut follow).await);
+    };
+
+    let watch = Request::WatchToolCall { thread_id: thread_id.clone(), item_id: item_id.clone() };
+    let mut watched = connection.follow(&watch).await.unwrap();
+    let call_of = |message: Message| match message {
+        Message::Item { item: Item { kind: ItemKind::Tool { call }, .. } } => call,
+        other => panic!("not the tool call: {other:?}"),
+    };
+    let call = call_of(next(&mut watched).await);
+    assert_eq!(call.status, ToolStatus::Running);
+    let mut printed = call.output.unwrap_or_default();
+    let mut pieces = 0;
+    let ended = loop {
+        match next(&mut watched).await {
+            Message::ToolOutput { id, text } => {
+                assert_eq!(id, item_id);
+                printed.push_str(&text);
+                pieces += 1;
+            }
+            message => break call_of(message),
+        }
+    };
+    assert!(pieces > 1, "it came in {pieces} pieces");
+    assert_eq!((ended.status, ended.exit_code), (ToolStatus::Failed, Some(101)));
+    let output = ended.output.unwrap();
+    assert!(output.starts_with(&printed) && printed.contains("case_000"), "{printed}");
+    assert!(watched.next().await.unwrap().is_none(), "nothing comes after its end");
 }
 
 /// A thread of Antigravity's that looks over greet.py until it is written to.

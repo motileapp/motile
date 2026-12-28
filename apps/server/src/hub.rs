@@ -107,6 +107,8 @@ const UPDATES_BUFFER: usize = 4096;
 const ROOT_BYPASS_REFUSAL: &str = "cannot be used with root/sudo privileges";
 /// Streamed text is written to disk at most this often, and when its block ends.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
+/// What a running tool call prints is kept up to this many bytes, the latest of it.
+const MOST_PRINTED: usize = 512 * 1024;
 /// How long a branch's pull request is taken as known before GitHub is asked again.
 pub const PULL_REQUEST_FRESH: Duration = Duration::from_secs(60);
 /// How long the pull requests are taken as current while no client is connected to show them.
@@ -503,6 +505,10 @@ struct Live {
     open: HashMap<String, Item>,
     /// Open items whose latest text isn't on disk yet.
     unsaved: HashSet<String>,
+    /// Told when a running tool call prints and when one ends, for those that watch one.
+    printed: watch::Sender<()>,
+    /// How many bytes were let go from the start of what a running tool call printed.
+    unprinted: HashMap<String, usize>,
     last_flush: Instant,
     /// Streamed text that isn't a finished block yet, by item.
     held: HashMap<String, String>,
@@ -2605,10 +2611,43 @@ impl Hub {
         let (store, id, item_id) = (self.store.clone(), thread_id.to_string(), item_id.to_string());
         let item = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
             live.flush(&store)?;
-            store.item(&id, &item_id)?.context("That tool call is no longer in the thread.")
+            // What a running call printed isn't stored yet.
+            match live.open.get(&item_id) {
+                Some(item) => Ok(item.clone()),
+                None => store.item(&id, &item_id)?.context("That tool call is no longer in the thread."),
+            }
         })
         .await??;
         Ok(Message::Item { item })
+    }
+
+    /// Told as the thread's running tool calls print and end.
+    pub async fn watch_printed(&self, thread_id: &str) -> anyhow::Result<watch::Receiver<()>> {
+        Ok(self.live_or(thread_id, "That thread no longer exists.").await?.printed.subscribe())
+    }
+
+    /// What the running tool call printed past the first `known` bytes, and how many that makes.
+    /// `None` once it has ended, or when some of it was let go: the call is then read again.
+    pub async fn printed_after(&self, thread_id: &str, item_id: &str, known: usize) -> Option<(String, usize)> {
+        let live = self.live_or(thread_id, "That thread no longer exists.").await.ok()?;
+        let ItemKind::Tool { call } = &live.open.get(item_id)?.kind else { return None };
+        let start = known.checked_sub(live.unprinted.get(item_id).copied().unwrap_or_default())?;
+        let output = call.output.as_deref().unwrap_or_default();
+        let more = output.get(start..).filter(|_| call.status == ToolStatus::Running)?;
+        Some((more.to_string(), known + more.len()))
+    }
+
+    /// The tool call, and how many bytes it has printed so far.
+    pub async fn printing(&self, thread_id: &str, item_id: &str) -> anyhow::Result<(Item, usize)> {
+        let live = self.live_or(thread_id, "That thread no longer exists.").await?;
+        let dropped = live.unprinted.get(item_id).copied().unwrap_or_default();
+        let item = match live.open.get(item_id) {
+            Some(item) => item.clone(),
+            None => self.store.item(thread_id, item_id)?.context("That tool call is no longer in the thread.")?,
+        };
+        let ItemKind::Tool { call } = &item.kind else { bail!("That isn't a tool call.") };
+        let printed = dropped + call.output.as_ref().map_or(0, String::len);
+        Ok((item, printed))
     }
 
     /// How many images and videos the thread's own items show and the items that show those
@@ -6909,7 +6948,7 @@ impl Hub {
         });
         // Streamed text changes nothing the agent that started the thread sees, unless it starts a reply.
         let streams_only = live.stored.thread.started_from().is_some()
-            && events.iter().all(|event| matches!(event, AgentEvent::TextDelta { .. }));
+            && events.iter().all(|event| matches!(event, AgentEvent::TextDelta { .. } | AgentEvent::ToolOutput { .. }));
         let seen = streams_only.then(|| children::seen_by_parent(live)).flatten();
         for event in events {
             let ended = ended_tool(&event);
@@ -6953,6 +6992,7 @@ impl Hub {
                 | AgentEvent::TextStarted { .. }
                 | AgentEvent::TextDelta { .. }
                 | AgentEvent::Text { .. }
+                | AgentEvent::ToolOutput { .. }
                 | AgentEvent::Usage { .. }
         );
         if !more_text {
@@ -7016,6 +7056,8 @@ impl Hub {
                 live.tool_input(store, id, name, input)?
             }
             AgentEvent::ToolResult { id, output, is_error } => live.tool_result(store, id, output, is_error)?,
+            AgentEvent::ToolOutput { id, text } => live.tool_output(&id, &text),
+            AgentEvent::ToolExit { id, code } => live.tool_exit(&id, code),
             AgentEvent::ToolImages { id, images } => live.tool_images(store, id, images)?,
             AgentEvent::Tool { mut call } => {
                 live.set_thinking(false);
@@ -7662,6 +7704,8 @@ impl Live {
             readable,
             open: HashMap::new(),
             unsaved: HashSet::new(),
+            printed: watch::Sender::new(()),
+            unprinted: HashMap::new(),
             last_flush: Instant::now(),
             held: HashMap::new(),
             last_delivery: None,
@@ -7762,6 +7806,7 @@ impl Live {
             agent: None,
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         });
         if allow {
             input["answers"] = serde_json::json!(answers);
@@ -8069,6 +8114,29 @@ impl Live {
         self.upsert(store, id, ItemKind::Tool { call })
     }
 
+    fn tool_exit(&mut self, id: &str, code: i32) {
+        if let Some(Item { kind: ItemKind::Tool { call }, .. }) = self.open.get_mut(id) {
+            call.exit_code = Some(code);
+        }
+    }
+
+    /// Takes in what a running tool call printed, for those that watch it. It is stored with the call,
+    /// once that ends.
+    fn tool_output(&mut self, id: &str, text: &str) {
+        let Some(Item { kind: ItemKind::Tool { call }, .. }) = self.open.get_mut(id) else { return };
+        if call.status != ToolStatus::Running {
+            return;
+        }
+        let output = call.output.get_or_insert_default();
+        output.push_str(text);
+        if output.len() > MOST_PRINTED {
+            let dropped = output.ceil_char_boundary(output.len() - MOST_PRINTED / 2);
+            output.drain(..dropped);
+            *self.unprinted.entry(id.to_string()).or_default() += dropped;
+        }
+        self.printed.send_modify(|_| {});
+    }
+
     /// Keeps the images a tool call's result showed the agent, which its row shows.
     fn tool_images(&mut self, store: &Store, id: String, images: Vec<ToolImage>) -> anyhow::Result<()> {
         let Some(call) = self.tool_call(&id) else { return Ok(()) };
@@ -8104,6 +8172,14 @@ impl Live {
             AgentEvent::ThinkingText { id, text } => self.upsert(store, id, ItemKind::Thinking { text }),
             AgentEvent::ToolInput { id, name, input } => self.tool_input(store, id, name, input),
             AgentEvent::ToolResult { id, output, is_error } => self.tool_result(store, id, output, is_error),
+            AgentEvent::ToolOutput { id, text } => {
+                self.tool_output(&id, &text);
+                Ok(())
+            }
+            AgentEvent::ToolExit { id, code } => {
+                self.tool_exit(&id, code);
+                Ok(())
+            }
             AgentEvent::ToolImages { id, images } => self.tool_images(store, id, images),
             AgentEvent::Tool { call } => self.upsert(store, call.id.clone(), ItemKind::Tool { call: *call }),
             _ => Ok(()),
@@ -8442,6 +8518,10 @@ impl Live {
         }
         self.unsaved.remove(&id);
         store.save_item(&self.stored.thread.id, &item)?;
+        if matches!(&item.kind, ItemKind::Tool { call } if call.status != ToolStatus::Running) {
+            self.unprinted.remove(&id);
+            self.printed.send_modify(|_| {});
+        }
         self.publish(Message::Items { items: vec![item] });
         Ok(())
     }
@@ -8996,6 +9076,12 @@ fn with_decision(mut kind: ItemKind, before: &ItemKind) -> ItemKind {
     {
         call.decided_by = known.decided_by.clone();
     }
+    // A command cut off as it ran ends without what it had printed.
+    if let (ItemKind::Tool { call }, ItemKind::Tool { call: known }) = (&mut kind, before)
+        && call.output.is_none()
+    {
+        call.output = known.output.clone();
+    }
     kind
 }
 
@@ -9031,6 +9117,7 @@ fn new_tool_call(id: String, name: String) -> ToolCall {
         agent: None,
         decided_by: Actor::Unknown,
         cut: false,
+        exit_code: None,
     }
 }
 

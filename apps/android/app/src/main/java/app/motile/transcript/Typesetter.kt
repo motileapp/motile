@@ -19,8 +19,11 @@ import androidx.compose.ui.unit.sp
 import app.motile.core.ChipKind
 import app.motile.core.JSON
 import app.motile.core.SkillSpan
+import app.motile.core.TerminalRun
 import app.motile.core.string
 import app.motile.core.objects
+import app.motile.panel.DIM_ALPHA
+import app.motile.panel.TerminalColors
 import app.motile.platform.Platform
 import app.motile.theme.Palette
 import app.motile.theme.TextSize
@@ -240,29 +243,57 @@ object Typesetter {
         }
     }
 
-    /** What opening a tool row shows: its input, removed lines red and added lines green in a diff, then what came back. */
-    fun toolDetail(tool: ToolContent, palette: Palette): AnnotatedString {
+    /** Removed lines in red and added lines in green. */
+    fun diff(text: String, palette: Palette): AnnotatedString {
+        val syntax = Theme.syntax(palette)
         val builder = AnnotatedString.Builder()
-        if (tool.input.isNotEmpty()) {
-            if (tool.inputLanguage == "diff") {
-                val syntax = Theme.syntax(palette)
-                tool.input.split("\n").forEachIndexed { index, line ->
-                    val color = when {
-                        line.startsWith("+") -> syntax[10]
-                        line.startsWith("-") -> syntax[11]
-                        else -> palette.foreground
-                    }
-                    builder.withColor(color) { (if (index == 0) "" else "\n") + line }
-                }
-            } else {
-                builder.withColor(palette.foreground) { tool.input }
+        text.split("\n").forEachIndexed { index, line ->
+            val color = when {
+                line.startsWith("+") -> syntax[10]
+                line.startsWith("-") -> syntax[11]
+                else -> palette.foreground
             }
+            builder.withColor(color) { (if (index == 0) "" else "\n") + line }
         }
-        val output = tool.output
-        if (!output.isNullOrEmpty()) {
-            if (builder.length > 0) builder.append("\n\n")
-            val color = if (tool.status == ToolContent.Status.Failed) palette.destructive else palette.mutedForeground
-            builder.withColor(color) { ToolContent.clipped(output) }
+        return builder.toAnnotatedString()
+    }
+
+    /**
+     * What a command printed, in the terminal's colours: `styles` is the start, the length, the text's and the background's
+     * colour and the style of each run, a colour one more than the terminal's.
+     */
+    fun printed(text: String, color: Color, styles: IntArray, palette: Palette): AnnotatedString {
+        val builder = AnnotatedString.Builder(text)
+        builder.addStyle(SpanStyle(color = color), 0, text.length)
+        if (styles.isEmpty()) return builder.toAnnotatedString()
+        val colors = TerminalColors(palette)
+        fun named(value: Int): Color? = if (value > 0) colors.of(value - 1)?.let(::Color) else null
+        for (index in 0..styles.size - 5 step 5) {
+            val start = styles[index]
+            val end = start + styles[index + 1]
+            if (start < 0 || end > text.length || start >= end) continue
+            fun has(flag: Int) = styles[index + 4] and flag != 0
+            var foreground = named(styles[index + 2]) ?: color
+            var background = named(styles[index + 3])
+            if (has(TerminalRun.INVERSE)) {
+                val swapped = background ?: palette.backgroundSecondary
+                background = foreground
+                foreground = swapped
+            }
+            if (has(TerminalRun.DIM)) foreground = foreground.copy(alpha = DIM_ALPHA)
+            val lines = listOfNotNull(
+                TextDecoration.Underline.takeIf { has(TerminalRun.UNDERLINE) }, TextDecoration.LineThrough.takeIf { has(TerminalRun.STRIKETHROUGH) },
+            )
+            builder.addStyle(
+                SpanStyle(
+                    color = foreground,
+                    background = background ?: Color.Unspecified,
+                    fontWeight = FontWeight.SemiBold.takeIf { has(TerminalRun.BOLD) },
+                    fontStyle = FontStyle.Italic.takeIf { has(TerminalRun.ITALIC) },
+                    textDecoration = if (lines.isEmpty()) null else TextDecoration.combine(lines),
+                ),
+                start, end,
+            )
         }
         return builder.toAnnotatedString()
     }

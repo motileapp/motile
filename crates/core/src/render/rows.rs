@@ -28,14 +28,13 @@ use crate::server_mentions::{self, KnownServer};
 
 use super::agents::{self, AgentState, AgentView, ThreadState, workflow_name};
 use super::computer_use;
-use super::highlight::{self, Incremental, Spans};
+use super::highlight::{self, COMMAND, Incremental, Spans};
 use super::markdown::{self, Block, ParaKind, Prose};
 use super::openui::UiRow;
+use super::tool_parts::{self, PartKind, ToolPart};
 use crate::bots::groups::MemberView;
 use crate::bots::pages;
 
-/// Tool output beyond this is cut; nobody reads more of it in a chat.
-const MAX_OUTPUT_CHARS: usize = 20_000;
 /// A turn that changed more files than this shows them with their folders closed.
 const OPEN_UP_TO_FILES: usize = 12;
 
@@ -852,10 +851,9 @@ pub struct Tool {
     /// What it acts on: the command, the file, the search.
     pub target: String,
     pub status: ToolStatus,
-    /// The input in full, shown when the row is opened.
-    pub input: String,
-    pub input_language: String,
-    pub output: Option<String>,
+    /// What it was given and what came back, shown when the row is opened.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ToolPart>,
     /// When it started, while it runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<f64>,
@@ -866,7 +864,7 @@ pub struct Tool {
     /// The images its result showed the agent, shown when the row is opened.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ToolImage>,
-    /// `input` and `output` are only their start: the client has `load_tool_call` fetch the rest
+    /// The parts are only their start: the client has `load_tool_call` fetch the rest
     /// when the row opens.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
@@ -1182,8 +1180,9 @@ impl Transcript {
             agent: None,
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         };
-        let tool = describe(&call, &self.cwd, 0.0);
+        let mut tool = describe(&call, &self.cwd, 0.0);
         let ask = approval.ask();
         let input: Value = serde_json::from_str(&approval.input).unwrap_or_default();
         let card = AskCard::of(approval, &input, &self.places);
@@ -1197,9 +1196,10 @@ impl Transcript {
                     ("The plan is ready".to_string(), String::new(), Spans::default(), "Implement", "Keep planning")
                 }
                 Ask::Question => ("Question".to_string(), String::new(), Spans::default(), "Answer", "Skip"),
-                Ask::Approval if matches!(tool.input_language.as_str(), "bash" | "powershell") => {
-                    let spans = highlight::highlight(&tool.input_language, &tool.input);
-                    (tool.name, tool.input, spans, "Allow", "Refuse")
+                Ask::Approval if runs_a_command(&tool) => {
+                    let command = tool.parts.swap_remove(0);
+                    let spans = highlight::highlight(&command.language, &command.text);
+                    (tool.name, command.text, spans, "Allow", "Refuse")
                 }
                 _ => {
                     let all = match approval.tool_name.as_str() {
@@ -1614,6 +1614,16 @@ impl Transcript {
                         });
                     }
                 }
+                RowKind::Tool { tool } => {
+                    for (index, part) in tool.parts.iter().enumerate().filter(|(_, part)| part.is_uncoloured()) {
+                        found.push(Uncoloured {
+                            row_id: row.id.clone(),
+                            para: Some(index),
+                            language: part.language.clone(),
+                            code: part.text.clone(),
+                        });
+                    }
+                }
                 _ => {}
             }
         }
@@ -1635,12 +1645,20 @@ impl Transcript {
         stored
     }
 
-    /// Stores the highlighting of code inside prose, and returns the row to show again.
+    /// Stores the highlighting of code inside prose or of a tool call's part, and returns the row to
+    /// show again.
     pub fn set_para_spans(&mut self, row_id: &str, para: usize, code: &str, spans: Spans) -> Option<Splice> {
         let row = self.rendered.iter_mut().flatten().find(|row| row.id == row_id)?;
-        let (RowKind::Prose { prose } | RowKind::Thinking { prose }) = &mut row.kind else { return None };
-        let ParaKind::Pre { code: current, spans: slot, .. } = &mut prose.paras.get_mut(para)?.kind else {
-            return None;
+        let (current, slot) = match &mut row.kind {
+            RowKind::Prose { prose } | RowKind::Thinking { prose } => match &mut prose.paras.get_mut(para)?.kind {
+                ParaKind::Pre { code, spans, .. } => (code, spans),
+                _ => return None,
+            },
+            RowKind::Tool { tool } => {
+                let part = tool.parts.get_mut(para)?;
+                (&mut part.text, &mut part.spans)
+            }
+            _ => return None,
         };
         if current != code {
             return None;
@@ -3639,18 +3657,14 @@ fn first_line(text: &str) -> String {
     if line.len() == text.trim().len() { line.to_string() } else { format!("{line} …") }
 }
 
-fn cap(text: &str) -> String {
-    if text.chars().count() <= MAX_OUTPUT_CHARS {
-        return text.to_string();
-    }
-    let kept: String = text.chars().take(MAX_OUTPUT_CHARS).collect();
-    format!("{kept}\n… the rest was cut")
-}
-
 fn diff(old: &str, new: &str) -> String {
     let removed = old.lines().map(|line| format!("-{line}"));
     let added = new.lines().map(|line| format!("+{line}"));
     removed.chain(added).collect::<Vec<_>>().join("\n")
+}
+
+fn runs_a_command(tool: &Tool) -> bool {
+    tool.parts.first().is_some_and(|part| part.kind == PartKind::Command)
 }
 
 /// `at` is when the call started. A call that started an agent runs for as long as that agent.
@@ -3664,16 +3678,29 @@ fn describe(call: &ToolCall, cwd: &str, at: f64) -> Tool {
     let path = short_path(&text("file_path"), cwd);
     let asked = if call.name == QUESTION_TOOL { answered(&input, call.output.as_deref()) } else { Vec::new() };
 
-    let (icon, verb, target, shown_input, input_language) = match call.name.as_str() {
+    let given = |input: Option<ToolPart>| -> Vec<ToolPart> {
+        input.into_iter().chain(tool_parts::result(call, &text("file_path"))).collect()
+    };
+
+    let (icon, verb, target, parts) = match call.name.as_str() {
         "Bash" => {
-            ("terminal", verb("Running", "Ran"), first_line(&text("command")), text("command"), "bash".to_string())
+            let command = text("command");
+            ("terminal", verb("Running", "Ran"), first_line(&command), tool_parts::command(call, COMMAND, &command))
         }
         "PowerShell" => {
             let command = text("command");
-            ("terminal", verb("Running", "Ran"), first_line(&command), command, "powershell".to_string())
+            (
+                "terminal",
+                verb("Running", "Ran"),
+                first_line(&command),
+                tool_parts::command(call, "powershell", &command),
+            )
         }
-        "Read" => ("file", verb("Reading", "Read"), path, String::new(), String::new()),
-        "Write" => ("edit", verb("Writing", "Wrote"), path, text("content"), language_of(&text("file_path"))),
+        "Read" => ("file", verb("Reading", "Read"), path, given(None)),
+        "Write" => {
+            let content = ToolPart::code(&language_of(&text("file_path")), &text("content"));
+            ("edit", verb("Writing", "Wrote"), path, given(content))
+        }
         "Edit" | "MultiEdit" | "NotebookEdit" => {
             let changes = match (input["edits"].as_array(), input["changes"].as_array()) {
                 (Some(edits), _) => edits
@@ -3692,58 +3719,50 @@ fn describe(call: &ToolCall, cwd: &str, at: f64) -> Tool {
                 }
                 (None, None) => diff(&text("old_string"), &text("new_string")),
             };
-            ("edit", verb("Editing", "Edited"), path, changes, "diff".to_string())
+            ("edit", verb("Editing", "Edited"), path, given(ToolPart::diff(&changes)))
         }
-        "Grep" | "Glob" => {
-            ("search", verb("Searching for", "Searched for"), text("pattern"), String::new(), String::new())
-        }
-        "WebSearch" => {
-            ("web", verb("Searching the web for", "Searched the web for"), text("query"), String::new(), String::new())
-        }
-        "WebFetch" => ("web", verb("Fetching", "Fetched"), text("url"), text("prompt"), String::new()),
-        "Task" | "Agent" => {
-            ("agent", verb("Running an agent:", "Ran an agent:"), text("description"), text("prompt"), String::new())
-        }
-        "mcp__motile__list_accounts" => {
-            ("tool", verb("Listing", "Listed"), "the accounts".to_string(), String::new(), String::new())
-        }
-        "mcp__motile__use_limit_reset" => {
-            ("tool", verb("Using", "Used"), "a limit reset".to_string(), String::new(), String::new())
-        }
+        "Grep" | "Glob" => ("search", verb("Searching for", "Searched for"), text("pattern"), given(None)),
+        "WebSearch" => ("web", verb("Searching the web for", "Searched the web for"), text("query"), given(None)),
+        "WebFetch" => ("web", verb("Fetching", "Fetched"), text("url"), given(ToolPart::text(&text("prompt")))),
+        "Task" | "Agent" => (
+            "agent",
+            verb("Running an agent:", "Ran an agent:"),
+            text("description"),
+            given(ToolPart::text(&text("prompt"))),
+        ),
+        "mcp__motile__list_accounts" => ("tool", verb("Listing", "Listed"), "the accounts".to_string(), given(None)),
+        "mcp__motile__use_limit_reset" => ("tool", verb("Using", "Used"), "a limit reset".to_string(), given(None)),
         "mcp__motile__use_screen" => {
             let verb = verb("Connecting to the screen", "Connected to the screen");
-            ("screen", verb, String::new(), String::new(), String::new())
+            ("screen", verb, String::new(), given(None))
         }
         "mcp__motile__agent_status" => {
             let waits = input["wait"].as_bool().unwrap_or(false);
             let (doing, did) = if waits { ("Waiting for", "Waited for") } else { ("Checking on", "Checked on") };
             let count = input["ids"].as_array().map_or(0, Vec::len);
             let target = if count == 1 { "an agent".to_string() } else { format!("{count} agents") };
-            ("tool", verb(doing, did), target, String::new(), String::new())
+            ("tool", verb(doing, did), target, given(None))
         }
         "mcp__motile__ask_bot" => {
             let output: Value =
                 call.output.as_deref().and_then(|output| serde_json::from_str(output).ok()).unwrap_or_default();
             let bot = output["bot"]["name"].as_str().map_or_else(|| text("bot"), str::to_string);
-            ("agent", verb("Asking", "Asked"), bot, text("question"), String::new())
+            ("agent", verb("Asking", "Asked"), bot, given(ToolPart::text(&text("question"))))
         }
         "mcp__motile__message_agent" => {
-            ("tool", verb("Messaging", "Messaged"), "an agent".to_string(), text("text"), String::new())
+            ("tool", verb("Messaging", "Messaged"), "an agent".to_string(), given(ToolPart::text(&text("text"))))
         }
         "mcp__motile__answer_agent" => {
-            let answers = serde_json::to_string_pretty(&input["answers"]).unwrap_or_default();
-            ("question", verb("Answering", "Answered"), "an agent".to_string(), answers, "json".to_string())
+            let answers = ToolPart::arguments(&input["answers"]);
+            ("question", verb("Answering", "Answered"), "an agent".to_string(), given(answers))
         }
-        "mcp__motile__stop_agent" => {
-            ("tool", verb("Stopping", "Stopped"), "an agent".to_string(), String::new(), String::new())
-        }
+        "mcp__motile__stop_agent" => ("tool", verb("Stopping", "Stopped"), "an agent".to_string(), given(None)),
         "Workflow" => {
             let name = workflow.map_or_else(|| text("name"), |workflow| workflow_name(call, workflow));
-            let arguments = serde_json::to_string_pretty(&input["args"]).unwrap_or_default();
-            let shown = if input["args"].is_null() { String::new() } else { arguments };
-            ("agent", verb("Running a workflow:", "Ran a workflow:"), name, shown, "json".to_string())
+            let arguments = ToolPart::arguments(&input["args"]);
+            ("agent", verb("Running a workflow:", "Ran a workflow:"), name, given(arguments))
         }
-        PLAN_TOOL => ("todo", verb("Proposing", "Proposed"), "a plan".to_string(), String::new(), String::new()),
+        PLAN_TOOL => ("todo", verb("Proposing", "Proposed"), "a plan".to_string(), given(None)),
         QUESTION_TOOL => {
             let questions = asked.iter().map(|asked| asked.question.as_str()).collect::<Vec<_>>().join(" · ");
             let answers: Vec<&str> = asked.iter().filter_map(|asked| asked.answer.as_deref()).collect();
@@ -3752,12 +3771,17 @@ fn describe(call: &ToolCall, cwd: &str, at: f64) -> Tool {
                 (true, ToolStatus::Failed) => "Skipped".to_string(),
                 (true, _) => String::new(),
             };
-            ("question", questions, answer, String::new(), String::new())
+            ("question", questions, answer, Vec::new())
         }
         "Monitor" => {
             let watched = Some(text("description")).filter(|description| !description.is_empty());
             let target = watched.unwrap_or_else(|| first_line(&text("command")));
-            ("watch", verb("Starting to watch", "Started watching"), target, text("command"), "bash".to_string())
+            (
+                "watch",
+                verb("Starting to watch", "Started watching"),
+                target,
+                given(ToolPart::command(COMMAND, &text("command"))),
+            )
         }
         "TodoWrite" => {
             let todos = input["todos"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -3772,22 +3796,18 @@ fn describe(call: &ToolCall, cwd: &str, at: f64) -> Tool {
                     format!("{mark} {}", todo["content"].as_str().unwrap_or_default())
                 })
                 .collect();
-            ("todo", verb("Updating", "Updated"), "the plan".to_string(), lines.join("\n"), String::new())
+            ("todo", verb("Updating", "Updated"), "the plan".to_string(), given(ToolPart::text(&lines.join("\n"))))
         }
         name if name.starts_with(computer_use::TOOL_PREFIX) => {
             let described = computer_use::describe(&name[computer_use::TOOL_PREFIX.len()..], &input);
-            let pretty = serde_json::to_string_pretty(&input).unwrap_or_default();
-            let shown = if pretty == "{}" { String::new() } else { pretty };
-            ("screen", verb(&described.doing, &described.did), described.target, shown, "json".to_string())
+            ("screen", verb(&described.doing, &described.did), described.target, given(ToolPart::arguments(&input)))
         }
         name => {
             let (verb_text, target) = match name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
                 Some((server, tool)) => (verb("Using", "Used"), format!("{server}: {tool}")),
                 None => (verb("Using", "Used"), name.to_string()),
             };
-            let pretty = serde_json::to_string_pretty(&input).unwrap_or_default();
-            let shown = if pretty == "{}" { String::new() } else { pretty };
-            ("tool", verb_text, target, shown, "json".to_string())
+            ("tool", verb_text, target, given(ToolPart::arguments(&input)))
         }
     };
 
@@ -3797,9 +3817,7 @@ fn describe(call: &ToolCall, cwd: &str, at: f64) -> Tool {
         verb,
         target,
         status,
-        input: cap(&shown_input),
-        input_language,
-        output: call.output.as_deref().filter(|output| !output.trim().is_empty() && asked.is_empty()).map(cap),
+        parts,
         started_at: running.then_some(at),
         asked,
         images: Vec::new(),
@@ -3918,6 +3936,7 @@ mod tests {
             agent: None,
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         };
         describe(&call, "/srv/api", 0.0)
     }
@@ -4165,6 +4184,7 @@ mod tests {
             agent: None,
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         };
         let mut read = item("t", 0, ItemKind::Tool { call });
         read.media = vec![Media {
@@ -4487,6 +4507,7 @@ mod tests {
             agent: None,
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         };
         item(id, seq, ItemKind::Tool { call })
     }
@@ -5142,6 +5163,7 @@ mod tests {
             agent: None,
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         };
         let waiting = describe(&call, "", 0.0);
         assert_eq!((waiting.verb.as_str(), waiting.target.as_str()), ("Which color? · Rounded?", ""));
@@ -5152,7 +5174,7 @@ mod tests {
         call.status = ToolStatus::Succeeded;
         let answered = describe(&call, "", 0.0);
         assert_eq!(answered.target, "Blue, Green · Yes");
-        assert_eq!(answered.output, None);
+        assert_eq!(answered.parts, []);
 
         call.output = Some("The user doesn't want to proceed with this tool use.".into());
         call.status = ToolStatus::Failed;
@@ -5973,23 +5995,39 @@ mod tests {
         assert_eq!(outline(&transcript), ["user", "[Ran 1 command and used 2 tools]", "Done."]);
     }
 
+    fn shown(tool: &Tool) -> Vec<(PartKind, &str)> {
+        tool.parts.iter().map(|part| (part.kind, part.text.as_str())).collect()
+    }
+
+    #[test]
+    fn an_opened_command_is_coloured_once_the_client_asks() {
+        let mut transcript = Transcript::new("");
+        let command = "cat > colours.py <<'PY'\nprint(1)\nPY";
+        transcript.load(vec![call("t", 0, "Bash", serde_json::json!({"command": command}), ToolStatus::Running)]);
+        let row_id = transcript.rows()[0].id.clone();
+        let mut asked = transcript.unhighlighted(std::slice::from_ref(&row_id));
+        let Uncoloured { para, language, code, .. } = asked.pop().expect("the command has no colours yet");
+        let spans = highlight::highlight(&language, &code);
+        assert!(transcript.set_para_spans(&row_id, para.unwrap(), &code, spans).is_some());
+        assert!(transcript.unhighlighted(&[row_id]).is_empty());
+    }
+
     #[test]
     fn tool_calls_are_worded_for_a_person() {
         let running = tool("Bash", serde_json::json!({"command": "cargo test\ncargo clippy"}), ToolStatus::Running);
         assert_eq!((running.verb.as_str(), running.target.as_str()), ("Running", "cargo test …"));
-        assert_eq!((running.input.as_str(), running.input_language.as_str()), ("cargo test\ncargo clippy", "bash"));
+        assert_eq!(shown(&running), [(PartKind::Command, "cargo test\ncargo clippy")]);
 
         let read = tool("Read", serde_json::json!({"file_path": "/srv/api/src/main.rs"}), ToolStatus::Succeeded);
         assert_eq!((read.verb.as_str(), read.target.as_str(), read.icon), ("Read", "src/main.rs", "file"));
 
         let edit = serde_json::json!({"file_path": "/etc/hosts", "old_string": "a\nb", "new_string": "c"});
         let edited = tool("Edit", edit, ToolStatus::Succeeded);
-        assert_eq!((edited.target.as_str(), edited.input.as_str()), ("/etc/hosts", "-a\n-b\n+c"));
-        assert_eq!(edited.input_language, "diff");
+        assert_eq!((edited.target.as_str(), shown(&edited)), ("/etc/hosts", vec![(PartKind::Diff, "-a\n-b\n+c")]));
         let changes = serde_json::json!([{"path": "/srv/api/a.rs", "kind": "update", "diff": "@@ -1 +1 @@\n-a\n+b"}]);
         let changed =
             tool("Edit", serde_json::json!({"file_path": "/srv/api/a.rs", "changes": changes}), ToolStatus::Succeeded);
-        assert_eq!((changed.target.as_str(), changed.input.as_str()), ("a.rs", "@@ -1 +1 @@\n-a\n+b"));
+        assert_eq!((changed.target.as_str(), shown(&changed)), ("a.rs", vec![(PartKind::Diff, "@@ -1 +1 @@\n-a\n+b")]));
 
         let monitor = serde_json::json!({"command": "tail -f deploy.log", "description": "deploy log"});
         let watching = tool("Monitor", monitor, ToolStatus::Succeeded);
@@ -5997,7 +6035,7 @@ mod tests {
             (watching.verb.as_str(), watching.target.as_str(), watching.icon),
             ("Started watching", "deploy log", "watch")
         );
-        assert_eq!(watching.input, "tail -f deploy.log");
+        assert_eq!(shown(&watching), [(PartKind::Command, "tail -f deploy.log")]);
 
         let mcp = tool("mcp__linear__get_issue", serde_json::json!({"id": "UNB-1"}), ToolStatus::Failed);
         assert_eq!((mcp.verb.as_str(), mcp.target.as_str()), ("Used", "linear: get_issue"));

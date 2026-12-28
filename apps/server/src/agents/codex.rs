@@ -496,6 +496,7 @@ impl Parser {
                 (Some(id), Some(text)) => vec![AgentEvent::TextDelta { id: id.to_string(), text: text.to_string() }],
                 _ => vec![],
             },
+            "item/commandExecution/outputDelta" => printed(params).into_iter().collect(),
             "turn/plan/updated" => todo_list(params),
             "turn/completed" => self.parse_turn_end(&params["turn"]),
             "error" if params["willRetry"] != true => {
@@ -550,6 +551,10 @@ impl Parser {
                     events.push(AgentEvent::Sub { parent: parent.clone(), event: Box::new(event) });
                 }
                 events
+            }
+            "item/commandExecution/outputDelta" => {
+                let printed = printed(params).into_iter();
+                printed.map(|event| AgentEvent::Sub { parent: parent.clone(), event: Box::new(event) }).collect()
             }
             _ => vec![],
         }
@@ -682,6 +687,7 @@ impl Parser {
                 agent: None,
                 decided_by: Actor::Unknown,
                 cut: false,
+                exit_code: None,
             };
             vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call: Box::new(call) }]
         };
@@ -714,10 +720,11 @@ impl Parser {
                 let output = item["aggregatedOutput"].as_str().filter(|output| !output.is_empty() || completed);
                 let command = shell_command(item["command"].as_str().unwrap_or_default());
                 let mut events = tool("Bash", json!({ "command": command }), output.map(String::from));
-                if let (Some(code), Some(AgentEvent::Tool { call })) = (item["exitCode"].as_i64(), events.last_mut())
-                    && code != 0
-                {
-                    call.status = ToolStatus::Failed;
+                if let (Some(code), Some(AgentEvent::Tool { call })) = (item["exitCode"].as_i64(), events.last_mut()) {
+                    call.exit_code = i32::try_from(code).ok();
+                    if code != 0 {
+                        call.status = ToolStatus::Failed;
+                    }
                 }
                 events
             }
@@ -780,6 +787,7 @@ impl Parser {
                     agent: Some(agent),
                     decided_by: Actor::Unknown,
                     cut: false,
+                    exit_code: None,
                 };
                 vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call: Box::new(call) }]
             }
@@ -847,6 +855,12 @@ impl Parser {
     }
 }
 
+/// What a command that still runs printed since it last said.
+fn printed(params: &Value) -> Option<AgentEvent> {
+    let (id, text) = (params["itemId"].as_str()?, params["delta"].as_str()?);
+    Some(AgentEvent::ToolOutput { id: id.to_string(), text: text.to_string() })
+}
+
 /// Codex names an agent by a path, `/root/review_auth`; this is its last part as words.
 fn agent_title(path: &str) -> String {
     let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or_default().replace('_', " ");
@@ -889,6 +903,7 @@ fn todo_list(params: &Value) -> Vec<AgentEvent> {
         agent: None,
         decided_by: Actor::Unknown,
         cut: false,
+        exit_code: None,
     };
     vec![AgentEvent::Tool { call: Box::new(call) }]
 }
@@ -954,6 +969,25 @@ mod tests {
             _ => None,
         });
         lines.flatten().collect()
+    }
+
+    #[test]
+    fn a_command_says_what_it_prints_as_it_runs_and_what_it_ends_with() {
+        let mut parser = parser(turn(Access::Full));
+        parser.parse(r#"{"id":2,"result":{"thread":{"id":"t1"}}}"#);
+        let printed = parser.parse(
+            r#"{"method":"item/commandExecution/outputDelta","params":{"threadId":"t1","turnId":"u1","itemId":"e1","delta":"ok\n"}}"#,
+        );
+        assert!(matches!(&printed[..], [AgentEvent::ToolOutput { id, text }] if id == "e1" && text == "ok\n"));
+        let ended = parser.parse(
+            r#"{"method":"item/completed","params":{"threadId":"t1","item":{"type":"commandExecution","id":"e1",
+                "command":"/bin/zsh -lc make","status":"failed","aggregatedOutput":"ok\n","exitCode":2}}}"#,
+        );
+        let call = ended.iter().find_map(|event| match event {
+            AgentEvent::Tool { call } => Some(call),
+            _ => None,
+        });
+        assert_eq!(call.map(|call| (call.exit_code, call.status)), Some((Some(2), ToolStatus::Failed)));
     }
 
     #[test]

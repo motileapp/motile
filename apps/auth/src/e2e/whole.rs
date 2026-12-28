@@ -1131,6 +1131,7 @@ fn lengthen(store: &Store, thread_id: &str, turns: u64) -> Vec<u64> {
                     agent: None,
                     decided_by: Actor::Unknown,
                     cut: false,
+                    exit_code: None,
                 },
             });
         }
@@ -1259,7 +1260,9 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
     second.ask(Command::ToggleRow { thread_id: thread_id.clone(), row_id: group }).await.unwrap();
     let cut = |client: &Client| {
         client.rows.iter().rev().find_map(|row| match &row.kind {
-            RowKind::Tool { tool } => Some((row.item.clone(), tool.cut, tool.output.as_ref().map_or(0, String::len))),
+            RowKind::Tool { tool } => {
+                Some((row.item.clone(), tool.cut, tool.parts.iter().map(|part| part.text.len()).sum::<usize>()))
+            }
             _ => None,
         })
     };

@@ -255,23 +255,33 @@ struct TerminalPalette {
     let background = Theme.background.drawn.cgColor
     private let named = Self.theme.map(\.drawn.cgColor)
 
+    /// The colour for text, which follows the appearance.
+    static func named(_ value: Int) -> PlatformColor {
+        guard value >= theme.count else { return theme[value] }
+        let (red, green, blue) = components(value)
+        return PlatformColor(red: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+    }
+
     /// A colour of the protocol's: one of the palette's 256, or an RGB one.
     func color(_ value: Int) -> CGColor {
+        guard value >= named.count else { return named[value] }
+        let (red, green, blue) = Self.components(value)
+        return Self.rgb(red, green, blue)
+    }
+
+    /// The red, green and blue of a colour past the theme's.
+    private static func components(_ value: Int) -> (Int, Int, Int) {
         if value >= TerminalLine.Run.rgb {
             let rgb = value - TerminalLine.Run.rgb
-            return Self.rgb((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff)
+            return ((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff)
         }
-        switch value {
-        case 0..<16:
-            return named[value]
-        case 16..<232:
-            let cube = value - 16
-            let level = { (step: Int) in step == 0 ? 0 : 55 + step * 40 }
-            return Self.rgb(level(cube / 36), level(cube / 6 % 6), level(cube % 6))
-        default:
+        guard value < 232 else {
             let gray = 8 + (min(value, 255) - 232) * 10
-            return Self.rgb(gray, gray, gray)
+            return (gray, gray, gray)
         }
+        let cube = value - 16
+        let level = { (step: Int) in step == 0 ? 0 : 55 + step * 40 }
+        return (level(cube / 36), level(cube / 6 % 6), level(cube % 6))
     }
 
     /// The colours made so far, as one takes longer to make than a glyph to draw.

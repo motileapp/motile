@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod ansi;
 pub mod clock;
 pub mod computer_use;
 pub mod diff;
@@ -9,3 +10,5 @@ pub mod markdown;
 pub mod memory_links;
 pub mod openui;
 pub mod rows;
+pub mod shell;
+pub mod tool_parts;

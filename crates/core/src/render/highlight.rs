@@ -11,6 +11,8 @@ use syntect::highlighting::{
 };
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
+use super::shell;
+
 pub type Spans = Arc<Vec<u32>>;
 
 /// Lines longer than this are left plain; they are minified data, and colouring them is slow.
@@ -139,15 +141,62 @@ fn remember(language: &str, code: &str, spans: &Spans) {
     cache.entries.insert((language.to_string(), hash(code)), (spans.clone(), clock));
 }
 
+/// A shell command, with the scripts it carries coloured as their own languages.
+pub const COMMAND: &str = "command";
+
 /// Highlights a whole block. Slow for long code; call it off the thread that draws.
 pub fn highlight(language: &str, code: &str) -> Spans {
     if let Some(spans) = cached(language, code) {
         return spans;
     }
-    let mut state = Incremental::new(language);
-    let spans = state.advance(code);
+    let spans = match language {
+        COMMAND => with_scripts(code),
+        _ => Incremental::new(language).advance(code),
+    };
     remember(language, code, &spans);
     spans
+}
+
+fn with_scripts(command: &str) -> Spans {
+    let shell = highlight("bash", command);
+    let scripts = shell::scripts(command);
+    if scripts.is_empty() {
+        return shell;
+    }
+    // The colour of each byte, which a script's cover the shell's with.
+    let mut colours = vec![0u8; command.len()];
+    paint(command, &shell, |byte, colour| colours[byte] = colour);
+    for script in scripts {
+        for &byte in &script.at {
+            colours[byte] = 0;
+        }
+        paint(&script.text, &highlight(&script.language, &script.text), |byte, colour| {
+            colours[script.at[byte]] = colour;
+        });
+    }
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (byte, character) in command.char_indices() {
+        let len = character.len_utf16() as u32;
+        if colours[byte] != 0 {
+            push_span(&mut spans, at, len, u32::from(colours[byte]));
+        }
+        at += len;
+    }
+    Arc::new(spans)
+}
+
+/// Tells `set` the colour of each byte the spans colour.
+fn paint(text: &str, spans: &[u32], mut set: impl FnMut(usize, u8)) {
+    let mut spans = spans.as_chunks::<3>().0.iter().peekable();
+    let mut at = 0;
+    for (byte, character) in text.char_indices() {
+        while spans.next_if(|span| span[0] + span[1] <= at).is_some() {}
+        if let Some(span) = spans.peek().filter(|span| span[0] <= at) {
+            (byte..byte + character.len_utf8()).for_each(|byte| set(byte, span[2] as u8));
+        }
+        at += character.len_utf16() as u32;
+    }
 }
 
 /// Colours a one-line shell or PowerShell command word by word: its programs and the variables set
@@ -322,6 +371,16 @@ mod tests {
             (text, span[2])
         };
         spans.chunks(3).map(piece).collect()
+    }
+
+    #[test]
+    fn a_script_in_a_command_is_coloured_as_its_own_language() {
+        let command = "cd é && cat > a.rs <<'E'\nfn main() { \"x\" }\nE\npython3 -c 'import os'";
+        let spans = highlight(COMMAND, command);
+        assert_eq!(colour_of(command, &spans, "fn"), Some(Colour::Keyword as u32));
+        assert_eq!(colour_of(command, &spans, "main"), Some(Colour::Function as u32));
+        assert_eq!(colour_of(command, &spans, "import"), Some(Colour::Keyword as u32));
+        assert_eq!(colour_of(command, &spans, "cat"), colour_of("cat a", &highlight("bash", "cat a"), "cat"));
     }
 
     fn colour_of(code: &str, spans: &[u32], text: &str) -> Option<u32> {

@@ -618,9 +618,12 @@ class GestureTests {
         assertTrue(waitForKeyboard(true))
     }
 
-    /** A hold on Send while the agent works sends the message the other way: queued, as the settings steer. */
+    /**
+     * A hold on Send while the agent works sends the message the other way: queued, as the settings steer. Edit takes
+     * it back into the composer, with the keyboard.
+     */
     @Test
-    fun aHoldOnSendWhileTheAgentWorksQueuesTheMessage() {
+    fun aHoldOnSendWhileTheAgentWorksQueuesTheMessageAndEditTakesItBack() {
         try {
             openSidebar()
             press(newThread)
@@ -633,6 +636,11 @@ class GestureTests {
             device.wait(Until.findObject(By.desc("Send")), 3_000)?.longClick() ?: return fail("no send")
             press(By.text("Queue"))
             assertTrue(shown(By.text("Queued"), 5_000))
+            device.pressBack()
+            assertTrue(waitForKeyboard(false))
+            press(By.text("Edit"))
+            assertTrue(waitForKeyboard(true))
+            assertTrue(within(3_000) { device.findObject(By.clazz("android.widget.EditText"))?.text.equals("then the README", ignoreCase = true) })
             if (device.hasObject(By.desc("Stop"))) press(By.desc("Stop"))
             assertTrue(gone(By.desc("Stop"), 10_000))
         } finally {

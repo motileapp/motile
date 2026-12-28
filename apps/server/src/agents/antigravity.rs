@@ -914,6 +914,7 @@ impl Parser {
             agent: None,
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         };
         AgentEvent::Tool { call: Box::new(call) }
     }
@@ -1077,8 +1078,8 @@ fn tool_events(state: &Value, servers: &[String]) -> Vec<AgentEvent> {
         Some("failed") => ToolStatus::Failed,
         _ => ToolStatus::Running,
     };
-    let failed = state["rawOutput"]["exit_code"].as_i64().is_some_and(|code| code != 0);
-    let status = if failed { ToolStatus::Failed } else { status };
+    let exit_code = state["rawOutput"]["exit_code"].as_i64().and_then(|code| i32::try_from(code).ok());
+    let status = if exit_code.is_some_and(|code| code != 0) { ToolStatus::Failed } else { status };
     let (name, input) = tool_input(state, servers);
     let content = state["content"].as_array().map(Vec::as_slice).unwrap_or_default();
     let blocks = content.iter().filter(|block| block["type"] == "content").map(|block| &block["content"]);
@@ -1111,6 +1112,7 @@ fn tool_events(state: &Value, servers: &[String]) -> Vec<AgentEvent> {
         agent: None,
         decided_by: Actor::Unknown,
         cut: false,
+        exit_code,
     };
     let mut events = vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call: Box::new(call) }];
     if status != ToolStatus::Running && !images.is_empty() {
