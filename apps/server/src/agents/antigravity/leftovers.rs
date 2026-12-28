@@ -4,8 +4,6 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use rusqlite::{Connection, OpenFlags};
-
 use crate::agents::environment::Environment;
 
 /// One younger than this may still be in use.
@@ -44,11 +42,7 @@ fn is_settled(file: &Path) -> bool {
 }
 
 fn is_empty(file: &Path, opened_in: &[u8]) -> rusqlite::Result<bool> {
-    // As it can't change, SQLite leaves no files of its own beside it.
-    let path = file.to_string_lossy().replace('\\', "/").replace('%', "%25").replace('?', "%3f").replace('#', "%23");
-    let root = if path.starts_with('/') { "" } else { "/" };
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
-    let kept = Connection::open_with_flags(format!("file:{root}{path}?immutable=1"), flags)?;
+    let kept = super::conversation::open(file, true)?;
     let said: bool = kept.query_row("SELECT EXISTS (SELECT 1 FROM steps)", [], |row| row.get(0))?;
     if said {
         return Ok(false);
@@ -69,6 +63,8 @@ fn folder_field(folder: &Path) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
+
     use super::*;
 
     #[test]

@@ -1241,6 +1241,7 @@ impl Hub {
             media: Vec::new(),
             skills: Vec::new(),
             held: false,
+            steers: false,
             sending: false,
             notice: Some(notice),
             by: Actor::Server { reason: ServerReason::Unknown },

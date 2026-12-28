@@ -1686,13 +1686,17 @@ fn attached(paths: &[String], media: &[Media]) -> Vec<Attached> {
 /// How a message waits that another model answers.
 pub const SWITCHES_AFTER: &str = "Switches when this turn ends";
 
+/// How a message waits that steers the turn as soon as the agent can take it.
+pub const STEERS_SOON: &str = "Sends once the agent is ready";
+
 /// How a message waits, and what the button that gives it to the agent now says.
-pub fn waits(held: bool, switches: bool) -> (&'static str, Option<&'static str>) {
-    match (held, switches) {
+fn waits(message: &Queued) -> (&'static str, Option<&'static str>) {
+    match (message.held, message.switches_to.is_some()) {
         (true, false) => ("Held", Some("Steer")),
         (true, true) => ("Held", Some("Send")),
-        (false, false) => ("Queued", Some("Steer")),
         (false, true) => (SWITCHES_AFTER, None),
+        (false, false) if message.steers => (STEERS_SOON, None),
+        (false, false) => ("Queued", Some("Steer")),
     }
 }
 
@@ -1707,7 +1711,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         kind: {
             let text = with_side_chats(&message.text, &message.side_chats);
             let skills = message_chips(&text, &message.skills, &message.attachments);
-            let (status, sends) = waits(message.held, message.switches_to.is_some());
+            let (status, sends) = waits(message);
             RowKind::Queued {
                 text,
                 skills,
@@ -5619,6 +5623,7 @@ mod tests {
             media: Vec::new(),
             skills: Vec::new(),
             held,
+            steers: false,
             sending: false,
             notice: None,
             by: Actor::Unknown,
@@ -5666,6 +5671,8 @@ mod tests {
             _ => panic!("expected a queued message"),
         };
         assert_eq!(shown(message("m2", false)), ("Queued", Some("Steer"), None));
+        assert_eq!(shown(Queued { steers: true, ..message("m2", false) }), (STEERS_SOON, None, None));
+        assert_eq!(shown(Queued { steers: true, ..message("m2", true) }), ("Held", Some("Steer"), None));
         assert_eq!(shown(switching(false)), (SWITCHES_AFTER, None, Some("6-Sol".into())));
         assert_eq!(shown(switching(true)), ("Held", Some("Send"), Some("6-Sol".into())));
 
@@ -5686,6 +5693,7 @@ mod tests {
             media: Vec::new(),
             skills: Vec::new(),
             held: false,
+            steers: false,
             sending: false,
             notice: None,
             by: Actor::Unknown,
@@ -6227,6 +6235,7 @@ mod tests {
             media: Vec::new(),
             skills: Vec::new(),
             held: false,
+            steers: false,
             sending: false,
             notice: None,
             by: Actor::Unknown,

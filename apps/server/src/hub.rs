@@ -2862,6 +2862,7 @@ impl Hub {
             text: text.clone(),
             attachments,
             held: false,
+            steers: false,
             sending: false,
             notice: None,
             by,
@@ -2883,7 +2884,8 @@ impl Hub {
         }
         // What comes while the stopped process ends starts the turn after it.
         if live.preparing.is_some() || live.stopping() {
-            live.queued.push(message);
+            let steers = now && !compacts && !live.stopping();
+            live.queued.push(Queued { steers, ..message });
             live.save_queued(&self.store)?;
             live.send_activity();
             return Ok(thread_id);
@@ -3376,7 +3378,8 @@ impl Hub {
         let approval = live.activity.approvals.remove(waiting.context("The agent no longer waits for that answer.")?);
         if let Some(asked) = live.server_asks.remove(approval_id) {
             let _ = asked.send((allow, answers));
-            return self.announce_approvals(live);
+            self.announce_approvals(live)?;
+            return self.steer_waiting(live);
         }
         let thread = &live.stored.thread;
         let thread_agent = thread.agent;
@@ -3407,7 +3410,8 @@ impl Hub {
         if let Some(run) = live.run.as_mut().filter(|_| ended) {
             run.input = None;
         }
-        self.announce_approvals(live)
+        self.announce_approvals(live)?;
+        self.steer_waiting(live)
     }
 
     /// Gives the agent a queued message now: the turn that runs takes it at once, an idle
@@ -3417,13 +3421,11 @@ impl Hub {
         let live = &mut *live;
         let index = live.queued_index(message_id)?;
         if live.preparing.is_some() {
-            bail!("The agent isn't ready yet. Send it again in a moment.");
+            live.queued[index].steers = !live.compacts(index);
+            return live.let_wait(&self.store, index);
         }
         if live.stopping() {
-            live.queued[index].held = false;
-            live.save_queued(&self.store)?;
-            live.send_activity();
-            return Ok(());
+            return live.let_wait(&self.store, index);
         }
         let Some(run) = live.run.as_ref().filter(|run| run.resting.is_none()) else {
             let queued = live.queued.remove(index);
@@ -3431,27 +3433,21 @@ impl Hub {
         };
         let idle = run.received_result;
         if live.waits_to_switch(&live.queued[index], idle) {
-            live.queued[index].held = false;
-            live.save_queued(&self.store)?;
-            live.send_activity();
-            return Ok(());
+            return live.let_wait(&self.store, index);
         }
         self.go_on_with(live, &live.queued[index].clone())?;
         if !idle {
-            if !live.steer(&self.store, index)? {
-                if !live.takes_messages() && !live.activity.approvals.is_empty() {
-                    bail!("The agent waits for your answer. Answer it first, then send this again.");
-                }
+            if live.steer(&self.store, index)? {
+                return Ok(());
+            }
+            if !live.queued[index].steers {
                 bail!("The agent isn't ready yet. Send it again in a moment.");
             }
-            return Ok(());
+            return live.let_wait(&self.store, index);
         }
         if !live.give(&self.store, index)? {
             // The agent's process takes no more; the message starts the next turn.
-            live.queued[index].held = false;
-            live.save_queued(&self.store)?;
-            live.send_activity();
-            return Ok(());
+            return live.let_wait(&self.store, index);
         }
         self.resume(live)
     }
@@ -3903,6 +3899,25 @@ impl Hub {
         self.store.save_thread(&live.stored)?;
         self.announce(&live.stored.thread);
         self.refresh_context(live)?;
+        Ok(())
+    }
+
+    /// Gives the turn that runs the messages that waited to steer it, once it takes them.
+    fn steer_waiting(&self, live: &mut Live) -> anyhow::Result<()> {
+        let works = live.run.as_ref().is_some_and(|run| !run.received_result) && !live.stopping();
+        if !works || !live.takes_messages() {
+            return Ok(());
+        }
+        let steers = |live: &Live| {
+            let ready = |queued: &Queued| queued.steers && !queued.held && !live.waits_to_switch(queued, false);
+            live.queued.iter().position(ready)
+        };
+        while let Some(index) = steers(live) {
+            self.go_on_with(live, &live.queued[index].clone())?;
+            if !live.steer(&self.store, index)? {
+                break;
+            }
+        }
         Ok(())
     }
 
@@ -6042,7 +6057,7 @@ impl Hub {
         let live = &mut *live;
         live.preparing = None;
         let started = match made {
-            Ok(()) => self.start_agent(live, prompt, false),
+            Ok(()) => self.start_agent(live, prompt, false).and_then(|()| self.steer_waiting(live)),
             Err(error) => self.end_without_agent(live, Some(error_text(&error))),
         };
         if let Err(error) = started {
@@ -6667,7 +6682,8 @@ impl Hub {
         self.renew_model(live)?;
         // A bot's process that saved its memory goes, so that what waits starts the new session.
         if !interrupted && !stale && (given || self.hand_over(live)?) {
-            return self.resume(live);
+            self.resume(live)?;
+            return self.steer_waiting(live);
         }
         let leaves = live.next_to_give().is_some_and(|index| live.waits_to_switch(&live.queued[index], true));
         let Some(run) = &mut live.run else { return Ok(()) };
@@ -6807,7 +6823,9 @@ impl Hub {
         // Its own group, so stopping the turn also stops whatever the agent started.
         let (child, group) =
             platform::spawn_group(&mut command).with_context(|| format!("{name} couldn't be started."))?;
-        Ok(Spawned { child, group, files, only_motile: claude::only_motile(turn), may_wait_for_browser })
+        let antigravity_folder = (turn.agent == Agent::Antigravity).then(|| agents::antigravity::folder(&environment));
+        let only_motile = claude::only_motile(turn);
+        Ok(Spawned { child, group, files, only_motile, may_wait_for_browser, antigravity_folder })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6822,7 +6840,9 @@ impl Hub {
         interrupted: Arc<AtomicBool>,
         ends: watch::Sender<bool>,
     ) {
-        let Spawned { mut child, group, files, only_motile, may_wait_for_browser } = spawned;
+        let Spawned { mut child, group, files, only_motile, may_wait_for_browser, mut antigravity_folder } = spawned;
+        let mut conversation = None;
+        let mut said_at = Instant::now();
         let started = Instant::now();
         let gives_up = (started + agents::antigravity::SIGNS_IN_WITHIN).into();
         let (mcp_sender, mcp_said) = watch::channel(McpSaid::NotReady);
@@ -6866,6 +6886,16 @@ impl Hub {
                             let _ = child.start_kill();
                             break;
                         }
+                        () = tokio::time::sleep_until((said_at + agents::antigravity::QUIET_FOR).into()),
+                            if conversation.is_some() && parser.antigravity().is_some_and(|parser| parser.may_be_finished()) =>
+                        {
+                            said_at = Instant::now();
+                            if !self.end_unanswered(&thread_id, &mut parser, conversation.clone()).await {
+                                continue;
+                            }
+                            let _ = child.start_kill();
+                            break;
+                        }
                     },
                     Some(_) => match tokio::time::timeout(OUTPUT_DRAINED_WITHIN, lines.next_line()).await {
                         Ok(line) => line,
@@ -6882,7 +6912,14 @@ impl Hub {
                     });
                     continue;
                 }
+                said_at = Instant::now();
                 let events = compact_images(parser.parse(&line)).await;
+                if let Some(session_id) = parser.antigravity().and_then(|parser| parser.session().map(String::from))
+                    && let Some(folder) = antigravity_folder.take()
+                {
+                    let read = move || agents::antigravity::conversation::Conversation::from_here(&folder, &session_id);
+                    conversation = tokio::task::spawn_blocking(read).await.ok().flatten();
+                }
                 let signed_out = events.iter().any(|event| matches!(event, AgentEvent::SignedOut));
                 if signed_out && agent == Agent::Antigravity {
                     self.antigravity_signed_out(&thread_id, events, true).await;
@@ -6927,6 +6964,30 @@ impl Hub {
         }
         let _ = ends.send(true);
         self.finish_turn(&thread_id, run_id, None, "", interrupted.load(Ordering::Relaxed)).await;
+    }
+
+    /// Ends the turn of an Antigravity that finished its reply and doesn't answer the prompt, once its
+    /// conversation says so. Its process is stuck then and takes nothing more.
+    async fn end_unanswered(
+        self: &Arc<Self>,
+        thread_id: &str,
+        parser: &mut Parser,
+        conversation: Option<agents::antigravity::conversation::Conversation>,
+    ) -> bool {
+        let (Some(conversation), Some(parser)) = (conversation, parser.antigravity()) else { return false };
+        let Ok(Some(read)) = tokio::task::spawn_blocking(move || conversation.finished()).await else { return false };
+        let given: Vec<String> = {
+            let Some(mut live) = self.live(thread_id).await else { return false };
+            let live = &mut *live;
+            let Some(run) = live.run.as_mut().filter(|run| !run.interrupted.load(Ordering::Relaxed)) else {
+                return false;
+            };
+            run.stale = true;
+            live.given.iter().map(|given| given.id.clone()).collect()
+        };
+        tracing::warn!(thread_id, "Antigravity finished its reply and didn't answer the prompt");
+        self.apply(thread_id, parser.end_unanswered(&given, read)).await;
+        true
     }
 
     async fn apply(self: &Arc<Self>, thread_id: &str, events: Vec<AgentEvent>) {
@@ -7015,6 +7076,7 @@ impl Hub {
                     self.learn_model(live, &model)?;
                     live.session_model = Some(model);
                 }
+                self.steer_waiting(live)?;
             }
             AgentEvent::Mark { id } => live.mark = Some(id),
             AgentEvent::Began { id } => {
@@ -7172,6 +7234,7 @@ impl Hub {
             AgentEvent::ApprovalWithdrawn { id } => {
                 live.activity.approvals.retain(|approval| approval.id != id);
                 self.announce_approvals(live)?;
+                self.steer_waiting(live)?;
             }
             AgentEvent::Background(background) => {
                 if let Some(run) = &mut live.run {
@@ -7187,6 +7250,7 @@ impl Hub {
                 if let Some(run) = &mut live.run {
                     run.steerable = true;
                 }
+                self.steer_waiting(live)?;
             }
             // Nothing starts here once the user stopped the thread. One that moves takes the message along.
             AgentEvent::TooLate { id } if live.stopping() => {
@@ -7214,6 +7278,7 @@ impl Hub {
                 if let Some(run) = &mut live.run {
                     run.turn_id = Some(id);
                 }
+                self.steer_waiting(live)?;
             }
             AgentEvent::Write(lines) => {
                 live.write(lines);
@@ -8010,20 +8075,39 @@ impl Live {
         Ok(true)
     }
 
-    /// Whether the turn that runs takes messages: Antigravity's does once it works on its prompt,
-    /// except while it waits for the user.
+    /// Whether the turn that runs takes messages: Codex's does once its id is known, and
+    /// Antigravity's once it works on its prompt, except while it waits for the user.
     fn takes_messages(&self) -> bool {
-        if self.stored.thread.agent != Agent::Antigravity {
-            return true;
+        let Some(run) = &self.run else { return false };
+        match self.stored.thread.agent {
+            Agent::Claude => true,
+            Agent::Codex => self.stored.session_id.is_some() && run.turn_id.is_some(),
+            Agent::OpenCode => self.stored.session_id.is_some(),
+            Agent::Antigravity => run.steerable && self.activity.approvals.is_empty(),
         }
-        self.run.as_ref().is_some_and(|run| run.steerable) && self.activity.approvals.is_empty()
+    }
+
+    fn compacts(&self, index: usize) -> bool {
+        agents::compacts(&self.queued[index].text, &self.queued[index].attachments)
+    }
+
+    /// Leaves a queued message to go by itself, as soon as the agent can take it.
+    fn let_wait(&mut self, store: &Store, index: usize) -> anyhow::Result<()> {
+        self.queued[index].held = false;
+        self.save_queued(store)?;
+        self.send_activity();
+        Ok(())
     }
 
     /// Writes the queued message to the turn that runs, which takes it at once. `false` when the
-    /// agent can't take it.
+    /// agent can't take it; one the turn takes later `steers` it then.
     fn steer(&mut self, store: &Store, index: usize) -> anyhow::Result<bool> {
         // Compacting summarizes a conversation that has stopped, so it waits for the turn to end.
-        if agents::compacts(&self.queued[index].text, &self.queued[index].attachments) || !self.takes_messages() {
+        if self.compacts(index) {
+            return Ok(false);
+        }
+        self.queued[index].steers = !self.takes_messages();
+        if self.queued[index].steers {
             return Ok(false);
         }
         self.note_skills(&self.queued[index].skills.clone());
@@ -9206,6 +9290,8 @@ struct Spawned {
     only_motile: Option<String>,
     /// Antigravity goes on with the terminal's sign-in, and waits for a browser once that is gone.
     may_wait_for_browser: bool,
+    /// Where Antigravity keeps the account's conversations.
+    antigravity_folder: Option<PathBuf>,
 }
 
 /// What Claude Code last said of its MCP servers.
@@ -9302,6 +9388,7 @@ fn plain_message(text: String, by: Actor) -> Queued {
         media: Vec::new(),
         skills: Vec::new(),
         held: false,
+        steers: false,
         sending: false,
         notice: None,
         by,
@@ -9726,6 +9813,7 @@ mod tests {
             media: Vec::new(),
             skills: Vec::new(),
             held: false,
+            steers: false,
             sending: false,
             notice: None,
             by: Actor::Unknown,

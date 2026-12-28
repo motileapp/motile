@@ -3351,6 +3351,61 @@ async fn messages_sent_now_join_the_turn_antigravity_works_on() {
 }
 
 #[tokio::test]
+async fn a_message_sent_now_while_antigravity_replies_is_answered_below_the_whole_reply() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0.05").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Antigravity).await;
+    // A reply shows a paragraph at a time, and goes on for a while after its first.
+    let long = format!("Say pineapple\n\n{}", ["mango"; 100].join(" "));
+    let thread_id = send(&connection, None, new_thread, &long).await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    while transcript.texts().is_empty() {
+        transcript.apply(next(&mut follow).await);
+    }
+
+    steer(&connection, &thread_id, "Say papaya").await;
+    transcript.follow_until_idle(&mut follow).await;
+
+    let said: Vec<&str> = transcript
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::User { text, .. } | ItemKind::Assistant { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let reply = format!("Antigravity here. You said: {long}");
+    assert_eq!(said, [long.as_str(), &reply, "Say papaya", "You also said: Say papaya"]);
+    assert_eq!(transcript.turn_ends().len(), 1);
+}
+
+#[tokio::test]
+async fn a_turn_antigravity_finishes_without_answering_ends_and_the_next_message_is_answered() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0").await;
+    let connection = harness.connect().await;
+    let prompt = "Look over greet.py until I write, and never answer";
+    let (thread_id, mut transcript, mut follow) = antigravity_working_on(&harness, &connection, prompt).await;
+
+    steer(&connection, &thread_id, "Say pineapple").await;
+    transcript.follow_until_idle(&mut follow).await;
+    assert_eq!(messages_and_turn_ends(&transcript), [prompt, "Say pineapple", "(turn end)"]);
+    let ended = transcript.turn_ends()[0];
+    assert!(!ended.is_error && !ended.stopped);
+
+    send(&connection, Some(thread_id), None, "And now?").await;
+    while transcript.turn_ends().len() < 2 {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(
+        transcript.texts(),
+        ["I looked over greet.py.", "You also said: Say pineapple", "Antigravity here. You said: And now?"],
+        "what it read isn't given to it again"
+    );
+    assert!(transcript.errors().is_empty());
+}
+
+#[tokio::test]
 async fn a_message_antigravity_refuses_is_answered_once_it_can_be() {
     let harness = Harness::start(fixture(Agent::Antigravity), "0").await;
     let connection = harness.connect().await;
@@ -3372,8 +3427,55 @@ async fn a_message_antigravity_refuses_is_answered_once_it_can_be() {
 }
 
 #[tokio::test]
-async fn a_message_sent_now_while_antigravity_waits_for_an_answer_follows_its_turn() {
-    let harness = Harness::start(fixture(Agent::Antigravity), "0").await;
+async fn a_message_sent_now_before_antigravity_says_anything_joins_the_turn_once_it_does() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0.05").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Antigravity).await;
+    let prompt = "After a while, look over greet.py until I write";
+    let thread_id = send(&connection, None, new_thread, prompt).await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+
+    send(&connection, Some(thread_id.clone()), None, "Say papaya").await;
+    steer(&connection, &thread_id, "Say pineapple").await;
+    steer(&connection, &thread_id, "Say mango").await;
+    while transcript.queued.len() < 3 {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(transcript.queued.iter().map(|queued| queued.steers).collect::<Vec<_>>(), [false, true, true]);
+    while transcript.turn_ends().len() < 2 {
+        transcript.apply(next(&mut follow).await);
+    }
+
+    assert_eq!(
+        messages_and_turn_ends(&transcript),
+        [prompt, "Say pineapple", "Say mango", "(turn end)", "Say papaya", "(turn end)"],
+        "what was queued still waits for the turn to end"
+    );
+    assert!(transcript.errors().is_empty());
+}
+
+#[tokio::test]
+async fn a_queued_message_sent_before_antigravity_says_anything_joins_the_turn_once_it_does() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0.05").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Antigravity).await;
+    let prompt = "After a while, look over greet.py until I write";
+    let thread_id = send(&connection, None, new_thread, prompt).await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+
+    let queued = queue_while_waiting(&connection, &thread_id, "Say pineapple", &mut transcript, &mut follow).await;
+    let send_now = Request::SendQueued { thread_id, message_id: queued.id };
+    assert_eq!(connection.request(&send_now).await.unwrap(), Message::Ok);
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(messages_and_turn_ends(&transcript), [prompt, "Say pineapple", "(turn end)"]);
+}
+
+#[tokio::test]
+async fn a_message_sent_now_while_antigravity_waits_for_an_answer_joins_its_turn_once_answered() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0.05").await;
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Antigravity).await;
     let thread_id = send(&connection, None, new_thread, "Run greet.py").await;
@@ -3386,16 +3488,15 @@ async fn a_message_sent_now_while_antigravity_waits_for_an_answer_follows_its_tu
         transcript.apply(next(&mut follow).await);
     }
     let message_id = transcript.queued[0].id.clone();
-    let refused = connection.request(&Request::SendQueued { thread_id: thread_id.clone(), message_id }).await.unwrap();
-    assert!(matches!(refused, Message::Error { message } if message.contains("waits for your answer")));
+    let send_now = Request::SendQueued { thread_id: thread_id.clone(), message_id };
+    assert_eq!(connection.request(&send_now).await.unwrap(), Message::Ok);
 
     let allow = Request::Answer { thread_id, approval_id: approval.id, allow: true, answers: HashMap::new() };
     assert_eq!(connection.request(&allow).await.unwrap(), Message::Ok);
-    while transcript.turn_ends().len() < 2 {
-        transcript.apply(next(&mut follow).await);
-    }
-    assert_eq!(messages_and_turn_ends(&transcript), vec!["Run greet.py", "(turn end)", "Say pineapple", "(turn end)"]);
-    assert!(transcript.errors().is_empty());
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(messages_and_turn_ends(&transcript), ["Run greet.py", "Say pineapple", "(turn end)"]);
+    assert!(transcript.errors().is_empty() && transcript.queued.is_empty());
 }
 
 #[tokio::test]
@@ -5386,6 +5487,36 @@ async fn a_merged_worktree_is_removed_once_archived_when_nothing_in_it_is_lost()
     // Its branch stays, for the thread to work on again.
     let branch = git_says(&repository, &["branch", "--list", "--format=%(refname:short)"]);
     assert!(branch.lines().count() > 2, "{branch}");
+}
+
+#[tokio::test]
+async fn a_message_sent_now_while_a_worktree_is_made_joins_the_turn_that_starts_in_it() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let (project, _) = project_with_a_branch(&harness, &connection).await;
+    let setup = Request::SetProjectSetup { project_id: project.id.clone(), script: Some("sleep 1".to_string()) };
+    assert_eq!(connection.request(&setup).await.unwrap(), Message::Ok);
+
+    for agent in [Agent::Claude, Agent::Codex] {
+        let new_thread = NewThread {
+            agent,
+            worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
+            ..new_thread_in(&project, AgentAccess::Supervised).unwrap()
+        };
+        let thread_id = send(&connection, None, Some(new_thread), "Run greet.py").await;
+        let mut transcript = Transcript::default();
+        let mut follow = open(&connection, &thread_id, 0).await;
+
+        steer(&connection, &thread_id, "Use single quotes").await;
+        while transcript.queued.is_empty() {
+            transcript.apply(next(&mut follow).await);
+        }
+        assert!(transcript.queued[0].steers);
+        while !transcript.queued.is_empty() {
+            transcript.apply(next(&mut follow).await);
+        }
+        assert_eq!(messages_and_turn_ends(&transcript), ["Run greet.py", "Use single quotes"], "the turn took it");
+    }
 }
 
 #[tokio::test]
