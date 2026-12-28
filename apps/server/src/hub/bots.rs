@@ -606,6 +606,7 @@ impl Hub {
             true => None,
             false => self.store.latest_reply(&chat.id).ok().flatten(),
         };
+        let latest = latest.map(|(text, at)| BotMessage { text: bots::latest_text(&text), at });
         self.bot_screens.set_busy(bot_id, chat.running);
         let mut bots = self.lock_bots();
         let Some(state) = bots.get_mut(bot_id) else { return };
@@ -622,7 +623,6 @@ impl Hub {
         if ended {
             self.note_memory_version(state);
         }
-        let latest = latest.map(|(text, at)| BotMessage { text: bots::latest_text(&text), at });
         let latest = latest.or_else(|| state.bot.latest.clone().filter(|_| chat.running));
         let (own_screen, holds_screen) = (self.bot_screens.own(), self.bot_screens.holder().as_deref() == Some(bot_id));
         state.bot = Bot { own_screen, holds_screen, ..state.of(chat, latest) };
