@@ -6,7 +6,7 @@ use std::ops::Range;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use crate::media::Bracketed;
-use crate::wire::{Item, ItemKind};
+use crate::wire::{Highlight, Item, ItemKind};
 
 /// The bytes of a message a passage is written in.
 pub type Place = Range<u32>;
@@ -199,6 +199,21 @@ impl Reader {
             self.letters.push(Letter { character, from: from as u32, to: to as u32, spaced, code });
         }
     }
+}
+
+/// The item's highlights, each with its passage as it reads, on one line, or as it was written when
+/// nothing in it reads, as an image.
+pub fn passages(item: &Item) -> Vec<(&Highlight, String)> {
+    if item.highlights.is_empty() {
+        return Vec::new();
+    }
+    let (Some(said), Some(message)) = (Said::of(item), item.message()) else { return Vec::new() };
+    let passage = |highlight: &Highlight| {
+        let place = highlight.start..highlight.end;
+        let read = said.read(&place);
+        if read.is_empty() { written(&message, &place).unwrap_or_default().to_string() } else { read }
+    };
+    item.highlights.iter().map(|highlight| (highlight, passage(highlight))).collect()
 }
 
 /// What of `message` is in the place, when it is one of its.

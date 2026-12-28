@@ -137,7 +137,8 @@ fn starting_agents(bot: bool) -> String {
          update_thread, thread_queue, list_projects, add_project, read_pull_request, link_pull_request and git_status \
          start, list, search and change threads, projects and pull requests when the user asks. read_thread reads a \
          bot's chat by its id or name, and ask_bot asks it something when the user wants you to: you are told its \
-         reply.{projects} Given `server`, they do it on another of the user's servers, which list_servers \
+         reply. list_highlights finds what the user and the agents highlighted, in every thread or one.{projects} \
+         Given `server`, they do it on another of the user's servers, which list_servers \
          lists{moving}. To point the user at a thread, write the `link` these tools give it, a Markdown link to \
          motile://thread/…, which the clients show as a chip that opens it. A motile tool that isn't listed may \
          load only when first used: look it up with your tool search, or call it by name, before you decide it's missing."

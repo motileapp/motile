@@ -14,6 +14,7 @@ use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
+use motile_protocol::highlights;
 use motile_protocol::wire::{
     Actor, Agent, Day, HandoffEnd, Item, ItemKind, MissedRuns, NewRoutine, Routine, RoutineChange, RunOutcome, Trigger,
     WatchCheck,
@@ -42,7 +43,7 @@ use crate::ui;
 
 pub const SERVER_NAME: &str = "motile";
 /// The tools as the agents name them.
-pub const TOOLS: [&str; 27] = [
+pub const TOOLS: [&str; 28] = [
     "mcp__motile__read_thread",
     "mcp__motile__list_accounts",
     "mcp__motile__start_agent",
@@ -70,9 +71,10 @@ pub const TOOLS: [&str; 27] = [
     "mcp__motile__check_ui",
     "mcp__motile__send_to_user",
     "mcp__motile__highlight_for_user",
+    "mcp__motile__list_highlights",
 ];
 /// The tools a bot's agent has, as it names them: the threads' but `move_thread`, and its own.
-pub const BOT_TOOLS: [&str; 36] = [
+pub const BOT_TOOLS: [&str; 37] = [
     "mcp__motile__read_thread",
     "mcp__motile__list_accounts",
     "mcp__motile__start_agent",
@@ -99,6 +101,7 @@ pub const BOT_TOOLS: [&str; 36] = [
     "mcp__motile__check_ui",
     "mcp__motile__send_to_user",
     "mcp__motile__highlight_for_user",
+    "mcp__motile__list_highlights",
     "mcp__motile__update_bot",
     "mcp__motile__list_routines",
     "mcp__motile__create_routine",
@@ -127,9 +130,11 @@ const DEFAULT_CHARS: usize = 4_000;
 const MAX_CHARS: usize = 20_000;
 /// The most a page takes. Codex cuts a tool's result past 10,000 tokens, about 40,000 bytes, and
 /// Claude Code saves one past 25,000 to a file.
-const PAGE_BYTES: usize = 30_000;
+pub(crate) const PAGE_BYTES: usize = 30_000;
 /// The page's own keys and its `next`.
 const ENVELOPE_BYTES: usize = 200;
+/// How much of a highlighted passage comes beside its message, which has all of it.
+const PASSAGE_CHARS: usize = 300;
 const CUT_NOTE: &str = "Some items are cut short (`text_truncated`). For the rest of one, read its `item_id` with \
                         `text_offset` set to its `next_text_offset`.";
 
@@ -333,9 +338,25 @@ impl Tools {
         answered(highlighted.await)
     }
 
+    /// Lists what the user and the agents highlighted in your server's threads, the latest first:
+    /// in all of them, the archived ones and the bots' chats too, or in one. Use it when the user
+    /// asks about their highlights, or to find something they marked. Each comes with its
+    /// `passage`, who highlighted it and when, and the `thread_id`, `item_id` and `position` to read
+    /// it at with read_thread. For what led up to it, give read_thread the position as
+    /// `before_position`. `threads` says which threads they are in.
+    #[tool(name = "list_highlights", annotations(title = "List highlights", read_only_hint = true))]
+    async fn list_highlights(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<ListHighlights>,
+    ) -> CallToolResult {
+        answered(self.call(&parts, "list_highlights", request.server.clone(), &request).await)
+    }
+
     /// Reads a thread of this server: its messages, or everything that happened in it, a page at
     /// a time from the latest back. `next` in the answer is what to add to the same call for the
-    /// next page, null when there is none.
+    /// next page, null when there is none. A message with `highlights` has passages the user or an
+    /// agent marked as important.
     #[tool(name = "read_thread", annotations(title = "Read a thread", read_only_hint = true))]
     async fn read_thread(
         &self,
@@ -1114,6 +1135,42 @@ pub struct HighlightForUser {
     pub nth: Option<usize>,
 }
 
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+pub struct ListHighlights {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// Only those in this thread, by its id, or its first 8 characters or more, or a bot's id or name
+    /// for its chat. `current` for the thread you work in. Every thread's when not given.
+    pub thread_id: Option<String>,
+    /// Only those in the threads of this project, by its id, name or folder.
+    pub project: Option<String>,
+    /// Only those with every word of it in the passage, in any order.
+    pub query: Option<String>,
+    /// Only those the user made, or those agents and bots made.
+    pub by: Option<Highlighter>,
+    /// How many, at most 100. 30 when not given. A page of long ones holds fewer.
+    pub limit: Option<usize>,
+    /// How many to skip, for the next page: `next_offset` of the last one.
+    pub offset: Option<usize>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Highlighter {
+    User,
+    Agent,
+}
+
+impl Highlighter {
+    pub fn of(by: &Actor) -> Self {
+        match by {
+            Actor::Agent { .. } | Actor::Bot { .. } => Self::Agent,
+            Actor::User { .. } | Actor::Server { .. } | Actor::Unknown => Self::User,
+        }
+    }
+}
+
 #[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Where {
@@ -1612,7 +1669,7 @@ impl Page {
     }
 }
 
-fn json_bytes(value: &Value) -> usize {
+pub(crate) fn json_bytes(value: &Value) -> usize {
     value.to_string().len()
 }
 
@@ -1652,7 +1709,7 @@ fn entry(item: &Item, offset: usize, max_chars: usize) -> Value {
     let slice: String = text.chars().skip(offset).take(max_chars).collect();
     let end = offset.saturating_add(max_chars);
     let created_at = chrono::DateTime::from_timestamp_millis((item.created_at * 1000.0) as i64);
-    json!({
+    let mut read = json!({
         "position": item.seq,
         "item_id": item.id,
         "parent": item.parent,
@@ -1662,7 +1719,26 @@ fn entry(item: &Item, offset: usize, max_chars: usize) -> Value {
         "text_truncated": end < length,
         "next_text_offset": (end < length).then_some(end),
         "created_at": created_at.map(|at| at.to_rfc3339()),
-    })
+    });
+    let highlights: Vec<Value> = highlights::passages(item)
+        .into_iter()
+        .map(|(highlight, passage)| {
+            let passage = cut(&passage, max_chars.min(PASSAGE_CHARS));
+            json!({"passage": passage, "by": Highlighter::of(&highlight.by)})
+        })
+        .collect();
+    if !highlights.is_empty() {
+        read["highlights"] = json!(highlights);
+    }
+    read
+}
+
+/// The text up to so many characters, with "…" where it was cut.
+pub(crate) fn cut(text: &str, chars: usize) -> String {
+    match text.char_indices().nth(chars) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 fn described(item: &Item) -> (&'static str, &'static str, String) {
@@ -1732,7 +1808,7 @@ fn agent_name(agent: Agent) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use motile_protocol::wire::{Actor, Thread, ToolCall, ToolStatus};
+    use motile_protocol::wire::{Actor, Highlight, Thread, ToolCall, ToolStatus};
 
     use super::*;
     use crate::store::{StoredThread, TitleSource};
@@ -1889,6 +1965,25 @@ mod tests {
         let last = read(&store, request(4));
         assert_eq!(last["items"][0]["text"], "Turn ended");
         assert_eq!(last["next"], Value::Null);
+    }
+
+    #[test]
+    fn a_message_comes_with_what_was_highlighted_in_it() {
+        let (_folder, store) = store_with_thread();
+        let mut item = store.item("t", "i4").unwrap().unwrap();
+        item.kind = ItemKind::Assistant { text: format!("It **ships** Friday. {}", "x".repeat(900)) };
+        let highlight = |id: &str, end, by| Highlight { id: id.into(), start: 0, end, by, at: 0.0 };
+        item.highlights = vec![highlight("a", 19, Actor::device("phone")), highlight("b", 921, Actor::Unknown)];
+        store.save_item("t", &item).unwrap();
+
+        let request = ReadThread { thread_id: "t".into(), view: View::Activity, ..Default::default() };
+        let read = read(&store, request);
+        let items = read["items"].as_array().unwrap();
+        let highlights = &items.iter().find(|item| item["item_id"] == "i4").unwrap()["highlights"];
+        assert_eq!(highlights[0], json!({"passage": "It ships Friday", "by": "user"}));
+        let long = highlights[1]["passage"].as_str().unwrap();
+        assert!(long.chars().count() == PASSAGE_CHARS + 1 && long.ends_with("x…"), "{long}");
+        assert_eq!(items.iter().filter(|item| item.get("highlights").is_some()).count(), 1);
     }
 
     #[test]

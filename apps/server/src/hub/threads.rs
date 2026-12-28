@@ -19,11 +19,11 @@ use super::{Caller, Hub, NewMessage, new_id};
 use crate::git;
 use crate::mcp::{
     AddProject, CreateThread, ForkThread, LinkPullRequest, ListThreads, QueueAction, ReadPullRequest, ThreadQueue,
-    UpdateThread,
+    UpdateThread, cut,
 };
 
-const LISTED: usize = 30;
-const MOST_LISTED: usize = 100;
+pub(super) const LISTED: usize = 30;
+pub(super) const MOST_LISTED: usize = 100;
 const QUEUED_CHARS: usize = 2000;
 const BODY_CHARS: usize = 6000;
 const PULL_REQUEST_EVENTS: usize = 20;
@@ -504,13 +504,6 @@ fn project_json(project: &Project) -> Value {
     json!({"id": project.id, "name": project.name, "folder": project.path, "branch": project.branch})
 }
 
-fn time_text(at: f64) -> String {
+pub(super) fn time_text(at: f64) -> String {
     chrono::DateTime::from_timestamp(at as i64, 0).unwrap_or_default().to_rfc3339()
-}
-
-fn cut(text: &str, chars: usize) -> String {
-    match text.char_indices().nth(chars) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_string(),
-    }
 }
