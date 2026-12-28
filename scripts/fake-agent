@@ -200,7 +200,9 @@ the CLI's usual one, it signs in as demo@motile.app and keeps nothing.
 Called as `acp` it is Antigravity's `agy acp`: the Agent Client Protocol over stdin and stdout. It
 looks around with a command and answers; "run greet.py" asks before it runs it, and "which color"
 asks the user to pick one. A prompt sent while it works joins the turn, and the one before is
-answered at once; while it asks the user, or with "too late" in it, the prompt is refused.
+answered at once; while it asks the user, or with "too late" in it, the prompt is refused. One sent
+before the turn told anything is answered out of order; "after a while" has it take a second to.
+"never answer" has it finish its reply and leave the prompt open, as agy sometimes does.
 "look over greet.py until I write" goes on until there is one. A `fake-signed-out` file in
 `--gemini-dir` has `authenticate` refuse, as with no sign-in. A `fake-terminal-login.json` there is a sign-in of `agy login` in a terminal, which
 only the usual `~/.gemini` goes on with, unless told to keep to the folder or run over SSH; with
@@ -217,6 +219,7 @@ import json
 import os
 import queue
 import re
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -2854,6 +2857,8 @@ class Antigravity:
         # The prompt whose turn runs, and what the ones that joined it said.
         self.lock = threading.Lock()
         self.running = None
+        # Whether it told anything of the turn yet: a prompt sent before that is taken out of order.
+        self.began = False
         self.joined = []
         self.asking = False
         # The turn ends as it is stopped: what was joined by then is answered only then.
@@ -2955,6 +2960,10 @@ class Antigravity:
         with self.lock:
             if self.running is None:
                 return False
+            if not self.began:
+                record(prompt, prompts_file)
+                self.answer(message, {"stopReason": "end_turn"})
+                return True
             if self.asking or "too late" in said.lower():
                 self.refuse(message, -32603, f"Can't add this prompt to session {self.session_id}: the running prompt is "
                             "waiting for a permission or question answer; answer it or send session/cancel, then send "
@@ -2994,6 +3003,8 @@ class Antigravity:
     def say(self, text, kind="agent_message_chunk", piece=24):
         for start in range(0, len(text), piece):
             self.update({"sessionUpdate": kind, "content": {"type": "text", "text": text[start:start + piece]}})
+        if kind == "agent_message_chunk":
+            self.update({"sessionUpdate": "usage_update", "used": 14800, "size": 1048576}, pause=0)
 
     def tool(self, kind, title, raw_input, output, content=None):
         self.calls += 1
@@ -3077,6 +3088,21 @@ class Antigravity:
             self.answer(self.running, {"stopReason": stop_reason, "usage": usage})
             self.running = None
 
+    def never_answer(self, read):
+        """Keeps the conversation as agy does, with the prompts it read and its reply, and says no more."""
+        folder = os.path.join(account_folder() or os.path.expanduser("~/.gemini"), "antigravity-cli", "conversations")
+        os.makedirs(folder, exist_ok=True)
+        kept = sqlite3.connect(os.path.join(folder, f"{self.session_id}.db"))
+        kept.execute("CREATE TABLE IF NOT EXISTS steps (idx integer PRIMARY KEY, step_type integer, status integer, "
+                     "step_payload blob, step_format integer DEFAULT 0)")
+        reply = b"\x08\x0f\x20\x03\xa2\x01\x06\x0a\x04Done"
+        steps = [(14, 3, b"")] * read + [(15, 3, reply)]
+        kept.executemany("INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)", steps)
+        kept.commit()
+        kept.close()
+        self.stopping.wait()
+        raise Stopped()
+
     SCRIPTED = {"until i write": look_until_written_to, "until i stop you": look_until_stopped,
                 "run greet.py": run_greet, "which color": which_color}
 
@@ -3086,6 +3112,7 @@ class Antigravity:
         self.joined.clear()
         self.unanswered.clear()
         self.ends_as_stopped = False
+        self.began = False
         self.running = message
         prompt = "".join(block.get("text", "") for block in message["params"]["prompt"])
         said = message_of(prompt)
@@ -3094,12 +3121,21 @@ class Antigravity:
         stop_reason = "end_turn"
         usage = {"inputTokens": 14800, "cachedReadTokens": 12288, "outputTokens": 240, "thoughtTokens": 64}
         try:
+            if "after a while" in said.lower() and self.stopping.wait(1):
+                raise Stopped()
+            self.began = True
             self.update({"sessionUpdate": "plan", "entries": [
                 {"content": "Read the request", "priority": "high", "status": "completed"},
                 {"content": "Answer it", "priority": "high", "status": "in_progress"}]})
             script(self, said)
-            while (joined := self.end(stop_reason, usage)) is not None:
+            leaves_open, read = "never answer" in said.lower(), 1
+            while self.joined or not leaves_open:
+                joined = self.end(stop_reason, usage)
+                if joined is None:
+                    return
+                read += 1
                 self.say(f"You also said: {joined}")
+            self.never_answer(read)
         except Stopped:
             self.end("cancelled", usage)
 
