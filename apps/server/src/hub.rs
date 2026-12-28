@@ -108,6 +108,8 @@ const UPDATES_BUFFER: usize = 4096;
 const ROOT_BYPASS_REFUSAL: &str = "cannot be used with root/sudo privileges";
 /// Streamed text is written to disk at most this often, and when its block ends.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
+/// What a running tool call prints is kept up to this many bytes, the latest of it.
+const MOST_PRINTED: usize = 512 * 1024;
 /// How long a branch's pull request is taken as known before GitHub is asked again.
 pub const PULL_REQUEST_FRESH: Duration = Duration::from_secs(60);
 /// How long the pull requests are taken as current while no client is connected to show them.
@@ -335,6 +337,8 @@ pub struct Hub {
     link_use: std::sync::Mutex<linked::LinkUse>,
     /// Wakes the task that delivers the notices other servers wait for.
     notices_due: tokio::sync::Notify,
+    /// The threads that move here now, by their server and their id there.
+    arriving: std::sync::Mutex<HashSet<(String, String)>>,
     /// The files of moved threads being fetched from the servers they were on, by id.
     coming_media: std::sync::Mutex<moved_media::ComingMedia>,
     /// Wakes the task that fetches them.
@@ -516,6 +520,10 @@ struct Live {
     open: HashMap<String, Item>,
     /// Open items whose latest text isn't on disk yet.
     unsaved: HashSet<String>,
+    /// Told when a running tool call prints and when one ends, for those that watch one.
+    printed: watch::Sender<()>,
+    /// How many bytes were let go from the start of what a running tool call printed.
+    unprinted: HashMap<String, usize>,
     last_flush: Instant,
     /// Streamed text that isn't a finished block yet, by item.
     held: HashMap<String, String>,
@@ -595,10 +603,9 @@ struct Live {
     /// servers and to move the thread, by id: told the user's answer and what the user chose, or
     /// dropped as a refusal.
     server_asks: HashMap<String, oneshot::Sender<UserAnswer>>,
-    /// The thread is on its way to another server, and takes no messages meanwhile.
-    moving: bool,
-    /// The server the thread moves to once its turn ends, as its agent asked and the user allowed.
-    move_after_turn: Option<String>,
+    /// The last messages, which go along unanswered as the thread moves. They are in the transcript
+    /// already.
+    unanswered: Vec<Queued>,
     /// What the turn that runs has done, kept once it ends.
     tally: Option<Tally>,
     /// The hidden turn that has a bot save its memory before a new session.
@@ -694,6 +701,8 @@ struct Run {
     instructed: bool,
     /// It refused MCP servers it was given, so it isn't kept for another turn.
     stale: bool,
+    /// It was ended as its thread moves, and what it still says of the messages that go along doesn't count.
+    cut_off: bool,
     /// The turn that runs failed because the account's sign-in stopped working.
     signed_out: bool,
     /// True once the process and everything it started have ended.
@@ -792,6 +801,7 @@ impl Hub {
             let mut live = Live::new(stored, media.clone(), readable.clone(), highlighted.clone());
             live.queued = queued.remove(&live.stored.thread.id).unwrap_or_default();
             live.recover(&store)?;
+            live.stored.thread.moving = None;
             live.activity.agents = live.stored.thread.agents;
             // Its parent was told of the limit before the restart, and hears when it goes on.
             live.told_limit = live.limited();
@@ -832,6 +842,7 @@ impl Hub {
             links: std::sync::OnceLock::new(),
             link_use: std::sync::Mutex::new(link_use),
             notices_due: tokio::sync::Notify::new(),
+            arriving: std::sync::Mutex::default(),
             coming_media: std::sync::Mutex::default(),
             moved_media_due: tokio::sync::Notify::new(),
             link_use_changed: tokio::sync::Notify::new(),
@@ -2617,10 +2628,43 @@ impl Hub {
         let (store, id, item_id) = (self.store.clone(), thread_id.to_string(), item_id.to_string());
         let item = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
             live.flush(&store)?;
-            store.item(&id, &item_id)?.context("That tool call is no longer in the thread.")
+            // What a running call printed isn't stored yet.
+            match live.open.get(&item_id) {
+                Some(item) => Ok(item.clone()),
+                None => store.item(&id, &item_id)?.context("That tool call is no longer in the thread."),
+            }
         })
         .await??;
         Ok(Message::Item { item })
+    }
+
+    /// Told as the thread's running tool calls print and end.
+    pub async fn watch_printed(&self, thread_id: &str) -> anyhow::Result<watch::Receiver<()>> {
+        Ok(self.live_or(thread_id, "That thread no longer exists.").await?.printed.subscribe())
+    }
+
+    /// What the running tool call printed past the first `known` bytes, and how many that makes.
+    /// `None` once it has ended, or when some of it was let go: the call is then read again.
+    pub async fn printed_after(&self, thread_id: &str, item_id: &str, known: usize) -> Option<(String, usize)> {
+        let live = self.live_or(thread_id, "That thread no longer exists.").await.ok()?;
+        let ItemKind::Tool { call } = &live.open.get(item_id)?.kind else { return None };
+        let start = known.checked_sub(live.unprinted.get(item_id).copied().unwrap_or_default())?;
+        let output = call.output.as_deref().unwrap_or_default();
+        let more = output.get(start..).filter(|_| call.status == ToolStatus::Running)?;
+        Some((more.to_string(), known + more.len()))
+    }
+
+    /// The tool call, and how many bytes it has printed so far.
+    pub async fn printing(&self, thread_id: &str, item_id: &str) -> anyhow::Result<(Item, usize)> {
+        let live = self.live_or(thread_id, "That thread no longer exists.").await?;
+        let dropped = live.unprinted.get(item_id).copied().unwrap_or_default();
+        let item = match live.open.get(item_id) {
+            Some(item) => item.clone(),
+            None => self.store.item(thread_id, item_id)?.context("That tool call is no longer in the thread.")?,
+        };
+        let ItemKind::Tool { call } = &item.kind else { bail!("That isn't a tool call.") };
+        let printed = dropped + call.output.as_ref().map_or(0, String::len);
+        Ok((item, printed))
     }
 
     /// How many images and videos the thread's own items show and the items that show those
@@ -3116,6 +3160,7 @@ impl Hub {
             git_stage: None,
             interruption: None,
             parent: None,
+            moving: None,
             moved_to: None,
             moved_from: None,
             forked_from: None,
@@ -3750,6 +3795,9 @@ impl Hub {
         if let Some(id) = change.dismissed_dialog {
             thread.dialogs.retain(|dialog| dialog.id != id);
         }
+        if change.keep_here && thread.moving.take_if(|moving| !moving.under_way).is_none() {
+            bail!("The thread is moving already.");
+        }
         if let Some(on) = change.continues {
             let Some(Interruption::Limit { resets_at, continues }) = &mut thread.interruption else {
                 bail!("The thread no longer waits for its usage limit.");
@@ -3943,8 +3991,10 @@ impl Hub {
         Ok(())
     }
 
+    /// Whether an agent works, or a thread is about to move to another server or on its way there.
     pub async fn any_running(&self) -> bool {
-        !self.each_thread(|live| live.busy().then_some(())).await.is_empty()
+        let runs = |live: &mut Live| (live.busy() || live.stored.thread.moving.is_some()).then_some(());
+        !self.each_thread(runs).await.is_empty()
     }
 
     /// Answers with the project's id, also when the folder was a project already.
@@ -6531,6 +6581,7 @@ impl Hub {
             background: Background::default(),
             turn_id: None,
             steerable: false,
+            cut_off: false,
             instructed: mcp.as_ref().is_some_and(|mcp| mcp.computer_use.is_some()),
             mcp,
             stale: false,
@@ -6619,6 +6670,18 @@ impl Hub {
             return Ok(());
         }
         let (interrupted, stale) = (run.interrupted.load(Ordering::Relaxed), run.stale);
+        // The process goes, and with it what it watches and what it was given for another turn.
+        if live.moves_next() && run.background.agents == 0 {
+            let cut_off = !live.given.is_empty() || !run.background.is_empty();
+            if cut_off {
+                run.runner.stop(Stop::Terminate);
+            }
+            if let Some(run) = &mut live.run {
+                run.input = None;
+                run.cut_off = cut_off;
+            }
+            return Ok(());
+        }
         // A message the agent was given too late for this turn starts its next one.
         let given = !live.given.is_empty();
         self.renew_model(live)?;
@@ -6893,6 +6956,9 @@ impl Hub {
         }
         let Some(mut live) = self.live(thread_id).await else { return };
         let live = &mut *live;
+        if live.run.as_ref().is_some_and(|run| run.cut_off) {
+            return;
+        }
         let was_running = live.stored.thread.running;
         // What works in the background after the turn can end without waking the agent, when the
         // usage limit stopped it all, and what it asked can be taken back.
@@ -6904,7 +6970,7 @@ impl Hub {
         });
         // Streamed text changes nothing the agent that started the thread sees, unless it starts a reply.
         let streams_only = live.stored.thread.started_from().is_some()
-            && events.iter().all(|event| matches!(event, AgentEvent::TextDelta { .. }));
+            && events.iter().all(|event| matches!(event, AgentEvent::TextDelta { .. } | AgentEvent::ToolOutput { .. }));
         let seen = streams_only.then(|| children::seen_by_parent(live)).flatten();
         for event in events {
             let ended = ended_tool(&event);
@@ -6948,6 +7014,7 @@ impl Hub {
                 | AgentEvent::TextStarted { .. }
                 | AgentEvent::TextDelta { .. }
                 | AgentEvent::Text { .. }
+                | AgentEvent::ToolOutput { .. }
                 | AgentEvent::Usage { .. }
         );
         if !more_text {
@@ -7020,6 +7087,8 @@ impl Hub {
                 live.tool_result(store, id.clone(), output, is_error)?;
                 live.highlight_upcoming(store, &id)?;
             }
+            AgentEvent::ToolOutput { id, text } => live.tool_output(&id, &text),
+            AgentEvent::ToolExit { id, code } => live.tool_exit(&id, code),
             AgentEvent::ToolImages { id, images } => live.tool_images(store, id, images)?,
             AgentEvent::Tool { mut call } => {
                 live.set_thinking(false);
@@ -7087,8 +7156,7 @@ impl Hub {
             }
             AgentEvent::Completed { mut summary, result_text, preempted } => {
                 live.set_thinking(false);
-                // A turn that was given a message goes on with it.
-                if preempted && live.steering() {
+                if preempted && live.goes_on_with_given() && !live.moves_next() {
                     return Ok(());
                 }
                 live.fail_dropped_tools(store)?;
@@ -7149,6 +7217,12 @@ impl Hub {
             AgentEvent::Steerable => {
                 if let Some(run) = &mut live.run {
                     run.steerable = true;
+                }
+            }
+            // Nothing starts here once the user stopped the thread. One that moves takes the message along.
+            AgentEvent::TooLate { id } if live.stopping() => {
+                if !live.moves_next() {
+                    live.given.retain(|given| given.id != id);
                 }
             }
             AgentEvent::TooLate { id } => {
@@ -7404,17 +7478,16 @@ impl Hub {
         live.server_asks.clear();
         live.open.clear();
 
+        if live.moves_next()
+            && let Err(error) = live.take_messages_along(&self.store)
+        {
+            tracing::error!(thread_id, "couldn't take the waiting messages along: {error:#}");
+        }
         // What the agent was given and didn't take starts the next turn, already in the transcript.
         let given = std::mem::take(&mut live.given);
         let group = live.stored.group_id.is_some();
         if !interrupted && !given.is_empty() && !group {
-            live.tally = Some(Tally::new(starter_of(&given[0]), given[0].by.device_key(), now()));
-            let prompts: Vec<String> = given.iter().map(|given| prompt(&self.store, thread_id, given)).collect();
-            live.repeated = given.into_iter().map(|given| given.id).collect();
-            if let Err(error) = self.start_turn(live, prompts.join("\n\n")) {
-                tracing::error!(thread_id, "couldn't start the next turn: {error:#}");
-            }
-            return;
+            return self.answer_given(live, given);
         }
         // What waits for an agent at its usage limit goes once the thread continues.
         let waiting = live.queued.iter().position(|queued| !queued.held).filter(|_| !live.limited() && !group);
@@ -7431,6 +7504,18 @@ impl Hub {
         live.send_activity();
         self.announce(&live.stored.thread);
         self.after_turn(live);
+    }
+
+    /// Starts a turn that answers messages which are in the transcript already.
+    fn answer_given(self: &Arc<Self>, live: &mut Live, given: Vec<Queued>) {
+        let Some(first) = given.first() else { return };
+        live.tally = Some(Tally::new(starter_of(first), first.by.device_key(), now()));
+        let thread_id = live.stored.thread.id.clone();
+        let prompts: Vec<String> = given.iter().map(|given| prompt(&self.store, &thread_id, given)).collect();
+        live.repeated = given.into_iter().map(|given| given.id).collect();
+        if let Err(error) = self.start_turn(live, prompts.join("\n\n")) {
+            tracing::error!(thread_id, "couldn't start the next turn: {error:#}");
+        }
     }
 
     fn start_next_turn(self: &Arc<Self>, live: &mut Live, queued: Queued) -> anyhow::Result<()> {
@@ -7539,9 +7624,7 @@ impl Hub {
         self.save_memory_if_full(live);
         self.start_due_routine(live);
         self.go_on_in_group(live);
-        if let Some(to) = live.move_after_turn.take() {
-            tokio::spawn(self.clone().move_once_idle(live.stored.thread.id.clone(), to));
-        }
+        self.move_if_idle(live);
         if let Err(error) = self.send_back_programs(live) {
             tracing::error!(thread_id = live.stored.thread.id, "couldn't send programs back to be fixed: {error:#}");
         }
@@ -7662,6 +7745,8 @@ impl Live {
             writing: None,
             open: HashMap::new(),
             unsaved: HashSet::new(),
+            printed: watch::Sender::new(()),
+            unprinted: HashMap::new(),
             last_flush: Instant::now(),
             held: HashMap::new(),
             last_delivery: None,
@@ -7699,8 +7784,7 @@ impl Live {
             tools: None,
             deleted: false,
             server_asks: HashMap::new(),
-            moving: false,
-            move_after_turn: None,
+            unanswered: Vec::new(),
             tally: None,
             quiet: None,
             routine: None,
@@ -7763,6 +7847,7 @@ impl Live {
             agent: None,
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         });
         if allow {
             input["answers"] = serde_json::json!(answers);
@@ -7883,10 +7968,29 @@ impl Live {
         self.run.as_ref().is_some_and(|run| run.resting.is_none() && run.interrupted.load(Ordering::Relaxed))
     }
 
-    /// A message was sent now to the turn that runs, and the agent hasn't taken it yet.
-    fn steering(&self) -> bool {
-        let stopped = self.run.as_ref().is_some_and(|run| run.interrupted.load(Ordering::Relaxed));
-        !stopped && !self.given.is_empty()
+    /// Whether the turn goes on with a message it was given and hasn't taken yet. Once stopped, only
+    /// Antigravity's does: it still answers each message, while Claude Code ends the turn just once.
+    fn goes_on_with_given(&self) -> bool {
+        let answers_each = self.stored.thread.agent == Agent::Antigravity;
+        !self.given.is_empty() && (answers_each || !self.stopping())
+    }
+
+    /// Whether the thread moves to another server as soon as its turn ends.
+    fn moves_next(&self) -> bool {
+        self.stored.thread.moving.as_ref().is_some_and(|moving| !moving.under_way)
+    }
+
+    /// Puts the messages that wait for the agent in the transcript, for it to answer where the
+    /// thread moves to.
+    fn take_messages_along(&mut self, store: &Store) -> anyhow::Result<()> {
+        self.unanswered = std::mem::take(&mut self.given);
+        let queued = std::mem::take(&mut self.queued);
+        self.save_queued(store)?;
+        for queued in queued {
+            self.unanswered.push(queued.clone());
+            self.append_queued(store, queued)?;
+        }
+        Ok(())
     }
 
     /// The first message that waits for the idle process, unless that still has one to take or waits
@@ -8051,6 +8155,29 @@ impl Live {
         self.upsert(store, id, ItemKind::Tool { call })
     }
 
+    fn tool_exit(&mut self, id: &str, code: i32) {
+        if let Some(Item { kind: ItemKind::Tool { call }, .. }) = self.open.get_mut(id) {
+            call.exit_code = Some(code);
+        }
+    }
+
+    /// Takes in what a running tool call printed, for those that watch it. It is stored with the call,
+    /// once that ends.
+    fn tool_output(&mut self, id: &str, text: &str) {
+        let Some(Item { kind: ItemKind::Tool { call }, .. }) = self.open.get_mut(id) else { return };
+        if call.status != ToolStatus::Running {
+            return;
+        }
+        let output = call.output.get_or_insert_default();
+        output.push_str(text);
+        if output.len() > MOST_PRINTED {
+            let dropped = output.ceil_char_boundary(output.len() - MOST_PRINTED / 2);
+            output.drain(..dropped);
+            *self.unprinted.entry(id.to_string()).or_default() += dropped;
+        }
+        self.printed.send_modify(|_| {});
+    }
+
     /// Keeps the images a tool call's result showed the agent, which its row shows.
     fn tool_images(&mut self, store: &Store, id: String, images: Vec<ToolImage>) -> anyhow::Result<()> {
         let Some(call) = self.tool_call(&id) else { return Ok(()) };
@@ -8086,6 +8213,14 @@ impl Live {
             AgentEvent::ThinkingText { id, text } => self.upsert(store, id, ItemKind::Thinking { text }),
             AgentEvent::ToolInput { id, name, input } => self.tool_input(store, id, name, input),
             AgentEvent::ToolResult { id, output, is_error } => self.tool_result(store, id, output, is_error),
+            AgentEvent::ToolOutput { id, text } => {
+                self.tool_output(&id, &text);
+                Ok(())
+            }
+            AgentEvent::ToolExit { id, code } => {
+                self.tool_exit(&id, code);
+                Ok(())
+            }
             AgentEvent::ToolImages { id, images } => self.tool_images(store, id, images),
             AgentEvent::Tool { call } => self.upsert(store, call.id.clone(), ItemKind::Tool { call: *call }),
             _ => Ok(()),
@@ -8438,6 +8573,10 @@ impl Live {
         }
         self.unsaved.remove(&id);
         store.save_item(&self.stored.thread.id, &item)?;
+        if matches!(&item.kind, ItemKind::Tool { call } if call.status != ToolStatus::Running) {
+            self.unprinted.remove(&id);
+            self.printed.send_modify(|_| {});
+        }
         self.publish(Message::Items { items: vec![item] });
         Ok(())
     }
@@ -8983,6 +9122,12 @@ fn with_decision(mut kind: ItemKind, before: &ItemKind) -> ItemKind {
     {
         call.decided_by = known.decided_by.clone();
     }
+    // A command cut off as it ran ends without what it had printed.
+    if let (ItemKind::Tool { call }, ItemKind::Tool { call: known }) = (&mut kind, before)
+        && call.output.is_none()
+    {
+        call.output = known.output.clone();
+    }
     kind
 }
 
@@ -9018,6 +9163,7 @@ fn new_tool_call(id: String, name: String) -> ToolCall {
         agent: None,
         decided_by: Actor::Unknown,
         cut: false,
+        exit_code: None,
     }
 }
 

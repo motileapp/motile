@@ -269,6 +269,8 @@ impl Hub {
             true => None,
             false => self.store.latest_member_reply(&chat.id).ok().flatten(),
         };
+        let latest =
+            latest.map(|(text, at, bot_id, name)| GroupMessage { text: bots::latest_text(&text), at, bot_id, name });
         let mut groups = self.lock_groups();
         let Some(state) = groups.get_mut(group_id) else { return };
         let before = &state.group;
@@ -281,8 +283,6 @@ impl Hub {
                 tracing::error!(group_id, "couldn't keep a group chat awake: {error:#}");
             }
         }
-        let latest =
-            latest.map(|(text, at, bot_id, name)| GroupMessage { text: bots::latest_text(&text), at, bot_id, name });
         let latest = latest.or_else(|| state.group.latest.clone().filter(|_| chat.running));
         let group = self.group_of(&state.record, chat, state.going, state.speaking.clone());
         state.group = GroupChat { latest, ..group };

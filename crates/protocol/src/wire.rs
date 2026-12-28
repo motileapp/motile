@@ -105,6 +105,9 @@ pub struct Thread {
     /// Set when another thread's agent started this one for a task of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ThreadParent>,
+    /// The user let the thread's agent move it to another server, where it isn't yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<Moving>,
     /// The thread went on on another server, and this one is kept to read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<ThreadAt>,
@@ -129,6 +132,16 @@ pub struct Thread {
     pub dialogs: Vec<Dialog>,
     /// The transcript's revision; a client whose copy is older has catching up to do.
     pub rev: u64,
+}
+
+/// A move of a thread to another server that isn't done.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Moving {
+    /// The server it goes to, by key.
+    pub to: String,
+    /// It is on its way, and takes no messages. Else it waits for the turn to end.
+    #[serde(default)]
+    pub under_way: bool,
 }
 
 /// What a turn runs with.
@@ -428,6 +441,7 @@ impl Bot {
             git_stage: None,
             interruption: self.interruption,
             parent: None,
+            moving: None,
             moved_to: None,
             moved_from: None,
             forked_from: None,
@@ -920,6 +934,7 @@ impl GroupChat {
             git_stage: None,
             interruption: self.interruption,
             parent: None,
+            moving: None,
             moved_to: None,
             moved_from: None,
             forked_from: None,
@@ -1081,8 +1096,9 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// 7: a dialog the server told the agent of. 8: the files of the thread's folder a reply points at.
 /// 9: the home and the ghost shapes of a bot's face. 10: the scroll and the spool shapes. 11: the face
 /// of a bot that asks with ask_bot, and the bot a notice of its reply is of. 12: the effort an agent
-/// that acts from another thread ran at. 14: forks and what was merged back of them. 15: highlights.
-pub const ITEMS_FORMAT: u32 = 15;
+/// that acts from another thread ran at. 14: forks and what was merged back of them. 15: the exit codes
+/// of commands. 16: highlights.
+pub const ITEMS_FORMAT: u32 = 16;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -1528,6 +1544,9 @@ pub struct ToolCall {
     /// `Request::ToolCall` fetches it whole.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
+    /// What the command ended with, when its agent says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 impl ToolCall {
@@ -1770,6 +1789,9 @@ pub struct ThreadChange {
     /// Drops a dialog the user says isn't the thread's: it stops showing and waiting on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dismissed_dialog: Option<String>,
+    /// Takes back the move that waits for the turn to end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_here: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -1796,6 +1818,12 @@ pub enum Request {
     },
     /// The tool call of the item in full, as `Item` answers.
     ToolCall {
+        thread_id: String,
+        item_id: String,
+    },
+    /// `ToolCall` for one that still runs: after its `Item`, what it prints comes as `ToolOutput`
+    /// until it ends.
+    WatchToolCall {
         thread_id: String,
         item_id: String,
     },
@@ -5463,6 +5491,11 @@ pub enum Message {
         #[serde(skip)]
         whole: Option<Box<Item>>,
     },
+    /// More of what a running tool call printed, for the clients that watch it.
+    ToolOutput {
+        id: String,
+        text: String,
+    },
     Activity {
         activity: Activity,
     },
@@ -5865,7 +5898,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (15, "4e84b967904590a9".to_string()),
+            (16, "a0805d69e80446d5".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

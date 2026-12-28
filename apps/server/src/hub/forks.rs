@@ -392,6 +392,7 @@ fn fork_of(
         git_stage: None,
         interruption: None,
         parent: None,
+        moving: None,
         moved_to: None,
         moved_from: None,
         forked_from: Some(forked_from),

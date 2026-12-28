@@ -229,6 +229,7 @@ mod tests {
             agent: Some(agent),
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         };
         let kind = ItemKind::Tool { call };
         Item {

@@ -1509,6 +1509,7 @@ final class AppStore {
         guard let before else { return }
         if !before.isArchived, thread.isArchived, before.pullRequest != thread.pullRequest { revealedThreadID = thread.id }
         guard selection == .thread(thread.id) else { return }
+        if before.moving != nil, let moved = thread.moved, moved.to { goOnThere(thread, moved) }
         if before.turnEndedAt != thread.turnEndedAt || (before.running && !thread.running) { workspaceVersion += 1 }
     }
 
@@ -1976,6 +1977,26 @@ final class AppStore {
             guard let now = anyThread(thread.id) else { return }
             update(now, ["dismissed_dialog": dialog.id]) { $0.dialogs.removeAll { $0.id == dialog.id } }
         }
+    }
+
+    /// Takes back the move that waits for the thread's turn to end.
+    func keepHere(_ thread: ThreadInfo) {
+        update(thread, ["keep_here": true]) { $0.moving = nil }
+    }
+
+    /// Opens the thread that moved while it was open on the server it moved to, with what was written
+    /// and attached in the meantime.
+    private func goOnThere(_ thread: ThreadInfo, _ moved: MovedThread) {
+        takeLatest(thread.id)
+        if let text = draftTexts.text(for: thread.id), !text.isEmpty {
+            setText(text, for: moved.threadID)
+            setText("", for: thread.id)
+        }
+        if let attached = attachmentsByKey.removeValue(forKey: thread.id) {
+            attachmentsByKey[moved.threadID] = attached
+            upload(attached, to: moved.serverID)
+        }
+        openThread(serverId: moved.serverID, threadId: moved.threadID)
     }
 
     /// Shows the open thread's server's screen above the other apps: in a window of its own on the
@@ -3863,6 +3884,8 @@ final class AppStore {
         if let asking { return composerServer?.state == .connected && canGoOn(asking) }
         guard sendingDrafts[draftKey] == nil, let server = composerServer, server.state == .connected else { return false }
         if selectedThread == nil && project(selectedDraft?.projectID) == nil { return false }
+        // It goes along to the server the thread is on its way to, and is sent there.
+        if selectedThread?.moving?.underWay == true { return false }
         guard attachments.allSatisfy({ $0.state == .ready && $0.serverID == server.id }) else { return false }
         return hasMessage
     }
@@ -4264,7 +4287,9 @@ final class AppStore {
             let attached = (self.attachmentsByKey[key] ?? []) + back
             self.attachmentsByKey[key] = attached.isEmpty ? nil : attached
             if let runsWith = message.runsWith, let thread = self.anyThread(key) { self.pick(runsWith, for: thread) }
-            self.composerFocus += 1
+            if let sideChat = self.sideChat, sideChat.threadID == key { return self.focusComposer(.sideChat(sideChat)) }
+            guard self.selectedThread?.id == key else { return }
+            self.focusComposer()
         })
     }
 
@@ -4919,15 +4944,20 @@ final class AppStore {
     /// Sends the open draft's files again when its project is on another server than they are.
     private func uploadToComposerServer() {
         guard let server = composerServer else { return }
-        for attachment in attachments where attachment.serverID != server.id {
+        upload(attachments, to: server.id)
+    }
+
+    /// Sends the files again that are on another server than `serverID`.
+    private func upload(_ attachments: [Attachment], to serverID: String) {
+        for attachment in attachments where attachment.serverID != serverID {
             guard attachment.state != .preparing else {
-                changeAttachment(attachment.id) { $0.serverID = server.id }
+                changeAttachment(attachment.id) { $0.serverID = serverID }
                 continue
             }
             guard attachment.file != nil else { continue }
             core.send("cancel_upload", ["key": attachment.id])
             changeAttachment(attachment.id) {
-                $0.serverID = server.id
+                $0.serverID = serverID
                 $0.path = nil
                 $0.media = nil
                 $0.poster = nil

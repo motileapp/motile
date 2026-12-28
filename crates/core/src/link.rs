@@ -1064,6 +1064,24 @@ impl Link {
         ended
     }
 
+    /// Tells `each` the tool call and what it prints, until it ends.
+    pub async fn watch_tool_call(
+        &self,
+        thread_id: &str,
+        item_id: &str,
+        mut each: impl FnMut(Message),
+    ) -> anyhow::Result<()> {
+        let request = Request::WatchToolCall { thread_id: thread_id.to_string(), item_id: item_id.to_string() };
+        let mut follow = self.connection().await?.follow(&request).await?;
+        while let Some(message) = follow.next().await? {
+            match message {
+                Message::Error { message } => anyhow::bail!(message),
+                message => each(message),
+            }
+        }
+        Ok(())
+    }
+
     /// Sends a `GitRun`, telling `started` each stage, and answers with the server's `GitDone`.
     pub async fn git_run(&self, request: &Request, mut started: impl FnMut(GitStage)) -> anyhow::Result<Message> {
         let mut follow = self.connection().await?.follow(request).await?;

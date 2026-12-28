@@ -1169,6 +1169,7 @@ mod tests {
                     agent: None,
                     decided_by: motile_protocol::wire::Actor::Unknown,
                     cut: false,
+                    exit_code: None,
                 },
             },
         };

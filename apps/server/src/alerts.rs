@@ -21,6 +21,7 @@ use tokio::time::Instant;
 
 use crate::access::Access;
 use crate::hub::{Highlighted, Hub};
+use crate::reply_line::reply_line;
 
 /// How long the end of a turn the server started by itself waits, as its agent may go on at once.
 const WOKEN_END_WAITS: Duration = Duration::from_secs(5);
@@ -598,8 +599,10 @@ fn note_state(states: &mut HashMap<String, (WorkState, f64)>, thread: &Thread, a
     }
 }
 
+/// Whether nothing works on the thread here. One that moves to another server goes on there.
 fn settled(thread: &Thread) -> bool {
-    !thread.running && !thread.monitoring && !thread.needs_approval
+    let moves = thread.moving.is_some() || thread.moved_to.is_some();
+    !thread.running && !thread.monitoring && !thread.needs_approval && !moves
 }
 
 fn limited(thread: &Thread) -> bool {
@@ -635,22 +638,9 @@ fn names(projects: Vec<Project>) -> HashMap<String, String> {
     projects.into_iter().map(|project| (project.id, project.name)).collect()
 }
 
-/// What a bot's reply says, as a notification shows it: on one line, its quotes as their words and
-/// its code and programs left out. None when nothing is left.
+/// What a bot's reply says, as a notification shows it.
 fn said(text: &str) -> Option<String> {
-    let mut fenced = false;
-    let mut words = Vec::new();
-    for line in motile_protocol::quotes::plain(text).lines() {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-            continue;
-        }
-        if !fenced {
-            words.extend(line.split_whitespace().map(str::to_owned));
-        }
-    }
-    let line = words.join(" ");
-    (!line.is_empty()).then(|| cut(&line, SAID_CHARS))
+    Some(reply_line(text, SAID_CHARS)).filter(|line| !line.is_empty())
 }
 
 fn cut(text: &str, chars: usize) -> String {
@@ -1167,11 +1157,9 @@ mod tests {
 
     #[test]
     fn a_bots_reply_is_told_on_one_line_without_its_code() {
-        let reply = "Deploys went out **fine**.\n\n```openui-lang\nroot = Card([])\n```\nAll  green.";
-        assert_eq!(said(reply).as_deref(), Some("Deploys went out **fine**. All green."));
-        assert_eq!(said("```openui-lang\nroot = Card([])\n```"), None);
-        let long = said(&"word ".repeat(200)).unwrap();
-        assert!(long.ends_with('…') && long.chars().count() <= SAID_CHARS);
+        let reply = "Deploys went out **fine**.\n\n```openui-lang\nroot = Card([Title(\"3 of 3\")])\n```\nAll  green.";
+        assert_eq!(said(reply).as_deref(), Some("Deploys went out fine. 3 of 3 · All green."));
+        assert_eq!(said(" "), None);
     }
 
     #[test]

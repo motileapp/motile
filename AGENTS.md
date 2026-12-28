@@ -75,7 +75,7 @@ OpenUI Lang 1.0, the language of the programs agents show in their replies, for 
 the core alike.
 
 - `lexer.rs` … `serialize.rs`, `js.rs`: the language, streamed. `runtime.rs` is what a host drives,
-  `fences.rs` finds a reply's programs.
+  `fences.rs` finds a reply's programs, `summary.rs` reads a reply and its programs on one line.
 - `motile.rs`, `components.rs`, `functions/`: Motile's library, open-intelligent-ui's.
   `prompt.rs` writes the prompt the agents are taught with.
 - `LAYOUT.md`: every component's geometry and behaviour. Every client follows it.
@@ -277,7 +277,8 @@ for tests. `api.rs` is the JSON the client and the core exchange.
 - `terminal.rs`: a thread's terminal a view shows, as `terminal` events with what changed of it.
 - `screen.rs`: a watched server's screen: its state as `screen` events, its frames to the client's
   decoder by a way of their own (`motile_screen_frames`), not as JSON.
-- `render/`: transcripts as rows ready to draw. `render/openui/` runs the programs and resolves
+- `render/`: transcripts as rows ready to draw. `tool_parts.rs` is what an opened tool call shows,
+  `shell.rs` finds the scripts inside a command and `ansi.rs` reads an output's colours. `render/openui/` runs the programs and resolves
   them into the trees the clients draw; `canvas/` lays out charts and drawings, `map.rs` the map's
   camera. The golden trees are `fixtures/openui` (`OPENUI_BLESS=1` rewrites them). After changing
   the types or the font, run `scripts/ui-types.sh` and `scripts/lucide-names.mjs`.
@@ -534,6 +535,8 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "send the screenshot along the way" | Makes an image, sends it with `send_to_user`, runs the tests and ends with a short reply |
 | "show the logo" | Writes an SVG and shows it |
 | "point at the files" | Writes `lib/greeting.py`, `cd`s into a style guide outside its folder, and answers with links to them and their lines, paths in code, a bare file name found by searching, a path of no file and a link that opens nothing, which show as file chips and text |
+| "try every tool" | Writes a file with a heredoc, runs scripts inside commands, fails a command, reads a file, asks an MCP server and prints a long log in colours, for what an opened tool call shows (Claude Code) |
+| "watch the tests" | Runs a command that prints a test every tenth of a second, `FAKE_AGENT_PRINTS` of them, and fails (Codex) |
 | "show the icons" | Writes three 24-point SVG icons drawn in `currentColor`, a black one and a white one, and shows them on lines of their own |
 | "show the recording" | Shows a video with its preview image |
 | "send the report" | Sends a file to download |
@@ -547,7 +550,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "ask another server" | Lists the servers with `list_servers`, starts an agent on the first one its server links to that looks over greet.py, waits for it and says what it found (Claude Code) |
 | "list the other server's projects" | Lists the projects of the first other server (Claude Code) |
 | "ask an unlinked server" | Lists the projects of the first server its server doesn't link to, which asks the user to link them first (Claude Code) |
-| "move to the other server" | Asks to move its thread to the first other server with `move_thread`, and ends (Claude Code) |
+| "move to the other server" | Asks to move its thread to the first other server with `move_thread`, and ends; "slowly" has it run the tests for a while first (Claude Code) |
 | "ask three agents" | Starts three agents through `start_agent`, the last of which fails (Claude Code) |
 | "ask sixty agents" | Starts fifty-four agents that say hello and six that look over greet.py slowly, through `start_agent` (Claude Code) |
 | "ask a supervised agent" | Starts a supervised agent that runs greet.py, which waits for the user's approval (Claude Code) |
@@ -565,6 +568,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "run the workflow" | Runs a workflow of two phases, whose last agent fails (Claude Code) |
 | "wait for more" | Sent now while it writes, waits for the next message sent now, which stops it before its answer, so it is never repeated (Claude Code) |
 | "look over greet.py until I write" | Looks over greet.py and ends its turn only once told "too late" (Codex), or anything (Antigravity) |
+| "look over greet.py until I stop you" | Looks over greet.py until it is stopped, and only then answers what it was sent, as if it had finished just before (Antigravity) |
 | "too late" | Sent while it works, is refused once the turn ends, as a steer that comes as the turn ends is (Codex, Antigravity) |
 | "which color" | Asks the user a question |
 | "$compact", "/compact" | Compacts its context in a turn of its own, as Claude Code and Codex do |

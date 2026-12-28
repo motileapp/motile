@@ -1238,8 +1238,11 @@ extension View {
 
 /// The settings' list: the system's inset groups, drawn on the theme's colours.
 struct SettingsList<Content: View>: View {
-    /// What a list that ends on a footer has under it beside the list's own: a list leaves less
-    /// room under a footer than under a section, and this makes them alike.
+    /// The room under the last section beside the list's own, which keeps it as far from what is under
+    /// the page, as a search field, as from the section above it.
+    private static var endRoom: CGFloat { 16 }
+    /// What a list that ends on a footer has beside that: a list leaves less room under a footer than
+    /// under a section, and this makes them alike.
     private static var footerEnd: CGFloat { 16 }
     private let content: Content
     private let endsOnFooter: Bool
@@ -1257,7 +1260,7 @@ struct SettingsList<Content: View>: View {
                 .listRowSeparatorTint(Surface.card.border)
         }
         .listStyle(.insetGrouped)
-        .contentMargins(.bottom, endsOnFooter ? Self.footerEnd : 0, for: .scrollContent)
+        .contentMargins(.bottom, Self.endRoom + (endsOnFooter ? Self.footerEnd : 0), for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Color.themeBackground.ignoresSafeArea())
         .tint(Color.themePrimary)

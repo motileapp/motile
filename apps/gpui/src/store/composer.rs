@@ -148,6 +148,10 @@ impl Store {
         if self.composer_thread(scope).is_none() && self.composer_project(scope).is_none() {
             return false;
         }
+        // It goes along to the server the thread is on its way to, and is sent there.
+        if self.composer_thread(scope).is_some_and(ThreadInfo::is_under_way) {
+            return false;
+        }
         let attachments = self.attachments(scope);
         if !attachments
             .iter()

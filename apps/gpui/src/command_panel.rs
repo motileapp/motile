@@ -2690,6 +2690,8 @@ fn thread_item(store: &Store, thread: &ThreadInfo) -> Item {
         "Off".to_string()
     } else if let Some(waits) = thread.waits_for() {
         capitalized(waiting_phrase(waits))
+    } else if thread.is_under_way() {
+        "Moving".into()
     } else if thread.working() {
         "Working".into()
     } else if thread.monitoring {

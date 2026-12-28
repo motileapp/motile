@@ -29,11 +29,11 @@ use motile_protocol::wire::{
     ComputerUse, ComputerUseState, ContextUsed, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind,
     EveryServerSetting, FileKind, ForkPoint, GitAction, GitHubState, GitStage, GitStatus, GroupChat, Highlight,
     HighlightAt, Interruption, Item, ItemKind, LimitWindow, LineComment, MemoryVersion, MergeMethod, Mergeable,
-    Message, MissedRuns, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference, Preferences, Project,
-    ProviderSignIn, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind,
-    Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunSettings, RunState, ServerInfo,
-    ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens,
-    ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable,
+    Message, MissedRuns, Moving, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference, Preferences,
+    Project, ProviderSignIn, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued,
+    ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunSettings, RunState,
+    ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention, SkillSource, Thread, ThreadChange,
+    Tokens, ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable,
     WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
 };
 use motile_server::access::{Access, Named};
@@ -1208,6 +1208,7 @@ fn lengthen(store: &Store, thread_id: &str, turns: u64) -> u64 {
                     agent: None,
                     decided_by: Actor::Unknown,
                     cut: false,
+                    exit_code: None,
                 },
             });
         }
@@ -3263,10 +3264,63 @@ async fn a_message_codex_refuses_as_its_turn_ends_starts_the_next_turn() {
     assert_eq!(harness.recorded_turns().len(), 1, "the process that worked takes the message");
 }
 
+#[tokio::test]
+async fn a_command_that_runs_is_followed_as_it_prints_until_it_ends() {
+    let harness = Harness::start_with(fixture(Agent::Codex), "0", &[("FAKE_AGENT_PRINTS", "12")]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Codex).await.unwrap();
+    let new_thread = NewThread { access: AgentAccess::Full, ..new_thread };
+    let thread_id = send(&connection, None, Some(new_thread), "Watch the tests").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let item_id = loop {
+        let call = transcript.items.iter().find(|item| matches!(item.kind, ItemKind::Tool { .. }));
+        if let Some(call) = call {
+            break call.id.clone();
+        }
+        transcript.apply(next(&mut follow).await);
+    };
+
+    let watch = Request::WatchToolCall { thread_id: thread_id.clone(), item_id: item_id.clone() };
+    let mut watched = connection.follow(&watch).await.unwrap();
+    let call_of = |message: Message| match message {
+        Message::Item { item: Item { kind: ItemKind::Tool { call }, .. } } => call,
+        other => panic!("not the tool call: {other:?}"),
+    };
+    let call = call_of(next(&mut watched).await);
+    assert_eq!(call.status, ToolStatus::Running);
+    let mut printed = call.output.unwrap_or_default();
+    let mut pieces = 0;
+    let ended = loop {
+        match next(&mut watched).await {
+            Message::ToolOutput { id, text } => {
+                assert_eq!(id, item_id);
+                printed.push_str(&text);
+                pieces += 1;
+            }
+            message => break call_of(message),
+        }
+    };
+    assert!(pieces > 1, "it came in {pieces} pieces");
+    assert_eq!((ended.status, ended.exit_code), (ToolStatus::Failed, Some(101)));
+    let output = ended.output.unwrap();
+    assert!(output.starts_with(&printed) && printed.contains("case_000"), "{printed}");
+    assert!(watched.next().await.unwrap().is_none(), "nothing comes after its end");
+}
+
 /// A thread of Antigravity's that looks over greet.py until it is written to.
 async fn antigravity_that_works(harness: &Harness, connection: &Connection) -> (String, Transcript, Follow) {
+    antigravity_working_on(harness, connection, "Look over greet.py until I write").await
+}
+
+/// A thread of Antigravity's that has run the command its prompt starts with.
+async fn antigravity_working_on(
+    harness: &Harness,
+    connection: &Connection,
+    prompt: &str,
+) -> (String, Transcript, Follow) {
     let new_thread = harness.new_thread(connection, Agent::Antigravity).await;
-    let thread_id = send(connection, None, new_thread, "Look over greet.py until I write").await;
+    let thread_id = send(connection, None, new_thread, prompt).await;
     let mut transcript = Transcript::default();
     let mut follow = open(connection, &thread_id, 0).await;
     while !transcript.tools().contains(&("Bash", ToolStatus::Succeeded)) {
@@ -3362,6 +3416,71 @@ async fn stopping_antigravity_ends_a_turn_a_message_joined() {
     );
     assert!(transcript.turn_ends()[0].stopped);
     assert_eq!(harness.recorded_turns().len(), 1);
+}
+
+#[tokio::test]
+async fn stopping_antigravity_once_it_answers_the_message_that_joined_ends_the_turn() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0.3").await;
+    let connection = harness.connect().await;
+    let (thread_id, mut transcript, mut follow) = antigravity_that_works(&harness, &connection).await;
+
+    // A reply shows a paragraph at a time, and goes on for a while after its first.
+    let long = format!("Say pineapple\n\n{}", ["mango"; 100].join(" "));
+    steer(&connection, &thread_id, &long).await;
+    while !transcript.texts().concat().contains("You also said") {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(connection.request(&Request::Stop { thread_id }).await.unwrap(), Message::Ok);
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(messages_and_turn_ends(&transcript), vec!["Look over greet.py until I write", &long, "(turn end)"]);
+    assert!(transcript.turn_ends()[0].stopped);
+}
+
+/// Stops Antigravity after it was `sent` messages, none of which it says anything about until then.
+async fn ends_once_as_it_answers_the_stop(sent: &[&str]) {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0").await;
+    let connection = harness.connect().await;
+    let prompt = "Look over greet.py until I stop you";
+    let (thread_id, mut transcript, mut follow) = antigravity_working_on(&harness, &connection, prompt).await;
+
+    for message in sent {
+        steer(&connection, &thread_id, message).await;
+    }
+    let stop = Request::Stop { thread_id: thread_id.clone() };
+    assert_eq!(connection.request(&stop).await.unwrap(), Message::Ok);
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(messages_and_turn_ends(&transcript), [&[prompt], sent, &["(turn end)"]].concat());
+    assert!(transcript.turn_ends()[0].stopped);
+    assert!(transcript.texts().is_empty(), "nothing is answered after the stop");
+    assert!(transcript.errors().is_empty());
+
+    send(&connection, Some(thread_id), None, "And now?").await;
+    while transcript.turn_ends().len() < 2 {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(transcript.texts().concat(), "Antigravity here. You said: And now?");
+}
+
+#[tokio::test]
+async fn a_turn_of_antigravitys_that_ends_as_it_is_stopped_ends_once() {
+    ends_once_as_it_answers_the_stop(&[]).await;
+}
+
+#[tokio::test]
+async fn a_turn_of_antigravitys_stopped_before_it_answers_the_message_that_joined_ends_once() {
+    ends_once_as_it_answers_the_stop(&["Say pineapple"]).await;
+}
+
+#[tokio::test]
+async fn a_turn_of_antigravitys_stopped_after_several_messages_joined_ends_once() {
+    ends_once_as_it_answers_the_stop(&["Say pineapple", "Say mango"]).await;
+}
+
+#[tokio::test]
+async fn a_message_antigravity_refused_isnt_given_to_it_again_once_it_is_stopped() {
+    ends_once_as_it_answers_the_stop(&["Too late: say mango"]).await;
 }
 
 /// Sends a message to the turn that runs, which takes it at once.
@@ -10091,7 +10210,12 @@ fn origin_repository(folder: &Path) -> PathBuf {
 
 /// Two servers of one account, each with a clone of one repository as its project, and their clients.
 async fn linked_servers(links: &[(usize, usize)]) -> (Harness, Harness, Connection, Project) {
-    let variables = [("FAKE_AGENT_CHILD_STEP", "0.05"), ("FAKE_AGENT_PROMPTS_FILE", "prompts.txt")];
+    linked_servers_at_step(links, "0.05").await
+}
+
+/// The linked servers, whose agents take `step` seconds for each of their slow steps.
+async fn linked_servers_at_step(links: &[(usize, usize)], step: &str) -> (Harness, Harness, Connection, Project) {
+    let variables = [("FAKE_AGENT_CHILD_STEP", step), ("FAKE_AGENT_PROMPTS_FILE", "prompts.txt")];
     let mut studio = Harness::start_with(fixture(Agent::Claude), "0", &variables).await;
     let app_key = DeviceKey::from_bytes(studio.app_key.to_bytes());
     let mut workshop = Harness::start_as(fixture(Agent::Claude), "0", &variables, app_key).await;
@@ -10875,7 +10999,7 @@ async fn a_video_asked_for_while_its_moved_thread_waits_for_it_is_passed_on_as_i
 }
 
 #[tokio::test]
-async fn a_server_gets_only_the_files_of_the_threads_that_moved_to_it() {
+async fn a_server_gets_only_the_files_and_the_ids_of_the_threads_that_moved_to_it() {
     let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
     let thread_id = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Show the screenshot").await;
     let (id, _) = shown_image(&studio, &thread_id).await;
@@ -10886,7 +11010,14 @@ async fn a_server_gets_only_the_files_of_the_threads_that_moved_to_it() {
     let message = "No thread that moved there shows that file.".to_string();
     assert_eq!(refused, LinkReply::Error { message });
 
-    move_to(&connection, &thread_id, &workshop).await;
+    let arrived = LinkRequest::Moved { thread_id: thread_id.clone() };
+    let studio_links = studio.hub.links().unwrap();
+    let not_yet = studio_links.request(&workshop.key(), &arrived).await.unwrap();
+    assert_eq!(not_yet, LinkReply::Error { message: "The thread didn't arrive.".to_string() });
+
+    let moved_id = move_to(&connection, &thread_id, &workshop).await;
+    let there = studio_links.request(&workshop.key(), &arrived).await.unwrap();
+    assert_eq!(there, LinkReply::Moved { thread_id: moved_id }, "a server that lost the answer asks for it");
     let given = links.request(&studio.key(), &ask).await.unwrap();
     assert_eq!(given, LinkReply::Media { size: studio.hub.media.size(&id).unwrap() });
 }
@@ -10983,6 +11114,152 @@ async fn an_agent_asks_to_move_its_thread_and_goes_on_there_once_allowed() {
     let there = finished_transcript(&workshop_connection, &moved_to.thread_id).await;
     let told = there.user_texts().last().unwrap().to_string();
     assert!(told.starts_with("This thread moved here from studio"), "{told}");
+}
+
+/// A thread whose agent works on for a while after the user let it move to the other server.
+async fn thread_that_moves_once_its_turn_ends(connection: &Connection, project: &Project) -> String {
+    let new_thread = new_thread_in(project, AgentAccess::Full);
+    let thread_id = send(connection, None, new_thread, "Move to the other server slowly").await;
+    let approval = first_approval(&mut Transcript::default(), &mut open(connection, &thread_id, 0).await).await;
+    let allow = Request::Answer {
+        thread_id: thread_id.clone(),
+        approval_id: approval.id,
+        allow: true,
+        answers: HashMap::new(),
+    };
+    assert_eq!(connection.request(&allow).await.unwrap(), Message::Ok);
+    thread_id
+}
+
+/// The thread once it is as `wanted`.
+async fn thread_until(server: &Harness, thread_id: &str, what: &str, wanted: impl Fn(&Thread) -> bool) -> Thread {
+    let waited = async {
+        loop {
+            let thread = server.hub.thread(thread_id).await.unwrap();
+            if wanted(&thread) {
+                return thread;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(TIMEOUT, waited).await.unwrap_or_else(|_| panic!("timed out waiting until {what}"))
+}
+
+#[tokio::test]
+async fn a_move_shows_until_the_thread_is_there_and_takes_the_waiting_messages_along() {
+    let (studio, workshop, connection, project) = linked_servers_at_step(&[(0, 1)], "0.5").await;
+    let thread_id = thread_that_moves_once_its_turn_ends(&connection, &project).await;
+
+    let waits =
+        thread_until(&studio, &thread_id, "the move waits for the turn", |thread| thread.moving.is_some()).await;
+    assert_eq!((waits.moving, waits.running), (Some(Moving { to: workshop.key(), under_way: false }), true));
+    send(&connection, Some(thread_id.clone()), None, "And say hello there").await;
+
+    let moved = thread_until(&studio, &thread_id, "the thread moved", |thread| thread.moved_to.is_some()).await;
+    assert_eq!((moved.moving, moved.running), (None, false));
+    let left = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(left.texts().last().copied(), Some("I'll go on on workshop."), "nothing answered the message here");
+
+    let there = finished_transcript(&workshop.connect().await, &moved.moved_to.unwrap().thread_id).await;
+    let told = there.user_texts();
+    let [.., message, note] = told.as_slice() else { panic!("{told:?}") };
+    assert_eq!(*message, "And say hello there");
+    assert!(note.contains("The user's last message came as you moved"), "{note}");
+}
+
+#[tokio::test]
+async fn a_thread_that_couldnt_move_says_why_and_answers_the_waiting_messages_where_it_is() {
+    let (studio, _workshop, connection, project) = linked_servers_at_step(&[(0, 1)], "0.5").await;
+    let thread_id = thread_that_moves_once_its_turn_ends(&connection, &project).await;
+    thread_until(&studio, &thread_id, "the move waits for the turn", |thread| thread.moving.is_some()).await;
+    std::fs::remove_dir_all(studio.dir.path().join("origin")).unwrap();
+    git(&studio.dir.path().join("project"), &["remote", "remove", "origin"]);
+    send(&connection, Some(thread_id.clone()), None, "And say hello").await;
+
+    let answered = |thread: &Thread| thread.moving.is_none() && !thread.running && thread.user_messages == 2;
+    let stayed = thread_until(&studio, &thread_id, "the message is answered here", answered).await;
+    assert_eq!(stayed.moved_to, None);
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    let failed = transcript.items.iter().position(|item| matches!(&item.kind, ItemKind::Error { message, .. } if message.starts_with("The thread couldn't move: ")));
+    let failed = failed.expect("the thread says why it is still here");
+    let replied = transcript.items.iter().rposition(|item| matches!(item.kind, ItemKind::Assistant { .. }));
+    assert!(replied > Some(failed), "its agent answers after it: {:?}", transcript.texts());
+}
+
+#[tokio::test]
+async fn stopping_the_turn_moves_the_thread_at_once_and_a_restart_waits_for_it() {
+    let (studio, workshop, connection, project) = linked_servers_at_step(&[(0, 1)], "20").await;
+    let thread_id = thread_that_moves_once_its_turn_ends(&connection, &project).await;
+    thread_until(&studio, &thread_id, "the move waits for the turn", |thread| thread.moving.is_some()).await;
+
+    assert_eq!(connection.request(&Request::Stop { thread_id: thread_id.clone() }).await.unwrap(), Message::Ok);
+    let gone = async {
+        while studio.hub.any_running().await {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(TIMEOUT, gone).await.expect("the thread leaves");
+    let thread = studio.hub.thread(&thread_id).await.unwrap();
+    assert_eq!(thread.moved_to.map(|at| at.server), Some(workshop.key()), "idle only once the thread is there");
+}
+
+/// Stops Antigravity after it was sent `message`, once the user let its thread move to the other server.
+async fn takes_along_as_it_is_stopped(message: &str) {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let prompt = "Look over greet.py until I stop you";
+    let new_thread = NewThread { agent: Agent::Antigravity, ..new_thread_in(&project, AgentAccess::Full).unwrap() };
+    let thread_id = send(&connection, None, Some(new_thread), prompt).await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    while !transcript.tools().contains(&("Bash", ToolStatus::Succeeded)) {
+        transcript.apply(next(&mut follow).await);
+    }
+    steer(&connection, &thread_id, message).await;
+
+    let to = workshop.key();
+    let allowed = async {
+        let approval = first_approval(&mut transcript, &mut follow).await;
+        let answers = HashMap::new();
+        let allow = Request::Answer { thread_id: thread_id.clone(), approval_id: approval.id, allow: true, answers };
+        assert_eq!(connection.request(&allow).await.unwrap(), Message::Ok);
+    };
+    let (asked, ()) = tokio::join!(studio.hub.ask_to_move(&thread_id, &to, None), allowed);
+    asked.unwrap();
+    assert_eq!(connection.request(&Request::Stop { thread_id: thread_id.clone() }).await.unwrap(), Message::Ok);
+
+    let moved = thread_until(&studio, &thread_id, "the thread moved", |thread| thread.moved_to.is_some()).await;
+    let left = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(messages_and_turn_ends(&left), vec![prompt, message, "(turn end)"]);
+    assert!(left.errors().is_empty());
+    let there = finished_transcript(&workshop.connect().await, &moved.moved_to.unwrap().thread_id).await;
+    let note = there.user_texts().last().copied().unwrap_or_default();
+    assert!(note.contains("The user's last message came as you moved"), "{note}");
+}
+
+#[tokio::test]
+async fn a_message_that_joined_antigravitys_turn_goes_along_as_its_thread_moves_at_once() {
+    takes_along_as_it_is_stopped("Say pineapple").await;
+}
+
+#[tokio::test]
+async fn a_message_antigravity_refused_goes_along_as_its_thread_moves_at_once() {
+    takes_along_as_it_is_stopped("Too late: say mango").await;
+}
+
+#[tokio::test]
+async fn a_thread_kept_here_goes_on_where_it_is() {
+    let (studio, _workshop, connection, project) = linked_servers_at_step(&[(0, 1)], "0.2").await;
+    let thread_id = thread_that_moves_once_its_turn_ends(&connection, &project).await;
+    thread_until(&studio, &thread_id, "the move waits for the turn", |thread| thread.moving.is_some()).await;
+
+    let keep = ThreadChange { keep_here: true, ..Default::default() };
+    let update = Request::Update { thread_id: thread_id.clone(), change: keep };
+    assert_eq!(connection.request(&update).await.unwrap(), Message::Ok);
+    finished_transcript(&connection, &thread_id).await;
+    let thread = studio.hub.thread(&thread_id).await.unwrap();
+    assert_eq!((thread.moving, thread.moved_to), (None, None));
+    let again = connection.request(&update).await.unwrap();
+    assert!(matches!(&again, Message::Error { .. }), "nothing is left to take back: {again:?}");
 }
 
 async fn server_until(list: &mut Follow, what: &str, wanted: impl Fn(&ServerInfo) -> bool) -> ServerInfo {

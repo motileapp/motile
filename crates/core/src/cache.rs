@@ -1164,6 +1164,7 @@ mod tests {
             agent,
             decided_by: Actor::Unknown,
             cut: false,
+            exit_code: None,
         };
         let item = |id: &str, seq, parent: Option<&str>, kind| Item {
             id: id.into(),

@@ -1047,6 +1047,44 @@ final class GestureTests: XCTestCase {
         XCTAssertFalse(app.navigationBars.buttons["Back"].exists)
     }
 
+    /// A long command opens from its button, and a finger inside a long output scrolls the output, not the transcript.
+    func testAnOpenedCommandShowsMoreAndItsOutputScrollsInItsBox() {
+        openSidebar()
+        newThread.tap()
+        send("Try every tool")
+        // A fold keeps what ran last in it as a hidden "Running …".
+        let row = { (words: String) in
+            self.app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND NOT label BEGINSWITH 'Running'", words)).firstMatch
+        }
+        for words in ["Worked for", "Ran 5 commands", "cat > src/greeter.rs"] {
+            XCTAssertTrue(shown(row(words)), words)
+            row(words).tap()
+        }
+        let more = app.buttons["Show More"]
+        XCTAssertTrue(shown(more))
+        more.tap()
+        XCTAssertTrue(shown(app.buttons["Show Less"]))
+        app.buttons["Show Less"].tap()
+        XCTAssertTrue(shown(more))
+        row("cat > src/greeter.rs").tap()
+        XCTAssertTrue(more.waitForNonExistence(timeout: 3))
+
+        row("tail -60 greeter.log").tap()
+        let log = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "greeted caller 59")).firstMatch
+        XCTAssertTrue(log.waitForExistence(timeout: 5))
+        let title = row("tail -60 greeter.log")
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        guard let before = settle("the output", { log.frame.minY }) else { return }
+        let rowBefore = title.frame.minY
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: rowBefore + 200))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: .slow, thenHoldForDuration: 0)
+        guard let after = settle("the output after the swipe", { log.frame.minY }) else { return }
+        XCTAssertLessThan(after, before - 60)
+        XCTAssertEqual(title.frame.minY, rowBefore, accuracy: 1)
+        deleteThread("Greet Loudly")
+    }
+
     /// A picture of the first line of code an element shows.
     private func firstLine(of element: XCUIElement) -> Data? {
         guard let image = app.screenshot().image.cgImage else { return nil }
@@ -1243,7 +1281,8 @@ final class GestureTests: XCTestCase {
     }
 
     /// A hold on Send while the agent works sends the message the other way: queued, as the settings steer.
-    func testAHoldOnSendWhileTheAgentWorksQueuesTheMessage() {
+    /// Edit takes it back into the composer, with the keyboard.
+    func testAHoldOnSendWhileTheAgentWorksQueuesTheMessageAndEditTakesItBack() {
         app.buttons["Threads"].tap()
         XCTAssertTrue(shown(newThread))
         newThread.tap()
@@ -1260,6 +1299,12 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(shown(queue))
         queue.tap()
         XCTAssertTrue(app.staticTexts["Queued"].waitForExistence(timeout: 5))
+        composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -30)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        app.buttons["Edit"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeText(" too")
+        XCTAssertTrue(eventually { composer.value as? String == "then the README too" }, "the message is edited at its end")
         app.buttons["Stop"].tap()
         XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 10))
     }

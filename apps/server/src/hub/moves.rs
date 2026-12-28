@@ -6,14 +6,16 @@
 //! And moving one to another project of its own server, between a project and No project, where
 //! its files stay.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use iroh::endpoint::RecvStream;
 use motile_protocol::error_text;
 use motile_protocol::link::{LinkReply, LinkRequest, MovedThread};
-use motile_protocol::wire::{Actor, ItemKind, NewThread, Project, ServerReason, Thread, ThreadAt};
+use motile_protocol::wire::{Actor, ItemKind, Moving, NewThread, Project, ServerReason, Thread, ThreadAt};
 use tokio::io::AsyncReadExt;
 
 use super::linked::refuse_if_moved;
@@ -25,6 +27,10 @@ use crate::store::StoredWorktree;
 
 const NO_LINKS: &str = "This server can't reach the account's other servers.";
 const WORK: &str = "work.tar";
+/// How often, and how long after each other, the other server is asked whether a thread arrived when
+/// it can't be heard.
+const ARRIVED_TRIES: u32 = 5;
+const ARRIVED_WAIT: Duration = Duration::from_secs(2);
 
 /// A folder of its own for a move's work, gone with it.
 struct Scratch(PathBuf);
@@ -55,25 +61,51 @@ impl Hub {
         if !links.access.links_to(links.me(), &to).await {
             bail!("This server isn't connected to that one. Connect them in Settings > Servers first.");
         }
-        let thread = {
+        {
             let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
             refuse_if_moved(&live)?;
             if !idle(&live) {
                 bail!("The thread is working. Move it once its turn has ended.");
             }
-            live.flush(&self.store)?;
-            live.let_go();
-            live.moving = true;
-            live.stored.thread.clone()
+            live.stored.thread.moving = Some(Moving { to: to.clone(), under_way: true });
+            self.announce(&live.stored.thread);
+        }
+        self.carry_over(thread_id, &to, by).await
+    }
+
+    /// Moves the thread, which is marked as on its way, and answers with its id there. When it can't
+    /// move, its agent answers here the messages that were to go along.
+    async fn carry_over(self: &Arc<Self>, thread_id: &str, to: &str, by: Actor) -> anyhow::Result<String> {
+        let by_agent = matches!(by, Actor::Agent { .. });
+        let carried = async {
+            let links = self.links().context(NO_LINKS)?;
+            let (thread, unanswered) = {
+                let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
+                live.flush(&self.store)?;
+                live.let_go();
+                let unanswered = live.unanswered.iter().filter(|message| message.notice.is_none()).count();
+                (live.stored.thread.clone(), unanswered)
+            };
+            self.send_thread(&links, to, &thread, unanswered, by).await
         };
-        let sent = self.send_thread(&links, &to, &thread, by).await;
+        let carried = carried.await;
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
-        live.moving = false;
-        let moved_id = sent?;
-        live.stored.thread.moved_to = Some(ThreadAt { server: to, thread_id: moved_id.clone() });
-        self.store.save_thread(&live.stored)?;
+        live.stored.thread.moving = None;
+        let unanswered = std::mem::take(&mut live.unanswered);
+        match &carried {
+            Ok(moved_id) => {
+                live.stored.thread.moved_to = Some(ThreadAt { server: to.to_string(), thread_id: moved_id.clone() });
+                self.store.save_thread(&live.stored)?;
+            }
+            Err(error) if by_agent => {
+                let message = format!("The thread couldn't move: {}", error_text(error));
+                live.append(&self.store, ItemKind::Error { message, sign_in: None })?;
+                self.answer_given(&mut live, unanswered);
+            }
+            Err(_) => {}
+        }
         self.announce(&live.stored.thread);
-        Ok(moved_id)
+        carried
     }
 
     /// Moves the idle thread to another project of this server: into the project's folder, or a new
@@ -155,19 +187,36 @@ impl Hub {
         Ok(())
     }
 
-    /// Moves the thread its agent asked to move, now that its turn has ended, or says why it couldn't.
-    pub(super) async fn move_once_idle(self: Arc<Self>, thread_id: String, to: String) {
+    /// Starts the move the user allowed the thread's agent, once nothing works on the thread. It counts
+    /// as under way from here on, so that no message and no restart comes between.
+    pub(super) fn move_if_idle(self: &Arc<Self>, live: &mut Live) {
+        if !idle(live) {
+            return;
+        }
+        let Some(moving) = live.stored.thread.moving.as_mut().filter(|moving| !moving.under_way) else { return };
+        moving.under_way = true;
+        let to = moving.to.clone();
+        self.announce(&live.stored.thread);
+        tokio::spawn(self.clone().move_now(live.stored.thread.id.clone(), to));
+    }
+
+    /// Moves the thread its agent asked to move.
+    async fn move_now(self: Arc<Self>, thread_id: String, to: String) {
         let by = self.agent_actor(&Caller::local(&thread_id)).await;
-        let Err(error) = self.move_thread(&thread_id, &to, by).await else { return };
-        let Some(mut live) = self.live(&thread_id).await else { return };
-        let message = format!("The thread couldn't move: {}", error_text(&error));
-        if let Err(error) = live.append(&self.store, ItemKind::Error { message, sign_in: None }) {
-            tracing::error!(thread_id, "couldn't say a move failed: {error:#}");
+        if let Err(error) = self.carry_over(&thread_id, &to, by).await {
+            tracing::warn!(thread_id, "couldn't move a thread: {error:#}");
         }
     }
 
     /// Sends the thread and its work to `to`, which answers with the thread's id there.
-    async fn send_thread(&self, links: &Links, to: &str, thread: &Thread, by: Actor) -> anyhow::Result<String> {
+    async fn send_thread(
+        &self,
+        links: &Links,
+        to: &str,
+        thread: &Thread,
+        unanswered: usize,
+        by: Actor,
+    ) -> anyhow::Result<String> {
         let projects = self.projects_of(&self.projects.lock().await);
         let project = projects.into_iter().find(|project| project.id == thread.project_id);
         let project = project.context("The thread's project is no longer on this server.")?;
@@ -201,22 +250,64 @@ impl Hub {
             },
             work_bytes,
             no_project: project.no_project,
+            unanswered,
             by,
         };
-        let (mut send, recv) = links.open(to, &LinkRequest::Move { moved: Box::new(moved) }).await?;
-        let mut file = tokio::fs::File::open(&tar).await?;
-        tokio::io::copy(&mut file, &mut send).await?;
-        send.finish()?;
-        match links.answer(recv).await? {
+        let sent = async {
+            let (mut send, recv) = links.open(to, &LinkRequest::Move { moved: Box::new(moved) }).await?;
+            let mut file = tokio::fs::File::open(&tar).await?;
+            tokio::io::copy(&mut file, &mut send).await?;
+            send.finish()?;
+            links.answer(recv).await
+        };
+        let reply = match sent.await {
+            Ok(reply) => reply,
+            Err(error) => match arrived_anyway(links, to, &thread.id).await {
+                Some(moved_id) => return Ok(moved_id),
+                None => return Err(error),
+            },
+        };
+        match reply {
             LinkReply::Moved { thread_id } => Ok(thread_id),
             LinkReply::Error { message } => bail!(message),
             other => bail!("The other server answered {other:?}."),
         }
     }
 
+    /// What `from` is told of its thread whose move's answer it lost.
+    pub(super) async fn moved_here(&self, from: &str, thread_id: &str) -> anyhow::Result<LinkReply> {
+        if self.lock_arriving().contains(&(from.to_string(), thread_id.to_string())) {
+            return Ok(LinkReply::Retry { message: "The thread is still arriving.".to_string() });
+        }
+        let is_it = |at: &ThreadAt| at.server == from && at.thread_id == thread_id;
+        let here = self.each_thread(|live| {
+            let thread = &live.stored.thread;
+            thread.moved_from.as_ref().is_some_and(is_it).then(|| thread.id.clone())
+        });
+        let arrived = here.await.pop().context("The thread didn't arrive.")?;
+        Ok(LinkReply::Moved { thread_id: arrived })
+    }
+
+    fn lock_arriving(&self) -> std::sync::MutexGuard<'_, HashSet<(String, String)>> {
+        self.arriving.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(super) async fn receive_move(
+        self: &Arc<Self>,
+        from: &str,
+        moved: MovedThread,
+        recv: &mut RecvStream,
+    ) -> anyhow::Result<String> {
+        let arriving = (from.to_string(), moved.thread.id.clone());
+        self.lock_arriving().insert(arriving.clone());
+        let taken = self.take_in(from, moved, recv).await;
+        self.lock_arriving().remove(&arriving);
+        taken
+    }
+
     /// Takes in a thread `from` moves here: finds its project, makes it a worktree on its branch with
     /// its work, and starts it going on from its conversation. Refused, nothing here changes.
-    pub(super) async fn receive_move(
+    async fn take_in(
         self: &Arc<Self>,
         from: &str,
         moved: MovedThread,
@@ -290,10 +381,13 @@ impl Hub {
                 Some(links) => links.access.account_servers().await.remove(from).map(|server| server.name),
                 None => None,
             };
-            let text = format!(
-                "This thread moved here from {} with your work. Go on with your task.",
-                server.unwrap_or_else(|| "another server".to_string())
-            );
+            let next = match moved.unanswered {
+                0 => "Go on with your task.",
+                1 => "The user's last message came as you moved: answer it, then go on with your task.",
+                _ => "The user's last messages came as you moved: answer them, then go on with your task.",
+            };
+            let server = server.unwrap_or_else(|| "another server".to_string());
+            let text = format!("This thread moved here from {server} with your work. {next}");
             let by = Actor::Server { reason: ServerReason::Moved };
             self.send(Some(thread_id.clone()), None, NewMessage::text(text, by)).await?;
         }
@@ -398,6 +492,25 @@ impl Hub {
         }
         Ok((folder, branch))
     }
+}
+
+/// The id the thread has on `to` when it arrived there though the answer that said so was lost.
+async fn arrived_anyway(links: &Links, to: &str, thread_id: &str) -> Option<String> {
+    let request = LinkRequest::Moved { thread_id: thread_id.to_string() };
+    let mut unheard = 0;
+    while unheard < ARRIVED_TRIES {
+        match links.request(to, &request).await {
+            Ok(LinkReply::Moved { thread_id }) => return Some(thread_id),
+            Ok(LinkReply::Retry { .. }) => {}
+            Ok(_) => return None,
+            Err(error) => {
+                tracing::debug!(to, "couldn't ask whether a moved thread arrived: {error:#}");
+                unheard += 1;
+            }
+        }
+        tokio::time::sleep(ARRIVED_WAIT).await;
+    }
+    None
 }
 
 /// Why the thread can't move to another project now, if it can't.

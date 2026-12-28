@@ -41,8 +41,8 @@ use crate::actions;
 use crate::alerts;
 use crate::all_servers::{self, AllServersView};
 use crate::api::{
-    AccountView, BackupView, Children, Command, Config, CopiedBotView, Event, FindFrom, Lit, Moved, Pick, ProjectView,
-    ScrollAt, Section, ServerView, SyncState, SyncView, ThreadView, WaitingChild,
+    AccountView, BackupView, Children, Command, Config, CopiedBotView, Event, FindFrom, Lit, Moved, MovingTo, Pick,
+    ProjectView, ScrollAt, Section, ServerView, SyncState, SyncView, ThreadView, WaitingChild,
 };
 use crate::away::{Away, STALE_AFTER};
 use crate::backup::{self, BACKUP_PROTOCOL};
@@ -110,6 +110,10 @@ const PRESS_RETOLD_WITHIN: Duration = Duration::from_secs(2 * 60);
 /// Streamed text is rendered at most this often.
 const RENDER_EVERY: Duration = Duration::from_millis(33);
 const SAVE_EVERY: Duration = Duration::from_secs(1);
+/// How long a tool call isn't followed after its server went away.
+const WATCH_AGAIN: Duration = Duration::from_secs(2);
+/// How much of what a followed tool call printed is kept while it runs, in bytes.
+const PRINTED_KEPT: usize = 128 * 1024;
 const TICK: Duration = Duration::from_secs(2);
 /// How long a server's update is still shown while the server can't be reached to confirm it.
 const UNCONFIRMED_UPDATE: Duration = Duration::from_secs(60);
@@ -395,6 +399,12 @@ enum Input {
         result: Result<highlights::Answer, String>,
     },
     /// A tool call's item in full.
+    /// What a followed tool call printed since.
+    ToolPrinted {
+        thread_id: String,
+        item_id: String,
+        text: String,
+    },
     ToolCallFetched {
         thread_id: String,
         item_id: String,
@@ -621,6 +631,8 @@ struct OpenThread {
     in_view: HashSet<String>,
     /// The timers of its programs, which stop with it.
     ui_timers: UiTimers,
+    /// The open tool rows whose calls run, followed for what they print.
+    watched: Watched,
     /// When the client left it. It stays open and current until it is one too many, but the client
     /// isn't told about it.
     left: Option<Instant>,
@@ -820,12 +832,18 @@ fn with_changes(had: Option<&HashMap<String, Thread>>, changed: Vec<Thread>, rem
 }
 
 /// The item, with the whole input and output of the tool call `shown` already has when it came
-/// cut and is otherwise the same.
-fn keep_whole(mut item: Item, shown: Option<&Item>) -> Item {
+/// cut and is otherwise the same. One that is `followed` keeps what it printed so far: the rest
+/// comes with what follows it.
+fn keep_whole(mut item: Item, shown: Option<&Item>, followed: bool) -> Item {
     let (ItemKind::Tool { call }, Some(Item { kind: ItemKind::Tool { call: whole }, .. })) = (&mut item.kind, shown)
     else {
         return item;
     };
+    if followed && (call.cut || call.status == ToolStatus::Running) && !whole.cut {
+        call.input = whole.input.clone();
+        call.output = whole.output.clone();
+        return item;
+    }
     if call.cut && !whole.cut && call.status == whole.status {
         call.input = whole.input.clone();
         call.output = whole.output.clone();
@@ -859,6 +877,26 @@ impl UiTimers {
 impl Drop for UiTimers {
     fn drop(&mut self) {
         self.0.values().for_each(AbortHandle::abort);
+    }
+}
+
+/// The tool calls a thread follows, by their items, which stop with it.
+#[derive(Default)]
+struct Watched(HashMap<String, AbortHandle>);
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        self.0.values().for_each(AbortHandle::abort);
+    }
+}
+
+impl Watched {
+    fn follows(&self, item_id: &str) -> bool {
+        self.0.get(item_id).is_some_and(|task| !task.is_finished())
+    }
+
+    fn stop(&mut self, item_id: &str) {
+        self.0.remove(item_id).iter().for_each(AbortHandle::abort);
     }
 }
 
@@ -1878,6 +1916,7 @@ impl Core {
             Input::ToolCallFetched { thread_id, item_id, result } => {
                 self.tool_call_fetched(&thread_id, &item_id, result)
             }
+            Input::ToolPrinted { thread_id, item_id, text } => self.tool_printed(&thread_id, &item_id, &text),
             Input::PageLoaded { chat_id, slug, result } => self.page_loaded(&chat_id, &slug, result),
             Input::UiToolDone { thread_id, row_id, serial, call, result } => {
                 self.with_row_programs(&thread_id, &row_id, |programs| {
@@ -2540,7 +2579,9 @@ impl Core {
                 .map(|cached| {
                     let children = children_in(&threads, &family, &cached.thread.id);
                     let moved = Moved::of(&cached.thread, |id| self.server_name(id));
-                    view_of(&server_id, &cached.thread, cached.seen_at, children, moved, out_of_reach)
+                    let moving_to = MovingTo::of(&cached.thread, |id| self.server_name(id));
+                    let view = view_of(&server_id, &cached.thread, cached.seen_at, children, moved, out_of_reach);
+                    ThreadView { moving_to, ..view }
                 })
                 .collect();
             self.servers.push(Server {
@@ -3972,6 +4013,7 @@ impl Core {
         let thread = changed.as_ref().unwrap_or(thread);
         let moved = Moved::of(thread, |id| self.server_name(id));
         let out_of_reach = server.is_some_and(|server| server.out_of_reach);
+        let moving_to = MovingTo::of(thread, |id| self.server_name(id));
         let view = view_of(server_id, thread, seen_at, children, moved, out_of_reach);
         let running = thread.run_settings();
         let picked = self.picks.of(&thread.id).filter(|picked| **picked != running);
@@ -3985,6 +4027,7 @@ impl Core {
         let merges_into = merges_into.filter(|forked| forked.server.is_none() && is_here(&forked.thread_id));
         ThreadView {
             deleting: self.deleting.contains(&thread.id),
+            moving_to,
             pick,
             forks,
             merges_into: merges_into.map(|forked| forked.thread_id.clone()),
@@ -5237,7 +5280,8 @@ impl Core {
                     .map(|item| {
                         let agent = open.agent.as_ref().and_then(|(_, transcript)| transcript.item(&item.id));
                         let shown = open.transcript.item(&item.id).or(agent);
-                        keep_whole(item, shown)
+                        let followed = open.watched.follows(&item.id);
+                        keep_whole(item, shown, followed)
                     })
                     .collect();
                 let mut splices = Vec::new();
@@ -8589,6 +8633,12 @@ impl Core {
                 self.load_gap(&thread_id, &row_id);
                 self.reply(id, Ok(json!({})));
             }
+            Command::LeaveToolCall { thread_id, item_id } => {
+                if let Some(open) = self.open.get_mut(&thread_id) {
+                    open.watched.stop(&item_id);
+                }
+                self.reply(id, Ok(json!({})));
+            }
             Command::LoadToolCall { thread_id, item_id } => {
                 self.load_tool_call(&thread_id, &item_id);
                 self.reply(id, Ok(json!({})));
@@ -8981,13 +9031,17 @@ impl Core {
         self.fetch_page(thread_id, page, Waiting::default());
     }
 
-    /// Fetches the whole input and output of a tool call that came cut.
+    /// Fetches the whole input and output of a tool call that came cut, or follows one that runs.
     fn load_tool_call(&mut self, thread_id: &str, item_id: &str) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let agent = open.agent.as_ref().and_then(|(_, transcript)| transcript.item(item_id));
         let starting = open.agents.iter().find(|item| item.id == item_id);
         let item = open.transcript.item(item_id).or(agent).or(starting);
-        if !item.is_some_and(|item| matches!(&item.kind, ItemKind::Tool { call } if call.cut)) {
+        let Some(ItemKind::Tool { call }) = item.map(|item| &item.kind) else { return };
+        if call.status == ToolStatus::Running && call.agent.is_none() {
+            return self.watch_tool_call(thread_id, item_id);
+        }
+        if !call.cut || open.watched.follows(item_id) {
             return;
         }
         let key = format!("tool/{item_id}");
@@ -9012,6 +9066,70 @@ impl Core {
         });
     }
 
+    fn watch_tool_call(&mut self, thread_id: &str, item_id: &str) {
+        let Some(open) = self.open.get(thread_id) else { return };
+        if open.watched.0.contains_key(item_id) {
+            return;
+        }
+        let Ok(link) = self.link(&open.server_id.clone()) else { return };
+        let (inputs, thread_id, item_id) = (self.inputs.clone(), thread_id.to_string(), item_id.to_string());
+        let key = (thread_id.clone(), item_id.clone());
+        let task = tokio::spawn(async move {
+            let fetched = |item| {
+                let (thread_id, item_id) = (thread_id.clone(), item_id.clone());
+                let _ = inputs.send(Input::ToolCallFetched { thread_id, item_id, result: Ok(item) });
+            };
+            loop {
+                let mut told = false;
+                let watched = link
+                    .watch_tool_call(&thread_id, &item_id, |message| match message {
+                        Message::Item { item } => {
+                            told = true;
+                            fetched(item);
+                        }
+                        Message::ToolOutput { text, .. } => {
+                            let (thread_id, item_id) = (thread_id.clone(), item_id.clone());
+                            let _ = inputs.send(Input::ToolPrinted { thread_id, item_id, text });
+                        }
+                        _ => {}
+                    })
+                    .await;
+                if !told {
+                    // A server from before calls could be followed.
+                    let request = Request::ToolCall { thread_id: thread_id.clone(), item_id: item_id.clone() };
+                    if let Ok(Message::Item { item }) = link.request(&request).await {
+                        fetched(item);
+                    }
+                    return;
+                }
+                if watched.is_ok() {
+                    return;
+                }
+                tokio::time::sleep(WATCH_AGAIN).await;
+            }
+        });
+        let (thread_id, item_id) = key;
+        if let Some(open) = self.open.get_mut(&thread_id) {
+            open.watched.0.insert(item_id, task.abort_handle());
+        }
+    }
+
+    fn tool_printed(&mut self, thread_id: &str, item_id: &str, text: &str) {
+        let Some(open) = self.open.get(thread_id) else { return };
+        let of_agent = open.agent.as_ref().and_then(|(_, transcript)| transcript.item(item_id));
+        let Some(mut item) = open.transcript.item(item_id).or(of_agent).cloned() else { return };
+        let ItemKind::Tool { call } = &mut item.kind else { return };
+        if call.status != ToolStatus::Running {
+            return;
+        }
+        let output = call.output.get_or_insert_default();
+        output.push_str(text);
+        if output.len() > 2 * PRINTED_KEPT {
+            output.drain(..output.ceil_char_boundary(output.len() - PRINTED_KEPT));
+        }
+        self.show_tool_call(thread_id, item);
+    }
+
     fn tool_call_fetched(&mut self, thread_id: &str, item_id: &str, result: Result<Item, String>) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         open.fetching.remove(&format!("tool/{item_id}"));
@@ -9026,16 +9144,20 @@ impl Core {
                 self.open_agent(thread_id, item_id);
             }
         }
+        self.show_tool_call(thread_id, item);
+    }
+
+    fn show_tool_call(&mut self, thread_id: &str, item: Item) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let of_agent = open.agent.as_mut().filter(|(id, _)| item.parent.as_ref() == Some(id));
         if let Some((_, transcript)) = of_agent {
-            let splice = transcript.item(item_id).is_some().then(|| transcript.upsert(item, false)).flatten();
+            let splice = transcript.item(&item.id).is_some().then(|| transcript.upsert(item, false)).flatten();
             if let Some(splice) = splice {
                 self.emit_agent_rows(thread_id, false, splice);
             }
             return;
         }
-        if open.transcript.item(item_id).is_none() {
+        if open.transcript.item(&item.id).is_none() {
             return;
         }
         if let Some(splice) = open.transcript.upsert(item, false) {
@@ -9172,6 +9294,7 @@ impl Core {
             programs: Programs::with_photos(self.photos.get(server_id).unwrap_or(&HashMap::new())),
             in_view: HashSet::new(),
             ui_timers: UiTimers::default(),
+            watched: Watched::default(),
             left: None,
             find: None,
             media: ThreadMedia::default(),
@@ -9239,6 +9362,7 @@ impl Core {
         save_streamed(&self.cache, thread_id, open);
         open.left = Some(Instant::now());
         open.highlights = None;
+        open.watched = Watched::default();
         open.media = ThreadMedia { retrying: open.media.retrying, ..Default::default() };
         open.diff_colours = Arc::default();
         let left: Vec<(Instant, &String)> =
@@ -10055,6 +10179,7 @@ fn stopped(thread: Thread) -> Thread {
         monitoring: false,
         needs_approval: false,
         asking: None,
+        moving: None,
         agents: 0,
         git_stage: None,
         terminals: Vec::new(),
@@ -10081,6 +10206,7 @@ fn view_of(
 ) -> ThreadView {
     ThreadView {
         moved,
+        moving_to: None,
         out_of_reach,
         read_only: thread.moved_to.is_some(),
         unread: is_unread(thread, seen_at, children.as_ref()),
@@ -10178,6 +10304,7 @@ fn is_unread(thread: &Thread, seen_at: Option<f64>, children: Option<&Children>)
 fn archives_itself(thread: &Thread, seen_at: Option<f64>, children: Option<&Children>, after: f64, now: f64) -> bool {
     let listed = thread.archived_at.is_none()
         && thread.snoozed_until.is_none()
+        && thread.moving.is_none()
         && thread.moved_to.is_none()
         && thread.side_chat_of().is_none();
     let waits = thread.needs_approval
@@ -10215,6 +10342,7 @@ fn section_of(thread: &Thread, children: Option<&Children>, out_of_reach: bool) 
         || children.is_some_and(|children| !children.waiting.is_empty());
     let works = thread.running
         || thread.monitoring
+        || thread.moving.is_some()
         || children.is_some_and(|children| children.running > 0 || children.side_chats_work);
     if works && !waits { Section::Working } else { Section::Active }
 }
@@ -10740,6 +10868,7 @@ mod tests {
             git_stage: None,
             interruption: None,
             parent: None,
+            moving: None,
             moved_to: None,
             moved_from: None,
             forked_from: None,
@@ -10829,6 +10958,18 @@ mod tests {
         assert_eq!(section_of(&lead, Some(&waiting), false), Section::Active);
         let resting = children_of(&with(side_chat(false, false)), "lead").unwrap();
         assert_eq!(section_of(&lead, Some(&resting), false), Section::Active);
+    }
+
+    #[test]
+    fn a_moving_thread_says_where_it_goes_and_counts_as_working() {
+        let shown = |under_way| {
+            let moving = Some(motile_protocol::wire::Moving { to: "w".into(), under_way });
+            let thread = Thread { moving, ..thread(false, false, false) };
+            let label = MovingTo::of(&thread, |_| "workshop".into()).unwrap().label;
+            (label, section_of(&thread, None, false))
+        };
+        assert_eq!(shown(false), ("Moving to workshop once this turn ends".into(), Section::Working));
+        assert_eq!(shown(true), ("Moving to workshop".into(), Section::Working));
     }
 
     #[test]

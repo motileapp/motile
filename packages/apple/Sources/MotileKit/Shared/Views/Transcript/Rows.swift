@@ -505,7 +505,7 @@ final class CodeContent {
     init(language: String, code: String, spans: [NSNumber]?) {
         self.language = language
         self.code = code
-        lineCount = code.isEmpty ? 1 : code.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
+        lineCount = CodeSize.of(code).lines
         highlighted = spans != nil
         attributed = Typesetter.code(code, spans: spans ?? [])
     }
@@ -526,9 +526,8 @@ struct ToolContent {
     let verb: String
     let target: String
     let status: Status
-    let input: String
-    let inputLanguage: String
-    let output: String?
+    /// What opening the row shows, but for the questions and the images.
+    let parts: [ToolPart]
     /// When it started, while it runs.
     let startedAt: Double?
     /// The questions it asked the user, each with its answer: `nil` until there is one, or when
@@ -536,7 +535,7 @@ struct ToolContent {
     let asked: [(question: String, answer: String?)]
     /// The images its result showed the agent, drawn as a reply's are.
     let images: [MediaContent]
-    /// The input and output are only their start; opening the row fetches the rest.
+    /// The parts are only their start; opening the row fetches the rest.
     let cut: Bool
 
     init(json: JSON) {
@@ -545,9 +544,7 @@ struct ToolContent {
         verb = json.string("verb")
         target = json.string("target")
         status = Status(rawValue: json.string("status")) ?? .succeeded
-        input = json.string("input")
-        inputLanguage = json.string("input_language")
-        output = json.optionalString("output")
+        parts = json.objects("parts").map(ToolPart.init(json:))
         startedAt = json.optionalDouble("started_at")
         asked = json.objects("asked").map { ($0.string("question"), $0.optionalString("answer")) }
         images = json.objects("images").map(MediaContent.init(json:))
@@ -572,24 +569,10 @@ struct ToolContent {
         }
     }
 
-    var hasDetail: Bool { !input.isEmpty || output != nil || !asked.isEmpty || !images.isEmpty }
-
-    /// What opening the row shows: the input, then what came back, or each question with its answer.
-    func detail() -> NSAttributedString {
-        guard asked.isEmpty else { return answers() }
-        let result = NSMutableAttributedString()
-        if !input.isEmpty {
-            result.append(inputLanguage == "diff" ? Typesetter.diff(input) : Typesetter.mono(input, color: Theme.foreground))
-        }
-        if let output, !output.isEmpty {
-            if result.length > 0 { result.append(Typesetter.mono("\n\n", color: Theme.mutedForeground)) }
-            result.append(Typesetter.mono(Self.clipped(output), color: status == .failed ? Theme.destructive : Theme.mutedForeground))
-        }
-        return result
-    }
+    var hasDetail: Bool { !parts.isEmpty || !asked.isEmpty || !images.isEmpty }
 
     /// Each question over its answer, which stands in under it.
-    private func answers() -> NSAttributedString {
+    func answers() -> NSAttributedString {
         let result = NSMutableAttributedString()
         for (index, pair) in asked.enumerated() {
             let answer = pair.answer ?? (status == .failed ? "Skipped" : nil)
@@ -609,13 +592,6 @@ struct ToolContent {
         style.firstLineHeadIndent = indent
         style.headIndent = indent
         return NSAttributedString(string: text, attributes: [.font: PlatformFont.ui(.sm), .foregroundColor: color, .paragraphStyle: style])
-    }
-
-    /// The first lines of long output; the rest is in the transcript on the server.
-    private static func clipped(_ output: String) -> String {
-        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
-        guard lines.count > 60 else { return output }
-        return lines.prefix(60).joined(separator: "\n") + "\n… \(lines.count - 60) more lines"
     }
 }
 
@@ -1286,9 +1262,38 @@ enum Typesetter {
         }
     }
 
-    static func mono(_ text: String, color: PlatformColor) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [.font: Theme.smallMono, .foregroundColor: color, .paragraphStyle: monoStyle])
+    static func mono(_ text: String, color: PlatformColor, spans: [NSNumber] = []) -> NSAttributedString {
+        let result = NSMutableAttributedString(
+            string: text, attributes: [.font: Theme.smallMono, .foregroundColor: color, .paragraphStyle: monoStyle])
+        colour(result, spans: spans, in: NSRange(location: 0, length: result.length))
+        return result
     }
+
+    /// What a command printed, in the terminal's colours: `styles` is the start, the length, the text's
+    /// and the background's colour and the style of each run, a colour one more than the terminal's.
+    static func printed(_ text: String, color: PlatformColor, styles: [NSNumber]) -> NSAttributedString {
+        let result = NSMutableAttributedString(attributedString: mono(text, color: color))
+        for index in stride(from: 0, to: styles.count - 4, by: 5) {
+            let range = NSRange(location: styles[index].intValue, length: styles[index + 1].intValue)
+            guard NSMaxRange(range) <= result.length else { continue }
+            let style = UInt8(clamping: styles[index + 4].intValue)
+            let has = { (flag: UInt8) in style & flag != 0 }
+            var foreground = styles[index + 2].intValue > 0 ? TerminalPalette.named(styles[index + 2].intValue - 1) : color
+            var background = styles[index + 3].intValue > 0 ? TerminalPalette.named(styles[index + 3].intValue - 1) : nil
+            if has(TerminalLine.Run.inverse) { (foreground, background) = (background ?? Theme.backgroundSecondary, foreground) }
+            if has(TerminalLine.Run.dim) { foreground = foreground.withAlphaComponent(0.6) }
+            var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: foreground]
+            if let background { attributes[.backgroundColor] = background }
+            if has(TerminalLine.Run.bold) { attributes[.font] = boldMono }
+            if has(TerminalLine.Run.italic) { attributes[.obliqueness] = 0.2 }
+            if has(TerminalLine.Run.underline) { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            if has(TerminalLine.Run.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            result.addAttributes(attributes, range: range)
+        }
+        return result
+    }
+
+    private static let boldMono = PlatformFont.uiMono(.xs, weight: .semibold)
 
     /// Removed lines in red and added lines in green.
     static func diff(_ text: String) -> NSAttributedString {
@@ -1300,10 +1305,10 @@ enum Typesetter {
         return result
     }
 
-    static func code(_ code: String, spans: [NSNumber]) -> NSAttributedString {
+    static func code(_ code: String, color: PlatformColor = Theme.foreground, spans: [NSNumber] = []) -> NSAttributedString {
         let result = NSMutableAttributedString(
             string: code,
-            attributes: [.font: Theme.codeFont, .foregroundColor: Theme.foreground, .paragraphStyle: codeStyle]
+            attributes: [.font: Theme.codeFont, .foregroundColor: color, .paragraphStyle: codeStyle]
         )
         colour(result, spans: spans, in: NSRange(location: 0, length: result.length))
         return result

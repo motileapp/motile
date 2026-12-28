@@ -174,6 +174,12 @@ class TranscriptModel {
         clear()
     }
 
+    /** Forgets the rows that are gone, with their parts. */
+    private fun keepExpanded() {
+        val ids = (rows + pending).mapTo(HashSet()) { it.id }
+        expanded.keys.retainAll { it.substringBefore(RowModel.PART) in ids }
+    }
+
     private fun clear() {
         rows.clear()
         expanded.clear()
@@ -246,7 +252,7 @@ class TranscriptModel {
             keptPlace = at
             placeKept = true
         } else if (reset) {
-            if (keepsRows) expanded.clear() else expanded.keys.retainAll((rows + pending).mapTo(HashSet()) { it.id })
+            if (keepsRows) expanded.clear() else keepExpanded()
             if (sent) sentPending(new)
             if (keepsRows) {
                 keepsRows = false

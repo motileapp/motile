@@ -1417,6 +1417,7 @@ class AppStore(private val context: Context) {
         before ?: return
         if (!before.isArchived && thread.isArchived && before.pullRequest != thread.pullRequest) revealedThreadID = thread.id
         if (selection != Selection.Thread(thread.id)) return
+        if (before.moving != null) thread.moved?.takeIf { it.to }?.let { goOnThere(thread, it) }
         if (before.turnEndedAt != thread.turnEndedAt || (before.running && !thread.running)) workspaceVersion += 1
     }
 
@@ -3616,6 +3617,22 @@ class AppStore(private val context: Context) {
         }
     }
 
+    /** Takes back the move that waits for the thread's turn to end. */
+    fun keepHere(thread: ThreadInfo) = update(thread, mapOf("keep_here" to true)) { it.copy(moving = null) }
+
+    /** Opens the thread that moved while it was open on the server it moved to, with what was written and attached in the meantime. */
+    private fun goOnThere(thread: ThreadInfo, moved: MovedThread) {
+        drafts[thread.id]?.let {
+            setText(it, moved.threadID)
+            setText("", thread.id)
+        }
+        attachmentsByKey[thread.id]?.let {
+            attachmentsByKey = attachmentsByKey - thread.id + (moved.threadID to it)
+            upload(it, moved.serverID)
+        }
+        openThreadOn(moved.serverID, moved.threadID)
+    }
+
     /** Opens the thread a message's link names: a side chat beside its thread, any other thread in the open one's place. */
     fun openLinkedThread(url: String) {
         val link = chatLink(url) ?: ThreadLink.of(url) ?: return
@@ -3710,6 +3727,8 @@ class AppStore(private val context: Context) {
     fun canSend(scope: ComposerScope): Boolean {
         val server = composerServer(scope) ?: return false
         if (composerThread(scope)?.readOnly == true) return false
+        // It goes along to the server the thread is on its way to, and is sent there.
+        if (composerThread(scope)?.moving?.underWay == true) return false
         asking(scope)?.let { return server.state == Server.State.Connected && canGoOn(it) }
         if (server.state != Server.State.Connected) return false
         val key = composerKey(scope)
@@ -4159,7 +4178,10 @@ class AppStore(private val context: Context) {
             val attached = (attachmentsByKey[key] ?: emptyList()) + back
             attachmentsByKey = if (attached.isEmpty()) attachmentsByKey - key else attachmentsByKey + (key to attached)
             message.runsWith?.let { runsWith -> anyThread(key)?.let { pick(runsWith, it) } }
-            if (ofThread) composerFocus += 1 else sideChats.focus()
+            when {
+                ofThread -> if (selectedThread?.id == key) focusComposer()
+                model.threadID == key -> sideChats.focus()
+            }
         })
     }
 
@@ -4757,15 +4779,20 @@ class AppStore(private val context: Context) {
     /** Sends the open draft's files again when its project is on another server than they are. */
     private fun uploadToComposerServer() {
         val server = composerServer ?: return
+        upload(attachments, server.id)
+    }
+
+    /** Sends the files again that are on another server than `serverID`. */
+    private fun upload(attachments: List<Attachment>, serverID: String) {
         for (attachment in attachments) {
-            if (attachment.serverID == server.id) continue
+            if (attachment.serverID == serverID) continue
             if (attachment.state == Attachment.State.Preparing) {
-                changeAttachment(attachment.id) { it.copy(serverID = server.id) }
+                changeAttachment(attachment.id) { it.copy(serverID = serverID) }
                 continue
             }
             if (attachment.file == null) continue
             core.send("cancel_upload", json("key" to attachment.id))
-            changeAttachment(attachment.id) { it.copy(serverID = server.id, path = null, media = null, poster = null) }
+            changeAttachment(attachment.id) { it.copy(serverID = serverID, path = null, media = null, poster = null) }
             upload(attachment.id)
         }
     }

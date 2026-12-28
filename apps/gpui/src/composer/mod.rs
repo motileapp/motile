@@ -1421,6 +1421,10 @@ impl Render for Composer {
                 drawn: self.strip_scroll.clone(),
             };
             Some(waiting_strip(&self.store, approval, count, room, cx))
+        } else if let Some(strip) =
+            parent.and_then(|thread| strips::moving_strip(&self.store, thread, self.width, window, cx))
+        {
+            Some(strip)
         } else if let Some(strip) = answering.map(|(answering, faces)| strips::answering_strip(&answering, &faces, cx))
         {
             Some(strip)

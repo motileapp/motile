@@ -1367,6 +1367,8 @@ struct ThreadInfo: Equatable, Identifiable {
     let terminals: [String]
     /// Where it went on on another server, or else came from.
     let moved: MovedThread?
+    /// Where it goes, until it is there.
+    var moving: MovingThread?
     /// The id of the server group it was started from.
     let serverGroup: String?
     /// It went on on another server and is kept here to read: it has no composer.
@@ -1426,6 +1428,7 @@ struct ThreadInfo: Equatable, Identifiable {
         children = json.object("children").map(ThreadChildren.init(json:))
         terminals = json.strings("terminals")
         moved = json.object("moved").map(MovedThread.init(json:))
+        moving = json.object("moving_to").map(MovingThread.init(json:))
         serverGroup = json.optionalString("server_group")
         readOnly = json.bool("read_only")
         outOfReach = json.bool("out_of_reach")
@@ -1465,8 +1468,9 @@ struct ThreadInfo: Equatable, Identifiable {
     /// Its agent ended its turn, and the agents it started work on.
     var waitsOnAgents: Bool { !running && (children?.running ?? 0) > 0 }
 
-    /// Its agent's process is still there or the agents it started work, so it can't be archived yet.
-    var unfinished: Bool { busy || waitsOnAgents }
+    /// Its agent's process is still there, the agents it started work or it goes to another server, so
+    /// it can't be archived yet.
+    var unfinished: Bool { busy || waitsOnAgents || moving != nil }
 
     /// What it, or else an agent it started, waits for the user to answer.
     var waitsFor: Ask? { asking ?? (dialogs.isEmpty ? nil : .dialog) ?? children?.waiting.first?.ask }
@@ -1516,6 +1520,19 @@ struct ThreadInfo: Equatable, Identifiable {
         if let thread {
             change(thread.section) { $0.insert(thread, at: $0.place(of: thread)) }
         }
+    }
+}
+
+/// Where a thread goes that isn't on its new server yet.
+struct MovingThread: Equatable {
+    /// "Moving to workshop once this turn ends".
+    let label: String
+    /// It is on its way; else it waits for the turn to end.
+    let underWay: Bool
+
+    init(json: JSON) {
+        label = json.string("label")
+        underWay = json.bool("under_way")
     }
 }
 

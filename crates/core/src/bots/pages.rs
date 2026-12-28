@@ -155,6 +155,7 @@ mod tests {
             agent: None,
             decided_by: Default::default(),
             cut: true,
+            exit_code: None,
         };
         assert_eq!(saved(&call), Some(saved_page));
         call.output = Some("not json".into());

@@ -1344,6 +1344,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                     tool_id: row.get(28).ok().flatten(),
                     side: row.get(34).unwrap_or(false),
                 }),
+                moving: None,
                 moved_to: at(38)?,
                 moved_from: at(39)?,
                 forked_from: forked_from.and_then(|json| serde_json::from_str(&json).ok()),

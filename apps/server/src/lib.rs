@@ -39,6 +39,7 @@ pub mod pull_request_commands;
 pub mod pull_requests;
 pub mod relocate;
 pub mod reply_files;
+pub mod reply_line;
 pub mod resets;
 pub mod ricrac;
 pub mod routines;

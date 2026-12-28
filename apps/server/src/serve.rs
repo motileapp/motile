@@ -17,8 +17,8 @@ use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{LINK_ALPN, LinkReply, LinkRequest};
 use motile_protocol::voice::ModelAction;
 use motile_protocol::wire::{
-    Actor, ClientRecord, ConnectionPath, Highlight, Message, Request, RestartWhen, RoutineChange, ServerUpdate,
-    WriterPurpose,
+    Actor, ClientRecord, ConnectionPath, Highlight, ItemKind, Message, Request, RestartWhen, RoutineChange,
+    ServerUpdate, ToolStatus, WriterPurpose,
 };
 use motile_protocol::{ALPN, PACKED_ALPN, RESTARTING_CLOSE, error_text, now};
 use tokio::io::AsyncReadExt;
@@ -31,7 +31,7 @@ use crate::alerts::{Alerts, ConnectionActivity};
 use crate::backup::Backup;
 use crate::hub::{FolderTaken, GitRun, Hub, NewMessage, ThreadSubscription};
 use crate::terminal::Shown;
-use crate::{files, history, linear, ricrac, stats, ui_tools, update};
+use crate::{files, history, linear, pacing, ricrac, stats, ui_tools, update};
 
 const NOT_LINKED: u32 = 403;
 const RECHECK_ACCESS_EVERY: Duration = Duration::from_secs(30);
@@ -412,6 +412,7 @@ impl Server {
             Request::History { thread_id, page } => hub.history(&thread_id, &page).await,
             Request::FindInThread { thread_id, query } => hub.find_in_thread(&thread_id, &query).await,
             Request::ToolCall { thread_id, item_id } => hub.tool_call(&thread_id, &item_id).await,
+            Request::WatchToolCall { thread_id, item_id } => return follow_tool(send, hub, &thread_id, &item_id).await,
             Request::ThreadMedia { thread_id, at, before, after, sent } => {
                 hub.thread_media(&thread_id, at, before, after, sent).await
             }
@@ -1211,6 +1212,45 @@ async fn follow_thread(mut send: SendStream, subscription: ThreadSubscription, p
         other => other,
     })
     .await
+}
+
+/// Sends the tool call, then what it prints, until it ends or the client stops listening.
+async fn follow_tool(mut send: SendStream, hub: &Arc<Hub>, thread_id: &str, item_id: &str) -> anyhow::Result<()> {
+    let mut changes = match hub.watch_printed(thread_id).await {
+        Ok(changes) => changes,
+        Err(error) => {
+            write_frame(&mut send, &Message::Error { message: error_text(&error) }).await?;
+            return Ok(send.finish()?);
+        }
+    };
+    loop {
+        let (item, mut known) = match hub.printing(thread_id, item_id).await {
+            Ok(printing) => printing,
+            Err(error) => {
+                write_frame(&mut send, &Message::Error { message: error_text(&error) }).await?;
+                break;
+            }
+        };
+        let runs = matches!(&item.kind, ItemKind::Tool { call } if call.status == ToolStatus::Running);
+        write_frame(&mut send, &Message::Item { item }).await?;
+        if !runs {
+            break;
+        }
+        loop {
+            tokio::select! {
+                changed = changes.changed() => if changed.is_err() { return Ok(send.finish()?) },
+                _ = send.stopped() => return Ok(()),
+            }
+            tokio::time::sleep(pacing::PRINT_EVERY).await;
+            let Some((text, printed)) = hub.printed_after(thread_id, item_id, known).await else { break };
+            known = printed;
+            if !text.is_empty() {
+                write_frame(&mut send, &Message::ToolOutput { id: item_id.to_string(), text }).await?;
+            }
+        }
+    }
+    send.finish()?;
+    Ok(())
 }
 
 /// Sends the samples kept, then each new one alone, until the client stops listening.

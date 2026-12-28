@@ -511,6 +511,7 @@ fn settings_of(parent: &ThreadInfo, thread_id: &str) -> ThreadInfo {
         deleting: false,
         children: None,
         moved: None,
+        moving_to: None,
         read_only: false,
         ..parent.clone()
     }

@@ -224,6 +224,16 @@ pub enum AgentEvent {
         output: String,
         is_error: bool,
     },
+    /// What a command ended with, said before its result.
+    ToolExit {
+        id: String,
+        code: i32,
+    },
+    /// More of what a tool call that still runs printed.
+    ToolOutput {
+        id: String,
+        text: String,
+    },
     /// A tool call reported whole, as Codex does.
     Tool {
         call: Box<ToolCall>,

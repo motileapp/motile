@@ -32,7 +32,7 @@ use crate::render::highlight::Spans;
 use crate::render::openui::UiOp;
 use crate::render::openui::host::UiEvent;
 use crate::render::rows::HandoffLabel;
-pub use crate::render::rows::Moved;
+pub use crate::render::rows::{Moved, MovingTo};
 use crate::render::rows::{Row, Waiting};
 use crate::search::MatchView;
 
@@ -1125,8 +1125,13 @@ pub enum Command {
         thread_id: String,
         row_id: String,
     },
-    /// Fetches the whole input and output of a tool row that came `cut`, as it opens.
+    /// A tool row is open: fetches the whole input and output of one that came `cut`, and follows what
+    /// one that runs prints until `LeaveToolCall`. Sent again each time such a row changes.
     LoadToolCall {
+        thread_id: String,
+        item_id: String,
+    },
+    LeaveToolCall {
         thread_id: String,
         item_id: String,
     },
@@ -1963,6 +1968,9 @@ pub struct ThreadView {
     /// It moved to another server, or came from one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved: Option<Moved>,
+    /// It goes to another server and isn't there yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moving_to: Option<MovingTo>,
     /// It moved on to another server and is kept here to read: it has no composer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
@@ -2108,6 +2116,7 @@ mod tests {
                 deleting: false,
                 children: None,
                 moved: None,
+                moving_to: None,
                 read_only: false,
                 out_of_reach: false,
                 long: false,

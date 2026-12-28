@@ -993,7 +993,7 @@ private fun ToolRow(row: RowModel) {
     /** For a group or a fold: whether it is open. Their rows are the core's, not a detail here. */
     val open = group?.open ?: fold?.open
     val expanded = open == null && hasDetail && actions.isExpanded(row.id)
-    if (expanded && tool?.cut == true) LaunchedEffect(row.itemID) { actions.loadToolCall(row.itemID) }
+    if (expanded && tool != null) LaunchedEffect(tool) { actions.complete(row, tool) }
     val failed = tool?.status == ToolContent.Status.Failed || group?.failed == true
     val title = remember(row, palette) {
         val (words, target) = when {
@@ -1037,7 +1037,10 @@ private fun ToolRow(row: RowModel) {
                 onClick = {
                     when {
                         open != null -> actions.toggleRow(row.id)
-                        else -> actions.toggleExpansion(row.id)
+                        else -> {
+                            if (expanded && tool?.status == ToolContent.Status.Running) actions.leaveToolCall(row.itemID)
+                            actions.toggleExpansion(row.id)
+                        }
                     }
                 },
                 modifier = Modifier.height(line),
@@ -1070,7 +1073,7 @@ private fun ToolRow(row: RowModel) {
         if (expanded && tool != null && tool.asked.isNotEmpty()) {
             Answers(tool, Modifier.padding(start = detailStart, top = 3.dp, bottom = detailBottom))
         } else if (expanded) {
-            val detail = tool?.detail?.get(palette)
+            val parts = tool?.parts.orEmpty()
             val shape = RoundedCornerShape(Radius.md)
             val images = tool?.images.orEmpty()
             Column(
@@ -1078,13 +1081,21 @@ private fun ToolRow(row: RowModel) {
                     .padding(start = detailStart, top = 3.dp, bottom = detailBottom)
                     .fillMaxWidth()
                     .clip(shape)
-                    .background(palette.backgroundSecondary, shape)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .background(palette.backgroundSecondary, shape),
             ) {
-                if (thought != null) Thought(thought)
-                if (!detail.isNullOrEmpty()) SelectionContainer { Text(detail, style = Theme.smallMono.copy(lineHeight = Theme.codeLineHeight)) }
-                images.forEach { MediaBox(it, Radius.sm) }
+                if (thought != null) Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { Thought(thought) }
+                OnSurface(Surface.Secondary) {
+                    parts.forEachIndexed { index, part ->
+                        val id = "${row.id}${RowModel.PART}$index"
+                        ToolPartView(part, followed = running, open = actions.isExpanded(id)) { actions.toggleExpansion(id) }
+                    }
+                }
+                if (images.isNotEmpty()) {
+                    Column(
+                        Modifier.padding(start = 12.dp, end = 12.dp, top = if (parts.isEmpty()) 8.dp else 2.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) { images.forEach { MediaBox(it, Radius.sm) } }
+                }
             }
         }
     }

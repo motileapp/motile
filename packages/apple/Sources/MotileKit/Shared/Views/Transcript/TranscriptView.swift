@@ -42,6 +42,7 @@ final class TranscriptView: FlippedView, RowOwner {
     var onLoadGap: ((String) -> Void)?
     /// Fetches the whole input and output of the item's tool call, which came cut.
     var onLoadToolCall: ((String) -> Void)?
+    var onLeaveToolCall: ((String) -> Void)?
     /// The diff of the turn that ended with the item is to be shown, with a file in view.
     var onOpenDiff: ((String, String?) -> Void)?
     var onSignIn: ((String) -> Void)?
@@ -743,7 +744,7 @@ final class TranscriptView: FlippedView, RowOwner {
         lightingRow?.forgetLighting()
         lightingRow = nil
         for id in Array(views.keys) { recycle(id) }
-        if sameThread { expanded.formIntersection(rows.map(\.id)) } else { expanded.removeAll() }
+        if sameThread { keepExpanded() } else { expanded.removeAll() }
         rows = new
         pendingCount = 0
         heights = new.map(height(of:))
@@ -755,6 +756,7 @@ final class TranscriptView: FlippedView, RowOwner {
         endOfRunningTurn = nil
         loadingEarlier = false
         loadingStart = false
+        new.forEach(completeIfOpen)
         trimming = false
         heldAnchor = nil
         revealedAnchor = nil
@@ -826,7 +828,7 @@ final class TranscriptView: FlippedView, RowOwner {
             fresh.formUnion(new.filter { known[$0.id] == nil && !$0.isSentMessage && !replacesLine($0) }.map(\.id))
         }
         rows.replaceSubrange(range, with: new)
-        new.forEach(loadWholeIfOpen)
+        new.forEach(completeIfOpen)
         if activity.running, let last = rows.last, case .turnEnd = last.kind, kept.contains(last.id) {
             endOfRunningTurn = last.id
         }
@@ -1776,7 +1778,8 @@ final class TranscriptView: FlippedView, RowOwner {
         revealedAnchor = nil
         if !expanded.insert(id).inserted { expanded.remove(id) }
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
-        loadWholeIfOpen(rows[index])
+        completeIfOpen(rows[index])
+        if !expanded.contains(id), case .tool(let tool) = rows[index].kind, tool.status == .running { onLeaveToolCall?(rows[index].itemID) }
         measured[index] = false
         // Opening a row shouldn't drag the view to the end.
         let anchor = currentAnchor() ?? Anchor(id: id, delta: scroller.offsetY - topPadding - offsets[index])
@@ -1806,10 +1809,23 @@ final class TranscriptView: FlippedView, RowOwner {
         onLoadGap?(id)
     }
 
-    /// An open tool row that only has the start of its input and output fetches the rest.
-    private func loadWholeIfOpen(_ row: RowModel) {
-        guard expanded.contains(row.id), case .tool(let tool) = row.kind, tool.cut else { return }
-        onLoadToolCall?(row.itemID)
+    /// Forgets the rows that are gone, with their parts.
+    private func keepExpanded() {
+        let ids = Set(rows.map(\.id))
+        expanded = expanded.filter { ids.contains($0.components(separatedBy: "/part/")[0]) }
+    }
+
+    func partToggled(id: String, rowID: String) {
+        if !expanded.insert(id).inserted { expanded.remove(id) }
+        rowResized(id: rowID)
+    }
+
+    /// An open tool row that only has the start of its input and output fetches the rest, one that
+    /// runs follows what it prints, and what has no colours yet asks for them.
+    private func completeIfOpen(_ row: RowModel) {
+        guard expanded.contains(row.id), case .tool(let tool) = row.kind else { return }
+        if tool.cut || tool.status == .running { onLoadToolCall?(row.itemID) }
+        if tool.parts.contains(where: \.uncoloured) { onNeedHighlight?([row.id]) }
     }
 
     func media(id: String, done: @escaping (URL?) -> Void) {

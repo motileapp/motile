@@ -115,6 +115,11 @@ pub enum LinkRequest {
         #[serde(default)]
         urgent: bool,
     },
+    /// Asks for the thread the sender's `thread_id` became here, when the answer to its `Move` was
+    /// lost on the way.
+    Moved {
+        thread_id: String,
+    },
     Ping,
     /// Updates the server that hears it to `version`, as a client asked while it was off.
     Update {
@@ -166,5 +171,8 @@ pub struct MovedThread {
     /// It has no project: `files/` is its whole folder, and it goes on in a folder of its own.
     #[serde(default)]
     pub no_project: bool,
+    /// How many of the last messages the agent hasn't answered.
+    #[serde(default)]
+    pub unanswered: usize,
     pub by: Actor,
 }

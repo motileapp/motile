@@ -100,7 +100,7 @@ final class OpenedMessageTests: XCTestCase {
     }
 
     private func tool() throws -> RowModel {
-        try row(["id": "call/0", "item": "call", "kind": "tool", "verb": "Ran", "input": "make", "output": "done", "status": "succeeded", "cut": true])
+        try row(["id": "call/0", "item": "call", "kind": "tool", "verb": "Ran", "parts": [["kind": "command", "text": "make"], ["kind": "output", "text": "done"]], "status": "succeeded", "cut": true])
     }
 
     private func row(_ json: JSON) throws -> RowModel { try XCTUnwrap(RowModel(json: json, chat: false)) }

@@ -1021,6 +1021,41 @@ final class SidewaysScrollView: UIScrollView {
     }
 }
 
+/// Shows what is wider or taller than its box and scrolls it both ways.
+final class BoxScrollView: UIScrollView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        bounces = false
+        isDirectionalLockEnabled = true
+        contentInsetAdjustmentBehavior = .never
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private var most: CGPoint {
+        CGPoint(x: max(0, contentSize.width - bounds.width), y: max(0, contentSize.height - bounds.height))
+    }
+
+    var isAtEnd: Bool { contentOffset.y >= most.y - 2 }
+
+    func setContent(_ view: UIView, size: CGSize) {
+        if view.superview !== self { addSubview(view) }
+        view.frame = CGRect(origin: .zero, size: size)
+        contentSize = size
+        scroll(to: CGPoint(x: min(contentOffset.x, most.x), y: min(contentOffset.y, most.y)))
+    }
+
+    func rewind() { scroll(to: .zero) }
+
+    func scrollToEnd() { scroll(to: CGPoint(x: contentOffset.x, y: most.y)) }
+
+    private func scroll(to point: CGPoint) {
+        guard point != contentOffset else { return }
+        setContentOffset(point, animated: false)
+    }
+}
+
 /// Shows its scroll bar only while all of it is on the screen. A thread's rows come in while the
 /// drawer's card slides back over the sidebar, and a scroll bar laid out then is put where the edge
 /// of the screen cuts the card, so that it stays in the middle of the thread once the card is back.

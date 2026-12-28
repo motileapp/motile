@@ -66,6 +66,8 @@ reply made up on the spot instead:
   style guide it keeps in the system's temporary folder, and answers with links to them and their
   lines, paths in code, a path and a bare file name of the style guide's, a path of no file and a
   link that opens nothing.
+- "try every tool": a turn that writes a file with a heredoc, runs scripts in a command, fails a
+  command, reads a file, asks an MCP server and prints a long log, in colours.
 - "show the icons": a turn that writes three 24-point SVG icons drawn in `currentColor`, a black
   one and a white one, and shows them in the reply, on lines of their own.
 - "send the report": a turn that writes `signups.csv` in its folder and sends it in the reply.
@@ -109,7 +111,8 @@ reply made up on the spot instead:
 - "ask an unlinked server": a turn that lists the projects of the first server this one doesn't link
   to, which has the user asked to link them first.
 - "move to the other server": a turn that asks to move its thread to the first other server with
-  `move_thread`, and ends.
+  `move_thread`, and ends. "Slowly" has it run the tests four times first, a step every
+  FAKE_AGENT_CHILD_STEP seconds.
 - "ask agents in the background": a turn that starts two agents through it, Codex and Claude Code,
   and ends. Told one finished, it says what that one found.
 - "ask three agents": the same with a third agent, which fails.
@@ -974,6 +977,10 @@ def title_answer(prompt):
         title = "The New Logo"
     if "point at the files" in message:
         title = "Split Out the Greeting"
+    if "try every tool" in message:
+        title = "Greet Loudly"
+    if "watch the tests" in message:
+        title = "Run the Whole Suite"
     if "show the icons" in message:
         title = "Effort Level Icons"
     if "show the ui html" in message:
@@ -1555,8 +1562,12 @@ def move_to_the_other_server():
     moved = call_motile(turn, "move_thread", {"server": name, "reason": f"{name} has the GPU the tests need."})
     if "error" in moved:
         turn.text(f"I'll stay here: {moved['error']}")
-    else:
-        turn.text(f"I'll go on on {name}.")
+        return turn.done()
+    if "slowly" in message_of(prompt_now[0]).lower():
+        for step in range(4):
+            turn.tool("Bash", {"command": f"python3 -m pytest -q -k part{step + 1}", "description": "Run the tests"},
+                      "1 passed in 0.01s", seconds=CHILD_STEP)
+    turn.text(f"I'll go on on {name}.")
     turn.done()
 
 
@@ -2191,6 +2202,53 @@ def greet(name=None, loud=False):
 STYLE = "".join(f"# Rule {number}.\n" for number in range(1, 11)) + "\ndef shout(text):\n    return text.upper()\n"
 
 
+GREETER = """pub struct Greeter<'a> {
+    name: &'a str,
+}
+
+impl Greeter<'_> {
+    /// What it says, louder when asked.
+    pub fn greet(&self, loud: bool) -> String {
+        let greeting = format!("Hello, {}!", self.name);
+        if loud { greeting.to_uppercase() } else { greeting }
+    }
+}
+"""
+
+COUNT = """import json, pathlib
+
+greetings = json.loads(pathlib.Path("greetings.json").read_text())
+for language, words in sorted(greetings.items()):
+    print(f"{language}: {len(words)} words")
+"""
+
+
+def try_every_tool():
+    turn = Turn("00000000-0000-4000-8000-0000000070f0")
+    turn.text("I'll write the greeter, check it and look the issue up.")
+    write = f"cd /srv/api && cat > src/greeter.rs <<'EOF'\n{GREETER}EOF\ncargo check --all-targets 2>&1 | tail -20"
+    checked = "\x1b[1m\x1b[32m    Checking\x1b[0m greeter v0.1.0 (/srv/api)\n" \
+        "\x1b[1m\x1b[33mwarning\x1b[0m\x1b[1m: field `name` is never read\x1b[0m\n" \
+        " \x1b[1m\x1b[34m-->\x1b[0m src/greeter.rs:2:5\n" \
+        "\x1b[1m\x1b[32m    Finished\x1b[0m `dev` profile in 1.24s\n"
+    turn.tool("Bash", {"command": write}, checked)
+    turn.tool("Bash", {"command": f"python3 - <<'PY'\n{COUNT}PY"}, "de: 14 words\nen: 12 words\ntr: 9 words\n")
+    turn.tool("Bash", {"command": """bash -lc "node -e 'console.log(JSON.stringify({ok: true}))' && git status --short\""""}, '{"ok":true}\n M src/greeter.rs\n')
+    failed = "Exit code 101\n\x1b[1m\x1b[31merror[E0308]\x1b[0m\x1b[1m: mismatched types\x1b[0m\n" \
+        " \x1b[1m\x1b[34m-->\x1b[0m src/main.rs:4:20\n  \x1b[1m\x1b[34m|\x1b[0m\n" \
+        "\x1b[1m\x1b[34m4\x1b[0m \x1b[1m\x1b[34m|\x1b[0m     greeter.greet(\"loud\");\n" \
+        "  \x1b[1m\x1b[34m|\x1b[0m                   \x1b[1m\x1b[31m^^^^^^ expected `bool`, found `&str`\x1b[0m\n"
+    turn.tool("Bash", {"command": "cargo test --workspace -- --nocapture"}, failed, is_error=True)
+    lines = [f"{number}\t{line}" for number, line in enumerate(GREETER.splitlines() * 4, 118)]
+    turn.tool("Read", {"file_path": "/srv/api/src/greeter.rs", "offset": 118}, "\n".join(lines))
+    issue = {"id": "API-214", "title": "Greet loudly", "state": {"name": "In Progress", "type": "started"}, "estimate": 2, "labels": ["greeter", "api"], "archived": False}
+    turn.tool("mcp__linear__get_issue", {"id": "API-214", "includeRelations": True, "fields": ["title", "state"], "limit": 5}, json.dumps(issue))
+    logged = "".join(f"\x1b[2m12:04:{second:02}\x1b[0m \x1b[32mINFO\x1b[0m greeted caller {second}\n" for second in range(60))
+    turn.tool("Bash", {"command": "tail -60 greeter.log"}, logged)
+    turn.text("The greeter is there. One test still passes a string where `greet` wants a `bool`.")
+    turn.done()
+
+
 def point_at_the_files():
     turn = Turn("00000000-0000-4000-8000-00000000f17e")
     folder = os.getcwd()
@@ -2647,6 +2705,22 @@ class Codex:
         done = {"aggregatedOutput": output, "exitCode": 0}
         return self.work(item, "item/commandExecution/requestApproval", done, command=shell, **timing)
 
+    def watch_the_tests(self, params):
+        """Runs a command that prints a test every tenth of a second for as long as FAKE_AGENT_PRINTS says, and fails at its end."""
+        self.text("I'll run the whole suite.")
+        shell = "/bin/bash -lc 'cargo test --workspace'"
+        item = self.item("commandExecution", command=shell, aggregatedOutput=None, exitCode=None)
+        self.notify("item/started", item=dict(item, status="inProgress"))
+        printed = ""
+        for number in range(int(os.environ.get("FAKE_AGENT_PRINTS", "120"))):
+            line = f"test greeter::case_{number:03} ... \x1b[32mok\x1b[0m\n"
+            printed += line
+            self.notify("item/commandExecution/outputDelta", itemId=item["id"], delta=line)
+            self.pause(0.1)
+        printed += "test greeter::loud ... \x1b[31mFAILED\x1b[0m\n"
+        self.notify("item/completed", item=dict(item, status="failed", aggregatedOutput=printed, exitCode=101))
+        self.text("All but `greeter::loud` pass.")
+
     def edit(self, path, kind, diff):
         item = self.item("fileChange", changes=[{"path": path, "kind": {"type": kind}, "diff": diff}])
         return self.work(item, "item/fileChange/requestApproval", {})
@@ -2774,6 +2848,7 @@ class Codex:
 
     SCRIPTED = {
         "run greet.py": run_greet,
+        "watch the tests": watch_the_tests,
         "which color": which_color,
         "plan the hello": plan_hello,
         "implement the plan": implement,
@@ -2867,6 +2942,9 @@ class Antigravity:
         self.running = None
         self.joined = []
         self.asking = False
+        # The turn ends as it is stopped: what was joined by then is answered only then.
+        self.ends_as_stopped = False
+        self.unanswered = []
         self.wrote = threading.Event()
         self.session_id = None
         self.settings = {"model": "gemini-fake-pro", "thought_level": "high", "mode": "default"}
@@ -2947,6 +3025,10 @@ class Antigravity:
                 if not self.joins(message):
                     self.prompts.put(message)
             elif method == "session/cancel":
+                with self.lock:
+                    for joined in self.unanswered:
+                        self.answer(joined, {"stopReason": "end_turn"})
+                    self.unanswered.clear()
                 self.stopping.set()
             elif "id" in message:
                 self.refuse(message, -32601, f"Method not found: {method}")
@@ -2965,7 +3047,10 @@ class Antigravity:
                             "this prompt again")
             else:
                 record(prompt, prompts_file)
-                self.answer(self.running, {"stopReason": "end_turn"})
+                if self.ends_as_stopped:
+                    self.unanswered.append(self.running)
+                else:
+                    self.answer(self.running, {"stopReason": "end_turn"})
                 self.running = message
                 self.joined.append(said)
         self.wrote.set()
@@ -3063,6 +3148,13 @@ class Antigravity:
                 raise Stopped()
         self.say("I looked over greet.py.")
 
+    def look_until_stopped(self, said):
+        self.ends_as_stopped = True
+        self.tool("execute", "Run command", {"CommandLine": "cat greet.py"}, "print('Hello, world!')\n")
+        self.stopping.wait()
+        if self.joined:
+            raise Stopped()
+
     def end(self, stop_reason, usage):
         """Answers the prompt that runs, unless another joined it that isn't answered yet."""
         with self.lock:
@@ -3071,12 +3163,15 @@ class Antigravity:
             self.answer(self.running, {"stopReason": stop_reason, "usage": usage})
             self.running = None
 
-    SCRIPTED = {"until i write": look_until_written_to, "run greet.py": run_greet, "which color": which_color}
+    SCRIPTED = {"until i write": look_until_written_to, "until i stop you": look_until_stopped,
+                "run greet.py": run_greet, "which color": which_color}
 
     def turn(self, message):
         self.stopping.clear()
         self.wrote.clear()
         self.joined.clear()
+        self.unanswered.clear()
+        self.ends_as_stopped = False
         self.running = message
         prompt = "".join(block.get("text", "") for block in message["params"]["prompt"])
         said = message_of(prompt)
@@ -3151,6 +3246,7 @@ SCRIPTED = {
     "highlight with": highlight_with,
     "show the logo": show_the_logo,
     "point at the files": point_at_the_files,
+    "try every tool": try_every_tool,
     "show the icons": show_the_icons,
     "send the report": send_the_report,
     "use the calculator": use_the_calculator,
