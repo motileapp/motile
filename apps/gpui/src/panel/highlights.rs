@@ -173,16 +173,23 @@ impl Render for HighlightsView {
         }
         self.listed |= kept.is_some();
         self.load(0, cx);
-        let Some((keys, total, loaded, error)) = kept else { return RightPanelView::loading(cx) };
+        let title = match &kept {
+            Some((_, total, loaded, _)) if *loaded || *total > 0 => counted(*total, "highlight"),
+            _ => "Highlights".to_string(),
+        };
+        let bar = RightPanelView::bar(bar_title(title, cx), cx);
+        let Some((keys, total, loaded, error)) = kept else {
+            return RightPanelView::surface(bar, RightPanelView::loading(cx));
+        };
         if total == 0 || keys == [LOADING] {
-            return match error {
+            let said = match error {
                 Some(error) => RightPanelView::message(error, true, cx),
                 None if loaded && total == 0 => RightPanelView::message(EMPTY, false, cx),
                 None => RightPanelView::loading(cx),
             };
+            return RightPanelView::surface(bar, said);
         }
         relist(&self.list, &mut self.rows, keys);
-        let bar = RightPanelView::bar(bar_title(counted(total, "highlight"), cx), cx);
         let rows = list(self.list.clone(), cx.processor(|this, index, _, cx| this.item(index, cx)));
         RightPanelView::surface(bar, rows.size_full().pb(px(END_ROOM)).into_any_element())
     }

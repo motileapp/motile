@@ -37,10 +37,21 @@ const LINE: f32 = 17.;
 
 // MARK: Pieces every pull request view uses
 
+/// The words a tab says in the middle of the panel.
+pub fn panel_text(text: impl IntoElement, failed: bool, cx: &App) -> Div {
+    let c = colors(cx);
+    div()
+        .text_size(TextSize::Xs)
+        .line_height(px(LINE))
+        .text_color(if failed { c.destructive } else { c.muted_foreground })
+        .text_center()
+        .child(text)
+}
+
 /// What a tab says in the middle of the panel when it has nothing to show.
 pub fn panel_message(text: impl Into<SharedString>, failed: bool, cx: &App) -> AnyElement {
-    let c = colors(cx);
     let text: SharedString = text.into();
+    let said = crate::ui::rich_text::RichText::new(SharedString::from(format!("panel-message-{text}")), text);
     div()
         .size_full()
         .p(px(super::EMPTY_PADDING))
@@ -50,12 +61,7 @@ pub fn panel_message(text: impl Into<SharedString>, failed: bool, cx: &App) -> A
         .overflow_hidden()
         .child(
             // As wide as the panel, so that a long message wraps in it.
-            div()
-                .w_full()
-                .text_size(TextSize::Xs)
-                .text_color(if failed { c.destructive } else { c.muted_foreground })
-                .text_center()
-                .child(crate::ui::rich_text::RichText::new(SharedString::from(format!("panel-message-{text}")), text)),
+            panel_text(said, failed, cx).w_full(),
         )
         .into_any_element()
 }

@@ -390,14 +390,14 @@ class PanelOrder(val default: List<PanelTab>) {
     companion object {
         val launcher = PanelOrder(
             listOf(
-                PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Highlights, PanelTab.Files, PanelTab.Terminal.launcher, PanelTab.Diff, PanelTab.PullRequest,
-                PanelTab.PullRequests, PanelTab.Actions, PanelTab.Linear, PanelTab.Ricrac, PanelTab.Media, PanelTab.Screen,
+                PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Terminal.launcher, PanelTab.Diff, PanelTab.PullRequest,
+                PanelTab.PullRequests, PanelTab.Actions, PanelTab.Linear, PanelTab.Ricrac, PanelTab.Media, PanelTab.Highlights, PanelTab.Screen,
             ),
         )
 
         val bot = PanelOrder(
             listOf(
-                PanelTab.Routines, PanelTab.Media, PanelTab.Highlights, PanelTab.Pages, PanelTab.Agents, PanelTab.Screen, PanelTab.Memory, PanelTab.Files,
+                PanelTab.Routines, PanelTab.Pages, PanelTab.Media, PanelTab.Highlights, PanelTab.Agents, PanelTab.Screen, PanelTab.Memory, PanelTab.Files,
             ),
         )
 

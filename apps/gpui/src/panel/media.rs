@@ -11,11 +11,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::gallery::Shown;
 
+use super::bot::bar_title;
 use super::view::RightPanelView;
 use crate::media::pictures::{Picture, Pictures};
 use crate::store::Store;
 use crate::store::gallery;
-use crate::theme::{IconSize, Opacity, TextSize, colors};
+use crate::theme::{IconSize, Opacity, colors};
 use crate::ui::menu::Menu;
 use crate::ui::{ActionButton, icons};
 
@@ -184,17 +185,15 @@ impl Render for MediaView {
             |_, _, _, _| {},
         );
         let body = div().size_full().relative().child(measure.absolute().size_full());
-        let Some((loaded, more, count, summary)) = media else {
-            return body.child(RightPanelView::loading(cx)).into_any_element();
+        let title = media.as_ref().map_or_else(|| "Media".to_string(), |(.., summary)| summary.clone());
+        let bar = RightPanelView::bar(bar_title(title, cx), cx);
+        let Some((loaded, more, count, _)) = media else {
+            return RightPanelView::surface(bar, body.child(RightPanelView::loading(cx)).into_any_element());
         };
         if count == 0 {
-            return body.child(RightPanelView::message(EMPTY, false, cx)).into_any_element();
+            let said = RightPanelView::message(EMPTY, false, cx);
+            return RightPanelView::surface(bar, body.child(said).into_any_element());
         }
-        let c = colors(cx);
-        let bar = RightPanelView::bar(
-            div().text_size(TextSize::Xs).font_weight(FontWeight::MEDIUM).text_color(c.muted_foreground).child(summary),
-            cx,
-        );
         let rows = match self.size.get().0 > 0. {
             true => loaded.div_ceil(grid(self.size.get().0).0) + usize::from(more),
             false => 0,

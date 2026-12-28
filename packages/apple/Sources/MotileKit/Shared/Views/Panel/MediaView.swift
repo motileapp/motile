@@ -10,25 +10,24 @@ struct MediaSurface: View {
         if let threadID {
             let media = store.threadMedia[threadID]
             VStack(spacing: 0) {
-                if let media, media.count > 0 {
-                    PanelBar {
-                        Text(Self.summary(media))
-                            .font(.ui(.xs, weight: .medium))
-                            .foregroundStyle(Color.themeMutedForeground)
-                        Spacer()
-                    }
-                }
+                PanelTitleBar(media.map(Self.summary) ?? "Media")
                 GeometryReader { space in
                     MediaGrid(threadID: threadID, media: media, layout: MediaGridLayout(size: space.size))
                 }
             }
             .id(threadID)
         } else {
-            NoMedia()
+            VStack(spacing: 0) {
+                PanelTitleBar(Self.none)
+                NoMedia()
+            }
         }
     }
 
+    private static let none = "0 images · 0 videos"
+
     private static func summary(_ media: ThreadMedia) -> String {
+        guard media.count > 0 else { return none }
         let parts = [(media.count - media.videos, "image"), (media.videos, "video")].filter { $0.0 > 0 }
         return parts.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " · ")
     }

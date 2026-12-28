@@ -138,10 +138,7 @@ private struct ScreenSetupMessage: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Text(setup.message)
-                .font(.ui(.xs))
-                .foregroundStyle(Color.themeMutedForeground)
-                .multilineTextAlignment(.center)
+            PanelText(text: setup.message)
                 .textSelection(.enabled)
             if let command = setup.command {
                 CommandBox(command: command)

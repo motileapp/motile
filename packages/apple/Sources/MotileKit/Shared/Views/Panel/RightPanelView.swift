@@ -112,16 +112,28 @@ struct PanelLine: View {
 /// How far what a tab shows when it has nothing to show keeps from the panel's edges.
 let panelEmptyPadding: CGFloat = 48
 
+/// The words a tab says in the middle of the panel, on lines about 1.4 times as tall as they are.
+struct PanelText: View {
+    let text: String
+    var failed = false
+    private static let lineGap: CGFloat = Platform.scale > 1 ? 3 : 2
+
+    var body: some View {
+        Text(text)
+            .font(.ui(.xs))
+            .lineSpacing(Self.lineGap)
+            .foregroundStyle(failed ? Color.themeDestructive : Color.themeMutedForeground)
+            .multilineTextAlignment(.center)
+    }
+}
+
 /// What a tab says in the middle of the panel when it has nothing to show.
 struct PanelMessage: View {
     let text: String
     var failed = false
 
     var body: some View {
-        Text(text)
-            .font(.ui(.xs))
-            .foregroundStyle(failed ? Color.themeDestructive : Color.themeMutedForeground)
-            .multilineTextAlignment(.center)
+        PanelText(text: text, failed: failed)
             .textSelection(.enabled)
             .padding(panelEmptyPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -136,10 +148,7 @@ private struct NoRepositoryMessage: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Text("This folder isn't a git repository.")
-                .font(.ui(.xs))
-                .foregroundStyle(Color.themeMutedForeground)
-                .multilineTextAlignment(.center)
+            PanelText(text: "This folder isn't a git repository.")
             if let project = store.project(projectID), store.canInitializeGit(of: project) {
                 ActionButton("Initialize Git", icon: .gitBranch, pending: store.initializingGit.contains(project.id)) {
                     store.initializeGit(in: project)
@@ -198,6 +207,24 @@ struct PanelBar<Content: View, Second: View>: View {
                     .padding(.bottom, Self.buttonInset)
             }
             PanelLine()
+        }
+    }
+}
+
+/// The bar of a tab that lists things, there however many it has: it says how many, or the tab's
+/// name until that is known.
+struct PanelTitleBar: View {
+    let title: Text
+
+    init(_ title: Text) { self.title = title }
+    init(_ title: String) { self.title = Text(verbatim: title) }
+
+    var body: some View {
+        PanelBar {
+            title
+                .font(.ui(.xs, weight: .medium))
+                .foregroundStyle(Color.themeMutedForeground)
+            Spacer()
         }
     }
 }

@@ -34,19 +34,13 @@ private struct LinearConnect: View {
                 Text("Connect Linear")
                     .font(.ui(.lg, weight: .semibold))
                     .foregroundStyle(Color.themeForeground)
-                Text("See your issues and hand them to your agents. The connection is kept on your server.")
-                    .font(.ui(.xs))
-                    .foregroundStyle(Color.themeMutedForeground)
-                    .multilineTextAlignment(.center)
+                PanelText(text: "See your issues and hand them to your agents. The connection is kept on your server.")
             }
             ActionButton("Connect Linear", variant: .primary, pending: linear.connecting == target.serverID) {
                 linear.connect(target.serverID)
             }
             if let error = linear.error {
-                Text(error)
-                    .font(.ui(.xs))
-                    .foregroundStyle(Color.themeDestructive)
-                    .multilineTextAlignment(.center)
+                PanelText(text: error, failed: true)
                     .textSelection(.enabled)
             }
         }

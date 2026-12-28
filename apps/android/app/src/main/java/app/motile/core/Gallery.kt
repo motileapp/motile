@@ -71,8 +71,12 @@ data class ThreadMedia(val items: List<GalleryMedia>, val older: Int = 0, val ne
         get() = listOf(count - videos to "image", videos to "video")
             .filter { it.first > 0 }
             .joinToString(" · ") { (count, kind) -> "$count $kind${if (count == 1) "" else "s"}" }
+            .ifEmpty { NONE }
 
     companion object {
+        /** The summary of a thread without any. */
+        const val NONE = "0 images · 0 videos"
+
         /** The list with the change made to it. One that only goes on a list that isn't here is dropped. */
         fun taking(change: Change, media: ThreadMedia?): ThreadMedia? {
             val items = when (change.placed) {

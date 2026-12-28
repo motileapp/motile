@@ -101,6 +101,7 @@ class GalleryTest {
         assertEquals("165 images · 11 videos", ThreadMedia(listOf(a), older = 175, videos = 11).summary)
         assertEquals("1 image", ThreadMedia(listOf(a)).summary)
         assertEquals("2 videos", ThreadMedia(listOf(a), older = 1, videos = 2).summary)
+        assertEquals("0 images · 0 videos", ThreadMedia(emptyList()).summary)
     }
 
     @Test

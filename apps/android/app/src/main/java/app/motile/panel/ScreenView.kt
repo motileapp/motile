@@ -169,7 +169,7 @@ private fun ScreenSetupMessage(server: Server, setup: ScreenSetup) {
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(setup.message, size = TextSize.Xs, color = palette.mutedForeground, align = TextAlign.Center)
+        PanelText(setup.message)
         setup.command?.let { CommandBox(it, Modifier.widthIn(max = 520.dp).fillMaxWidth()) }
         when {
             setup.turnsOn -> ActionButton("Turn On Computer Use", Symbol.Monitor, variant = ButtonVariant.Primary) { store.setComputerUse(true, server) }

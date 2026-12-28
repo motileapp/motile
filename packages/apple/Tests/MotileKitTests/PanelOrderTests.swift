@@ -6,7 +6,7 @@ import XCTest
 final class PanelOrderTests: XCTestCase {
     func testDropsWhatIsUnknownAndAddsWhatIsNewInItsPlace() {
         let loaded = PanelOrder.launcher.loaded(["diff", "gone", "agents", "diff", "ricrac", "files"])
-        XCTAssertEqual(loaded, [.diff, .pullRequest, .pullRequests, .actions, .linear, .agents, .newSideChat, .highlights, .ricrac, .media, .screen, .files, .newTerminal])
+        XCTAssertEqual(loaded, [.diff, .pullRequest, .pullRequests, .actions, .linear, .agents, .newSideChat, .ricrac, .media, .highlights, .screen, .files, .newTerminal])
     }
 
     func testMovesARowAmongTheShownOnes() {
@@ -24,10 +24,10 @@ final class PanelOrderTests: XCTestCase {
     }
 
     func testABotsTabsStartInTheirOrderAndKeepTheScreenInPlaceWhereItIsHidden() {
-        XCTAssertEqual(PanelOrder.bot.loaded([]), [.routines, .media, .highlights, .pages, .agents, .screen, .memory, .files])
+        XCTAssertEqual(PanelOrder.bot.loaded([]), [.routines, .pages, .media, .highlights, .agents, .screen, .memory, .files])
         let order = PanelOrder.bot.loaded([])
         let shown = order.filter { $0 != .screen }
-        XCTAssertEqual(PanelOrder.moved(order, .files, to: 0, among: shown), [.files, .routines, .media, .highlights, .pages, .agents, .screen, .memory])
-        XCTAssertEqual(PanelOrder.moved(order, .routines, to: 6, among: shown), [.media, .highlights, .pages, .agents, .screen, .memory, .files, .routines])
+        XCTAssertEqual(PanelOrder.moved(order, .files, to: 0, among: shown), [.files, .routines, .pages, .media, .highlights, .agents, .screen, .memory])
+        XCTAssertEqual(PanelOrder.moved(order, .routines, to: 6, among: shown), [.pages, .media, .highlights, .agents, .screen, .memory, .files, .routines])
     }
 }

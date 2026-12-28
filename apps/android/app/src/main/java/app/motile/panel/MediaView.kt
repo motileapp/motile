@@ -38,7 +38,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
@@ -53,14 +52,12 @@ import app.motile.theme.IconSize
 import app.motile.theme.LocalDark
 import app.motile.theme.LocalPalette
 import app.motile.theme.Opacity
-import app.motile.theme.TextSize
 import app.motile.theme.value
 import app.motile.transcript.PictureCache
 import app.motile.transcript.mediaFile
 import app.motile.ui.ContextMenuArea
 import app.motile.ui.Icon
 import app.motile.ui.Spinner
-import app.motile.ui.Text
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -76,7 +73,12 @@ private const val EMPTY = "The images and videos of the thread show up here."
  */
 @Composable
 fun MediaSurface(threadID: String?) {
-    if (threadID == null) return PanelMessage(EMPTY)
+    if (threadID == null) {
+        return Column(Modifier.fillMaxSize()) {
+            PanelTitleBar(ThreadMedia.NONE)
+            PanelMessage(EMPTY)
+        }
+    }
     val media = LocalStore.current.threadMedia[threadID]
     key(threadID) { MediaGrid(threadID, media) }
 }
@@ -122,11 +124,7 @@ private fun MediaGrid(threadID: String, media: ThreadMedia?) {
     val density = LocalDensity.current.density
     val grid = rememberLazyGridState()
     Column(Modifier.fillMaxSize()) {
-        if (media != null && media.count > 0) {
-            PanelBar {
-                Text(media.summary, Modifier.weight(1f), size = TextSize.Xs, weight = FontWeight.Medium, color = palette.mutedForeground, maxLines = 1)
-            }
-        }
+        PanelTitleBar(media?.summary ?: "Media")
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // Half a gap at the edges, which the squares' own halves make as wide as the gap between them.
             val edge = MediaGrid.gap / 2
