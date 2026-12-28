@@ -129,7 +129,7 @@ fun AppStore.openFind(query: String? = null, itemID: String? = null) {
 }
 
 /** How long the sidebar's search stays lit in the thread it opened, unless the bar opens on it, and the words a quote's chip lit. */
-internal const val LIT_FOR = 5_000L
+internal const val LIT_FOR = 4_000L
 private val fades = Handler(Looper.getMainLooper())
 
 /**

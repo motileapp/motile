@@ -92,7 +92,7 @@ final class FindState {
     fileprivate var lit = 0
 
     /// How long what the sidebar's search found stays lit in the thread it opened.
-    static let litFor: TimeInterval = 5
+    static let litFor: TimeInterval = 4
 
     /// "3/41", or "0/0" when nothing matches.
     var label: String {
