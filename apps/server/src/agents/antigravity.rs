@@ -3,11 +3,13 @@
 //! account's own Google sign-in, to start or resume a session, and to run a prompt; what the turn
 //! does comes back as `session/update` notifications, and the prompt's answer ends it. A prompt sent
 //! while another runs joins its turn: the one before is answered at once, the last one ends it. It asks
-//! before a tool call that needs approval, and asks the user its questions the same way.
+//! before a tool call that needs approval, and asks the user its questions the same way. The prompt
+//! stays open while a command, a timer or a subagent works in the background.
 //!
 //! Google allows Antigravity in other apps only through this unmodified server signed in with its
 //! own `agy login`, so it runs on the server's own accounts and never through the gateway.
 
+pub mod conversation;
 pub mod leftovers;
 
 use std::collections::{HashMap, VecDeque};
@@ -38,6 +40,8 @@ const SETUP: &str = "setup:";
 const MESSAGE: &str = "message:";
 /// The first version that takes a prompt into the turn that runs. The ones before queue it.
 const STEERS_SINCE: &str = "1.5.0";
+/// How long it says nothing after a reply before its conversation is asked whether that was the last.
+pub const QUIET_FOR: Duration = Duration::from_secs(10);
 /// How it refuses a prompt while its turn waits for an answer of the user's.
 const CANT_JOIN: &str = "Can't add this prompt";
 /// The sign-in the CLI's `--login` keeps, a Google account's.
@@ -597,8 +601,14 @@ pub struct Parser {
     setup: VecDeque<String>,
     prompted: bool,
     accepted: bool,
-    /// This version takes prompts into the turn that runs.
+    /// This version takes prompts into the turn that runs, which the hub isn't told yet.
     steers: bool,
+    /// How many of its prompts it answered.
+    answered: usize,
+    /// It is in the middle of a reply, which a prompt that joins the turn doesn't end.
+    replying: bool,
+    /// The last it did was to finish a reply.
+    replied: bool,
     /// The messages the turn refused as it waited for the user, which follow it.
     refused: Vec<String>,
     /// It hasn't answered yet whether it is signed in.
@@ -665,6 +675,9 @@ impl Parser {
             prompted: false,
             accepted: false,
             steers: false,
+            answered: 0,
+            replying: false,
+            replied: false,
             refused: Vec::new(),
             signing_in: true,
             ended: false,
@@ -700,6 +713,7 @@ impl Parser {
                     self.refused.push(message_id.to_string());
                     return vec![];
                 }
+                self.answered += 1;
                 let mut events = vec![AgentEvent::Taken { id: message_id.to_string() }];
                 events.extend(self.turn_end(message));
                 return events;
@@ -719,7 +733,10 @@ impl Parser {
             (Some(AUTHENTICATE), true) => vec![AgentEvent::Write(request(SESSION, self.method, self.session.clone()))],
             (Some(SESSION), false) if self.resumes => vec![AgentEvent::SessionMissing],
             (Some(SESSION), true) => self.session_started(&message["result"]),
-            (Some(FIRST_TURN), _) => self.turn_end(message),
+            (Some(FIRST_TURN), _) => {
+                self.answered += 1;
+                self.turn_end(message)
+            }
             (_, false) => {
                 let text = error["message"].as_str().unwrap_or("Antigravity refused to start.").to_string();
                 vec![AgentEvent::Failed { message: text }]
@@ -730,6 +747,38 @@ impl Parser {
 
     pub fn is_signing_in(&self) -> bool {
         self.signing_in
+    }
+
+    /// The session, once its first prompt is about to be sent.
+    pub fn session(&self) -> Option<&str> {
+        self.session_id.as_deref().filter(|_| self.prompted)
+    }
+
+    /// Whether the turn may be over though its prompt has no answer: it finished a reply, no tool runs,
+    /// and it has no subagents, which it waits for without a word.
+    pub fn may_be_finished(&self) -> bool {
+        let works = |tool: &Value| {
+            let ended = matches!(tool["status"].as_str(), Some("completed" | "failed"));
+            let name = tool["name"].as_str().or(tool["title"].as_str()).unwrap_or_default();
+            !ended || name.to_lowercase().contains("agent")
+        };
+        self.replied && !self.tools.values().any(works)
+    }
+
+    /// The end of a turn that never answered the last of the `read` prompts it read. Of the messages
+    /// it was `given` and didn't answer, those it didn't read are left for the next turn.
+    pub fn end_unanswered(&mut self, given: &[String], read: usize) -> Vec<AgentEvent> {
+        let unanswered = read.saturating_sub(self.answered.max(1));
+        let took = given.iter().filter(|id| !self.refused.contains(id)).take(unanswered);
+        let mut events: Vec<AgentEvent> = took.map(|id| AgentEvent::Taken { id: id.clone() }).collect();
+        self.refused.clear();
+        events.extend(self.turn_end(&json!({"result": {"stopReason": "end_turn"}})));
+        for event in &mut events {
+            if let AgentEvent::Completed { preempted, .. } = event {
+                *preempted = false;
+            }
+        }
+        events
     }
 
     pub fn signed_out(&mut self) -> Vec<AgentEvent> {
@@ -771,13 +820,16 @@ impl Parser {
     }
 
     fn turn_end(&mut self, message: &Value) -> Vec<AgentEvent> {
+        let error = &message["error"];
+        let result = &message["result"];
+        let goes_on = self.text.clone().filter(|_| self.replying && result["stopReason"] == "end_turn");
         let mut events = self.flush();
+        (self.replying, self.replied) = (goes_on.is_some(), false);
+        self.text = goes_on;
         if !std::mem::replace(&mut self.accepted, true) {
             events.push(AgentEvent::Accepted);
         }
         self.ended = true;
-        let error = &message["error"];
-        let result = &message["result"];
         let stopped = result["stopReason"] == "cancelled";
         let refused_messages = std::mem::take(&mut self.refused);
         if !stopped {
@@ -820,13 +872,15 @@ impl Parser {
         let mut events = Vec::new();
         // The session also tells of its commands, its title and its context, before a prompt too.
         if works_on_prompt(update) {
+            self.replied = false;
             if std::mem::take(&mut self.ended) {
-                events.extend([AgentEvent::Woke, AgentEvent::Thinking { active: true }]);
+                events.push(AgentEvent::Woke);
+                events.extend(self.text.is_none().then_some(AgentEvent::Thinking { active: true }));
             }
             if !std::mem::replace(&mut self.accepted, true) {
                 events.push(AgentEvent::Accepted);
-                events.extend(self.steers.then_some(AgentEvent::Steerable));
             }
+            events.extend(std::mem::take(&mut self.steers).then_some(AgentEvent::Steerable));
         }
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => {
@@ -839,6 +893,7 @@ impl Parser {
                 }
                 let Some((id, streamed)) = self.text.as_mut() else { return events };
                 streamed.push_str(text);
+                self.replying = true;
                 events.push(AgentEvent::TextDelta { id: id.clone(), text: text.to_string() });
             }
             Some("agent_thought_chunk") => {
@@ -860,7 +915,12 @@ impl Parser {
                 events.extend(self.flush());
                 events.push(self.todos(&update["entries"]));
             }
+            // Each step of the model's ends with one.
             Some("usage_update") => {
+                if std::mem::take(&mut self.replying) {
+                    events.extend(self.flush());
+                    self.replied = true;
+                }
                 let context_used = update["used"].as_u64();
                 if context_used.is_some() {
                     let context_window = update["size"].as_u64();
@@ -880,6 +940,7 @@ impl Parser {
     /// Ends the text or the thinking that streamed, once something else comes.
     fn flush(&mut self) -> Vec<AgentEvent> {
         let mut events = Vec::new();
+        self.replying = false;
         if let Some((id, text)) = self.thought.take().filter(|(_, text)| !text.trim().is_empty()) {
             events.push(AgentEvent::ThinkingText { id, text });
         }
@@ -947,6 +1008,7 @@ impl Parser {
 
     /// What the process asks before it goes on. What nobody can be asked is refused.
     fn parse_request(&mut self, method: &str, id: &Value, params: &Value) -> Vec<AgentEvent> {
+        self.replied = false;
         if method == "elicitation/create" {
             return self.ask_form(id, params);
         }
@@ -1312,15 +1374,46 @@ mod tests {
         );
     }
 
+    fn update(update: Value) -> String {
+        let params = json!({"sessionId": "s1", "update": update});
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": params}).to_string()
+    }
+
+    fn chunk(kind: &str, text: &str) -> String {
+        update(json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}}))
+    }
+
+    #[test]
+    fn a_turn_may_be_finished_after_a_reply_unless_something_works() {
+        let mut parser = Parser::new(&turn(Access::Full), "/srv/api", "Fix it");
+        started(&mut parser);
+        let mut may_be = |line: String| {
+            parser.parse(&line);
+            parser.may_be_finished()
+        };
+        let step_ended = || update(json!({"sessionUpdate": "usage_update"}));
+        let tool = |id: &str, name: &str, status: &str| {
+            update(json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Work", "name": name,
+                "kind": "other", "status": status}))
+        };
+        assert!(!may_be(step_ended()), "it hasn't replied");
+        assert!(!may_be(chunk("agent_message_chunk", "I'll wait.")), "it still writes");
+        assert!(may_be(step_ended()));
+        assert!(!may_be(tool("c1", "schedule", "in_progress")));
+        may_be(chunk("agent_message_chunk", "A timer runs."));
+        assert!(!may_be(step_ended()), "the timer has it go on");
+        may_be(tool("c1", "schedule", "completed"));
+        may_be(chunk("agent_message_chunk", "It rang."));
+        assert!(may_be(step_ended()));
+        may_be(tool("c2", "invoke_subagent", "completed"));
+        may_be(chunk("agent_message_chunk", "A subagent looks."));
+        assert!(!may_be(step_ended()), "a subagent works on after its call completed");
+    }
+
     #[test]
     fn what_the_turn_says_streams_as_blocks_and_the_answer_ends_it() {
         let mut parser = Parser::new(&turn(Access::Full), "/srv/api", "Fix it");
         started(&mut parser);
-        let chunk = |kind: &str, text: &str| {
-            json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
-                "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}})
-            .to_string()
-        };
         let thought = parser.parse(&chunk("agent_thought_chunk", "Looking"));
         assert_eq!(thought, [AgentEvent::Accepted]);
         let first = parser.parse(&chunk("agent_message_chunk", "Fixed "));
@@ -1340,16 +1433,15 @@ mod tests {
             "a resumed session's blocks don't take the last process's ids"
         );
         parser.parse(&chunk("agent_message_chunk", "it."));
+        let replied = parser.parse(&update(json!({"sessionUpdate": "usage_update"})));
+        assert!(matches!(&replied[..], [AgentEvent::Text { text, .. }] if text == "Fixed it."), "{replied:?}");
         let ended = parser.parse(
             r#"{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,
                 "cachedReadTokens":600,"outputTokens":40,"thoughtTokens":10}}}"#,
         );
-        let [AgentEvent::Text { text, .. }, AgentEvent::Usage { spent, .. }, AgentEvent::Completed { summary, .. }] =
-            &ended[..]
-        else {
+        let [AgentEvent::Usage { spent, .. }, AgentEvent::Completed { summary, .. }] = &ended[..] else {
             panic!("{ended:?}")
         };
-        assert_eq!(text, "Fixed it.");
         assert_eq!(spent[0].tokens, Tokens { input: 900, cache_read: 600, cache_write: 0, output: 40 });
         assert!(!summary.is_error && !summary.stopped);
 

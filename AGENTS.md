@@ -569,6 +569,8 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "wait for more" | Sent now while it writes, waits for the next message sent now, which stops it before its answer, so it is never repeated (Claude Code) |
 | "look over greet.py until I write" | Looks over greet.py and ends its turn only once told "too late" (Codex), or anything (Antigravity) |
 | "look over greet.py until I stop you" | Looks over greet.py until it is stopped, and only then answers what it was sent, as if it had finished just before (Antigravity) |
+| "after a while" | Takes a second before it says anything, until when it can't take another message (Antigravity) |
+| "never answer" | Finishes its reply and never answers the prompt, as `agy` sometimes does, which ends the turn once it was quiet for ten seconds (Antigravity) |
 | "too late" | Sent while it works, is refused once the turn ends, as a steer that comes as the turn ends is (Codex, Antigravity) |
 | "which color" | Asks the user a question |
 | "$compact", "/compact" | Compacts its context in a turn of its own, as Claude Code and Codex do |

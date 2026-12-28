@@ -546,6 +546,14 @@ impl Parser {
         matches!(self, Self::Antigravity(parser) if parser.is_signing_in())
     }
 
+    /// Antigravity's own, for what only it does.
+    pub fn antigravity(&mut self) -> Option<&mut antigravity::Parser> {
+        match self {
+            Self::Antigravity(parser) => Some(parser),
+            Self::Claude(_) | Self::Codex(_) | Self::OpenCode(_) => None,
+        }
+    }
+
     /// The agent waited for a sign-in that doesn't come.
     pub fn never_signed_in(&mut self) -> Vec<AgentEvent> {
         match self {

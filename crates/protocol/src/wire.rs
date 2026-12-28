@@ -5347,6 +5347,9 @@ pub struct Queued {
     pub skills: Vec<SkillMention>,
     /// The turn it waited for was stopped; it goes when the user sends it.
     pub held: bool,
+    /// Sent to steer the turn that runs, which takes it as soon as it can.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steers: bool,
     /// Always false: what the agent is given leaves the queue. Older clients still read it.
     #[serde(default)]
     pub sending: bool,
