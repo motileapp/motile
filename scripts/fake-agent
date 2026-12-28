@@ -196,8 +196,10 @@ the CLI's usual one, it signs in as demo@motile.app and keeps nothing.
 
 Called as `acp` it is Antigravity's `agy acp`: the Agent Client Protocol over stdin and stdout. It
 looks around with a command and answers; "run greet.py" asks before it runs it, and "which color"
-asks the user to pick one. A `fake-signed-out` file in `--gemini-dir` has `authenticate` refuse, as
-with no sign-in. A `fake-terminal-login.json` there is a sign-in of `agy login` in a terminal, which
+asks the user to pick one. A prompt sent while it works joins the turn, and the one before is
+answered at once; while it asks the user, or with "too late" in it, the prompt is refused.
+"look over greet.py until I write" goes on until there is one. A `fake-signed-out` file in
+`--gemini-dir` has `authenticate` refuse, as with no sign-in. A `fake-terminal-login.json` there is a sign-in of `agy login` in a terminal, which
 only the usual `~/.gemini` goes on with, unless told to keep to the folder or run over SSH; with
 `{"waits": true}` in it, `authenticate` waits for a browser that never comes back.
 `authenticate` says the plan, Google AI Pro. `login` signs in to `~/.gemini` over whoever is signed in
@@ -2774,6 +2776,12 @@ class Antigravity:
         self.prompts = queue.Queue()
         self.answers = queue.Queue()
         self.stopping = threading.Event()
+        # The prompt whose turn runs, and what the ones that joined it said.
+        self.lock = threading.Lock()
+        self.running = None
+        self.joined = []
+        self.asking = False
+        self.wrote = threading.Event()
         self.session_id = None
         self.settings = {"model": "gemini-fake-pro", "thought_level": "high", "mode": "default"}
         self.calls = 0
@@ -2825,6 +2833,7 @@ class Antigravity:
             self.note({method: params})
             if method == "initialize":
                 self.answer(message, {"protocolVersion": 1, "agentCapabilities": {"loadSession": True},
+                                      "agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.4"},
                                       "authMethods": [{"id": "oauth-personal", "name": "Log in with Google"}]})
             elif method == "authenticate":
                 if (terminal_login(account_folder()) or {}).get("waits") and not keeps_to_folder():
@@ -2840,6 +2849,8 @@ class Antigravity:
                 forked = method == "session/fork"
                 self.session_id = (not forked and params.get("sessionId")) or new_session(self.SESSION)
                 self.answer(message, {"sessionId": self.session_id, "configOptions": self.options()})
+                emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": self.session_id, "update": {
+                    "sessionUpdate": "available_commands_update", "availableCommands": []}}})
             elif method == "session/set_config_option":
                 self.settings[params["configId"]] = params["value"]
                 if params["configId"] == "model":
@@ -2847,12 +2858,32 @@ class Antigravity:
                     self.settings["thought_level"] = levels[0] if levels else None
                 self.answer(message, {"configOptions": self.options()})
             elif method == "session/prompt":
-                self.prompts.put(message)
+                if not self.joins(message):
+                    self.prompts.put(message)
             elif method == "session/cancel":
                 self.stopping.set()
             elif "id" in message:
                 self.refuse(message, -32601, f"Method not found: {method}")
         self.prompts.put(None)
+
+    def joins(self, message):
+        """Whether a turn runs, which the prompt then joins or is refused by."""
+        prompt = "".join(block.get("text", "") for block in message["params"]["prompt"])
+        said = message_of(prompt)
+        with self.lock:
+            if self.running is None:
+                return False
+            if self.asking or "too late" in said.lower():
+                self.refuse(message, -32603, f"Can't add this prompt to session {self.session_id}: the running prompt is "
+                            "waiting for a permission or question answer; answer it or send session/cancel, then send "
+                            "this prompt again")
+            else:
+                record(prompt, prompts_file)
+                self.answer(self.running, {"stopReason": "end_turn"})
+                self.running = message
+                self.joined.append(said)
+        self.wrote.set()
+        return True
 
     def write(self, message):
         """Answers what is asked for a title or a commit message as JSON, once it was refused a tool."""
@@ -2890,6 +2921,7 @@ class Antigravity:
 
     def ask(self, tool_call, options):
         """Asks the client about a tool call, and answers with the option it chose, or None."""
+        self.asking = True
         self.requests += 1
         request = f"{self.process}-request-{self.requests}"
         emit({"jsonrpc": "2.0", "id": request, "method": "session/request_permission",
@@ -2897,6 +2929,7 @@ class Antigravity:
         while True:
             answer = self.answers.get()
             if answer.get("id") == request:
+                self.asking = False
                 outcome = (answer.get("result") or {}).get("outcome") or {}
                 return outcome.get("optionId")
 
@@ -2920,6 +2953,7 @@ class Antigravity:
 
     def which_color(self, said):
         """Asks as agy's ask_question does: a form with each question a choice `qN` and an `Other` beside it."""
+        self.asking = True
         self.requests += 1
         request = f"{self.process}-request-{self.requests}"
         question = {"type": "string", "title": "Which color should the button be?",
@@ -2931,28 +2965,48 @@ class Antigravity:
             answer = self.answers.get()
             if answer.get("id") == request:
                 break
+        self.asking = False
         content = (answer.get("result") or {}).get("content") or {}
         chosen = {"1": "blue", "2": "red"}.get(content.get("q1"))
         self.say(f"The button will be {chosen}." if chosen else "You didn't pick a color.")
 
-    SCRIPTED = {"run greet.py": run_greet, "which color": which_color}
+    def look_until_written_to(self, said):
+        self.tool("execute", "Run command", {"CommandLine": "cat greet.py"}, "print('Hello, world!')\n")
+        while not self.wrote.wait(0.02):
+            if self.stopping.is_set():
+                raise Stopped()
+        self.say("I looked over greet.py.")
+
+    def end(self, stop_reason, usage):
+        """Answers the prompt that runs, unless another joined it that isn't answered yet."""
+        with self.lock:
+            if self.joined and stop_reason != "cancelled":
+                return self.joined.pop(0)
+            self.answer(self.running, {"stopReason": stop_reason, "usage": usage})
+            self.running = None
+
+    SCRIPTED = {"until i write": look_until_written_to, "run greet.py": run_greet, "which color": which_color}
 
     def turn(self, message):
         self.stopping.clear()
+        self.wrote.clear()
+        self.joined.clear()
+        self.running = message
         prompt = "".join(block.get("text", "") for block in message["params"]["prompt"])
         said = message_of(prompt)
         record(prompt, prompts_file)
         script = next((script for words, script in self.SCRIPTED.items() if words in said.lower()), Antigravity.look_around)
         stop_reason = "end_turn"
+        usage = {"inputTokens": 14800, "cachedReadTokens": 12288, "outputTokens": 240, "thoughtTokens": 64}
         try:
             self.update({"sessionUpdate": "plan", "entries": [
                 {"content": "Read the request", "priority": "high", "status": "completed"},
                 {"content": "Answer it", "priority": "high", "status": "in_progress"}]})
             script(self, said)
+            while (joined := self.end(stop_reason, usage)) is not None:
+                self.say(f"You also said: {joined}")
         except Stopped:
-            stop_reason = "cancelled"
-        usage = {"inputTokens": 14800, "cachedReadTokens": 12288, "outputTokens": 240, "thoughtTokens": 64}
-        self.answer(message, {"stopReason": stop_reason, "usage": usage})
+            self.end("cancelled", usage)
 
     def serve(self):
         threading.Thread(target=self.read, daemon=True).start()

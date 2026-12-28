@@ -235,7 +235,7 @@ pub enum AgentEvent {
     Completed {
         summary: TurnSummary,
         result_text: Option<String>,
-        /// The turn was stopped for a message the agent was given, which it answers next.
+        /// The turn goes on with a message the agent was given, if there is one.
         preempted: bool,
     },
     /// What the agent spent, by model, since it last said.
@@ -278,6 +278,8 @@ pub enum AgentEvent {
     Taken {
         id: String,
     },
+    /// The turn that runs takes messages from now on, as Antigravity's does once it works on its prompt.
+    Steerable,
     /// The message with this id came for a turn that had ended. It starts the next one.
     TooLate {
         id: String,
@@ -447,7 +449,7 @@ pub fn input(
 }
 
 /// A prompt for a process whose turn runs, to take at once. `None` while the turn it is for
-/// isn't known yet, or when the agent only takes prompts between turns, as Antigravity does.
+/// isn't known yet.
 pub fn steer(
     agent: Agent,
     session_id: Option<&str>,
@@ -459,7 +461,7 @@ pub fn steer(
     match agent {
         Agent::Claude => Some(claude::steer(prompt, skills, id)),
         Agent::Codex => Some(codex::steer(session_id?, turn_id?, prompt, id)),
-        Agent::Antigravity => None,
+        Agent::Antigravity => Some(antigravity::steer(session_id?, prompt, id)),
         Agent::OpenCode => session_id.map(|_| opencode::steer(prompt, skills, id)),
     }
 }
