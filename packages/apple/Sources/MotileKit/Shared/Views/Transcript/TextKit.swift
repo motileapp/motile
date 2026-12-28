@@ -7,6 +7,30 @@ import AppKit
 import UIKit
 #endif
 
+/// The bars beside a paragraph of a quote.
+final class QuoteBars: NSObject {
+    /// How far in each is, the outermost first.
+    let lefts: [CGFloat]
+    /// How many of them go on from the paragraph above.
+    let joined: Int
+    /// Which paragraph of the text it is, so that two in a row stay two.
+    let index: Int
+
+    init(lefts: [CGFloat], joined: Int, index: Int) {
+        self.lefts = lefts
+        self.joined = joined
+        self.index = index
+    }
+
+    // As a `CodeBox`, equal when typeset again.
+    override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? QuoteBars else { return false }
+        return other.index == index && other.lefts == lefts && other.joined == joined
+    }
+
+    override var hash: Int { index }
+}
+
 /// The box around code inside a list, a quote or a thought. Its paragraph leaves the room the box and its
 /// header take; the layout manager draws the box.
 final class CodeBox: NSObject {
@@ -312,20 +336,18 @@ final class DecoratingLayoutManager: NSLayoutManager {
     /// The bars beside the quoted lines, from the container's corner. They go on between a quote's paragraphs,
     /// and end as far under its last line's letters as they start over its first's.
     func quoteBars(in characters: NSRange, storage: NSTextStorage) -> [CGRect] {
-        func depth(at index: Int) -> Int {
-            guard index < storage.length else { return 0 }
-            return (storage.attribute(.motileQuote, at: index, effectiveRange: nil) as? NSNumber)?.intValue ?? 0
-        }
         var bars: [CGRect] = []
         storage.enumerateAttribute(.motileQuote, in: characters) { value, range, _ in
-            guard let quoted = (value as? NSNumber)?.intValue, quoted > 0 else { return }
+            guard let quote = value as? QuoteBars else { return }
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             enumerateLineFragments(forGlyphRange: glyphs) { line, _, container, lineGlyphs, _ in
-                let next = depth(at: NSMaxRange(self.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)))
-                let end = next < quoted ? self.lettersEnd(of: lineGlyphs, in: line, storage: storage) : line.maxY
-                for level in 0..<quoted {
-                    let left = line.minX + container.lineFragmentPadding + CGFloat(level) * 14 + 1
-                    bars.append(CGRect(x: left, y: line.minY, width: 2, height: (level < next ? line.maxY : end) - line.minY))
+                let next = NSMaxRange(self.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil))
+                let below = next < storage.length ? storage.attribute(.motileQuote, at: next, effectiveRange: nil) as? QuoteBars : nil
+                let goingOn = below == quote ? quote.lefts.count : below?.joined ?? 0
+                let end = goingOn < quote.lefts.count ? self.lettersEnd(of: lineGlyphs, in: line, storage: storage) : line.maxY
+                for (level, left) in quote.lefts.enumerated() {
+                    let x = line.minX + container.lineFragmentPadding + left
+                    bars.append(CGRect(x: x, y: line.minY, width: 2, height: (level < goingOn ? line.maxY : end) - line.minY))
                 }
             }
         }

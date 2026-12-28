@@ -110,12 +110,12 @@ impl Excerpt {
                 self.open(ParaKind::Body);
                 return self.write(units, runs, chips, start, end, whole);
             }
-            ParaKind::ListItem { depth, marker, quote } => {
+            ParaKind::ListItem { depth, marker, quotes } => {
                 let words = units[para.start as usize..end as usize].iter().position(|unit| *unit == u16::from(b'\t'));
                 let words = words.filter(|_| *marker).map(|tab| para.start + tab as u32 + 1);
                 let marker = words.is_some_and(|words| start <= words);
                 start = if marker { para.start } else { start };
-                (ParaKind::ListItem { depth: *depth, marker, quote: *quote }, 0)
+                (ParaKind::ListItem { depth: *depth, marker, quotes: quotes.clone() }, 0)
             }
             kind => (kind.clone(), 0),
         };
@@ -191,8 +191,9 @@ impl Excerpt {
         });
         let shallowest = depths.min().unwrap_or(1).max(1);
         for para in &mut self.prose.paras {
-            if let ParaKind::ListItem { depth, .. } = &mut para.kind {
+            if let ParaKind::ListItem { depth, quotes, .. } = &mut para.kind {
                 *depth = (*depth).max(1) - (shallowest - 1);
+                quotes.iter_mut().for_each(|lists| *lists = lists.saturating_sub(shallowest - 1));
             }
         }
         let [para] = &mut self.prose.paras[..] else { return };

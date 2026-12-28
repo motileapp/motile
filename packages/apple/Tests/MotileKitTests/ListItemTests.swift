@@ -168,7 +168,7 @@ final class ListItemTests: XCTestCase {
 
     private func item(_ marker: String?, _ text: String, depth: Int = 1, quote: Int = 0) -> JSON {
         let whole = (marker.map { $0 + "\t" } ?? "") + text
-        return ["text": whole, "chips": spans(whole), "paras": [["start": 0, "len": whole.utf16.count, "kind": "list_item", "depth": depth, "quote": quote, "marker": marker != nil]]]
+        return ["text": whole, "chips": spans(whole), "paras": [["start": 0, "len": whole.utf16.count, "kind": "list_item", "depth": depth, "quotes": Array(repeating: 0, count: quote), "marker": marker != nil]]]
     }
 
     private func list(_ items: [String]) -> JSON {

@@ -36,29 +36,37 @@ import app.motile.theme.symbolSide
 sealed interface ProseBlock {
     /** The room above it. */
     val top: Float
-    /** How many quote bars stand beside it. */
-    val quote: Int
-    /** The bars go on through the room above it, from the quoted block above. */
-    val joined: Boolean
+}
+
+/** Where a paragraph's text and marker start, and the bars of the quotes it is in. `quotes` has, for each of those, how many lists it is in. */
+class Indents(depth: Int = 0, quotes: List<Int> = emptyList(), marked: Boolean = false) {
+    private val around = if (marked) quotes.count { it < depth } else quotes.size
+    val text: Float = quotes.size * Typesetter.QUOTE_INDENT + depth * Typesetter.LIST_INDENT
+    val marker: Float = if (marked) around * Typesetter.QUOTE_INDENT + (depth - 1) * Typesetter.LIST_INDENT + Typesetter.MARKER_INDENT else text
+    /** The bars beside the whole paragraph. */
+    val bars: List<Float> = List(around) { bar(it) + quotes[it] * Typesetter.LIST_INDENT }
+    /** The bars of the quotes an item starts with, after its marker, from where its text would start without them. */
+    val innerBars: List<Float> = List(quotes.size - around, ::bar)
+    val inner: Float = innerBars.size * Typesetter.QUOTE_INDENT
+    /** What a marker has before the text and its bars. */
+    val markerRoom: Dp = (text - inner - marker).dp
+
+    private fun bar(level: Int): Float = level * Typesetter.QUOTE_INDENT + 1
 }
 
 /** A paragraph, a heading, an item of a list or a quoted paragraph. A list item's marker stands in the room before its text. */
 class TextBlock(
     val text: AnnotatedString,
     val lineHeight: TextUnit,
-    val indent: Float,
+    val indents: Indents,
     val marker: AnnotatedString?,
-    val markerIndent: Float,
     override val top: Float,
-    override val quote: Int,
-    override val joined: Boolean,
+    /** How many of its bars go on through the room above it, from the quoted block above. */
+    val joined: Int = 0,
     /** Where its text and its marker start in the row's text. */
     val offset: Int = 0,
     val markerOffset: Int = 0,
-) : ProseBlock {
-    /** What a marker has before the text. */
-    val markerRoom: Dp get() = (indent - markerIndent).dp
-}
+) : ProseBlock
 
 /** Code inside a list or a quote, in a box of its own. */
 class CodeBlock(
@@ -67,16 +75,11 @@ class CodeBlock(
     val text: AnnotatedString,
     val indent: Float,
     override val top: Float,
-    override val quote: Int,
-    override val joined: Boolean,
     /** Where its code starts in the row's text. */
     val offset: Int = 0,
 ) : ProseBlock
 
-class RuleBlock(override val top: Float) : ProseBlock {
-    override val quote: Int get() = 0
-    override val joined: Boolean get() = false
-}
+class RuleBlock(override val top: Float) : ProseBlock
 
 /** A table: its cells by row, each column's alignment, and how many rows head it. */
 class TableBlock(
@@ -87,9 +90,6 @@ class TableBlock(
     /** Where each cell starts in the row's text. */
     val starts: List<List<Int>> = emptyList(),
 ) : ProseBlock {
-    override val quote: Int get() = 0
-    override val joined: Boolean get() = false
-
     /** The table as it is copied: its rows as lines, its cells apart by tabs, each chip as it is written. */
     val words: String get() = cells.joinToString("\n") { row -> row.joinToString("\t") { TextMarks.copied(listOf(it), "") } }
 }
@@ -330,7 +330,7 @@ object Typesetter {
 
     /** The list, quote or table a paragraph is part of. */
     private fun block(para: Para): String = when (para.kind) {
-        "list_item" -> if (para.quote > 0) "quote" else "list"
+        "list_item" -> if (para.quotes.isNotEmpty()) "quote" else "list"
         "quote" -> "quote"
         "cell" -> "table ${para.table}"
         else -> ""
@@ -352,10 +352,10 @@ object Typesetter {
         else -> 0f
     }
 
-    private fun quoteOf(para: Para): Int = when (para.kind) {
-        "quote" -> para.depth
-        "list_item" -> para.quote
-        else -> 0
+    /** How many of the quotes around the paragraph go on from the one `above`. */
+    private fun joined(above: Para, para: Para): Int {
+        val around = if (para.marker) para.quotes.count { it < para.depth } else para.quotes.size
+        return above.quotes.zip(para.quotes).take(around).takeWhile { (one, other) -> one == other }.size
     }
 
     /** Paragraphs as blocks, with their runs, links and code coloured. */
@@ -375,7 +375,8 @@ object Typesetter {
                     builder.addStyle(SpanStyle(fontSize = font.fontSize, fontWeight = font.fontWeight, color = look.strong(palette)), para.start, para.end)
                     headings += para.start until para.end
                 }
-                "quote" -> builder.addStyle(SpanStyle(color = palette.mutedForeground), para.start, para.end)
+                "quote", "list_item" ->
+                    if (para.quotes.isNotEmpty()) builder.addStyle(SpanStyle(color = palette.mutedForeground), para.start, para.end)
                 "pre" -> {
                     builder.addStyle(SpanStyle(fontFamily = Theme.mono, fontSize = Theme.codeSize, color = palette.foreground), para.start, para.end)
                     colour(builder, para.spans ?: IntArray(0), para.start, para.end, palette)
@@ -447,7 +448,6 @@ object Typesetter {
         val blocks = mutableListOf<ProseBlock>()
         val tables = mutableSetOf<Int>()
         var previous: Para? = null
-        var previousQuote = 0
         val paras = source.paras.filter { it.start >= 0 && it.length > 0 && it.end <= text.length }
         for (para in paras) {
             if (para.kind == "cell" && para.table in tables) {
@@ -460,43 +460,38 @@ object Typesetter {
                 ended.isNotEmpty() && ended != block(para) && para.kind != "pre" -> look.blockGap + before(para, false)
                 else -> after(previous, look) + before(para, false)
             }
-            val quote = quoteOf(para)
-            val joined = quote > 0 && previousQuote > 0
+            val joined = previous?.let { joined(it, para) } ?: 0
             val block: ProseBlock = when (para.kind) {
                 "list_item" -> {
-                    val quoteIndent = para.quote * QUOTE_INDENT
                     val depth = maxOf(1, para.depth)
-                    val indent = quoteIndent + depth * LIST_INDENT
-                    val markerIndent = quoteIndent + (depth - 1) * LIST_INDENT + MARKER_INDENT
                     val all = piece(para.start, para.end)
                     val tab = all.text.indexOf('\t')
                     if (para.marker && tab >= 0) {
                         TextBlock(
-                            all.subSequence(tab + 1, all.length), lineHeight, indent, all.subSequence(0, tab), markerIndent, top, quote, joined,
+                            all.subSequence(tab + 1, all.length), lineHeight, Indents(depth, para.quotes, marked = true), all.subSequence(0, tab), top, joined,
                             offset = para.start + tab + 1, markerOffset = para.start,
                         )
                     } else {
-                        TextBlock(all, lineHeight, indent, null, 0f, top, quote, joined, offset = para.start)
+                        TextBlock(all, lineHeight, Indents(depth, para.quotes), null, top, joined, offset = para.start)
                     }
                 }
-                "quote" -> TextBlock(piece(para.start, para.end), lineHeight, para.depth * QUOTE_INDENT, null, 0f, top, quote, joined, offset = para.start)
+                "quote" -> TextBlock(piece(para.start, para.end), lineHeight, Indents(quotes = para.quotes), null, top, joined, offset = para.start)
                 "heading" -> {
                     val size = look.heading(para.level).fontSize.value
-                    TextBlock(piece(para.start, para.end), (size * 1.2f + 3).sp, 0f, null, 0f, top, 0, false, offset = para.start)
+                    TextBlock(piece(para.start, para.end), (size * 1.2f + 3).sp, Indents(), null, top, offset = para.start)
                 }
                 "pre" -> {
                     val code = source.slice(para.start, para.end).trimEnd('\n')
-                    CodeBlock(para.language, code, piece(para.start, para.end), para.depth * LIST_INDENT, top, quote, joined, offset = para.start)
+                    CodeBlock(para.language, code, piece(para.start, para.end), para.depth * LIST_INDENT, top, offset = para.start)
                 }
                 "rule" -> RuleBlock(top)
                 "cell" -> {
                     tables += para.table
                     table(paras.filter { it.kind == "cell" && it.table == para.table }, ::piece, top)
                 }
-                else -> TextBlock(piece(para.start, para.end), lineHeight, 0f, null, 0f, top, 0, false, offset = para.start)
+                else -> TextBlock(piece(para.start, para.end), lineHeight, Indents(), null, top, offset = para.start)
             }
             blocks += block
-            previousQuote = quote
             previous = para
         }
         return blocks

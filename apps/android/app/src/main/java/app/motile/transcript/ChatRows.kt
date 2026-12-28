@@ -131,7 +131,7 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                 }
                 val start = { block: TextBlock ->
                     val marker = block.marker?.let { MarkerWidths.of(it, density, fonts) { measurer.measure(it, style).size.width } }
-                    block.indent.dp.roundToPx() + if (marker != null) markerOverrun(block.markerRoom, marker) else 0
+                    block.indents.text.dp.roundToPx() + if (marker != null) markerOverrun(block.indents.markerRoom, marker) else 0
                 }
                 val ink = if (blocks == null || bubble.wide) ChatInk(limit, limit) else {
                     val name = if (showsName && member != null) measurer.measure(member.name, nameStyle).size.width else 0

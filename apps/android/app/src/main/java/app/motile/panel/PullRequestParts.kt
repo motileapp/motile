@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -28,11 +27,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -68,8 +64,8 @@ import app.motile.ui.Segmented
 import app.motile.ui.Text
 import app.motile.ui.TextArea
 import app.motile.transcript.TableView
-import app.motile.transcript.Typesetter
 import app.motile.transcript.markerRoom
+import app.motile.transcript.quoteBars
 
 /** The look of a button as the core names it. */
 fun buttonVariant(style: String): ButtonVariant = when (style) {
@@ -215,26 +211,16 @@ private fun ProseView(parts: List<ProsePart>) {
 
 @Composable
 fun ParagraphView(part: ProsePart.Paragraph, text: AnnotatedString = part.text, maxLines: Int = Int.MAX_VALUE) {
-    Row(Modifier.padding(top = part.above.dp).quoteBars(part.quote, LocalPalette.current.border)) {
-        Spacer(Modifier.width(part.indent.dp))
+    val border = LocalPalette.current.border
+    val indents = part.indents
+    Row(Modifier.padding(top = part.above.dp).quoteBars(indents.bars, border).padding(start = indents.marker.dp)) {
         part.marker?.let { marker ->
-            Box(Modifier.padding(start = Typesetter.MARKER_INDENT.dp).markerRoom((Typesetter.LIST_INDENT - Typesetter.MARKER_INDENT).dp)) {
+            Box(Modifier.markerRoom(indents.markerRoom)) {
                 Text(marker, style = TextStyle(lineHeight = part.lineHeight))
             }
         }
-        MarkedText(text, TextStyle(lineHeight = part.lineHeight), Modifier.weight(1f), maxLines = maxLines)
-    }
-}
-
-/** Draws a bar beside the paragraph for each quote it is in. */
-private fun Modifier.quoteBars(depth: Int, color: androidx.compose.ui.graphics.Color): Modifier {
-    if (depth <= 0) return this
-    return padding(start = (depth * 14).dp).drawBehind {
-        val step = 14.dp.toPx()
-        val width = 3.dp.toPx()
-        for (level in 0 until depth) {
-            drawRect(color, Offset(-step * (depth - level), 0f), Size(width, size.height))
-        }
+        val inner = Modifier.weight(1f).quoteBars(indents.innerBars, border).padding(start = indents.inner.dp)
+        MarkedText(text, TextStyle(lineHeight = part.lineHeight), inner, maxLines = maxLines)
     }
 }
 

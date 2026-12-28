@@ -93,11 +93,11 @@ pub enum ParaKind {
         level: u8,
     },
     /// The text starts with the item's marker and a tab; `marker` is false for the further
-    /// paragraphs of an item.
+    /// paragraphs of an item. `quotes` has, for each quote it is in, how many lists that quote is in.
     ListItem {
         depth: u8,
         marker: bool,
-        quote: u8,
+        quotes: Vec<u8>,
     },
     Quote {
         depth: u8,
@@ -231,7 +231,8 @@ struct Builder<'a> {
     length: u32,
     open_para: Option<(u32, ParaKind)>,
     lists: Vec<List>,
-    quotes: u8,
+    /// How many lists each open quote is in.
+    quotes: Vec<u8>,
     table: Option<Table>,
     tables: u16,
     code: Option<CodeBlock>,
@@ -421,7 +422,7 @@ pub fn mark_mentions(prose: &mut Prose, members: &[MemberView]) {
 
 impl Builder<'_> {
     fn top_level(&self) -> bool {
-        !self.whole && self.lists.is_empty() && self.quotes == 0 && self.table.is_none()
+        !self.whole && self.lists.is_empty() && self.quotes.is_empty() && self.table.is_none()
     }
 
     fn push_text(&mut self, text: &str, extra_style: u32) {
@@ -521,10 +522,10 @@ impl Builder<'_> {
         }
         if !self.lists.is_empty() {
             let depth = self.lists.len() as u8;
-            return ParaKind::ListItem { depth, marker: self.pending_marker.is_some(), quote: self.quotes };
+            return ParaKind::ListItem { depth, marker: self.pending_marker.is_some(), quotes: self.quotes.clone() };
         }
-        if self.quotes > 0 {
-            return ParaKind::Quote { depth: self.quotes };
+        if !self.quotes.is_empty() {
+            return ParaKind::Quote { depth: self.quotes.len() as u8 };
         }
         ParaKind::Body
     }
@@ -705,7 +706,7 @@ impl Builder<'_> {
             }
             Tag::BlockQuote(_) => {
                 self.close();
-                self.quotes += 1;
+                self.quotes.push(self.lists.len() as u8);
             }
             Tag::CodeBlock(kind) => {
                 self.close();
@@ -785,7 +786,7 @@ impl Builder<'_> {
             TagEnd::Heading(_) => self.close(),
             TagEnd::BlockQuote(_) => {
                 self.close();
-                self.quotes = self.quotes.saturating_sub(1);
+                self.quotes.pop();
                 self.maybe_split();
             }
             TagEnd::List(_) => {
@@ -940,7 +941,7 @@ impl Builder<'_> {
             self.ensure_open();
             self.close();
         }
-        let depth = self.lists.len() as u8 + self.quotes;
+        let depth = (self.lists.len() + self.quotes.len()) as u8;
         let code = block.code.clone();
         self.open(ParaKind::Pre { depth, language: block.language, code, spans: None });
         let start = self.length;
@@ -1171,10 +1172,10 @@ mod tests {
         assert_eq!(
             kinds,
             vec![
-                &ParaKind::ListItem { depth: 1, marker: true, quote: 0 },
-                &ParaKind::ListItem { depth: 1, marker: true, quote: 0 },
-                &ParaKind::ListItem { depth: 2, marker: true, quote: 0 },
-                &ParaKind::ListItem { depth: 2, marker: true, quote: 0 },
+                &ParaKind::ListItem { depth: 1, marker: true, quotes: vec![] },
+                &ParaKind::ListItem { depth: 1, marker: true, quotes: vec![] },
+                &ParaKind::ListItem { depth: 2, marker: true, quotes: vec![] },
+                &ParaKind::ListItem { depth: 2, marker: true, quotes: vec![] },
                 &ParaKind::Body,
             ]
         );
@@ -1216,12 +1217,28 @@ mod tests {
                 &ParaKind::Heading { level: 2 },
                 &ParaKind::Quote { depth: 1 },
                 &ParaKind::Rule,
-                &ParaKind::ListItem { depth: 1, marker: true, quote: 0 },
+                &ParaKind::ListItem { depth: 1, marker: true, quotes: vec![] },
                 &ParaKind::Pre { depth: 1, language: "sh".into(), code: "ls -la".into(), spans: None },
             ]
         );
         assert!(prose.text.ends_with("ls -la"));
         assert_eq!(blocks.len(), 1, "code inside a list stays in the prose");
+    }
+
+    #[test]
+    fn a_quote_says_how_many_lists_it_is_in() {
+        let kinds = |text: &str| -> Vec<ParaKind> {
+            prose(&parse(text), 0).paras.iter().map(|para| para.kind.clone()).collect()
+        };
+        let item = |depth, marker, quotes: &[u8]| ParaKind::ListItem { depth, marker, quotes: quotes.to_vec() };
+
+        assert_eq!(
+            kinds("1. one\n\n   > quoted\n\n2. two"),
+            [item(1, true, &[]), item(1, false, &[1]), item(1, true, &[])]
+        );
+        assert_eq!(kinds("> 1. one\n>\n>    more"), [item(1, true, &[0]), item(1, false, &[0])]);
+        assert_eq!(kinds("- > quoted\n  > - nested"), [item(1, true, &[1]), item(2, true, &[1])]);
+        assert_eq!(kinds("> - one\n>\n>   > inner"), [item(1, true, &[0]), item(1, false, &[0, 1])]);
     }
 
     #[test]
@@ -1261,7 +1278,7 @@ mod tests {
         let code = &prose.paras[1];
         assert_eq!(utf16_slice(&prose.text, code.start, code.len), "sudo rm a\u{2028}rm -rf b\n");
         assert!(matches!(&code.kind, ParaKind::Pre { code, .. } if code == "sudo rm a\nrm -rf b"));
-        assert_eq!(prose.paras[2].kind, ParaKind::ListItem { depth: 1, marker: false, quote: 0 });
+        assert_eq!(prose.paras[2].kind, ParaKind::ListItem { depth: 1, marker: false, quotes: vec![] });
     }
 
     #[test]
@@ -1275,7 +1292,7 @@ mod tests {
         let prose = prose(&blocks, 0);
 
         assert_eq!(prose.text, "1.\t\nls\n2.\tnext");
-        assert_eq!(prose.paras[0].kind, ParaKind::ListItem { depth: 1, marker: true, quote: 0 });
+        assert_eq!(prose.paras[0].kind, ParaKind::ListItem { depth: 1, marker: true, quotes: vec![] });
         assert!(matches!(&prose.paras[1].kind, ParaKind::Pre { language, .. } if language == "sh"));
     }
 

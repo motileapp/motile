@@ -878,7 +878,7 @@ struct HandoffContent {
 }
 
 extension NSAttributedString.Key {
-    /// How many quote bars to draw beside the paragraph.
+    /// The paragraph is in a quote; the value is its `QuoteBars`.
     static let motileQuote = NSAttributedString.Key("motile.quote")
     /// The paragraph is a horizontal rule.
     static let motileRule = NSAttributedString.Key("motile.rule")
@@ -1136,6 +1136,7 @@ enum Typesetter {
 
     static let proseLineSpacing: CGFloat = 7
     private static let listIndent: CGFloat = 22
+    private static let quoteIndent: CGFloat = 14
     /// From a paragraph's last line to the next one's first.
     static let paragraphGap = proseLineSpacing + blockGap
 
@@ -1165,11 +1166,38 @@ enum Typesetter {
     /// The list, quote or table a paragraph is part of.
     private static func block(_ para: JSON) -> String {
         switch para.string("kind") {
-        case "list_item": para.int("quote") > 0 ? "quote" : "list"
+        case "list_item": quotes(around: para).isEmpty ? "list" : "quote"
         case "quote": "quote"
         case "cell": "table \(para.int("table"))"
         default: ""
         }
+    }
+
+    /// For each quote the paragraph is in, how many lists that quote is in.
+    private static func quotes(around para: JSON) -> [Int] {
+        guard para.string("kind") == "list_item" else {
+            return para.string("kind") == "quote" ? Array(repeating: 0, count: para.int("depth")) : []
+        }
+        return (para["quotes"] as? [NSNumber] ?? []).map(\.intValue)
+    }
+
+    /// How many of the quotes the paragraph is in are around its marker too, rather than what its item starts with.
+    private static func quotesAroundMarker(of para: JSON) -> Int {
+        let quotes = quotes(around: para)
+        guard para.bool("marker") else { return quotes.count }
+        return quotes.count { $0 < max(1, para.int("depth")) }
+    }
+
+    /// The bars beside the paragraph at `index`, whose text starts `overrun` further in for a wide marker.
+    private static func quoteBars(beside index: Int, of paras: [JSON], overrun: CGFloat = 0) -> QuoteBars {
+        let quotes = quotes(around: paras[index])
+        let around = quotesAroundMarker(of: paras[index])
+        let lefts = quotes.enumerated().map { level, lists in
+            CGFloat(level) * quoteIndent + CGFloat(lists) * listIndent + 1 + (level < around ? 0 : overrun)
+        }
+        let above = index > 0 ? Self.quotes(around: paras[index - 1]) : []
+        let joined = zip(above, quotes.prefix(around)).prefix { $0 == $1 }.count
+        return QuoteBars(lefts: lefts, joined: joined, index: index)
     }
 
     private static let monoStyle: NSParagraphStyle = {
@@ -1424,7 +1452,8 @@ enum Typesetter {
         var codes: [NSRange] = []
         var items: [(range: NSRange, marker: Int)] = []
         var headingRanges: [(NSRange, PlatformFont)] = []
-        for para in json.objects("paras") {
+        let paras = json.objects("paras")
+        for (index, para) in paras.enumerated() {
             // The last paragraph has no line break; its style still has to reach the end.
             guard let range = clamp(para.int("start"), para.int("len")) else { continue }
             let kind = para.string("kind")
@@ -1440,40 +1469,48 @@ enum Typesetter {
                 headingRanges.append((range, font))
             case "list_item":
                 let depth = CGFloat(max(1, para.int("depth")))
-                let quote = CGFloat(para.int("quote")) * 14
+                let quotes = quotes(around: para)
+                let around = CGFloat(quotesAroundMarker(of: para)) * quoteIndent
+                let inner = CGFloat(quotes.count) * quoteIndent - around
+                var overrun: CGFloat = 0
                 let style = NSMutableParagraphStyle()
                 style.lineSpacing = lineSpacing
                 style.paragraphSpacing = 6
-                style.headIndent = quote + depth * listIndent
-                style.firstLineHeadIndent = style.headIndent
+                style.headIndent = around + depth * listIndent
                 var marker = 0
                 if para.bool("marker") {
-                    style.firstLineHeadIndent = quote + (depth - 1) * listIndent + 4
+                    style.firstLineHeadIndent = around + (depth - 1) * listIndent + 4
                     let tab = (range.location..<NSMaxRange(range)).first { string.character(at: $0) == 0x09 }
                     marker = tab.map { $0 + 1 - range.location } ?? 0
                     // A bullet, a checkbox and a number of one digit always end before the indent.
                     if marker > 3 {
                         let width = look.width(ofMarker: string.substring(with: NSRange(location: range.location, length: marker - 1)))
-                        style.headIndent = textStart(after: style.firstLineHeadIndent + width, indent: style.headIndent)
+                        let start = textStart(after: style.firstLineHeadIndent + width, indent: style.headIndent)
+                        overrun = start - style.headIndent
+                        style.headIndent = start
                     }
                 }
+                style.headIndent += inner
+                if !para.bool("marker") { style.firstLineHeadIndent = style.headIndent }
                 style.tabStops = [NSTextTab(textAlignment: .left, location: style.headIndent)]
                 style.defaultTabInterval = listIndent
                 result.addAttribute(.paragraphStyle, value: style, range: range)
                 if marker > 0 { result.addAttribute(.motileListMarker, value: true, range: NSRange(location: range.location, length: marker)) }
                 if turns { items.append((range, marker)) }
-                if para.int("quote") > 0 {
-                    result.addAttribute(.motileQuote, value: NSNumber(value: para.int("quote")), range: range)
+                if !quotes.isEmpty {
+                    let bars = quoteBars(beside: index, of: paras, overrun: overrun)
+                    result.addAttributes([.foregroundColor: Theme.mutedForeground, .motileQuote: bars], range: range)
                 }
             case "quote":
                 let depth = para.int("depth")
+                let bars = quoteBars(beside: index, of: paras)
                 let style = NSMutableParagraphStyle()
                 style.lineSpacing = lineSpacing
                 style.paragraphSpacing = 8
-                style.headIndent = CGFloat(depth) * 14
+                style.headIndent = CGFloat(depth) * quoteIndent
                 style.firstLineHeadIndent = style.headIndent
                 result.addAttributes(
-                    [.paragraphStyle: style, .foregroundColor: Theme.mutedForeground, .motileQuote: NSNumber(value: depth)],
+                    [.paragraphStyle: style, .foregroundColor: Theme.mutedForeground, .motileQuote: bars],
                     range: range
                 )
                 if turns { items.append((range, 0)) }
@@ -1519,7 +1556,6 @@ enum Typesetter {
 
         // A list, a quote and a table only keep their own paragraphs apart; what follows one
         // brings the rest of the gap.
-        let paras = json.objects("paras")
         for (index, para) in paras.enumerated().dropFirst() where para.string("kind") != "pre" {
             let ended = block(paras[index - 1])
             guard !ended.isEmpty, ended != block(para),

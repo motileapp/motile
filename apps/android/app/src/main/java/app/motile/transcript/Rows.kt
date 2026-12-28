@@ -25,6 +25,7 @@ import app.motile.core.bool
 import app.motile.core.double
 import app.motile.core.int
 import app.motile.core.intLists
+import app.motile.core.ints
 import app.motile.core.long
 import app.motile.core.obj
 import app.motile.core.objects
@@ -408,7 +409,8 @@ class Para(private val json: JSON, val start: Int = json.int("start"), val lengt
     val level = json.int("level")
     val depth = json.int("depth")
     val marker = json.bool("marker")
-    val quote = json.int("quote")
+    /** For each quote it is in, how many lists that quote is in. */
+    val quotes: List<Int> = if (kind == "quote") List(depth) { 0 } else json.ints("quotes").toList()
     val language = json.string("language")
     val spans = json.optionalInts("spans")
     val table = json.int("table")
