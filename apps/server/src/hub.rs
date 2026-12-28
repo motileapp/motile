@@ -7054,8 +7054,7 @@ impl Hub {
             }
             AgentEvent::Completed { mut summary, result_text, preempted } => {
                 live.set_thinking(false);
-                // A turn that was given a message goes on with it.
-                if preempted && live.steering() {
+                if preempted && live.goes_on_with_given() {
                     return Ok(());
                 }
                 live.fail_dropped_tools(store)?;
@@ -7118,6 +7117,8 @@ impl Hub {
                     run.steerable = true;
                 }
             }
+            // Nothing starts once the user stopped the thread.
+            AgentEvent::TooLate { id } if live.stopping() => live.given.retain(|given| given.id != id),
             AgentEvent::TooLate { id } => {
                 let Some(message) = live.given.iter().find(|given| given.id == id) else { return Ok(()) };
                 let prompt = prompt(store, &live.stored.thread.id, message);
@@ -7842,10 +7843,11 @@ impl Live {
         self.run.as_ref().is_some_and(|run| run.resting.is_none() && run.interrupted.load(Ordering::Relaxed))
     }
 
-    /// A message was sent now to the turn that runs, and the agent hasn't taken it yet.
-    fn steering(&self) -> bool {
-        let stopped = self.run.as_ref().is_some_and(|run| run.interrupted.load(Ordering::Relaxed));
-        !stopped && !self.given.is_empty()
+    /// Whether the turn goes on with a message it was given and hasn't taken yet. Once stopped, only
+    /// Antigravity's does: it still answers each message, while Claude Code ends the turn just once.
+    fn goes_on_with_given(&self) -> bool {
+        let answers_each = self.stored.thread.agent == Agent::Antigravity;
+        !self.given.is_empty() && (answers_each || !self.stopping())
     }
 
     /// The first message that waits for the idle process, unless that still has one to take or waits

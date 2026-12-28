@@ -2781,6 +2781,9 @@ class Antigravity:
         self.running = None
         self.joined = []
         self.asking = False
+        # The turn ends as it is stopped: what was joined by then is answered only then.
+        self.ends_as_stopped = False
+        self.unanswered = []
         self.wrote = threading.Event()
         self.session_id = None
         self.settings = {"model": "gemini-fake-pro", "thought_level": "high", "mode": "default"}
@@ -2861,6 +2864,10 @@ class Antigravity:
                 if not self.joins(message):
                     self.prompts.put(message)
             elif method == "session/cancel":
+                with self.lock:
+                    for joined in self.unanswered:
+                        self.answer(joined, {"stopReason": "end_turn"})
+                    self.unanswered.clear()
                 self.stopping.set()
             elif "id" in message:
                 self.refuse(message, -32601, f"Method not found: {method}")
@@ -2879,7 +2886,10 @@ class Antigravity:
                             "this prompt again")
             else:
                 record(prompt, prompts_file)
-                self.answer(self.running, {"stopReason": "end_turn"})
+                if self.ends_as_stopped:
+                    self.unanswered.append(self.running)
+                else:
+                    self.answer(self.running, {"stopReason": "end_turn"})
                 self.running = message
                 self.joined.append(said)
         self.wrote.set()
@@ -2977,6 +2987,13 @@ class Antigravity:
                 raise Stopped()
         self.say("I looked over greet.py.")
 
+    def look_until_stopped(self, said):
+        self.ends_as_stopped = True
+        self.tool("execute", "Run command", {"CommandLine": "cat greet.py"}, "print('Hello, world!')\n")
+        self.stopping.wait()
+        if self.joined:
+            raise Stopped()
+
     def end(self, stop_reason, usage):
         """Answers the prompt that runs, unless another joined it that isn't answered yet."""
         with self.lock:
@@ -2985,12 +3002,15 @@ class Antigravity:
             self.answer(self.running, {"stopReason": stop_reason, "usage": usage})
             self.running = None
 
-    SCRIPTED = {"until i write": look_until_written_to, "run greet.py": run_greet, "which color": which_color}
+    SCRIPTED = {"until i write": look_until_written_to, "until i stop you": look_until_stopped,
+                "run greet.py": run_greet, "which color": which_color}
 
     def turn(self, message):
         self.stopping.clear()
         self.wrote.clear()
         self.joined.clear()
+        self.unanswered.clear()
+        self.ends_as_stopped = False
         self.running = message
         prompt = "".join(block.get("text", "") for block in message["params"]["prompt"])
         said = message_of(prompt)

@@ -3263,8 +3263,17 @@ async fn a_message_codex_refuses_as_its_turn_ends_starts_the_next_turn() {
 
 /// A thread of Antigravity's that looks over greet.py until it is written to.
 async fn antigravity_that_works(harness: &Harness, connection: &Connection) -> (String, Transcript, Follow) {
+    antigravity_working_on(harness, connection, "Look over greet.py until I write").await
+}
+
+/// A thread of Antigravity's that has run the command its prompt starts with.
+async fn antigravity_working_on(
+    harness: &Harness,
+    connection: &Connection,
+    prompt: &str,
+) -> (String, Transcript, Follow) {
     let new_thread = harness.new_thread(connection, Agent::Antigravity).await;
-    let thread_id = send(connection, None, new_thread, "Look over greet.py until I write").await;
+    let thread_id = send(connection, None, new_thread, prompt).await;
     let mut transcript = Transcript::default();
     let mut follow = open(connection, &thread_id, 0).await;
     while !transcript.tools().contains(&("Bash", ToolStatus::Succeeded)) {
@@ -3360,6 +3369,71 @@ async fn stopping_antigravity_ends_a_turn_a_message_joined() {
     );
     assert!(transcript.turn_ends()[0].stopped);
     assert_eq!(harness.recorded_turns().len(), 1);
+}
+
+#[tokio::test]
+async fn stopping_antigravity_once_it_answers_the_message_that_joined_ends_the_turn() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0.3").await;
+    let connection = harness.connect().await;
+    let (thread_id, mut transcript, mut follow) = antigravity_that_works(&harness, &connection).await;
+
+    // A reply shows a paragraph at a time, and goes on for a while after its first.
+    let long = format!("Say pineapple\n\n{}", ["mango"; 100].join(" "));
+    steer(&connection, &thread_id, &long).await;
+    while !transcript.texts().concat().contains("You also said") {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(connection.request(&Request::Stop { thread_id }).await.unwrap(), Message::Ok);
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(messages_and_turn_ends(&transcript), vec!["Look over greet.py until I write", &long, "(turn end)"]);
+    assert!(transcript.turn_ends()[0].stopped);
+}
+
+/// Stops Antigravity after it was `sent` messages, none of which it says anything about until then.
+async fn ends_once_as_it_answers_the_stop(sent: &[&str]) {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0").await;
+    let connection = harness.connect().await;
+    let prompt = "Look over greet.py until I stop you";
+    let (thread_id, mut transcript, mut follow) = antigravity_working_on(&harness, &connection, prompt).await;
+
+    for message in sent {
+        steer(&connection, &thread_id, message).await;
+    }
+    let stop = Request::Stop { thread_id: thread_id.clone() };
+    assert_eq!(connection.request(&stop).await.unwrap(), Message::Ok);
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(messages_and_turn_ends(&transcript), [&[prompt], sent, &["(turn end)"]].concat());
+    assert!(transcript.turn_ends()[0].stopped);
+    assert!(transcript.texts().is_empty(), "nothing is answered after the stop");
+    assert!(transcript.errors().is_empty());
+
+    send(&connection, Some(thread_id), None, "And now?").await;
+    while transcript.turn_ends().len() < 2 {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(transcript.texts().concat(), "Antigravity here. You said: And now?");
+}
+
+#[tokio::test]
+async fn a_turn_of_antigravitys_that_ends_as_it_is_stopped_ends_once() {
+    ends_once_as_it_answers_the_stop(&[]).await;
+}
+
+#[tokio::test]
+async fn a_turn_of_antigravitys_stopped_before_it_answers_the_message_that_joined_ends_once() {
+    ends_once_as_it_answers_the_stop(&["Say pineapple"]).await;
+}
+
+#[tokio::test]
+async fn a_turn_of_antigravitys_stopped_after_several_messages_joined_ends_once() {
+    ends_once_as_it_answers_the_stop(&["Say pineapple", "Say mango"]).await;
+}
+
+#[tokio::test]
+async fn a_message_antigravity_refused_isnt_given_to_it_again_once_it_is_stopped() {
+    ends_once_as_it_answers_the_stop(&["Too late: say mango"]).await;
 }
 
 /// Sends a message to the turn that runs, which takes it at once.
