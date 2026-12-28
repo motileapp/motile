@@ -132,6 +132,9 @@ fn apply(change: &ThreadChange, made_at: f64, now: f64, thread: &mut Thread) {
     if let Some(dismissed) = &change.dismissed_dialog {
         thread.dialogs.retain(|dialog| dialog.id != *dismissed);
     }
+    if change.keep_here {
+        thread.moving.take_if(|moving| !moving.under_way);
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +178,16 @@ mod tests {
         let _unarchived = changes.add("t", archive(false), 13.0);
         assert_eq!((shown().archived_at, shown().position), (None, 1.0));
         assert!(changes.applied(&Thread { id: "other".into(), ..thread() }, 20.0).is_none());
+    }
+
+    #[test]
+    fn keeping_a_thread_here_takes_back_only_a_move_that_waits() {
+        let moving = |under_way| Some(motile_protocol::wire::Moving { to: "workshop".into(), under_way });
+        let changes = Changes::default();
+        let _kept = changes.add("t", update(ThreadChange { keep_here: true, ..ThreadChange::default() }), 10.0);
+        let shown =
+            |under_way| changes.applied(&Thread { moving: moving(under_way), ..thread() }, 20.0).unwrap().moving;
+        assert_eq!((shown(false), shown(true)), (None, moving(true)));
     }
 
     #[test]

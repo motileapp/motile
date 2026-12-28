@@ -56,6 +56,15 @@ final class ThreadListsTests: XCTestCase {
         XCTAssertEqual(picked.pick?.switchesTo?.label, "6.1-Sol")
     }
 
+    func testAThreadOnItsWayToAnotherServerCountsAsWorking() {
+        var json: JSON = ["id": "t", "server_id": "studio", "section": "working"]
+        XCTAssertFalse(ThreadInfo(json: json).unfinished)
+        json["moving_to"] = ["label": "Moving to workshop", "under_way": true, "server_id": "w", "server": "workshop"] as JSON
+        let moving = ThreadInfo(json: json)
+        XCTAssertEqual([moving.unfinished, moving.moving?.underWay], [true, true])
+        XCTAssertEqual(moving.awakeSection, .working)
+    }
+
     func testAThreadWhoseParentIsOnAnotherServerIsNotInTheSidebar() {
         XCTAssertTrue(thread("mine", position: 1).inSidebar)
         XCTAssertFalse(thread("here", position: 1, parentServer: .some(nil)).inSidebar)

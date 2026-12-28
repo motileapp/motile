@@ -365,7 +365,9 @@ impl Tools {
 
     /// Asks the user to move your thread to another server of the account, with your work: your
     /// commits its remote doesn't have, what you haven't committed and your new files. Allowed, it
-    /// moves once your turn ends and you go on there, in a worktree on your branch.
+    /// moves once your turn ends and you go on there, in a worktree on your branch. When the user
+    /// asks for the move, call this first and end your turn: anything else the work needs there can
+    /// be brought over once you are there.
     #[tool(name = "move_thread", annotations(title = "Move your thread to another server"))]
     async fn move_thread(
         &self,
@@ -1743,6 +1745,7 @@ mod tests {
             git_stage: None,
             interruption: None,
             parent: None,
+            moving: None,
             moved_to: None,
             moved_from: None,
             forked_from: None,

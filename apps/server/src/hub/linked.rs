@@ -11,8 +11,8 @@ use motile_protocol::link::{
     CallerBot, LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller,
 };
 use motile_protocol::wire::{
-    Access, Agent, AgentNotice, Ask, ItemKind, LinkActivity, NoticeEvent, Project, RunsOn, ServerMap, Subagent, Thread,
-    ToolStatus,
+    Access, Agent, AgentNotice, Ask, ItemKind, LinkActivity, Moving, NoticeEvent, Project, RunsOn, ServerMap, Subagent,
+    Thread, ToolStatus,
 };
 use motile_protocol::{error_text, now};
 use serde::de::DeserializeOwned;
@@ -130,7 +130,7 @@ impl RemoteAgent {
 
 /// Refuses a message to a thread that went on on another server.
 pub(super) fn refuse_if_moved(live: &Live) -> anyhow::Result<()> {
-    if live.moving {
+    if live.stored.thread.moving.as_ref().is_some_and(|moving| moving.under_way) {
         bail!("This thread is moving to another server.");
     }
     if live.stored.thread.moved_to.is_some() {
@@ -836,7 +836,12 @@ impl Hub {
     }
 
     /// Has the thread wait for the user to move it to `server`; allowed, it moves once its turn ends.
-    pub async fn ask_to_move(&self, caller: &str, server: &str, reason: Option<String>) -> anyhow::Result<Value> {
+    pub async fn ask_to_move(
+        self: &Arc<Self>,
+        caller: &str,
+        server: &str,
+        reason: Option<String>,
+    ) -> anyhow::Result<Value> {
         let links = self.links().context(NO_LINKS)?;
         let name = self.server_name(&links, server).await;
         let linked = links.access.links_to(links.me(), server).await;
@@ -845,7 +850,9 @@ impl Hub {
             bail!("The user didn't move this thread to {name}. Go on here.");
         }
         let mut live = self.live_or(caller, "Your thread is no longer on your server.").await?;
-        live.move_after_turn = Some(server.to_string());
+        live.stored.thread.moving = Some(Moving { to: server.to_string(), under_way: false });
+        self.announce(&live.stored.thread);
+        self.move_if_idle(&mut live);
         Ok(
             json!({"moves_to": name, "note": "The user allowed it. The thread moves there with your work once your turn \
             ends: end your turn now, and go on there."}),
@@ -1112,7 +1119,7 @@ impl Hub {
             return reply;
         }
         let (source, target) = match &request {
-            LinkRequest::Tool { .. } | LinkRequest::Move { .. } => (from, me.as_str()),
+            LinkRequest::Tool { .. } | LinkRequest::Move { .. } | LinkRequest::Moved { .. } => (from, me.as_str()),
             LinkRequest::Notice { .. } | LinkRequest::Media { .. } => (me.as_str(), from),
             LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back => return LinkReply::Ok,
         };
@@ -1147,6 +1154,7 @@ impl Hub {
             LinkRequest::Move { moved } => {
                 self.receive_move(from, *moved, recv).await.map(|thread_id| LinkReply::Moved { thread_id })
             }
+            LinkRequest::Moved { thread_id } => self.moved_here(from, &thread_id).await,
             LinkRequest::Media { id, .. } => self.offer_media(from, &id),
             LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back => Ok(LinkReply::Ok),
         };
@@ -1265,6 +1273,7 @@ fn stand_in(remote: &RemoteCaller, project: Option<Project>) -> Thread {
         git_stage: None,
         interruption: None,
         parent: None,
+        moving: None,
         moved_to: None,
         moved_from: None,
         forked_from: None,

@@ -1177,7 +1177,7 @@ impl Store {
             }
             Event::ThreadUpsert { thread } => {
                 self.note_terminals(&thread.thread.terminals);
-                self.upsert((*thread).into());
+                self.upsert((*thread).into(), cx);
                 self.open_arrived_threads(cx);
                 self.open_awaited(cx);
             }

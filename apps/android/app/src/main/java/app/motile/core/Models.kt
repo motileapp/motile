@@ -1240,6 +1240,8 @@ data class ThreadInfo(
     val terminals: List<String> = emptyList(),
     /** It moved on to another server, or came from one. */
     val moved: MovedThread? = null,
+    /** Where it goes, until it is there. */
+    val moving: MovingThread? = null,
     /** It moved on to another server and is kept here to read: it has no composer. */
     val readOnly: Boolean = false,
     /** Its server is out of reach: this is how it was when the client last reached it. */
@@ -1280,8 +1282,8 @@ data class ThreadInfo(
     /** Its agent ended its turn, and the agents it started work on. */
     val waitsOnAgents: Boolean get() = !running && (children?.running ?: 0) > 0
 
-    /** Its agent's process is still there or the agents it started work, so it can't be archived yet. */
-    val unfinished: Boolean get() = busy || waitsOnAgents
+    /** Its agent's process is still there, the agents it started work or it goes to another server, so it can't be archived yet. */
+    val unfinished: Boolean get() = busy || waitsOnAgents || moving != null
 
     /** What it, or else an agent it started, waits for the user to answer. */
     val waitsFor: Ask? get() = asking ?: Ask.Dialog.takeIf { dialogs.isNotEmpty() } ?: children?.waiting?.firstOrNull()?.ask
@@ -1296,7 +1298,7 @@ data class ThreadInfo(
 
     /** The section it is listed in once it is neither archived nor snoozed. A side chat that works keeps it working. */
     val awakeSection: ThreadSection
-        get() = if ((busy || waitsOnAgents || children?.sideChatsWork == true) && waitsFor == null && !outOfReach) ThreadSection.Working else ThreadSection.Active
+        get() = if ((unfinished || children?.sideChatsWork == true) && waitsFor == null && !outOfReach) ThreadSection.Working else ThreadSection.Active
 
     /** What its list is in order of, the highest first: when it was archived, how soon it wakes, or else its position. Active threads keep their place when something happens in them. */
     val listedAt: Double
@@ -1360,6 +1362,7 @@ data class ThreadInfo(
                 children = json.obj("children")?.let(::ThreadChildren),
                 terminals = json.strings("terminals"),
                 moved = MovedThread.of(json.obj("moved")),
+                moving = json.obj("moving_to")?.let(::MovingThread),
                 readOnly = json.bool("read_only"),
                 outOfReach = json.bool("out_of_reach"),
                 long = json.bool("long"),

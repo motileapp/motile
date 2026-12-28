@@ -234,6 +234,7 @@ impl Hub {
         thread.needs_approval = false;
         thread.asking = None;
         thread.interruption = None;
+        thread.moving = None;
         thread.dialogs = Vec::new();
         thread.terminals = Vec::new();
         let items = self.store.copied_items(origin, &thread.id)?;

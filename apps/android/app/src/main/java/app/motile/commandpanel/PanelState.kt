@@ -902,6 +902,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             thread.section == app.motile.core.ThreadSection.Snoozed -> "Snoozed"
             thread.outOfReach && thread.unfinished -> "Off"
             waitsFor != null -> waitsFor.phrase.capitalizedFirst
+            thread.moving?.underWay == true -> "Moving"
             thread.working -> "Working"
             thread.monitoring -> "Monitoring"
             else -> thread.interruption?.word ?: Time.ago(thread.updatedAt).capitalizedFirst

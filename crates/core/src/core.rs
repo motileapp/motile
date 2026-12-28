@@ -42,8 +42,8 @@ use crate::actions;
 use crate::alerts;
 use crate::all_servers::{self, AllServersView};
 use crate::api::{
-    AccountView, BackupView, Children, Command, Config, CopiedBotView, Event, FindFrom, Lit, Moved, Pick, ProjectView,
-    ScrollAt, Section, ServerView, SyncState, SyncView, ThreadView, WaitingChild,
+    AccountView, BackupView, Children, Command, Config, CopiedBotView, Event, FindFrom, Lit, Moved, MovingTo, Pick,
+    ProjectView, ScrollAt, Section, ServerView, SyncState, SyncView, ThreadView, WaitingChild,
 };
 use crate::away::{Away, STALE_AFTER};
 use crate::backup::{self, BACKUP_PROTOCOL};
@@ -2531,7 +2531,9 @@ impl Core {
                 .map(|cached| {
                     let children = children_in(&threads, &family, &cached.thread.id);
                     let moved = Moved::of(&cached.thread, |id| self.server_name(id));
-                    view_of(&server_id, &cached.thread, cached.seen_at, children, moved, out_of_reach)
+                    let moving_to = MovingTo::of(&cached.thread, |id| self.server_name(id));
+                    let view = view_of(&server_id, &cached.thread, cached.seen_at, children, moved, out_of_reach);
+                    ThreadView { moving_to, ..view }
                 })
                 .collect();
             self.servers.push(Server {
@@ -3963,6 +3965,7 @@ impl Core {
         let thread = changed.as_ref().unwrap_or(thread);
         let moved = Moved::of(thread, |id| self.server_name(id));
         let out_of_reach = server.is_some_and(|server| server.out_of_reach);
+        let moving_to = MovingTo::of(thread, |id| self.server_name(id));
         let view = view_of(server_id, thread, seen_at, children, moved, out_of_reach);
         let running = thread.run_settings();
         let picked = self.picks.of(&thread.id).filter(|picked| **picked != running);
@@ -3976,6 +3979,7 @@ impl Core {
         let merges_into = merges_into.filter(|forked| forked.server.is_none() && is_here(&forked.thread_id));
         ThreadView {
             deleting: self.deleting.contains(&thread.id),
+            moving_to,
             pick,
             forks,
             merges_into: merges_into.map(|forked| forked.thread_id.clone()),
@@ -9869,6 +9873,7 @@ fn stopped(thread: Thread) -> Thread {
         monitoring: false,
         needs_approval: false,
         asking: None,
+        moving: None,
         agents: 0,
         git_stage: None,
         terminals: Vec::new(),
@@ -9895,6 +9900,7 @@ fn view_of(
 ) -> ThreadView {
     ThreadView {
         moved,
+        moving_to: None,
         out_of_reach,
         read_only: thread.moved_to.is_some(),
         unread: is_unread(thread, seen_at, children.as_ref()),
@@ -9992,6 +9998,7 @@ fn is_unread(thread: &Thread, seen_at: Option<f64>, children: Option<&Children>)
 fn archives_itself(thread: &Thread, seen_at: Option<f64>, children: Option<&Children>, after: f64, now: f64) -> bool {
     let listed = thread.archived_at.is_none()
         && thread.snoozed_until.is_none()
+        && thread.moving.is_none()
         && thread.moved_to.is_none()
         && thread.side_chat_of().is_none();
     let waits = thread.needs_approval
@@ -10029,6 +10036,7 @@ fn section_of(thread: &Thread, children: Option<&Children>, out_of_reach: bool) 
         || children.is_some_and(|children| !children.waiting.is_empty());
     let works = thread.running
         || thread.monitoring
+        || thread.moving.is_some()
         || children.is_some_and(|children| children.running > 0 || children.side_chats_work);
     if works && !waits { Section::Working } else { Section::Active }
 }
@@ -10554,6 +10562,7 @@ mod tests {
             git_stage: None,
             interruption: None,
             parent: None,
+            moving: None,
             moved_to: None,
             moved_from: None,
             forked_from: None,
@@ -10643,6 +10652,18 @@ mod tests {
         assert_eq!(section_of(&lead, Some(&waiting), false), Section::Active);
         let resting = children_of(&with(side_chat(false, false)), "lead").unwrap();
         assert_eq!(section_of(&lead, Some(&resting), false), Section::Active);
+    }
+
+    #[test]
+    fn a_moving_thread_says_where_it_goes_and_counts_as_working() {
+        let shown = |under_way| {
+            let moving = Some(motile_protocol::wire::Moving { to: "w".into(), under_way });
+            let thread = Thread { moving, ..thread(false, false, false) };
+            let label = MovingTo::of(&thread, |_| "workshop".into()).unwrap().label;
+            (label, section_of(&thread, None, false))
+        };
+        assert_eq!(shown(false), ("Moving to workshop once this turn ends".into(), Section::Working));
+        assert_eq!(shown(true), ("Moving to workshop".into(), Section::Working));
     }
 
     #[test]

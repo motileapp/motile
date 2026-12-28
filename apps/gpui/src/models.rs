@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use motile_core::api::{
-    Children, CopiedBotView, Moved, Pick, ProjectView, Section, ServerAccess, ServerView, SyncState, SyncView,
-    ThreadView,
+    Children, CopiedBotView, Moved, MovingTo, Pick, ProjectView, Section, ServerAccess, ServerView, SyncState,
+    SyncView, ThreadView,
 };
 use motile_core::computer_use::{ComputerUseView, FullDiskAccessView, ScreenSetupView};
 use motile_core::connection::PathKind;
@@ -1050,6 +1050,8 @@ pub struct ThreadInfo {
     pub children: Option<Children>,
     /// It went on on another server, or came from one.
     pub moved: Option<Moved>,
+    /// Where it goes, until it is there.
+    pub moving_to: Option<MovingTo>,
     /// It went on on another server and is kept here to read.
     pub read_only: bool,
     /// Its server is out of reach: this is how it was when the client last reached it.
@@ -1089,6 +1091,7 @@ impl From<ThreadView> for ThreadInfo {
             deleting: view.deleting,
             children: view.children,
             moved: view.moved,
+            moving_to: view.moving_to,
             read_only: view.read_only,
             out_of_reach: view.out_of_reach,
             forks: view.forks,
@@ -1161,9 +1164,15 @@ impl ThreadInfo {
         !self.running && self.children.as_ref().is_some_and(|children| children.running > 0)
     }
 
-    /// Its agent's process is still there or the agents it started work, so it can't be archived yet.
+    /// Its agent's process is still there, the agents it started work or it goes to another server,
+    /// so it can't be archived yet.
     pub fn unfinished(&self) -> bool {
-        self.busy() || self.waits_on_agents()
+        self.busy() || self.waits_on_agents() || self.moving_to.is_some()
+    }
+
+    /// It is on its way to another server.
+    pub fn is_under_way(&self) -> bool {
+        self.moving_to.as_ref().is_some_and(|moving| moving.under_way)
     }
 
     /// What it, or else an agent it started, waits for the user to answer, or a dialog on its
@@ -2245,6 +2254,7 @@ pub(crate) mod tests {
             deleting: false,
             children: None,
             moved: None,
+            moving_to: None,
             read_only: false,
             out_of_reach: false,
             long: false,

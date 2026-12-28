@@ -172,7 +172,7 @@ val Project.checkoutSymbol: Symbol
  */
 fun ThreadInfo.attentionColor(palette: Palette): Color? = when {
     waitsFor != null -> palette.warning
-    working || gitStage != null || monitoring -> null
+    working || moving != null || gitStage != null || monitoring -> null
     interruption != null || woke -> palette.warning
     unread -> palette.success
     else -> null
@@ -598,6 +598,10 @@ fun ThreadStatus(thread: ThreadInfo, readOnly: Boolean = false) {
             val help = thread.children?.waitingText?.takeIf { thread.asking == null }
             val described = if (help == null) Modifier else Modifier.semantics { contentDescription = help }
             StatusLabel(asking.word, palette.warning, described) { Icon(asking.symbol, statusSymbol) }
+        }
+        thread.moving?.underWay == true -> StatusLabel("Moving", palette.process) { Spinner(statusSymbol) }
+        thread.moved?.to == true -> StatusLabel("Moved", palette.mutedStrongerForeground, Modifier.semantics { contentDescription = thread.moved.label }) {
+            Icon(Symbol.ArrowRightLeft, statusSymbol)
         }
         thread.waitsOnAgents -> Row(
             Modifier.semantics { contentDescription = thread.children?.runningText.orEmpty() },

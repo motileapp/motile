@@ -573,8 +573,10 @@ fn note_state(states: &mut HashMap<String, (WorkState, f64)>, thread: &Thread, a
     }
 }
 
+/// Whether nothing works on the thread here. One that moves to another server goes on there.
 fn settled(thread: &Thread) -> bool {
-    !thread.running && !thread.monitoring && !thread.needs_approval
+    let moves = thread.moving.is_some() || thread.moved_to.is_some();
+    !thread.running && !thread.monitoring && !thread.needs_approval && !moves
 }
 
 fn limited(thread: &Thread) -> bool {

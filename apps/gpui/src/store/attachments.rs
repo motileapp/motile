@@ -304,15 +304,19 @@ impl Store {
     pub(super) fn upload_to_composer_server(&mut self) {
         let main = ComposerScope::Main;
         let Some(server_id) = self.composer_server(&main).map(|server| server.id.clone()) else { return };
-        let moving: Vec<String> = self
-            .attachments(&main)
+        self.upload_to(&self.attachments(&main), &server_id);
+    }
+
+    /// Sends the files again that are on another server than `server_id`.
+    pub(super) fn upload_to(&mut self, attachments: &[Attachment], server_id: &str) {
+        let moving: Vec<String> = attachments
             .iter()
             .filter(|attachment| attachment.server_id != server_id && attachment.file.is_some())
             .map(|attachment| attachment.id.clone())
             .collect();
         for id in moving {
             self.send(Command::CancelUpload { key: id.clone() });
-            let server = server_id.clone();
+            let server = server_id.to_string();
             self.change_attachment(&id, |attachment| {
                 attachment.server_id = server;
                 attachment.path = None;
