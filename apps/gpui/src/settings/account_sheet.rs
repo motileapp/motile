@@ -505,7 +505,7 @@ impl Render for AccountSheet {
             failing_field("Sign In", Some(caption), error, steps, cx)
         } else {
             let caption =
-                format!("Run it in a terminal on {server}. Who is signed in shows in the list once the agent says.");
+                format!("Run it in a terminal on {server}. Who is signed in shows in the list once the provider says.");
             field("Sign In", Some(caption), CommandBox::new("sign-in", Some(account.sign_in_command())), cx)
         };
         let footer = if self.saved_as_is(cx) {

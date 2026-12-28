@@ -432,7 +432,7 @@ pub fn usual_folder(agent: Agent) -> &'static str {
     }
 }
 
-/// What the app asks of an agent's release on a server, and what the Agent Providers settings say of it.
+/// What the app asks of an agent's release on a server, and what the Providers settings say of it.
 pub trait AgentReleaseExt {
     /// Whether a newer release is out than the one installed.
     fn behind(&self) -> bool;

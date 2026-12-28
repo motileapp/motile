@@ -2,8 +2,7 @@
 import SwiftUI
 
 /// What a server's machine does, as the Mac's dropdown shows it, as the system's grouped list in a
-/// sheet named after the server and as tall as the list: its uptime and update, then a row for
-/// each of its parts.
+/// sheet as tall as the list: its name, its uptime and update, then a row for each of its parts.
 struct ServerStatsSheet: View {
     private static let sectionGap: CGFloat = 24
     /// Above the first group and below the last.
@@ -11,6 +10,7 @@ struct ServerStatsSheet: View {
     /// The update's button stands as far from the group's top, bottom and side; the uptime keeps
     /// the list's own room before it.
     private static let headerInsets = EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 10)
+    private static let nameInsets = EdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 20)
     private static let rowInsets = EdgeInsets(top: 21, leading: 20, bottom: 21, trailing: 20)
     /// The sheet's bar, with its title and close button.
     private static let barHeight: CGFloat = 70
@@ -24,6 +24,8 @@ struct ServerStatsSheet: View {
         NavigationStack {
             SettingsList {
                 Section {
+                    DetailRow(detail: Detail(title: "Name", value: server.name, icon: .symbol(server.icon.symbol)))
+                        .listRowInsets(Self.nameInsets)
                     ServerStatsHeader(server: server, named: false)
                         .listRowInsets(headerInsets)
                 }
@@ -39,7 +41,7 @@ struct ServerStatsSheet: View {
             .environment(\.defaultMinListRowHeight, 0)
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
             .measuresListHeight($listHeight)
-            .navigationTitle(server.name)
+            .navigationTitle("Server Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
@@ -68,9 +70,10 @@ struct ServerStatsSheet: View {
     /// As tall as its list is likely to be, before the list is laid out.
     private var height: CGFloat {
         let insets = headerInsets
+        let name = bodyLine + Self.nameInsets.top + Self.nameInsets.bottom
         let header = ServerStatsHeader.height(store.updateStep(of: server), line: bodyLine) + insets.top + insets.bottom
         let parts = rows.reduce(0) { $0 + ServerStatsRow.height(of: $1, line: bodyLine) + Self.rowInsets.top + Self.rowInsets.bottom }
-        return Self.barHeight + 2 * Self.listMargin + header + Self.sectionGap + parts
+        return Self.barHeight + 2 * Self.listMargin + name + header + Self.sectionGap + parts
     }
 }
 #endif

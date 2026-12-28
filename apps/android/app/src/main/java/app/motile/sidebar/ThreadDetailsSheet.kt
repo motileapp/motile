@@ -13,15 +13,12 @@ import app.motile.platform.Symbol
 import app.motile.settings.Detail
 import app.motile.settings.DetailRow
 import app.motile.settings.LocalBarBack
-import app.motile.settings.ROW_TEXT
 import app.motile.settings.SettingsBar
 import app.motile.settings.SettingsList
-import app.motile.settings.SettingsRow
 import app.motile.theme.LocalPalette
 import app.motile.theme.Palette
 import app.motile.thread.effortLabel
 import app.motile.thread.effortSymbol
-import app.motile.ui.BalancedText
 import app.motile.ui.color
 
 /**
@@ -37,7 +34,6 @@ fun ThreadDetailsSheet(thread: ThreadInfo) {
         CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Thread Details") }
         SettingsList(fits = true) {
             group {
-                row { SettingsRow { BalancedText(thread.title, size = ROW_TEXT) } }
                 for (detail in store.details(thread, palette)) row { DetailRow(detail) }
             }
         }
@@ -46,6 +42,7 @@ fun ThreadDetailsSheet(thread: ThreadInfo) {
 
 /** The thread's facts, in the order its card says them. */
 fun AppStore.details(thread: ThreadInfo, palette: Palette): List<Detail> = buildList {
+    add(Detail("Title", thread.title, Detail.Icon.Of(Symbol.MessageSquare), isProse = true))
     val project = project(thread.projectID)?.seen(thread)
     add(Detail("Project", project?.name ?: lastComponent(thread.cwd), Detail.Icon.ProjectOf(project)))
     val branch = project?.branch

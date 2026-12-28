@@ -596,11 +596,11 @@ struct SettingsPage: View {
     /// the accounts it works with.
     @ViewBuilder private var agentAccounts: some View {
         if store.servers.isEmpty {
-            SettingsNote("Your agents and the accounts they work with are set on each of your servers, once you have one.")
+            SettingsNote("Your providers and their accounts are set on each of your servers, once you have one.")
         } else {
             SettingsGroup(
-                "agent-accounts", "Agent Providers",
-                caption: "New threads sign in with each agent's default account. Running threads keep the version they started with.",
+                "agent-accounts", "Providers",
+                caption: "New threads sign in with each provider's default account. Running threads keep the version they started with.",
                 carded: false
             ) {
                 VStack(spacing: 24) {

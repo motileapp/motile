@@ -22,7 +22,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .servers: "Servers"
         case .agentGateway: "Agent Gateway"
         case .mcpGateway: "MCP Gateway"
-        case .accounts: "Agent Providers"
+        case .accounts: "Providers"
         case .projects: "Projects"
         case .textGeneration: "Text Generation"
         case .pullRequests: "Pull Requests"
@@ -105,7 +105,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "voice-cleanup", title: "Transcript Cleanup", section: .voice, keywords: "punctuation numbers correction cue scratch that"),
         SettingsEntry(id: "voice-dictionary", title: "Dictionary", section: .voice, keywords: "words terms aliases misspellings project personal"),
         SettingsEntry(id: "voice-dictation", title: "Dictation", section: .voice, keywords: "shortcut hold toggle push to talk microphone priority bluetooth test"),
-        SettingsEntry(id: "agent-accounts", title: "Agent Providers", section: .accounts, keywords: "agents versions updates install claude codex antigravity gemini opencode sign in accounts folder subscription plan api key router"),
+        SettingsEntry(id: "agent-accounts", title: "Providers", section: .accounts, keywords: "agents versions updates install claude codex antigravity gemini opencode sign in accounts folder subscription plan api key router"),
         SettingsEntry(id: "servers", title: "Servers", section: .servers, keywords: "add remove unlink unlinked delete copies machine agents connected"),
         SettingsEntry(id: "links", title: "Connect Servers", section: .servers, keywords: "link linked control command each other canvas connect agents another server move"),
         SettingsEntry(id: "backup", title: "Backup", section: .servers, keywords: "s3 bucket r2 b2 minio storage sync media restore"),

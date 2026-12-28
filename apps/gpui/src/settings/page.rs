@@ -830,7 +830,7 @@ impl SettingsPage {
             |store, server, on| store.set_auto_update(on, server),
             cx,
         );
-        let caption = "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there.";
+        let caption = "A server installs each new release of Motile and of its providers as it comes out, and restarts once no agent works there.";
         Some(group("auto-update", "Update Automatically", Some(caption), true, rows, cx))
     }
 
@@ -1152,7 +1152,7 @@ impl SettingsPage {
         let servers: Vec<Server> = self.store.read(cx).live_servers().cloned().collect();
         if servers.is_empty() {
             return vec![note(
-                "Your agents and the accounts they work with are set on each of your servers, once you have one.",
+                "Your providers and their accounts are set on each of your servers, once you have one.",
                 cx,
             )];
         }
@@ -1161,8 +1161,8 @@ impl SettingsPage {
             .enumerate()
             .map(|(index, server)| div().flex().flex_col().gap(px(8.)).children(self.agents_of(index, server, cx)));
         let cards = vec![div().flex().flex_col().gap(px(24.)).children(servers).into_any_element()];
-        let caption = "New threads sign in with each agent's default account. Running threads keep the version they started with.";
-        vec![group("agent-accounts", "Agent Providers", Some(caption), false, cards, cx)]
+        let caption = "New threads sign in with each provider's default account. Running threads keep the version they started with.";
+        vec![group("agent-accounts", "Providers", Some(caption), false, cards, cx)]
     }
 
     fn agents_of(&self, index: usize, server: &Server, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -2158,7 +2158,7 @@ fn description(server: &Server) -> String {
     agents.sort_by_key(|(agent, _)| agent_name(**agent));
     let agents: Vec<String> =
         agents.into_iter().map(|(agent, version)| format!("{} {version}", agent_name(*agent))).collect();
-    let installed = if agents.is_empty() { "no agent installed".to_string() } else { agents.join(", ") };
+    let installed = if agents.is_empty() { "no provider installed".to_string() } else { agents.join(", ") };
     format!("Connected · Version {} · {installed}", server.version)
 }
 
@@ -2167,7 +2167,7 @@ fn accounts_unavailable(server: &Server) -> Option<String> {
     if server.state != State::Connected {
         return Some(description(server));
     }
-    (!server.switches_accounts()).then(|| "Update it to give its agents more accounts".into())
+    (!server.switches_accounts()).then(|| "Update it to give its providers more accounts".into())
 }
 
 /// `rows` with a line between each and the next.

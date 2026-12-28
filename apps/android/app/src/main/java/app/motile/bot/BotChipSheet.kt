@@ -25,9 +25,11 @@ import app.motile.theme.Palette
 import app.motile.thread.effortLabel
 import app.motile.thread.effortSymbol
 
-/** What a bot's sheet says of it: how it is, the model and effort it last ran with, its access, its server and its next routine. */
+/** What a bot's sheet says of it: its name and what it is for, how it is, the model and effort it last ran with, its access, its server and its next routine. */
 object BotFacts {
     fun details(bot: BotInfo, store: AppStore, palette: Palette): List<Detail> = listOfNotNull(
+        Detail("Name", bot.name, Detail.Icon.BotOf(bot)),
+        bot.description.takeIf { it.isNotEmpty() }?.let { Detail("Description", it, Detail.Icon.Of(Symbol.Info), isProse = true) },
         Detail("State", state(bot), stateIcon(bot), tone(bot, palette)),
         Detail("Model", store.modelLabel(bot.chat), Detail.Icon.AgentOf(bot.chat.ran.agent)),
         bot.chat.ran.let { store.effort(it.effort, it.model, it.account, it.agent, bot.serverID) }?.let {
@@ -74,8 +76,8 @@ fun AppStore.openChat(bot: BotInfo) {
 }
 
 /**
- * A bot's sheet, from its chip in a message or its Details, as a model's and a server's chips open theirs: its name in the bar with
- * what it is for under it, what its card says where a pointer rests on it, and the way to its chat and its settings, in the settings'
+ * A bot's sheet, from its chip in a message or its Details, as a model's and a server's chips open theirs: its name with its
+ * face, what it is for, what its card says where a pointer rests on it, and the way to its chat and its settings, in the settings'
  * grouped list and as tall as it.
  */
 @Composable
@@ -84,7 +86,7 @@ fun BotChipSheet(bot: BotInfo) {
     val palette = LocalPalette.current
     val details = BotFacts.details(bot, store, palette)
     Column(Modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(bot.name, subtitle = bot.description.ifEmpty { null }) }
+        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Bot Details") }
         SettingsList(fits = true) {
             group {
                 for (detail in details) row { DetailRow(detail) }

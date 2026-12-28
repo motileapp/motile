@@ -61,7 +61,7 @@ import app.motile.ui.Text
 @Composable
 fun ServerUpdateStatus(
     server: Server,
-    /** It offers to update the server's agents too, which the server's own settings leave to the Agent Providers page. */
+    /** It offers to update the server's agents too, which the server's own settings leave to the Providers page. */
     agents: Boolean = true,
     variant: ButtonVariant = ButtonVariant.Secondary,
     size: ControlSize = ControlSize.Small,
@@ -120,7 +120,7 @@ fun ServerUpdateStatus(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val first = updating.first()
-            Fitting(if (updating.size == 1) "${first.pendingTitle} ${first.agent.title}" else "Updating ${updating.size} agents", first.pendingTitle)
+            Fitting(if (updating.size == 1) "${first.pendingTitle} ${first.agent.title}" else "Updating ${updating.size} providers", first.pendingTitle)
             Spinner(size.symbol, color = muted)
         }
         updated.isNotEmpty() && server.agentsBehind.isEmpty() -> Row(
@@ -130,9 +130,9 @@ fun ServerUpdateStatus(
         ) {
             val first = updated.first()
             Icon(Symbol.CircleCheck, size.symbol, color = Theme.colors.success)
-            Fitting(if (updated.size == 1) "${first.agent.title} ${first.version?.let { "v$it" } ?: "updated"}" else "${updated.size} agents updated", "Updated")
+            Fitting(if (updated.size == 1) "${first.agent.title} ${first.version?.let { "v$it" } ?: "updated"}" else "${updated.size} providers updated", "Updated")
         }
-        // What failed is said in full on the Agent Providers page, which tries it again.
+        // What failed is said in full on the Providers page, which tries it again.
         failed.isNotEmpty() -> ActionButton(
             "Failed", Symbol.TriangleAlert, help = failedHelp(failed, server), variant = variant, size = size, tint = Theme.colors.warning,
         ) {
@@ -180,7 +180,7 @@ private fun Fitting(text: String, short: String) {
 
 private fun failedHelp(failed: List<AgentRelease>, server: Server): String {
     val names = joined(failed.map { "${it.agent.title}'s" })
-    return "$names ${if (failed.size == 1) "update" else "updates"} on ${server.shortName} didn't work. See why in the Agent Providers settings."
+    return "$names ${if (failed.size == 1) "update" else "updates"} on ${server.shortName} didn't work. See why in the Providers settings."
 }
 
 private fun joined(names: List<String>): String = ListFormatter.getInstance().format(names)

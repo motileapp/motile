@@ -21,14 +21,14 @@ import app.motile.thread.effortLabel
 
 /**
  * What a model's chip opens, as a server's chip opens the server's sheet: the model as the thread's server runs it, in the
- * settings' grouped list, in a sheet titled with its name, and as tall as the list.
+ * settings' grouped list, in a sheet as tall as the list.
  */
 @Composable
 fun ModelSheet(mentioned: MentionedModel) {
     val mention = mentioned.mention
     val offer = ModelOffer(mention, LocalStore.current.server(mentioned.serverID))
     Column(Modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(offer.name) }
+        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Model Details") }
         SettingsList(fits = true) {
             group {
                 for (detail in offer.details(mention)) row { SelectionContainer { DetailRow(detail) } }
@@ -38,7 +38,8 @@ fun ModelSheet(mentioned: MentionedModel) {
 }
 
 private fun ModelOffer.details(mention: ModelMention): List<Detail> = buildList {
-    add(Detail("Agent", source, Detail.Icon.AgentOf(mention.agent)))
+    add(Detail("Model", name))
+    add(Detail("Provider", source, Detail.Icon.AgentOf(mention.agent)))
     if (model == null) add(Detail("Runs", missing, Detail.Icon.Of(Symbol.CircleAlert)))
     efforts?.let { add(Detail("Reasoning", it, Detail.Icon.Of(Symbol.Gauge))) }
     contexts?.let { add(Detail("Context", it, Detail.Icon.Of(Symbol.Layers))) }

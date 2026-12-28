@@ -23,7 +23,6 @@ struct ThreadDetailsSheet: View {
         NavigationStack {
             SettingsList {
                 Section {
-                    BalancedText(thread.title)
                     ForEach(details) { DetailRow(detail: $0) }
                 }
             }
@@ -33,12 +32,13 @@ struct ThreadDetailsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
-        .presentationDetents([.height(listHeight ?? height(rows: details.count + 1))])
+        .presentationDetents([.height(listHeight ?? height(rows: details.count))])
         .presentationDragIndicator(.visible)
     }
 
     private func details(_ project: Project?) -> [Detail] {
-        var details = [Detail(title: "Project", value: project?.name ?? CoreBridge.pathName(thread.cwd), icon: .project(project))]
+        var details = [Detail(title: "Title", value: thread.title, icon: .symbol(.messageSquare), isProse: true)]
+        details.append(Detail(title: "Project", value: project?.name ?? CoreBridge.pathName(thread.cwd), icon: .project(project)))
         if let project, let branch = project.branch {
             details.append(Detail(title: "Branch", value: branch, icon: .symbol(project.checkoutSymbol)))
         } else {

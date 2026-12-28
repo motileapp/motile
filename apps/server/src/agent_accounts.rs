@@ -185,7 +185,7 @@ pub fn checked(mut account: AgentAccount, accounts: &[AgentAccount]) -> anyhow::
     }
     keep_sensitive_values(&mut account, existing)?;
     if existing.is_some_and(|existing| existing.agent != account.agent) {
-        bail!("An account stays with its agent. Add a new one for the other agent.");
+        bail!("An account stays with its provider. Add a new one for the other provider.");
     }
     if account.name.is_empty() {
         bail!("An account needs a name.");

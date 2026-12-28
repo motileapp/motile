@@ -10,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.Server
+import app.motile.settings.Detail
+import app.motile.settings.DetailRow
 import app.motile.settings.LocalBarBack
 import app.motile.settings.SettingsBar
 import app.motile.settings.SettingsList
@@ -23,8 +25,7 @@ private val sectionGap = 24.dp
 
 /**
  * What a server's machine does, as the Mac's dropdown shows it, as the settings' grouped list in
- * a sheet named after the server and as tall as the list: its uptime and update, then a row for
- * each of its parts.
+ * a sheet as tall as the list: its name, its uptime and update, then a row for each of its parts.
  */
 @Composable
 fun ServerStatsSheet(server: Server) {
@@ -35,9 +36,10 @@ fun ServerStatsSheet(server: Server) {
     }
     val rows = store.stats(server.id)?.rows.orEmpty()
     Column(Modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(server.name) }
+        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Server Details") }
         SettingsList(spacing = sectionGap, fits = true) {
             group {
+                row { DetailRow(Detail("Name", server.name, Detail.Icon.Of(server.icon.symbol))) }
                 row {
                     ServerStatsHeader(server, Modifier.fillMaxWidth().padding(start = headerStart, end = buttonMargin, top = buttonMargin, bottom = buttonMargin))
                 }

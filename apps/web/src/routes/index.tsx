@@ -68,7 +68,7 @@ function Account() {
           <section className="flex flex-col gap-4">
             <Heading
               title="Gateway"
-              description="Shares your agent provider accounts and MCP servers with every server."
+              description="Shares your provider accounts and MCP servers with every server."
             />
             <DeviceList devices={[account.gateway]} />
           </section>

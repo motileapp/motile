@@ -365,7 +365,7 @@ impl ServerUpdateStatus {
             let named = |release: &AgentRelease| format!("{} {}", release.pending_title(), agent_name(release.agent));
             let text = match updating.len() {
                 1 => named(first),
-                count => format!("Updating {count} agents"),
+                count => format!("Updating {count} providers"),
             };
             let help: Vec<String> = updating.iter().map(|release| named(release)).collect();
             return Some(
@@ -397,7 +397,7 @@ impl ServerUpdateStatus {
                     agent_name(first.agent),
                     first.version.as_ref().map_or("updated".into(), |version| format!("v{version}"))
                 ),
-                count => format!("{count} agents updated"),
+                count => format!("{count} providers updated"),
             };
             return Some(
                 div()
@@ -427,13 +427,13 @@ impl ServerUpdateStatus {
             let names: Vec<String> = failed.iter().map(|release| format!("{}'s", agent_name(release.agent))).collect();
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
             let help = format!(
-                "{} {} on {} didn't work. See why in the Agent Providers settings.",
+                "{} {} on {} didn't work. See why in the Providers settings.",
                 format::list(&names),
                 if failed.len() == 1 { "update" } else { "updates" },
                 server.short_name
             );
             let store = self.store.clone();
-            // What failed is said in full on the Agent Providers page, which tries it again.
+            // What failed is said in full on the Providers page, which tries it again.
             return Some(stop_press(
                 ActionButton::new(id("agents-failed"), "Failed")
                     .symbol("triangle-alert")

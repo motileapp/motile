@@ -20,7 +20,7 @@ struct LimitsListIOS: View {
                 Section { note(message) }
             case .ready(let report):
                 if report.sections.isEmpty && report.notes.isEmpty {
-                    Section { note("No agent is installed on these servers.") }
+                    Section { note("No provider is installed on these servers.") }
                 }
                 ForEach(report.sections) { section in
                     Section {

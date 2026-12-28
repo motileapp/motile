@@ -23,7 +23,7 @@ enum class ServersSetting(
 ) {
     AutoUpdate(
         "auto-update", "Update Automatically", "Update automatically",
-        "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there.",
+        "A server installs each new release of Motile and of its providers as it comes out, and restarts once no agent works there.",
         AllServers::autoUpdate, { copy(autoUpdate = it) },
         has = { it.autoUpdate != null }, isOn = { it.autoUpdate == true }, set = { server, on -> setAutoUpdate(on, server) },
     ),

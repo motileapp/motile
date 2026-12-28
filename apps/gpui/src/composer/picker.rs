@@ -1368,7 +1368,7 @@ pub fn field_on(
     let title = match (&model, server) {
         (Some(model), Some(server)) => server.label(model, account),
         (Some(model), None) => model.name.clone(),
-        (None, _) => "No agent".to_string(),
+        (None, _) => "No provider".to_string(),
     };
     let gateway = match (&model, server) {
         (Some(model), Some(server)) => {

@@ -181,7 +181,7 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
         SettingsList(Modifier.weight(1f)) {
             if (isNew && installed.size > 1) {
                 group {
-                    row { SettingsPicker("Agent", installed.map { it.title to it }, account.agent) { account = account.copy(agent = it) } }
+                    row { SettingsPicker("Provider", installed.map { it.title to it }, account.agent) { account = account.copy(agent = it) } }
                 }
             }
             group(header = "Name") {
@@ -224,7 +224,7 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
                 group(header = "Sign In", footer = signInCaption, failure = signIn.error) {
                     signInRows(signedInAs, canFinish = canSave) { signingIn = true }
                 }
-            } else group(header = "Sign In", footer = "Run it in a terminal on ${server.shortName}. Who is signed in shows in the list once the agent says.") {
+            } else group(header = "Sign In", footer = "Run it in a terminal on ${server.shortName}. Who is signed in shows in the list once the provider says.") {
                 row {
                     SettingsRow {
                         SelectionContainer(Modifier.weight(1f)) {

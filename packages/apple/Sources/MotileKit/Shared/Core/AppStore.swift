@@ -2124,7 +2124,7 @@ final class AppStore {
     var composerModelLabel: String { composerModelLabel(.main) }
 
     func composerModelLabel(_ scope: ComposerScope) -> String {
-        guard let model = composerModel(scope) else { return "No agent" }
+        guard let model = composerModel(scope) else { return "No provider" }
         return composerServer(scope)?.label(of: model, account: composerAccountID(scope)) ?? model.shortName
     }
 
@@ -3936,7 +3936,7 @@ final class AppStore {
             command["now"] = steers
         } else {
             guard let draft = selectedDraft, let project = project(draft.projectID), let model = composerModel else {
-                errorMessage = "No agent is installed. Install Claude Code, Codex, Antigravity or OpenCode on your server and try again."
+                errorMessage = "No provider is installed. Install Claude Code, Codex, Antigravity or OpenCode on your server and try again."
                 return
             }
             var settings: JSON = [
