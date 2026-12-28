@@ -42,7 +42,7 @@ use crate::ui;
 
 pub const SERVER_NAME: &str = "motile";
 /// The tools as the agents name them.
-pub const TOOLS: [&str; 26] = [
+pub const TOOLS: [&str; 27] = [
     "mcp__motile__read_thread",
     "mcp__motile__list_accounts",
     "mcp__motile__start_agent",
@@ -69,9 +69,10 @@ pub const TOOLS: [&str; 26] = [
     "mcp__motile__openui_guide",
     "mcp__motile__check_ui",
     "mcp__motile__send_to_user",
+    "mcp__motile__highlight_for_user",
 ];
 /// The tools a bot's agent has, as it names them: the threads' but `move_thread`, and its own.
-pub const BOT_TOOLS: [&str; 35] = [
+pub const BOT_TOOLS: [&str; 36] = [
     "mcp__motile__read_thread",
     "mcp__motile__list_accounts",
     "mcp__motile__start_agent",
@@ -97,6 +98,7 @@ pub const BOT_TOOLS: [&str; 35] = [
     "mcp__motile__openui_guide",
     "mcp__motile__check_ui",
     "mcp__motile__send_to_user",
+    "mcp__motile__highlight_for_user",
     "mcp__motile__update_bot",
     "mcp__motile__list_routines",
     "mcp__motile__create_routine",
@@ -316,6 +318,19 @@ impl Tools {
     )]
     async fn send_to_user(&self, Parameters(request): Parameters<SendToUser>) -> CallToolResult {
         sent_to_user(&request)
+    }
+
+    /// Highlights a short passage of a message for the user, lists it in the thread's Highlights tab,
+    /// and alerts them. Use it when they ask for a highlight, or, rarely, for something important
+    /// they would likely miss in a long thread. Never for progress or summaries.
+    #[tool(name = "highlight_for_user", annotations(title = "Highlight for the user", read_only_hint = true))]
+    async fn highlight_for_user(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<HighlightForUser>,
+    ) -> CallToolResult {
+        let highlighted = async { self.hub()?.highlight_for_user(&caller(&parts)?, request).await };
+        answered(highlighted.await)
     }
 
     /// Reads a thread of this server: its messages, or everything that happened in it, a page at
@@ -1081,6 +1096,32 @@ pub struct SendToUser {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct HighlightForUser {
+    /// The passage's first few words, exactly as written, or all of it when it is that short.
+    pub start: String,
+    /// Its last few words, exactly as written. Leave it out when `start` is all of it.
+    pub end: Option<String>,
+    /// `sent` for a message in the thread, the user's or yours. `upcoming` for one you write after
+    /// this call, such as the reply you end your turn with. `sent` when not given.
+    #[serde(rename = "where")]
+    pub within: Option<Where>,
+    /// Another thread the message is in, by its id. Yours when not given.
+    pub thread_id: Option<String>,
+    /// The message's id, when several read alike.
+    pub item_id: Option<String>,
+    /// Which of the places in that message that read alike, from 1.
+    #[serde(rename = "match")]
+    pub nth: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Where {
+    Sent,
+    Upcoming,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct UseLimitReset {
     /// The account whose reset to use, by its name or id from list_accounts. Yours when not given.
     pub account: Option<String>,
@@ -1806,6 +1847,7 @@ mod tests {
                 parent: None,
                 actor: Default::default(),
                 ui: Default::default(),
+                highlights: Vec::new(),
                 kind,
             };
             store.save_item("t", &item).unwrap();

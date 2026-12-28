@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, Params, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::highlights::Answer;
 use crate::media_list::{Kept, Showing, Unkept};
 
 const SCHEMA: &str = "
@@ -57,6 +58,8 @@ CREATE TABLE IF NOT EXISTS held (
 -- those from when a thread left right above its end was kept there too.
 DROP TABLE IF EXISTS places;
 CREATE TABLE IF NOT EXISTS kept_places (thread_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+-- Each thread's latest highlights, as its server last had them.
+CREATE TABLE IF NOT EXISTS highlights (thread_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 -- What each server last listed of its projects' skills, which the composers offer at once.
 CREATE TABLE IF NOT EXISTS skills (
     server_id TEXT NOT NULL,
@@ -255,7 +258,8 @@ impl Cache {
     pub fn clear(&self) {
         let _ = self.connection().execute_batch(
             "DELETE FROM kv; DELETE FROM servers; DELETE FROM projects; DELETE FROM threads; DELETE FROM items;
-             DELETE FROM held; DELETE FROM kept_places; DELETE FROM skills; DELETE FROM media_items; DELETE FROM media_totals;",
+             DELETE FROM held; DELETE FROM kept_places; DELETE FROM skills; DELETE FROM media_items; DELETE FROM media_totals;
+             DELETE FROM highlights;",
         );
     }
 
@@ -684,6 +688,21 @@ impl Cache {
         let _ = connection.execute("UPDATE threads SET synced_rev = 0 WHERE id = ?1", [thread_id]);
     }
 
+    /// The thread's latest highlights, as last kept.
+    pub fn highlights(&self, thread_id: &str) -> Answer {
+        let select = "SELECT payload FROM highlights WHERE thread_id = ?1";
+        let kept: Option<String> =
+            self.connection().query_row(select, [thread_id], |row| row.get(0)).optional().ok().flatten();
+        kept.and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default()
+    }
+
+    pub fn keep_highlights(&self, thread_id: &str, latest: &Answer) {
+        let _ = self.connection().execute(
+            "INSERT OR REPLACE INTO highlights (thread_id, payload) VALUES (?1, ?2)",
+            params![thread_id, serde_json::to_string(latest).unwrap_or_default()],
+        );
+    }
+
     /// The thread's newest `count` images and videos, as last kept.
     pub fn newest_media(&self, thread_id: &str, count: usize) -> Option<Kept> {
         let (total, videos) = self.media_totals(thread_id)?;
@@ -846,6 +865,7 @@ fn drop_items<P: Params + Clone>(connection: &Connection, threads: &str, paramet
     let dropped = shown_media(connection, &format!("thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM held WHERE thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM kept_places WHERE thread_id IN ({threads})"), parameters.clone());
+    let _ = connection.execute(&format!("DELETE FROM highlights WHERE thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM media_items WHERE thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM media_totals WHERE thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM items WHERE thread_id IN ({threads})"), parameters);
@@ -1156,6 +1176,7 @@ mod tests {
             parent: parent.map(String::from),
             actor: Default::default(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind,
         };
         let items = [
@@ -1203,6 +1224,7 @@ mod tests {
             parent: None,
             actor: Default::default(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind,
         };
         let mut reply = item("a", 0, ItemKind::Assistant { text: "```openui-lang\n```".into() });
@@ -1256,6 +1278,7 @@ mod tests {
                 parent: None,
                 actor: Default::default(),
                 ui: Default::default(),
+                highlights: Vec::new(),
                 kind,
             }
         };
@@ -1284,6 +1307,7 @@ mod tests {
             parent: None,
             actor: Default::default(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind: ItemKind::Assistant { text: "Done".into() },
         };
         let items: Vec<Item> = [0, 1, 2, 3, 8, 9].into_iter().map(item).collect();

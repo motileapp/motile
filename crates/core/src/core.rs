@@ -14,7 +14,6 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use iroh::Endpoint;
 use motile_openui::ToolError;
-use motile_protocol::FORKS_PROTOCOL;
 use motile_protocol::auth_api::{
     DEFAULT_SERVER_ICON, Device, DeviceKind, Me, PushRegistration, ServerLink, device_name, server_icon,
 };
@@ -22,7 +21,6 @@ use motile_protocol::auth_client::{AuthClient, DeviceDescription};
 use motile_protocol::gateway_wire::{GatewayReply, GatewaySignIn, GatewayState, Manage, McpAdding, McpChange};
 use motile_protocol::identity::{DeviceKey, random_token};
 use motile_protocol::link::{BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
-use motile_protocol::now;
 use motile_protocol::quotes;
 use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate};
 use motile_protocol::terminal::TerminalInput;
@@ -30,10 +28,11 @@ use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
     Access, AccountSkills, AccountSwitching, Activity, Actor, Agent, AgentLimits, AllServers, Bot, BotFile, Bucket,
     ComputerUse, ComputerUseState, ContinueSettings, CopiedBot, EveryServerSetting, FileKind, ForkPoint, GroupChat,
-    Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Preference, Preferences, Project,
+    Highlight, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Preference, Preferences, Project,
     PullRequestSettings, Request, RunSettings, ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch,
     ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, bot_project_id, group_of_project,
 };
+use motile_protocol::{FORKS_PROTOCOL, HIGHLIGHTS_PROTOCOL, now};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -59,6 +58,7 @@ use crate::find::{self, Find};
 use crate::follow::{self, Followed};
 use crate::gateway::{self, GatewayEvent, GatewayLink};
 use crate::git;
+use crate::highlights::{self, Ask as HighlightsAsk, Highlights};
 use crate::keybindings::Keybindings;
 use crate::limits;
 use crate::linear;
@@ -393,6 +393,11 @@ enum Input {
     ThreadMediaRetry {
         thread_id: String,
     },
+    /// A page of the highlights a thread's server has, or why not.
+    ThreadHighlightsFetched {
+        thread_id: String,
+        result: Result<highlights::Answer, String>,
+    },
     /// A tool call's item in full.
     /// What a followed tool call printed since.
     ToolPrinted {
@@ -571,6 +576,7 @@ impl Server {
 enum Pointed {
     /// The words it quotes.
     Words(String),
+    Highlight(Highlight),
     /// The whole reply.
     Reply,
     Shown {
@@ -634,6 +640,8 @@ struct OpenThread {
     find: Option<Find>,
     /// Its images and videos, once the Media tab or the viewer asked for them.
     media: ThreadMedia,
+    /// Its highlights, once the Highlights tab asked for them.
+    highlights: Option<Highlights>,
     /// The colours of its last diffs, while the client shows it.
     diff_colours: Arc<diff_colours::Kept>,
     /// When its agents were last sent, and whether a change waits to be.
@@ -1898,6 +1906,7 @@ impl Core {
             Input::ThreadMediaFetched { thread_id, listed, list, result } => {
                 self.media_fetched(&thread_id, listed, list, result);
             }
+            Input::ThreadHighlightsFetched { thread_id, result } => self.highlights_fetched(&thread_id, result),
             Input::ThreadMediaRetry { thread_id } => {
                 if let Some(open) = self.open.get_mut(&thread_id) {
                     open.media.retrying = false;
@@ -5257,6 +5266,10 @@ impl Core {
                     open.rev = items.iter().map(|item| item.rev).fold(open.rev, u64::max);
                 }
                 let cwd = open.transcript.cwd();
+                let highlights_changed = open
+                    .highlights
+                    .as_mut()
+                    .is_some_and(|highlights| highlights.take_items(&items, open.transcript.cwd()));
                 let mut media_changed = false;
                 for list in open.media.lists() {
                     media_changed |= list.take_items(&items, cwd, counts_sent);
@@ -5334,6 +5347,10 @@ impl Core {
                 if media_changed {
                     self.load_media(thread_id);
                 }
+                if highlights_changed {
+                    self.emit_highlights(thread_id, None);
+                    self.load_highlights(thread_id);
+                }
             }
             Message::Synced { rev } => {
                 open.live = true;
@@ -5356,6 +5373,10 @@ impl Core {
                 }
                 self.emit(Event::Live { thread_id: thread_id.to_string(), live: true });
                 self.load_media(thread_id);
+                if let Some(highlights) = self.open.get_mut(thread_id).and_then(|open| open.highlights.as_mut()) {
+                    highlights.outdate();
+                }
+                self.load_highlights(thread_id);
                 let reveal =
                     self.open.get_mut(thread_id).and_then(|open| open.reveal_page.take().and(open.reveal.take()));
                 if let Some((item_id, pointed)) = reveal {
@@ -5532,6 +5553,137 @@ impl Core {
         }
         self.load_media(thread_id);
         Ok(json!({}))
+    }
+
+    /// Has the thread's latest `count` highlights loaded for its Highlights tab, those this device kept first.
+    fn list_highlights(&mut self, thread_id: &str, count: usize) -> Result<Value, String> {
+        let open = self.open.get_mut(thread_id).ok_or("That thread isn't open.")?;
+        let kept = || Highlights::kept(self.cache.highlights(thread_id), open.transcript.cwd());
+        open.highlights.get_or_insert_with(kept).want(count);
+        self.emit_highlights(thread_id, None);
+        self.load_highlights(thread_id);
+        Ok(json!({}))
+    }
+
+    /// Goes on loading the thread's highlights, once its tab wants them.
+    fn load_highlights(&mut self, thread_id: &str) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let server_id = open.server_id.clone();
+        let Some(HighlightsAsk { before, count }) = open.highlights.as_mut().and_then(Highlights::next_ask) else {
+            return;
+        };
+        let link = self.highlights_link(&server_id);
+        let (inputs, thread_id) = (self.inputs.clone(), thread_id.to_string());
+        tokio::spawn(async move {
+            let request = Request::ThreadHighlights { thread_id: thread_id.clone(), before, count };
+            let ask = async {
+                match link?.request(&request).await {
+                    Ok(Message::ThreadHighlights { items, total, end, rev }) => {
+                        Ok(highlights::Answer { items, total: total as usize, end, rev })
+                    }
+                    Ok(other) => Err(unexpected(&other)),
+                    Err(error) => Err(error_text(error)),
+                }
+            };
+            let result = ask.await;
+            let _ = inputs.send(Input::ThreadHighlightsFetched { thread_id, result });
+        });
+    }
+
+    fn highlights_fetched(&mut self, thread_id: &str, result: Result<highlights::Answer, String>) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let Some(highlights) = open.highlights.as_mut() else { return };
+        match result {
+            Ok(answer) => {
+                highlights.take(answer, open.transcript.cwd());
+                self.emit_highlights(thread_id, None);
+                self.load_highlights(thread_id);
+            }
+            Err(error) => {
+                highlights.failed();
+                self.emit_highlights(thread_id, Some(error));
+            }
+        }
+    }
+
+    fn emit_highlights(&self, thread_id: &str, error: Option<String>) {
+        let Some(highlights) = self.open.get(thread_id).and_then(|open| open.highlights.as_ref()) else { return };
+        if let Some(kept) = highlights.to_keep() {
+            self.cache.keep_highlights(thread_id, &kept);
+        }
+        self.emit(Event::ThreadHighlights {
+            thread_id: thread_id.to_string(),
+            highlights: highlights.views(),
+            total: highlights.total(),
+            loaded: highlights.loaded(),
+            error,
+        });
+    }
+
+    /// The link to a server that keeps highlights.
+    fn highlights_link(&self, server_id: &str) -> Result<Arc<Link>, String> {
+        let link = self.link(server_id)?;
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        let old =
+            server.and_then(|server| server.info.as_ref()).is_some_and(|info| info.protocol < HIGHLIGHTS_PROTOCOL);
+        if old {
+            return Err("Update your server to highlight.".into());
+        }
+        Ok(link)
+    }
+
+    /// Adds or removes a highlight. The server sends its item back, which changes the list.
+    fn change_highlights(&self, id: u64, thread_id: &str, request: Request) {
+        let Some(open) = self.open.get(thread_id) else {
+            return self.reply(id, Err("That thread isn't open.".into()));
+        };
+        let link = match self.highlights_link(&open.server_id) {
+            Ok(link) => link,
+            Err(error) => return self.reply(id, Err(error)),
+        };
+        let sink = self.sink.clone();
+        tokio::spawn(async move {
+            let result = match link.request(&request).await {
+                Ok(Message::Ok) => Ok(json!({})),
+                Ok(other) => Err(unexpected(&other)),
+                Err(error) => Err(error_text(error)),
+            };
+            reply(&sink, id, result);
+        });
+    }
+
+    /// What the server is asked to highlight `text` in the row, unless it is highlighted already.
+    fn highlighting(
+        &self,
+        thread_id: &str,
+        item_id: String,
+        row_id: &str,
+        text: &str,
+        start: u32,
+    ) -> Result<Option<Request>, String> {
+        let open = self.open.get(thread_id).ok_or("That thread isn't open.")?;
+        let item = open.transcript.item(&item_id).ok_or("That message isn't shown anymore.")?;
+        let rows = crate::render::rows::rendered(item, open.transcript.cwd());
+        let row = rows.iter().position(|row| row.id == row_id).ok_or("That message isn't shown anymore.")?;
+        let message = crate::render::rows::message(item, &rows);
+        let added = highlights::added(&message, &item.highlights, row, start, text)?;
+        Ok(added.map(|highlights::Added { place, replaces }| Request::AddHighlight {
+            thread_id: thread_id.to_string(),
+            item_id,
+            highlight_id: uuid::Uuid::new_v4().to_string(),
+            start: place.start,
+            end: place.end,
+            replaces,
+        }))
+    }
+
+    /// The link that answers a highlight's words.
+    fn highlight_link(&self, thread_id: &str, item_id: &str, id: &str) -> Result<String, String> {
+        let open = self.open.get(thread_id).ok_or("That thread isn't open.")?;
+        let found = open.highlights.as_ref().and_then(|highlights| highlights.find(item_id, id));
+        let (_, words) = found.ok_or("That highlight was removed.")?;
+        let link = quotes::link(quotes::Kind::Quote, &open.server_id, thread_id, item_id, words);
+        link.ok_or_else(|| "Nothing to answer.".into())
     }
 
     /// Has the images and videos around the one the viewer shows loaded.
@@ -5856,6 +6008,10 @@ impl Core {
                 let range = find::locate(&crate::render::rows::searched_text(row)?, words)?;
                 Some((row.id.clone(), range))
             }),
+            Pointed::Highlight(highlight) => {
+                let message = crate::render::rows::message(&item, &rows);
+                highlights::first_mark(&message, highlight).map(|(row, range)| (rows[row].id.clone(), range))
+            }
             Pointed::Reply | Pointed::Shown { .. } | Pointed::Found => None,
         };
         let (row_id, range, lit) = match quoted {
@@ -8415,6 +8571,33 @@ impl Core {
                 let result = self.list_media(&thread_id, count, again);
                 self.reply(id, result);
             }
+            Command::ListHighlights { thread_id, count } => {
+                let result = self.list_highlights(&thread_id, count);
+                self.reply(id, result);
+            }
+            Command::AddHighlight { thread_id, item_id, row_id, text, start } => {
+                match self.highlighting(&thread_id, item_id, &row_id, &text, start) {
+                    Ok(Some(request)) => self.change_highlights(id, &thread_id, request),
+                    Ok(None) => self.reply(id, Ok(json!({}))),
+                    Err(error) => self.reply(id, Err(error)),
+                }
+            }
+            Command::RemoveHighlight { thread_id, item_id, highlight_id } => {
+                let request = Request::RemoveHighlight { thread_id: thread_id.clone(), item_id, highlight_id };
+                self.change_highlights(id, &thread_id, request);
+            }
+            Command::RevealHighlight { thread_id, item_id, highlight_id } => {
+                let highlights = self.open.get(&thread_id).and_then(|open| open.highlights.as_ref());
+                let found = highlights.and_then(|highlights| highlights.find(&item_id, &highlight_id));
+                if let Some(highlight) = found.map(|(highlight, _)| highlight.clone()) {
+                    self.reveal_pointed(&thread_id, &item_id, Pointed::Highlight(highlight));
+                }
+                self.reply(id, Ok(json!({})));
+            }
+            Command::HighlightLink { thread_id, item_id, highlight_id } => {
+                let link = self.highlight_link(&thread_id, &item_id, &highlight_id);
+                self.reply(id, link.map(|link| json!({ "link": link })));
+            }
             Command::ViewMedia { thread_id, item, media, again } => {
                 let result = self.view_media(&thread_id, item, media, again);
                 self.reply(id, result);
@@ -9115,6 +9298,7 @@ impl Core {
             left: None,
             find: None,
             media: ThreadMedia::default(),
+            highlights: None,
             diff_colours: Arc::default(),
             agents_sent: None,
             agents_due: false,
@@ -9177,6 +9361,7 @@ impl Core {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         save_streamed(&self.cache, thread_id, open);
         open.left = Some(Instant::now());
+        open.highlights = None;
         open.watched = Watched::default();
         open.media = ThreadMedia { retrying: open.media.retrying, ..Default::default() };
         open.diff_colours = Arc::default();
@@ -9646,6 +9831,7 @@ fn transcript_of(event: &Event) -> Option<&str> {
         | Event::Live { thread_id, .. }
         | Event::Agents { thread_id, .. }
         | Event::ThreadMedia { thread_id, .. }
+        | Event::ThreadHighlights { thread_id, .. }
         | Event::AgentRows { thread_id, .. }
         | Event::Spans { thread_id, .. }
         | Event::UiPatch { thread_id, .. }
@@ -10873,6 +11059,7 @@ mod tests {
                 parent: None,
                 actor: Default::default(),
                 ui: Default::default(),
+                highlights: Vec::new(),
                 kind: kind(seq),
             })
             .collect();

@@ -78,6 +78,7 @@ struct TranscriptRepresentable {
             view.onReply = { rowID in store.reply(to: rowID) }
             view.onSideChat = { words, rowID in store.sideChat(quoting: words, ofRow: rowID) }
             view.startsSideChats = { store.startsSideChats }
+            view.onHighlight = { change, rowID in store.highlight(change, ofRow: rowID) }
             view.onPlaceSettled = { model.settled { store.keepPlace($1, threadID: $0) } }
         }
         if ofThread || besideThread != nil {

@@ -72,6 +72,7 @@
   --color-merged-foreground: var(--merged-foreground);
   --color-pink: var(--pink);
   --color-skill: var(--skill);
+  --color-highlighter: var(--highlighter);
   --color-find-match: var(--find-match);
   --color-find-current: var(--find-current);
   --color-find-current-foreground: var(--find-current-foreground);

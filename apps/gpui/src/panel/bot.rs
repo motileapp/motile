@@ -32,15 +32,15 @@ const JOURNAL_PAGE: u32 = 100;
 /// What a memory file's link starts with, before its path.
 const MEMORY_LINK: &str = "motile-memory:";
 
-fn counted(count: usize, one: &str) -> String {
+pub(super) fn counted(count: usize, one: &str) -> String {
     if count == 1 { format!("1 {one}") } else { format!("{count} {one}s") }
 }
 
-fn bar_title(text: String, cx: &App) -> Div {
+pub(super) fn bar_title(text: String, cx: &App) -> Div {
     div().text_size(TextSize::Xs).font_weight(FontWeight::MEDIUM).text_color(colors(cx).muted_foreground).child(text)
 }
 
-fn list(id: &'static str, rows: impl IntoIterator<Item = impl IntoElement>) -> AnyElement {
+pub(super) fn list(id: &'static str, rows: impl IntoIterator<Item = impl IntoElement>) -> AnyElement {
     div()
         .id(id)
         .size_full()

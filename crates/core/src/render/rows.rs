@@ -29,11 +29,12 @@ use crate::server_mentions::{self, KnownServer};
 use super::agents::{self, AgentState, AgentView, ThreadState, workflow_name};
 use super::computer_use;
 use super::highlight::{self, COMMAND, Incremental, Spans};
-use super::markdown::{self, Block, ParaKind, Prose};
+use super::markdown::{self, Block, ParaKind, Prose, Source};
 use super::openui::UiRow;
 use super::tool_parts::{self, PartKind, ToolPart};
 use crate::bots::groups::MemberView;
 use crate::bots::pages;
+use crate::highlights::{Mark, Message, Shown};
 
 /// A turn that changed more files than this shows them with their folders closed.
 const OPEN_UP_TO_FILES: usize = 12;
@@ -141,8 +142,8 @@ impl MessageAvatar {
     }
 }
 
-/// The bot that asked a message with ask_bot, as its avatar shows it.
-fn asking_bot(by: &Actor) -> Option<ChipMember> {
+/// The bot that asked a message with ask_bot or highlighted one, as its avatar shows it.
+pub fn acting_bot(by: &Actor) -> Option<ChipMember> {
     let Actor::Bot { bot_id, name, face: Some(face) } = by else { return None };
     Some(ChipMember {
         bot_id: bot_id.clone(),
@@ -223,6 +224,9 @@ pub enum RowKind {
         /// above it, as a reply's bubble does.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         after_own: bool,
+        /// The words of it that are highlighted.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        highlights: Vec<Mark>,
     },
     Prose {
         #[serde(flatten)]
@@ -1690,12 +1694,12 @@ pub const SWITCHES_AFTER: &str = "Switches when this turn ends";
 pub const STEERS_SOON: &str = "Sends once the agent is ready";
 
 /// How a message waits, and what the button that gives it to the agent now says.
-fn waits(message: &Queued) -> (&'static str, Option<&'static str>) {
-    match (message.held, message.switches_to.is_some()) {
+pub fn waits(held: bool, switches: bool, steers: bool) -> (&'static str, Option<&'static str>) {
+    match (held, switches) {
         (true, false) => ("Held", Some("Steer")),
         (true, true) => ("Held", Some("Send")),
         (false, true) => (SWITCHES_AFTER, None),
-        (false, false) if message.steers => (STEERS_SOON, None),
+        (false, false) if steers => (STEERS_SOON, None),
         (false, false) => ("Queued", Some("Steer")),
     }
 }
@@ -1711,7 +1715,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         kind: {
             let text = with_side_chats(&message.text, &message.side_chats);
             let skills = message_chips(&text, &message.skills, &message.attachments);
-            let (status, sends) = waits(message);
+            let (status, sends) = waits(message.held, message.switches_to.is_some(), message.steers);
             RowKind::Queued {
                 text,
                 skills,
@@ -2535,7 +2539,9 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
     if let ItemKind::Tool { call } = &item.kind
         && let Some(message) = call.sent_to_user()
     {
-        return render_markdown(item, &message, streaming);
+        let mut rows = render_markdown(item, &message, streaming);
+        mark_highlights(&mut rows, item);
+        return rows;
     }
     if let ItemKind::Tool { call } = &item.kind
         && let Some(page) = pages::saved(call)
@@ -2574,7 +2580,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let at = item.created_at;
             let avatar = MessageAvatar::of(by);
             let sender = MessageSender::of(by, item.seq == 0);
-            let sender_bot = asking_bot(by);
+            let sender_bot = acting_bot(by);
             let kind = RowKind::User {
                 text,
                 links,
@@ -2587,8 +2593,11 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
                 sender_bot,
                 work_below: false,
                 after_own: false,
+                highlights: Vec::new(),
             };
-            vec![row(0, kind)]
+            let mut rows = vec![row(0, kind)];
+            mark_highlights(&mut rows, item);
+            rows
         }
         ItemKind::Assistant { text } => {
             let mut rows = render_markdown(item, text, streaming);
@@ -2597,6 +2606,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
                     markdown::mark_mentions(prose, started.members());
                 }
             }
+            mark_highlights(&mut rows, item);
             rows
         }
         ItemKind::Thinking { text } => {
@@ -2607,7 +2617,9 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         // A plan is read like a reply, not opened like a tool call.
         ItemKind::Tool { call } if call.name == PLAN_TOOL => {
             let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
-            render_markdown(item, input["plan"].as_str().unwrap_or_default(), streaming)
+            let mut rows = render_markdown(item, input["plan"].as_str().unwrap_or_default(), streaming);
+            mark_highlights(&mut rows, item);
+            rows
         }
         ItemKind::Tool { call } => match agents::starting(item, call, &started.threads) {
             Some(view) => {
@@ -3586,6 +3598,44 @@ fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<S
     rows
 }
 
+/// The item's message as its rows show it, for what is highlighted in it.
+pub fn message<'a>(item: &Item, rows: &'a [Row]) -> Message<'a> {
+    let written = item.message().unwrap_or_default().into_owned();
+    if let ItemKind::User { .. } = &item.kind {
+        let whole =
+            Source { start: 0, len: markdown::utf16_len(&written), from: 0, to: written.len() as u32, exact: true };
+        let shown = rows.iter().map(|row| match &row.kind {
+            RowKind::User { text, .. } => Shown { text, code: false, sources: vec![whole.clone()] },
+            _ => Shown { text: "", code: false, sources: Vec::new() },
+        });
+        return Message { rows: shown.collect(), written };
+    }
+    let files: Vec<&str> = item.media.iter().map(|media| media.src.as_str()).collect();
+    let mut blocks = markdown::sources_in(&written, &files, &item.files);
+    let shown = rows.iter().map(|row| {
+        let block = row.id.rsplit('/').next().and_then(|index| index.parse::<usize>().ok());
+        let sources = block.and_then(|block| blocks.get_mut(block)).map(std::mem::take).unwrap_or_default();
+        match &row.kind {
+            RowKind::Prose { prose } => Shown { text: &prose.text, code: false, sources },
+            RowKind::Code { code, .. } => Shown { text: code, code: true, sources },
+            _ => Shown { text: "", code: false, sources: Vec::new() },
+        }
+    });
+    Message { rows: shown.collect(), written }
+}
+
+fn mark_highlights(rows: &mut [Row], item: &Item) {
+    if item.highlights.is_empty() {
+        return;
+    }
+    let marks = crate::highlights::marks(&message(item, rows), &item.highlights);
+    for (row, marks) in rows.iter_mut().zip(marks) {
+        if let RowKind::Prose { prose: Prose { highlights, .. } } | RowKind::User { highlights, .. } = &mut row.kind {
+            *highlights = marks;
+        }
+    }
+}
+
 fn colour_paras(id: &str, prose: &mut Prose, streaming: &mut Option<&mut HashMap<String, Incremental>>) {
     for (index, para) in prose.paras.iter_mut().enumerate() {
         let ParaKind::Pre { language, code, spans, .. } = &mut para.kind else { continue };
@@ -3852,7 +3902,7 @@ fn answered(input: &Value, output: Option<&str>) -> Vec<Answered> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use motile_protocol::wire::{AgentNotice, NoticeEvent, SEND_TO_USER_TOOL};
+    use motile_protocol::wire::{AgentNotice, Highlight, NoticeEvent, SEND_TO_USER_TOOL};
 
     #[test]
     fn a_model_that_runs_is_named_though_its_server_doesnt_list_it() {
@@ -3887,6 +3937,7 @@ mod tests {
             parent: None,
             actor: Default::default(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind,
         }
     }
@@ -5153,6 +5204,21 @@ mod tests {
 
         let refused = call("t4", 7, SEND_TO_USER_TOOL, serde_json::json!({ "message": "" }), ToolStatus::Failed);
         assert!(matches!(&rendered(&refused, "")[0].kind, RowKind::Tool { .. }), "a refused message is a call");
+    }
+
+    #[test]
+    fn highlighted_words_are_marked_in_a_reply_and_in_a_message_of_the_users() {
+        let highlight = |start: u32, end: u32| Highlight { id: "h".into(), start, end, by: Actor::Unknown, at: 1.0 };
+        let mark = |start, len| vec![Mark { start, len, id: "h".into() }];
+        let mut reply = assistant("a", 0, "The **migration** runs first.\n\nThen the servers.");
+        reply.highlights = vec![highlight(0, 22)];
+        let RowKind::Prose { prose } = &rendered(&reply, "")[0].kind else { panic!("the reply is prose") };
+        assert_eq!(prose.highlights, mark(0, 18));
+
+        let mut message = item("u", 1, said("Deploy it on Friday"));
+        message.highlights = vec![highlight(10, 19)];
+        let RowKind::User { highlights, .. } = &rendered(&message, "")[0].kind else { panic!("a message") };
+        assert_eq!(*highlights, mark(10, 9));
     }
 
     #[test]

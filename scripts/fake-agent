@@ -51,10 +51,16 @@ reply made up on the spot instead:
 - As a member of a group chat (its turn's prompt says so): one line that names it ("Scout here: …");
   "look it up" reads its `AGENTS.md` first; when the message says "hand over", it @mentions the first other member, who answers after it, both
   reading their `AGENTS.md` first when it says "slowly"; when
-  it says "only <another member>", it calls `nothing_new`, which the chat leaves out.
+  it says "only <another member>", it calls `nothing_new`, which the chat leaves out; "highlight
+  the version" has Scout highlight what it says.
 - "show the screenshot": a turn that writes `screenshot.png` in its folder, reads it, and shows it in the reply.
 - "send the screenshot along the way": a turn that writes `screenshot.png`, sends it to the user
   with `send_to_user`, runs the tests and ends with a short reply.
+- "highlight the version": a turn that says what it deploys, highlights words of the reply it ends
+  with through `highlight_for_user` and writes that reply. A bot does it too. "highlight the plan"
+  highlights all of a long reply, with paragraphs, a list, code and a quote. "highlight it" has it
+  highlight what it said before the call. "highlight with {…}" calls the tool with that JSON and
+  ends with what it answers.
 - "show the logo": a turn that writes `logo.svg` in its folder and shows it in the reply.
 - "point at the files": a turn that writes `lib/greeting.py` and `lib/__init__.py` and reads a
   style guide it keeps in the system's temporary folder, and answers with links to them and their
@@ -146,7 +152,8 @@ takes a prompt steered into a running turn after the turn's next tool call, and 
 asked. A steer with "too late" is refused once the turn has ended, as Codex refuses one that comes
 as its turn ends; "look over greet.py until I write" goes on until there is one. There "run greet.py" asks before each of the two under the `untrusted` approval
 policy, "which color" asks its question, "plan the hello" presents a plan and carries it out when
-told to implement it, "ask an agent" starts an agent, whose work comes as a thread of its own, and
+told to implement it, "highlight the version" highlights words of the reply it ends with, "ask an
+agent" starts an agent, whose work comes as a thread of its own, and
 "hit the limit" is stopped by the usage limit.
 
 Asked for its login and the limits of its plan (`initialize` and `get_usage` for Claude Code,
@@ -963,6 +970,12 @@ def title_answer(prompt):
         title = "Screenshot of the Landing Page"
     if "send the screenshot along the way" in message:
         title = "Screenshot Along the Way"
+    if "highlight the version" in message:
+        title = "Deploy to Production"
+    if "highlight the plan" in message:
+        title = "Move the Staging Database"
+    if "highlight it" in message:
+        title = "Check the Staging Database"
     if "show the logo" in message:
         title = "The New Logo"
     if "point at the files" in message:
@@ -1386,11 +1399,15 @@ def motile_result(tool, arguments, name="motile"):
     """Calls a tool of the MCP server `name` your server gave, `motile` unless told: its answer, and
     whether it is an error."""
     server = json.loads(argument("--mcp-config"))["mcpServers"][name]
+    return mcp_result(server["url"], os.environ.get("MOTILE_MCP_AUTHORIZATION", ""), tool, arguments)
+
+
+def mcp_result(url, authorization, tool, arguments):
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
-               "MCP-Protocol-Version": "2025-06-18", "Authorization": os.environ.get("MOTILE_MCP_AUTHORIZATION", "")}
+               "MCP-Protocol-Version": "2025-06-18", "Authorization": authorization}
 
     def post(body):
-        request = urllib.request.Request(server["url"], data=json.dumps(body).encode(), headers=headers)
+        request = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
         with urllib.request.urlopen(request, timeout=3600) as response:
             return json.loads(response.read() or b"null")
 
@@ -2033,6 +2050,64 @@ def send_the_screenshot_along_the_way():
     command = "npx playwright screenshot http://localhost:3000 screenshot.png"
     turn.tool("Bash", {"command": command, "description": "Take a screenshot"}, "Saved screenshot.png", seconds=0.1)
     call_motile(turn, "send_to_user", {"message": f"The landing page as it looks now:\n\n![The landing page]({path})"})
+    turn.tool("Bash", {"command": "npm test", "description": "Run the tests"}, "12 passed", seconds=0.1)
+    turn.text("The tests pass too.")
+    turn.done()
+
+
+DEPLOYED = ("All three services run **1.4.2** now, and the health checks pass:\n\n"
+            "- `web` took two tries, as its first image didn't build\n"
+            "- The old pods stay up for ten minutes, so `kubectl rollout undo` brings them back at once\n\n"
+            "Nothing else needs you.")
+HIGHLIGHT_DEPLOYED = {"start": "All three services run 1.4.2", "end": "the health checks pass", "where": "upcoming"}
+
+
+def highlight_the_version():
+    turn = Turn("00000000-0000-4000-8000-0000000005c9")
+    turn.tool("Bash", {"command": "npm test", "description": "Run the tests"}, "12 passed", seconds=0.1)
+    call_motile(turn, "highlight_for_user", HIGHLIGHT_DEPLOYED)
+    turn.text(DEPLOYED)
+    turn.done()
+
+
+MOVE_PLAN = """**Before Friday**, move the staging database to the bigger disk. It has 3 days of room left, and every write fails once it is full, sign-ins too.
+
+1. Stop the workers with `kubectl scale deploy/worker --replicas=0`
+2. Take a snapshot, which takes about ten minutes
+3. Resize the disk, then run *both* checks:
+
+```sh
+df -h /var/lib/postgresql
+psql -c "select count(*) from sessions"
+```
+
+> Don't resize before the snapshot is done.
+
+If a check fails, [the runbook](https://example.com/runbook) says how to go back."""
+
+
+def highlight_the_plan():
+    turn = Turn("00000000-0000-4000-8000-0000000005d1")
+    call_motile(turn, "highlight_for_user", {"start": "Before Friday, move the staging", "end": "says how to go back.",
+                                             "where": "upcoming"})
+    turn.text(MOVE_PLAN)
+    turn.done()
+
+
+def highlight_with():
+    """Calls `highlight_for_user` with the JSON in the message and ends with what it answers."""
+    asked = json.loads(re.search(r"highlight with (\{.*\})", prompt_now[0], re.IGNORECASE).group(1))
+    turn = Turn("00000000-0000-4000-8000-0000000005d2")
+    turn.text("It is up. It is up, and done.")
+    answered = call_motile(turn, "highlight_for_user", asked)
+    turn.text(f"The tool says: {json.dumps(answered)}")
+    turn.done()
+
+
+def highlight_it():
+    turn = Turn("00000000-0000-4000-8000-0000000005d0")
+    turn.text("The staging database runs out of space on **Friday**. I'll run the tests next.")
+    call_motile(turn, "highlight_for_user", {"start": "The staging database runs", "end": "on Friday."})
     turn.tool("Bash", {"command": "npm test", "description": "Run the tests"}, "12 passed", seconds=0.1)
     turn.text("The tests pass too.")
     turn.done()
@@ -2706,6 +2781,16 @@ class Codex:
         self.edit("/srv/api/hello.py", "add", 'def hello():\n    print("Hello!")\n')
         self.text(f"`hello()` is in place. I worked in {params['collaborationMode']['mode']} mode.")
 
+    def highlight_the_version(self, params):
+        call = self.item("mcpToolCall", server="motile", tool="highlight_for_user", arguments=HIGHLIGHT_DEPLOYED)
+        self.notify("item/started", item=dict(call, status="inProgress"))
+        self.pause(0.05)
+        server = self.thread["config"]["mcp_servers"]["motile"]
+        text, _ = mcp_result(server["url"], server["http_headers"]["Authorization"], "highlight_for_user", HIGHLIGHT_DEPLOYED)
+        answer = {"content": [{"type": "text", "text": text}]}
+        self.notify("item/completed", item=dict(call, status="completed", result=answer))
+        self.text(DEPLOYED)
+
     def long_reply(self, params):
         self.text("Here is the whole change.\n\n" + "A line of the change.\n" * 400)
 
@@ -2771,6 +2856,7 @@ class Codex:
         "plan the hello": plan_hello,
         "implement the plan": implement,
         "ask an agent": ask_an_agent,
+        "highlight the version": highlight_the_version,
         "long reply with a lot of code": long_reply,
         "hit the limit": hit_the_limit,
         "lose the sign-in": lose_the_sign_in,
@@ -3190,6 +3276,10 @@ SCRIPTED = {
     "change the settings": change_the_settings,
     "show the screenshot": show_screenshot,
     "send the screenshot along the way": send_the_screenshot_along_the_way,
+    "highlight the version": highlight_the_version,
+    "highlight the plan": highlight_the_plan,
+    "highlight it": highlight_it,
+    "highlight with": highlight_with,
     "show the logo": show_the_logo,
     "point at the files": point_at_the_files,
     "try every tool": try_every_tool,
@@ -3439,6 +3529,9 @@ def answer_in_group(turn, name, message):
     elif "look it up" in text:
         turn.tool("Read", {"file_path": os.path.join(os.getcwd(), "AGENTS.md")}, "You are a bot.")
         turn.text(f"{name} here: I looked it up, my instructions say I watch the deploys.")
+    elif "highlight the version" in text and name == "Scout":
+        call_motile(turn, "highlight_for_user", HIGHLIGHT_DEPLOYED)
+        turn.text(f"{name} here: it's deployed. {DEPLOYED}")
     elif "at length" in text:
         turn.text(f"{name} here: the deploys from this morning all went out fine, but the second one built twice "
                   "as slowly as usual, so I'll keep an eye on its cache.")
@@ -3537,6 +3630,9 @@ def answer_as_bot(message):
         save_page(turn, said)
     elif "use the screen" in said:
         use_the_screen(turn, said)
+    elif "highlight the version" in said:
+        call_motile(turn, "highlight_for_user", HIGHLIGHT_DEPLOYED)
+        turn.text(DEPLOYED)
     elif "how the deploys are going" in said:
         turn.text("All three deploys went out fine this morning, the last one at 9:02.")
     elif "work for a while" in said:

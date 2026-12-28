@@ -131,7 +131,7 @@ object Typesetter {
     const val LIST_INDENT = 22f
     /** How far in a list item's marker stands from where its list starts. */
     const val MARKER_INDENT = 4f
-    private const val QUOTE_INDENT = 14f
+    const val QUOTE_INDENT = 14f
 
     /**
      * A reply is cut into rows, and its rows are as far apart as its paragraphs: a paragraph after
@@ -177,6 +177,9 @@ object Typesetter {
             if (link.start < 0 || link.length <= 0 || end > text.length) continue
             if (chips.any { it.start < end && link.start < it.end }) continue
             addLink(builder, link.url, moved(link.start), moved(end), palette)
+        }
+        for (words in message.highlights) {
+            if (words.end <= text.length) builder.addStringAnnotation(TextMarks.highlight, words.id, moved(words.start), moved(words.end))
         }
         return builder.toAnnotatedString()
     }
@@ -425,6 +428,9 @@ object Typesetter {
         for (chip in source.chips) {
             if (!valid(chip.start, chip.length)) continue
             styleChip(builder, chip, text.substring(chip.start, chip.end), chip.start, palette, botID)
+        }
+        for (words in source.highlights) {
+            if (words.end <= length) builder.addStringAnnotation(TextMarks.highlight, words.id, words.start, words.end)
         }
         return blocks(source, builder.toAnnotatedString(), look)
     }

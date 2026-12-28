@@ -6,10 +6,11 @@ use std::ops::Range;
 
 use linkify::{LinkFinder, LinkKind};
 use pulldown_cmark::{
-    Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeWithOffset,
+    Alignment, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeWithOffset,
 };
 use serde::{Deserialize, Serialize};
 
+use motile_protocol::media::Bracketed;
 use motile_protocol::thread_links;
 use motile_protocol::wire::PointedFile;
 
@@ -18,6 +19,7 @@ use super::highlight::Spans;
 use super::memory_links;
 use super::rows::{ChipFile, ChipThread, SkillChip, mention_chips};
 use crate::bots::groups::MemberView;
+use crate::highlights::Mark;
 
 /// A prose block is closed at the next top-level boundary once it is this long, so that no
 /// single row of the transcript is expensive to lay out.
@@ -62,6 +64,9 @@ pub struct Prose {
     /// points at.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chips: Vec<SkillChip>,
+    /// The words of it that are highlighted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub highlights: Vec<Mark>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -117,6 +122,56 @@ pub enum ParaKind {
     },
 }
 
+/// Where a stretch of a block's text was written.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Source {
+    /// Where it is in the block's text, in UTF-16 units.
+    pub start: u32,
+    pub len: u32,
+    /// Where it is in the Markdown, in bytes.
+    pub from: u32,
+    pub to: u32,
+    /// It reads as it was written, character by character.
+    pub exact: bool,
+}
+
+/// Where the text of the event being read was written: from which byte of the text on, and the bytes
+/// of the Markdown.
+#[derive(Default)]
+struct Written {
+    parts: Vec<(usize, Range<usize>)>,
+    len: usize,
+}
+
+impl Written {
+    fn add(&mut self, len: usize, range: Range<usize>) {
+        self.parts.push((self.len, range));
+        self.len += len;
+    }
+
+    /// The sources of `text`, which is what is at `at` of the event's text and at `start` of the block's.
+    fn sources(&self, at: usize, text: &str, start: u32) -> Vec<Source> {
+        let mut sources = Vec::with_capacity(1);
+        for (index, (first, range)) in self.parts.iter().enumerate() {
+            let last = self.parts.get(index + 1).map_or(self.len, |(next, _)| *next);
+            let (from, to) = (at.max(*first), (at + text.len()).min(last));
+            if from >= to {
+                continue;
+            }
+            let exact = last - first == range.len();
+            let written = if exact { range.start + from - first..range.start + to - first } else { range.clone() };
+            sources.push(Source {
+                start: start + utf16_len(&text[..from - at]),
+                len: utf16_len(&text[from - at..to - at]),
+                from: written.start as u32,
+                to: written.end as u32,
+                exact,
+            });
+        }
+        sources
+    }
+}
+
 struct List {
     next_number: Option<u64>,
 }
@@ -132,6 +187,7 @@ struct Table {
 struct CodeBlock {
     language: String,
     code: String,
+    sources: Vec<Source>,
     top_level: bool,
     closed: bool,
 }
@@ -166,7 +222,11 @@ struct Builder<'a> {
     /// Shown images waiting for the text around them to end.
     images: Vec<(String, String)>,
     blocks: Vec<Block>,
+    /// Where the text of each block was written.
+    block_sources: Vec<Vec<Source>>,
     prose: Prose,
+    sources: Vec<Source>,
+    written: Written,
     /// The length of `prose.text` in UTF-16 units.
     length: u32,
     open_para: Option<(u32, ParaKind)>,
@@ -207,35 +267,93 @@ pub fn parse_memory(markdown: &str) -> Vec<Block> {
         }
         builder.event(event);
     }
-    builder.finish()
+    builder.finish().0
 }
 
 /// Like `parse`, for a thread's reply: the images that point at one of `shown` are blocks of their
 /// own, and the links and code that point at one of the `files` the server found are chips.
 pub fn parse_in(markdown: &str, shown: &[&str], files: &[PointedFile]) -> Vec<Block> {
-    read(markdown, Builder { shown, files, ..Builder::default() })
+    read(markdown, Builder { shown, files, ..Builder::default() }).0
+}
+
+/// Where the text of each block `parse_in` gives was written.
+pub fn sources_in(markdown: &str, shown: &[&str], files: &[PointedFile]) -> Vec<Vec<Source>> {
+    read(markdown, Builder { shown, files, ..Builder::default() }).1
 }
 
 /// Like `parse_in`, for a thought, which shows in one box: all of it is one prose, its code too.
 pub fn parse_whole(markdown: &str, files: &[PointedFile]) -> Prose {
-    match read(markdown, Builder { files, whole: true, ..Builder::default() }).pop() {
+    match read(markdown, Builder { files, whole: true, ..Builder::default() }).0.pop() {
         Some(Block::Prose(prose)) => prose,
         _ => Prose::default(),
     }
 }
 
-fn read(markdown: &str, mut builder: Builder) -> Vec<Block> {
+fn read(markdown: &str, mut builder: Builder) -> (Vec<Block>, Vec<Vec<Source>>) {
     let paths: Vec<String> = builder.files.iter().map(|file| file.path.clone()).collect();
     builder.parents = file_links::parents(&paths);
-    let markdown = motile_protocol::media::bracket_spaced_images(markdown);
-    let markdown = markdown.as_ref();
-    for (event, range) in TextMergeWithOffset::new(Parser::new_ext(markdown, OPTIONS).into_offset_iter()) {
+    let bracketed = Bracketed::new(markdown);
+    let markdown = bracketed.text.as_ref();
+    let mut texts = Texts::default();
+    for (event, range) in Parser::new_ext(markdown, OPTIONS).into_offset_iter() {
+        let written = bracketed.written(range.clone());
+        let event = match event {
+            Event::Text(text) => {
+                builder.written.add(text.len(), written);
+                texts.add(text);
+                continue;
+            }
+            event => event,
+        };
+        if let Some(text) = texts.take() {
+            builder.event(Event::Text(text));
+        }
+        builder.written = Written::default();
+        let written = match &event {
+            Event::Code(code) => motile_protocol::highlights::inside(code, &markdown[range.clone()], written),
+            _ => written,
+        };
+        let len = match &event {
+            Event::Code(text) | Event::InlineMath(text) | Event::DisplayMath(text) => text.len(),
+            Event::InlineHtml(text) | Event::Html(text) => text.len(),
+            _ => 0,
+        };
+        builder.written.add(len, written);
         if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) = &event {
             builder.fence_closed = has_closing_fence(&markdown[range.clone()]);
         }
         builder.event(motile_protocol::file_links::as_written(event, &markdown[range]));
+        builder.written = Written::default();
+    }
+    if let Some(text) = texts.take() {
+        builder.event(Event::Text(text));
     }
     builder.finish()
+}
+
+/// Text events that follow each other, as one.
+#[derive(Default)]
+struct Texts<'a> {
+    only: Option<CowStr<'a>>,
+    joined: String,
+}
+
+impl<'a> Texts<'a> {
+    fn add(&mut self, text: CowStr<'a>) {
+        if self.only.is_none() && self.joined.is_empty() {
+            self.only = Some(text);
+            return;
+        }
+        if let Some(first) = self.only.take() {
+            self.joined.push_str(&first);
+        }
+        self.joined.push_str(&text);
+    }
+
+    fn take(&mut self) -> Option<CowStr<'a>> {
+        let joined = || Some(CowStr::from(std::mem::take(&mut self.joined))).filter(|joined| !joined.is_empty());
+        self.only.take().or_else(joined)
+    }
 }
 
 /// Whether a fenced code block, as written, ends with the fence that closes it.
@@ -337,8 +455,15 @@ impl Builder<'_> {
         }
     }
 
-    /// Pushes text with the web addresses written out in it as links.
+    /// Pushes the event's text.
+    fn push_written(&mut self, text: &str, style: u32) {
+        self.sources.extend(self.written.sources(0, text, self.length));
+        self.push_text(text, style);
+    }
+
+    /// Pushes the event's text with the web addresses written out in it as links.
     fn push_linked(&mut self, text: &str, style: u32) {
+        self.sources.extend(self.written.sources(0, text, self.length));
         if !self.links.is_empty() {
             self.push_text(text, style);
             return;
@@ -352,6 +477,30 @@ impl Builder<'_> {
             seen = url.end;
         }
         self.push_text(&text[seen..], style);
+    }
+
+    /// What the event wrote shows as the text from `start` on, whatever it says.
+    fn stands_for(&mut self, start: u32) {
+        let (Some((_, first)), len) = (self.written.parts.first(), self.length - start) else { return };
+        self.sources.push(Source { start, len, from: first.start as u32, to: first.end as u32, exact: false });
+    }
+
+    fn push_block(&mut self, block: Block, sources: Vec<Source>) {
+        self.blocks.push(block);
+        self.block_sources.push(sources);
+    }
+
+    /// Takes the styles and the sources off what is past the end of the text.
+    fn trim_marks(&mut self) {
+        let length = self.length;
+        self.prose.runs.retain_mut(|run| {
+            run[1] = run[1].min(length.saturating_sub(run[0]));
+            run[1] > 0
+        });
+        self.sources.retain_mut(|source| {
+            source.len = source.len.min(length.saturating_sub(source.start));
+            source.len > 0
+        });
     }
 
     fn para_kind(&mut self) -> ParaKind {
@@ -437,11 +586,7 @@ impl Builder<'_> {
             self.prose.text.pop();
             self.length -= last.len_utf16() as u32;
         }
-        let length = self.length;
-        self.prose.runs.retain_mut(|run| {
-            run[1] = run[1].min(length.saturating_sub(run[0]));
-            run[1] > 0
-        });
+        self.trim_marks();
     }
 
     /// Ends the prose here and puts the shown images after it. A table is finished first.
@@ -451,7 +596,7 @@ impl Builder<'_> {
         }
         self.flush_prose();
         let images = std::mem::take(&mut self.images);
-        self.blocks.extend(images.into_iter().map(|(src, alt)| Block::Image { src, alt }));
+        images.into_iter().for_each(|(src, alt)| self.push_block(Block::Image { src, alt }, Vec::new()));
     }
 
     /// Ends the prose block here if it has grown long and nothing is open around it.
@@ -466,7 +611,7 @@ impl Builder<'_> {
         if self.prose.text.is_empty() {
             return;
         }
-        let mut prose = std::mem::take(&mut self.prose);
+        let (mut prose, sources) = (std::mem::take(&mut self.prose), std::mem::take(&mut self.sources));
         self.length = 0;
         // The last paragraph needs no line break after it.
         if prose.text.ends_with('\n') {
@@ -475,13 +620,16 @@ impl Builder<'_> {
                 last.len -= 1;
             }
         }
-        self.blocks.push(Block::Prose(prose));
+        self.push_block(Block::Prose(prose), sources);
     }
 
     fn event(&mut self, event: Event) {
         if let Some(code) = &mut self.code {
             match event {
-                Event::Text(text) => code.code.push_str(&text),
+                Event::Text(text) => {
+                    code.sources.extend(self.written.sources(0, &text, utf16_len(&code.code)));
+                    code.code.push_str(&text);
+                }
                 Event::End(TagEnd::CodeBlock) => self.end_code_block(),
                 _ => {}
             }
@@ -510,12 +658,12 @@ impl Builder<'_> {
                 } else if urls(&text).first().is_some_and(|url| url.len() == text.len()) {
                     self.push_linked(&text, CODE);
                 } else {
-                    self.push_text(&text, CODE);
+                    self.push_written(&text, CODE);
                 }
             }
             Event::InlineMath(text) | Event::DisplayMath(text) | Event::InlineHtml(text) | Event::Html(text) => {
                 self.ensure_open();
-                self.push_text(&text, 0);
+                self.push_written(&text, 0);
             }
             // A single line break in a chat message is meant as one.
             Event::SoftBreak | Event::HardBreak => {
@@ -570,7 +718,7 @@ impl Builder<'_> {
                     self.flush_prose();
                 }
                 let closed = std::mem::take(&mut self.fence_closed);
-                self.code = Some(CodeBlock { language, code: String::new(), top_level, closed });
+                self.code = Some(CodeBlock { language, code: String::new(), sources: Vec::new(), top_level, closed });
             }
             Tag::List(first) => {
                 self.close();
@@ -689,6 +837,7 @@ impl Builder<'_> {
                         if label != self.prose.text[from..] {
                             self.cut(start + 1, from);
                             self.push_plain(&label);
+                            self.stands_for(start);
                         }
                         let len = self.length - start;
                         let written = thread_links::link(server, thread_id, &title);
@@ -747,6 +896,7 @@ impl Builder<'_> {
         let label = file_links::label(&file, &self.parents);
         self.push_plain(&CHIP_ROOM.to_string());
         self.push_text(&label, 0);
+        self.stands_for(start);
         let len = self.length - start;
         let name = file.path.clone();
         self.prose.chips.push(SkillChip {
@@ -769,10 +919,7 @@ impl Builder<'_> {
     fn cut(&mut self, start: u32, from: usize) {
         self.prose.text.truncate(from);
         self.length = start;
-        self.prose.runs.retain_mut(|run| {
-            run[1] = run[1].min(start.saturating_sub(run[0]));
-            run[1] > 0
-        });
+        self.trim_marks();
     }
 
     fn end_code_block(&mut self) {
@@ -781,11 +928,11 @@ impl Builder<'_> {
             block.code.pop();
         }
         if block.top_level && motile_openui::fences::holds_program(&block.language) {
-            self.blocks.push(Block::Ui { code: block.code, closed: block.closed });
+            self.push_block(Block::Ui { code: block.code, closed: block.closed }, Vec::new());
             return;
         }
         if block.top_level {
-            self.blocks.push(Block::Code { language: block.language, code: block.code });
+            self.push_block(Block::Code { language: block.language, code: block.code }, block.sources);
             return;
         }
         // An item that starts with code still shows its marker, on a line of its own.
@@ -796,16 +943,19 @@ impl Builder<'_> {
         let depth = self.lists.len() as u8 + self.quotes;
         let code = block.code.clone();
         self.open(ParaKind::Pre { depth, language: block.language, code, spans: None });
+        let start = self.length;
         self.push_plain(&block.code.replace('\n', "\u{2028}"));
+        self.sources.extend(block.sources.into_iter().map(|source| Source { start: start + source.start, ..source }));
+        self.trim_marks();
         self.close();
     }
 
-    fn finish(mut self) -> Vec<Block> {
+    fn finish(mut self) -> (Vec<Block>, Vec<Vec<Source>>) {
         // A code block still being streamed has no closing fence yet.
         self.end_code_block();
         self.flush_prose();
         self.place_images();
-        self.blocks
+        (self.blocks, self.block_sources)
     }
 }
 

@@ -8,7 +8,7 @@ mod bots;
 mod card;
 mod dictation;
 mod drag;
-mod footer;
+pub mod footer;
 mod list;
 mod rows;
 mod search;

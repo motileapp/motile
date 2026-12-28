@@ -132,7 +132,7 @@ mod tests {
     use std::path::Path;
 
     use motile_protocol::wire::Item;
-    use rusqlite::Connection;
+    use rusqlite::{Connection, params};
 
     use super::*;
     use crate::store::MIGRATIONS;
@@ -162,6 +162,14 @@ mod tests {
         let connection = Connection::open(path).unwrap();
         connection.pragma_update(None, "foreign_keys", true).unwrap();
         connection
+    }
+
+    /// Writes an item as the versions before the tables did.
+    fn write_as_older(connection: &Connection, thread: &str, item: &Item) {
+        let write = "INSERT INTO items (thread_id, id, seq, rev, payload) VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(thread_id, id) DO UPDATE SET rev = excluded.rev, payload = excluded.payload";
+        let payload = serde_json::to_string(item).unwrap();
+        connection.execute(write, params![thread, item.id, item.seq as i64, item.rev as i64, payload]).unwrap();
     }
 
     fn add_thread(connection: &Connection, id: &str) {
@@ -222,7 +230,7 @@ mod tests {
             for thread in 0..8 {
                 add_thread(&older, &format!("t{thread}"));
                 for _ in 0..12 {
-                    Store::write_item(&older, &format!("t{thread}"), &random_item(&mut random)).unwrap();
+                    write_as_older(&older, &format!("t{thread}"), &random_item(&mut random));
                 }
             }
             drop(older);
@@ -251,7 +259,7 @@ mod tests {
                         let older = older_version(&path);
                         add_thread(&older, &thread);
                         for _ in 0..6 {
-                            Store::write_item(&older, &thread, &random_item(&mut random)).unwrap();
+                            write_as_older(&older, &thread, &random_item(&mut random));
                         }
                         let gone = format!("t{}", random.below(8));
                         older.execute("DELETE FROM threads WHERE id = ?1", [gone]).unwrap();
@@ -286,7 +294,7 @@ mod tests {
         let files = 3 * BATCH_FOUND as u64;
         let last = format!("{}.png", files - 1);
         for file in 0..files {
-            Store::write_item(&older, "t", &item(&format!("i{file}"), file, &[file])).unwrap();
+            write_as_older(&older, "t", &item(&format!("i{file}"), file, &[file]));
         }
         drop(older);
 

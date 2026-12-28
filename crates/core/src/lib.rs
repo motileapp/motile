@@ -24,6 +24,7 @@ pub mod follow;
 pub mod gallery;
 pub mod gateway;
 pub mod git;
+pub mod highlights;
 pub mod keybindings;
 pub mod limits;
 pub mod linear;

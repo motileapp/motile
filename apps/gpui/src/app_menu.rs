@@ -184,7 +184,7 @@ fn on_window<A: Action + Clone>(cx: &mut App, run: impl Fn(&A, &mut Window, &mut
 }
 
 /// The commands the menus run, whose keys they show.
-const COMMANDS: [&str; 34] = [
+const COMMANDS: [&str; 35] = [
     "settings.open",
     "window.new",
     "usage.open",
@@ -202,6 +202,7 @@ const COMMANDS: [&str; 34] = [
     "rightPanel.diff",
     "rightPanel.files",
     "rightPanel.agents",
+    "rightPanel.highlights",
     "rightPanel.sideChat",
     "rightPanel.pullRequest",
     "rightPanel.pullRequests",
@@ -454,6 +455,7 @@ fn menus(state: &State) -> Vec<Menu> {
                 item("Show Changes", "rightPanel.diff").disabled(!state.shows_changes),
                 item("Show Files", "rightPanel.files").disabled(!state.shows_files),
                 item("Show Agents", "rightPanel.agents").disabled(!state.panel_available),
+                item("Show Highlights", "rightPanel.highlights").disabled(!state.panel_available),
                 item("Show Pull Request", "rightPanel.pullRequest").disabled(!state.shows_pull_request),
                 item("Show All Pull Requests", "rightPanel.pullRequests").disabled(!state.shows_pull_requests),
                 item("Show GitHub Actions", "rightPanel.actions").disabled(!state.shows_actions),

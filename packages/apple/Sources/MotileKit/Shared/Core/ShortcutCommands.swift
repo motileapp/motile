@@ -207,9 +207,14 @@ extension AppStore {
         case "rightPanel.diff":
             guard folderUnavailable == nil, panelTarget?.repository == true else { return false }
             rightPanel.showDiff()
-        case "rightPanel.files", "rightPanel.agents", "rightPanel.media":
+        case "rightPanel.files", "rightPanel.agents", "rightPanel.highlights", "rightPanel.media":
             guard (command == "rightPanel.files" ? folderUnavailable : panelUnavailable) == nil else { return false }
-            rightPanel.open(command == "rightPanel.files" ? .files : command == "rightPanel.agents" ? .agents : .media)
+            switch command {
+            case "rightPanel.files": rightPanel.open(.files)
+            case "rightPanel.agents": rightPanel.open(.agents)
+            case "rightPanel.highlights": rightPanel.open(.highlights)
+            default: rightPanel.open(.media)
+            }
         case "rightPanel.screen":
             guard showsScreen else { return false }
             rightPanel.open(.screen)

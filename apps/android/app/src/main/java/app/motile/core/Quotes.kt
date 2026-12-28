@@ -82,7 +82,7 @@ fun AppStore.reply(toRow: String) {
     core.send("reply_link", mapOf("thread_id" to threadID, "row_id" to toRow), ::appendToDraft)
 }
 
-private fun AppStore.appendToDraft(result: Result<JSON>) {
+internal fun AppStore.appendToDraft(result: Result<JSON>) {
     val answer = result.getOrNull() ?: return alert(result)
     val key = composerKey(ComposerScope.Main)
     val draft = written(key)

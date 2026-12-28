@@ -17,8 +17,8 @@ use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{LINK_ALPN, LinkReply, LinkRequest};
 use motile_protocol::voice::ModelAction;
 use motile_protocol::wire::{
-    Actor, ClientRecord, ConnectionPath, ItemKind, Message, Request, RestartWhen, RoutineChange, ServerUpdate,
-    ToolStatus, WriterPurpose,
+    Actor, ClientRecord, ConnectionPath, Highlight, ItemKind, Message, Request, RestartWhen, RoutineChange,
+    ServerUpdate, ToolStatus, WriterPurpose,
 };
 use motile_protocol::{ALPN, PACKED_ALPN, RESTARTING_CLOSE, error_text, now};
 use tokio::io::AsyncReadExt;
@@ -446,6 +446,17 @@ impl Server {
                 hub.send(thread_id, new_thread.map(|new| *new), message)
                     .await
                     .map(|thread_id| Message::Sent { thread_id })
+            }
+            Request::ThreadHighlights { thread_id, before, count } => {
+                hub.thread_highlights(&thread_id, before, count).await
+            }
+            Request::AddHighlight { thread_id, item_id, highlight_id, start, end, replaces } => {
+                let by = Actor::device(&caller.device);
+                let highlight = Highlight { id: highlight_id, start, end, by, at: now() };
+                hub.add_highlight(&thread_id, &item_id, highlight, &replaces).await.map(|_| Message::Ok)
+            }
+            Request::RemoveHighlight { thread_id, item_id, highlight_id } => {
+                hub.remove_highlight(&thread_id, &item_id, &highlight_id).await.map(|_| Message::Ok)
             }
             Request::SetUi { thread_id, item_id, block, state } => {
                 hub.set_ui(&thread_id, &item_id, block, state).await.map(|_| Message::Ok)

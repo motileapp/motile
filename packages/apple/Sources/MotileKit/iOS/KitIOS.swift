@@ -574,6 +574,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
     var onSideChat: ((String) -> Void)?
+    var onHighlight: ((HighlightChange) -> Void)?
     /// In a program, a selection started here makes the program's other texts let go of theirs.
     var inProgram = false {
         didSet {
@@ -584,6 +585,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
     private var tables: [TableView] = []
     private let press = UILongPressGestureRecognizer()
     private let pressAlongside = Alongside()
+    private let highlightMenu = HighlightMenuPresenter()
     /// Where the finger came down, in the window, when, and what was selected then; nil once it
     /// moved away or lifted.
     private var touchedAt: (point: CGPoint, time: TimeInterval, selection: NSRange)?
@@ -592,8 +594,9 @@ final class RowTextView: UITextView, UITextViewDelegate {
     /// A press held this long selects, or brings up a web link's menu: it isn't a tap.
     private static let longestTap: TimeInterval = 0.5
 
-    static func make(wraps: Bool = true, trimsLineRoom: Bool = true) -> RowTextView {
+    static func make(wraps: Bool = true, trimsLineRoom: Bool = true, lines: Int = 0) -> RowTextView {
         let system = TextSystem(trimsLineRoom: trimsLineRoom)
+        system.cut(to: lines)
         let view = RowTextView(frame: .zero, textContainer: system.container)
         view.underlinesLinks()
         view.system = system
@@ -671,15 +674,37 @@ final class RowTextView: UITextView, UITextViewDelegate {
         selectedTextRange = nil
     }
 
-    /// A selection's menu starts with Copy, then Quote where the message can be quoted and Side
-    /// Chat where a side chat can start, then the rest of the system's.
+    /// A selection's menu starts with Copy, then Quote where the message can be quoted, Highlight and
+    /// Side Chat where a side chat can start, then the rest of the system's. Highlighted words' starts
+    /// with Remove Highlight.
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-        guard let onQuote, range.length > 0, NSMaxRange(range) <= system.storage.length else { return nil }
-        let words = TextSystem.withLineBreaks(Typesetter.words(of: system.storage.attributedSubstring(from: range).skillsWritten))
-        let copy = UIAction(title: "Copy", image: .symbol(.copy, size: .lg)) { [weak self] _ in self?.copy(nil) }
-        var actions = [copy, quoteAction("Quote", symbol: .quote) { onQuote(words) }]
-        if let onSideChat { actions.append(quoteAction("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
+        guard let actions = actions(on: range) else { return nil }
         return UIMenu(children: actions + Self.withoutCopy(suggestedActions))
+    }
+
+    private func actions(on range: NSRange) -> [UIMenuElement]? {
+        guard let onQuote, range.length > 0, NSMaxRange(range) <= system.storage.length else { return nil }
+        let words = words(in: range)
+        var actions = [
+            UIAction(title: "Copy", image: .symbol(.copy, size: .lg)) { _ in Platform.copy(words) },
+            quoteAction("Quote", symbol: .quote) { onQuote(words) },
+        ]
+        if let onHighlight, let change = system.storage.highlightChange(of: range) {
+            let action = quoteAction(change.title, symbol: change.symbol) { onHighlight(change) }
+            if case .remove = change { actions.insert(action, at: 0) } else { actions.append(action) }
+        }
+        if let onSideChat { actions.append(quoteAction("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
+        return actions
+    }
+
+    private func words(in range: NSRange) -> String {
+        TextSystem.withLineBreaks(Typesetter.words(of: system.storage.attributedSubstring(from: range).skillsWritten))
+    }
+
+    /// The highlight drawn under the point, if any, whose menu a tap brings up.
+    private func highlight(at point: CGPoint) -> NSRange? {
+        guard onHighlight != nil else { return nil }
+        return character(at: point).flatMap(system.storage.highlightRange(at:))
     }
 
     private static func withoutCopy(_ elements: [UIMenuElement]) -> [UIMenuElement] {
@@ -806,10 +831,10 @@ final class RowTextView: UITextView, UITextViewDelegate {
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         guard recognizer === press else { return super.gestureRecognizerShouldBegin(recognizer) }
         let point = recognizer.location(in: self)
-        return link(at: point) != nil || chip(at: point) != nil
+        return link(at: point) != nil || chip(at: point) != nil || highlight(at: point) != nil
     }
 
-    /// Opens the link under the finger as it lifts. The press only begins once the text view's own
+    /// Opens the link under the finger as it lifts, or the highlight's menu. The press only begins once the text view's own
     /// gestures let go of the touch, so it isn't what lights the link.
     @objc private func pressed(_ press: UILongPressGestureRecognizer) {
         guard press.state == .ended else { return }
@@ -817,7 +842,13 @@ final class RowTextView: UITextView, UITextViewDelegate {
         guard let touchedAt, CACurrentMediaTime() - touchedAt.time < Self.longestTap else { return }
         // A hold that selected the words under it isn't a tap.
         guard selectedRange.length == 0 || selectedRange == touchedAt.selection else { return }
-        openLink(at: press.location(in: self))
+        let point = press.location(in: self)
+        guard link(at: point) == nil, chip(at: point) == nil else { return openLink(at: point) }
+        guard let range = highlight(at: point), let actions = actions(on: range) else { return }
+        let glyphs = system.layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let words = system.layout.boundingRect(forGlyphRange: glyphs, in: system.container)
+        let around = words.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
+        highlightMenu.present(UIMenu(children: actions), at: point, around: around, in: self)
     }
 
     /// A finger lights the link or the chip it lands on at once, as the pointer does.
@@ -901,6 +932,26 @@ final class RowTextView: UITextView, UITextViewDelegate {
         let selected = system.storage.attributedSubstring(from: selectedRange)
         UIPasteboard.general.string = TextSystem.withLineBreaks(Typesetter.words(of: selected.skillsWritten))
     }
+}
+
+/// Shows a highlight's menu where it was tapped.
+private final class HighlightMenuPresenter: NSObject, UIEditMenuInteractionDelegate {
+    private lazy var interaction = UIEditMenuInteraction(delegate: self)
+    private var menu: UIMenu?
+    private var words = CGRect.zero
+
+    func present(_ menu: UIMenu, at point: CGPoint, around words: CGRect, in view: UIView) {
+        self.menu = menu
+        self.words = words
+        if interaction.view == nil { view.addInteraction(interaction) }
+        interaction.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
+    }
+
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]
+    ) -> UIMenu? { menu }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect { words }
 }
 
 extension RowTextView: ProgramSelectable {}

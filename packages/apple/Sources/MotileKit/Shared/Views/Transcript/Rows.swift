@@ -888,6 +888,8 @@ extension NSAttributedString.Key {
     static let motileChatLine = NSAttributedString.Key("motile.chatLine")
     /// The paragraph is a code block inside a list or a quote; the value is its `CodeBox`.
     static let motileCode = NSAttributedString.Key("motile.code")
+    /// The marker and the tab a list's item starts with.
+    static let motileListMarker = NSAttributedString.Key("motile.listMarker")
     /// The marker and the tab a list's item that reads from right to left starts with, which are drawn
     /// at the left rather than laid out before its text; the value is how far from the text's left.
     static let motileMarker = NSAttributedString.Key("motile.marker")
@@ -898,6 +900,8 @@ extension NSAttributedString.Key {
     static let motileShellWords = NSAttributedString.Key("motile.shellWords")
     /// Finding in the thread matched the text; the value says whether it is the current match.
     static let motileFound = NSAttributedString.Key("motile.found")
+    /// Highlighted words; the value is the highlight's id.
+    static let motileHighlight = NSAttributedString.Key("motile.highlight")
 }
 
 /// Turns the core's rows into attributed strings. Safe to call from any thread.
@@ -1234,8 +1238,17 @@ enum Typesetter {
     static func message(_ json: JSON, color: PlatformColor = Theme.foreground) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: chat(json.string("text"), color: color))
         link(result, json)
+        highlight(result, json)
         SkillChip.set(json.objects("skills").map(SkillSpan.init(json:)), in: result)
         return result
+    }
+
+    private static func highlight(_ text: NSMutableAttributedString, _ json: JSON) {
+        for mark in json.objects("highlights") {
+            let range = NSRange(location: mark.int("start"), length: mark.int("len"))
+            guard range.location >= 0, range.length > 0, NSMaxRange(range) <= text.length else { continue }
+            text.addAttribute(.motileHighlight, value: mark.string("id"), range: range)
+        }
     }
 
     /// The font of a message's text, which its skills' chips are as tall as.
@@ -1447,6 +1460,7 @@ enum Typesetter {
                 style.tabStops = [NSTextTab(textAlignment: .left, location: style.headIndent)]
                 style.defaultTabInterval = listIndent
                 result.addAttribute(.paragraphStyle, value: style, range: range)
+                if marker > 0 { result.addAttribute(.motileListMarker, value: true, range: NSRange(location: range.location, length: marker)) }
                 if turns { items.append((range, marker)) }
                 if para.int("quote") > 0 {
                     result.addAttribute(.motileQuote, value: NSNumber(value: para.int("quote")), range: range)
@@ -1541,6 +1555,7 @@ enum Typesetter {
             }
         }
 
+        highlight(result, json)
         SkillChip.mark(json.objects("chips").map(SkillSpan.init(json:)), in: result)
         link(result, json)
         makeRoom(aroundCode: codes, in: result)

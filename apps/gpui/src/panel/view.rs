@@ -19,6 +19,7 @@ use super::state::{
 };
 use crate::media::zoom::ZoomableImage;
 use crate::models::{AgentViewExt, duration, elapsed};
+use crate::panel::highlights::{self, HighlightsView};
 use crate::panel::line_comment::{self, LineCommentSheet};
 use crate::panel::linear::LinearView;
 use crate::panel::media::{self, MediaView};
@@ -107,6 +108,7 @@ pub struct RightPanelView {
     ricrac: Option<(TabOf, Entity<RicracView>)>,
     /// The media tab's grid, by the thread it shows.
     media: Option<(String, Entity<MediaView>)>,
+    highlights: Option<(String, Entity<HighlightsView>)>,
     /// The side chat tab that shows.
     side_chat: Option<Entity<SideChatView>>,
     /// The screen tab's picture, while it shows.
@@ -330,6 +332,7 @@ fn launch_rows(store: &Store, target: &PanelTarget) -> Vec<LaunchRow> {
                 PanelTab::Linear => ("linear", linear_title, 0, linear_unavailable.clone()),
                 PanelTab::Ricrac => ("ricrac", ricrac_title, 0, ricrac_unavailable.clone()),
                 PanelTab::Media => ("images", "Media", 0, None),
+                PanelTab::Highlights => ("highlighter", "Highlights", 0, None),
                 PanelTab::Screen => {
                     let connected = store.server(Some(&target.server_id)).is_some_and(|server| server.connected());
                     ("monitor", "Screen", 0, (!connected).then(|| "Your server isn't connected.".to_string()))
@@ -408,6 +411,7 @@ impl RightPanelView {
             linear: None,
             ricrac: None,
             media: None,
+            highlights: None,
             side_chat: None,
             screen: None,
             memories: HashMap::new(),
@@ -1811,6 +1815,23 @@ impl RightPanelView {
         div().size_full().child(view).into_any_element()
     }
 
+    /// The thread's highlights, or what a draft says of them.
+    fn highlights_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(thread_id) = self.store.read(cx).panel_target().and_then(|target| target.thread_id) else {
+            return Self::message(highlights::EMPTY, false, cx);
+        };
+        let view = match &self.highlights {
+            Some((shown, view)) if *shown == thread_id => view.clone(),
+            _ => {
+                let store = self.store.clone();
+                let view = cx.new(|cx| HighlightsView::new(store, thread_id.clone(), cx));
+                self.highlights = Some((thread_id, view.clone()));
+                view
+            }
+        };
+        div().size_full().child(view).into_any_element()
+    }
+
     /// The thread's server's screen, under a bar with its name and the buttons that take it
     /// elsewhere.
     fn screen_tab(&mut self, target: &PanelTarget, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2071,6 +2092,9 @@ impl RightPanelView {
         }
         if active != Some(PanelTab::Media) {
             self.media = None;
+        }
+        if active != Some(PanelTab::Highlights) {
+            self.highlights = None;
         }
         self.memories.retain(|bot_id, _| store.bot(bot_id).is_some());
         let side_chat = active.as_ref().and_then(PanelTab::side_chat);
@@ -2696,6 +2720,8 @@ impl Render for RightPanelView {
             self.agents_surface(cx)
         } else if active == Some(PanelTab::Media) && target.is_some() {
             self.media_tab(cx)
+        } else if active == Some(PanelTab::Highlights) && target.is_some() {
+            self.highlights_tab(cx)
         } else if let Some(target) = target.as_ref().filter(|_| active == Some(PanelTab::Screen)) {
             self.screen_tab(target, window, cx)
         } else if let Some(thread_id) = side_chat.filter(|_| target.is_some()) {
@@ -2714,6 +2740,7 @@ impl Render for RightPanelView {
                 Some(PanelTab::Change { turn, path }) => self.change_surface(&target, &turn, &path, None, window, cx),
                 Some(PanelTab::Agents) => self.agents_surface(cx),
                 Some(PanelTab::Media) => self.media_tab(cx),
+                Some(PanelTab::Highlights) => self.highlights_tab(cx),
                 Some(PanelTab::Screen) => self.screen_tab(&target, window, cx),
                 Some(PanelTab::Memory | PanelTab::Routines | PanelTab::Pages | PanelTab::Chat) => {
                     Self::message("Only a bot has these.", false, cx)

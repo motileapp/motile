@@ -142,6 +142,7 @@ mod tests {
             parent: None,
             actor: Default::default(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind,
         }
     }
@@ -241,6 +242,7 @@ mod tests {
             parent: None,
             actor: Default::default(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind,
         }
     }

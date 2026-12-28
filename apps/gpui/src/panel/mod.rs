@@ -5,6 +5,7 @@ pub mod actions;
 pub mod bot;
 pub mod code_find;
 pub mod code_view;
+pub mod highlights;
 pub mod line_comment;
 pub mod linear;
 pub mod media;

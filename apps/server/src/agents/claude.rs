@@ -1158,6 +1158,7 @@ mod tests {
             parent: None,
             actor: Default::default(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind: ItemKind::Tool {
                 call: motile_protocol::wire::ToolCall {
                     id: id.into(),
@@ -1807,7 +1808,7 @@ mod tests {
         assert!(pointed.contains("read the motile tool openui_guide"));
         assert!(!pointed.contains("## Component Signatures"));
         let windows = if cfg!(windows) { super::super::ON_WINDOWS.len() } else { 0 };
-        assert!(pointed.len() - windows < 5 * 1024, "{} bytes", pointed.len());
+        assert!(pointed.len() - windows < 5 * 1024 + 256, "{} bytes", pointed.len());
 
         let taught = super::super::instructions(&turn(None));
         assert!(!taught.contains("openui_guide") && !taught.contains("start_agent"));

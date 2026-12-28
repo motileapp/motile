@@ -336,10 +336,22 @@ class TextLink(val start: Int, val length: Int, val url: String) {
     constructor(json: JSON) : this(json.int("start"), json.int("len"), json.string("url"))
 }
 
+/** Words of a row's text that lie in the highlight `id`. */
+class HighlightSpan(val start: Int, val end: Int, val id: String) {
+    companion object {
+        fun of(json: JSON): List<HighlightSpan> = json.objects("highlights")
+            .map { HighlightSpan(it.int("start"), it.int("start") + it.int("len"), it.string("id")) }
+            .filter { it.start >= 0 && it.end > it.start }
+    }
+}
+
 /** A message's text, its links and the skills it starts, which show as chips; in a group chat, `botID` is the member that wrote it. */
-class MessageText(val text: String, val links: List<TextLink>, val skills: List<SkillSpan>, muted: Boolean, val botID: String? = null) {
+class MessageText(
+    val text: String, val links: List<TextLink>, val skills: List<SkillSpan>, muted: Boolean, val botID: String? = null,
+    val highlights: List<HighlightSpan> = emptyList(),
+) {
     constructor(json: JSON, muted: Boolean, botID: String? = null) : this(
-        json.string("text"), json.objects("links").map(::TextLink), json.objects("skills").map(::SkillSpan), muted, botID,
+        json.string("text"), json.objects("links").map(::TextLink), json.objects("skills").map(::SkillSpan), muted, botID, HighlightSpan.of(json),
     )
 
     /** Opens the attached file at a place among the message's, as the row that shows it does. */
@@ -451,6 +463,8 @@ class ProseSource(json: JSON) {
         val start = places.start(link.start)
         TextLink(start, places.end(link.start + link.length) - start, link.url)
     }
+
+    val highlights: List<HighlightSpan> = HighlightSpan.of(json).map { HighlightSpan(places.start(it.start), places.end(it.end), it.id) }
 
     /** The threads' and files' chips where they are in the core's text, which copying gives as they are written. */
     private val writtenChips: List<SkillSpan> = json.objects("chips").map(::SkillSpan)
@@ -948,6 +962,8 @@ object TextMarks {
     val all = listOf(code, skill, thread, file, quote, reply, model, server, member, attachedImage, attachedVideo, attachedFile)
     /** The marks of mentions, which open their cards. */
     val mentions = listOf(model, server, member)
+    /** Highlighted words, with the highlight's id. */
+    const val highlight = "motile.highlight"
     /** A chip's text as it is written, which copying gives instead of the chip. */
     const val written = "motile.written"
 

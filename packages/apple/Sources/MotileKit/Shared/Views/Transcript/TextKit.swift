@@ -274,7 +274,8 @@ final class DecoratingLayoutManager: NSLayoutManager {
             drawInlineCode(range, at: origin)
         }
 
-        drawFound(in: characters, storage: storage, at: origin)
+        drawMarks(of: .motileHighlight, in: characters, storage: storage, at: origin) { _ in Theme.highlight }
+        drawMarks(of: .motileFound, in: characters, storage: storage, at: origin) { $0 as? Bool == true ? Theme.findCurrent : Theme.findMatch }
 
         storage.enumerateAttribute(.motileSkill, in: characters) { value, range, _ in
             guard value != nil else { return }
@@ -293,17 +294,8 @@ final class DecoratingLayoutManager: NSLayoutManager {
             }
         }
 
-        storage.enumerateAttribute(.motileQuote, in: characters) { value, range, _ in
-            guard let depth = (value as? NSNumber)?.intValue, depth > 0 else { return }
-            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            Theme.border.setFill()
-            enumerateLineFragments(forGlyphRange: glyphs) { rect, _, container, _, _ in
-                for level in 0..<depth {
-                    let bar = CGRect(x: rect.minX + container.lineFragmentPadding + CGFloat(level) * 14 + 1, y: rect.minY, width: 2, height: rect.height)
-                    bar.offsetBy(dx: origin.x, dy: origin.y).fillCurrent()
-                }
-            }
-        }
+        Theme.border.setFill()
+        for bar in quoteBars(in: characters, storage: storage) { bar.offsetBy(dx: origin.x, dy: origin.y).fillCurrent() }
 
         storage.enumerateAttribute(.motileRule, in: characters) { value, range, _ in
             guard value != nil else { return }
@@ -315,6 +307,37 @@ final class DecoratingLayoutManager: NSLayoutManager {
                 line.offsetBy(dx: origin.x, dy: origin.y).fillCurrent()
             }
         }
+    }
+
+    /// The bars beside the quoted lines, from the container's corner. They go on between a quote's paragraphs,
+    /// and end as far under its last line's letters as they start over its first's.
+    func quoteBars(in characters: NSRange, storage: NSTextStorage) -> [CGRect] {
+        func depth(at index: Int) -> Int {
+            guard index < storage.length else { return 0 }
+            return (storage.attribute(.motileQuote, at: index, effectiveRange: nil) as? NSNumber)?.intValue ?? 0
+        }
+        var bars: [CGRect] = []
+        storage.enumerateAttribute(.motileQuote, in: characters) { value, range, _ in
+            guard let quoted = (value as? NSNumber)?.intValue, quoted > 0 else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            enumerateLineFragments(forGlyphRange: glyphs) { line, _, container, lineGlyphs, _ in
+                let next = depth(at: NSMaxRange(self.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)))
+                let end = next < quoted ? self.lettersEnd(of: lineGlyphs, in: line, storage: storage) : line.maxY
+                for level in 0..<quoted {
+                    let left = line.minX + container.lineFragmentPadding + CGFloat(level) * 14 + 1
+                    bars.append(CGRect(x: left, y: line.minY, width: 2, height: (level < next ? line.maxY : end) - line.minY))
+                }
+            }
+        }
+        return bars
+    }
+
+    /// Where a line's letters end, with the room under them that is over them.
+    private func lettersEnd(of glyphs: NSRange, in line: CGRect, storage: NSTextStorage) -> CGFloat {
+        guard let font = storage.attribute(.font, at: characterIndexForGlyph(at: glyphs.location), effectiveRange: nil) as? PlatformFont else { return line.maxY }
+        let baseline = line.minY + location(forGlyphAt: glyphs.location).y
+        let over = max(0, baseline - font.ascender - line.minY)
+        return min(line.maxY, baseline - font.descender + over)
     }
 
     /// A chip's box on one line, from the container's corner, open where a line break cuts it, as
@@ -362,33 +385,56 @@ final class DecoratingLayoutManager: NSLayoutManager {
         return padded
     }
 
-    /// The glyphs without the spaces a line ends in, which the line's break leaves past the text.
+    /// The glyphs without the spaces and the break a line ends in, which are past the text.
     private func withoutTrailingSpaces(_ glyphs: NSRange, in storage: NSTextStorage) -> NSRange {
         let characters = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         let string = storage.string as NSString
         var end = NSMaxRange(characters)
-        while end > characters.location, let scalar = UnicodeScalar(string.character(at: end - 1)), CharacterSet.whitespaces.contains(scalar) {
+        while end > characters.location, let scalar = UnicodeScalar(string.character(at: end - 1)), CharacterSet.whitespacesAndNewlines.contains(scalar) {
             end -= 1
         }
         return glyphRange(forCharacterRange: NSRange(location: characters.location, length: end - characters.location), actualCharacterRange: nil)
     }
 
-    /// A box behind each match of finding in the thread, as tall as its font around the baseline.
-    private func drawFound(in characters: NSRange, storage: NSTextStorage, at origin: CGPoint) {
-        storage.enumerateAttribute(.motileFound, in: characters) { value, range, _ in
-            guard let current = value as? Bool,
+    /// The glyphs without the marker a list's item starts with.
+    private func withoutListMarker(_ glyphs: NSRange, in storage: NSTextStorage) -> NSRange {
+        var marker = NSRange()
+        let whole = NSRange(location: 0, length: storage.length)
+        guard storage.attribute(.motileListMarker, at: characterIndexForGlyph(at: glyphs.location), longestEffectiveRange: &marker, in: whole) != nil else { return glyphs }
+        let start = NSMaxRange(glyphRange(forCharacterRange: marker, actualCharacterRange: nil))
+        return NSRange(location: start, length: max(0, NSMaxRange(glyphs) - start))
+    }
+
+    private static let highlightLine: CGFloat = 1.5
+
+    /// A line under each highlight, clear of its letters and rounded on every line of the text, which
+    /// leaves out a list's markers and takes in the box of inline code it starts or ends with. A box
+    /// behind each match of finding in the thread, as tall as its font around the baseline, rounded only
+    /// where it starts and ends.
+    private func drawMarks(
+        of key: NSAttributedString.Key, in characters: NSRange, storage: NSTextStorage, at origin: CGPoint, color: (Any) -> PlatformColor
+    ) {
+        storage.enumerateAttribute(key, in: characters) { value, range, _ in
+            guard let value,
                 let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
             else { return }
             var words = range
+            var whole = range
+            _ = storage.attribute(key, at: range.location, longestEffectiveRange: &whole, in: NSRange(location: 0, length: storage.length))
             let unselected = NSRange(location: NSNotFound, length: 0)
-            (current ? Theme.findCurrent : Theme.findMatch).setFill()
-            func fill(from left: CGFloat, to right: CGFloat, baseline: CGFloat, in line: CGRect) {
+            color(value).setFill()
+            func fill(from left: CGFloat, to right: CGFloat, baseline: CGFloat, in line: CGRect, cutLeft: Bool = false, cutRight: Bool = false) {
+                if key == .motileHighlight {
+                    let under = CGRect(x: left, y: (baseline - font.descender + 2).rounded(), width: right - left, height: Self.highlightLine)
+                    RoundedBox.fill(under.offsetBy(dx: origin.x, dy: origin.y), radius: Self.highlightLine / 2)
+                    return
+                }
                 let top = max(line.minY, (baseline - font.ascender - 1).rounded())
                 let bottom = min(line.maxY, (baseline - font.descender + 1).rounded())
                 let box = CGRect(x: left - 1, y: top, width: right - left + 2, height: bottom - top)
-                RoundedBox.fill(box.offsetBy(dx: origin.x, dy: origin.y), radius: Radius.xs)
+                RoundedBox.fill(box.offsetBy(dx: origin.x, dy: origin.y), radius: Radius.xs, cutLeft: cutLeft, cutRight: cutRight)
             }
-            if let marker = marker(at: range.location) {
+            if key != .motileHighlight, let marker = marker(at: range.location) {
                 let part = NSIntersectionRange(range, marker.range)
                 let before = marker.text.width(to: part.location - marker.range.location)
                 let end = marker.text.width(to: NSMaxRange(part) - marker.range.location)
@@ -398,10 +444,28 @@ final class DecoratingLayoutManager: NSLayoutManager {
             guard words.length > 0 else { return }
             let glyphs = glyphRange(forCharacterRange: words, actualCharacterRange: nil)
             enumerateLineFragments(forGlyphRange: glyphs) { line, _, container, lineGlyphs, _ in
-                guard let onLine = lineGlyphs.intersection(glyphs), onLine.length > 0 else { return }
+                guard var lit = lineGlyphs.intersection(glyphs) else { return }
+                if key == .motileHighlight { lit = self.withoutListMarker(lit, in: storage) }
+                guard lit.length > 0 else { return }
+                let onLine = self.withoutTrailingSpaces(lit, in: storage)
+                guard onLine.length > 0 else { return }
                 let baseline = line.minY + self.location(forGlyphAt: onLine.location).y
+                let onWholeLine = self.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
+                let string = storage.mutableString
+                let wraps = (before: string.wraps(at: onWholeLine.location, in: whole), after: string.wraps(at: NSMaxRange(onWholeLine), in: whole))
+                let boxes = key == .motileHighlight ? self.codeBoxes(atEndsOf: self.characterRange(forGlyphRange: lit, actualGlyphRange: nil), wraps: wraps, in: storage) : []
+                var pieces: [CGRect] = []
                 self.enumerateEnclosingRects(forGlyphRange: onLine, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
-                    fill(from: rect.minX, to: rect.maxX, baseline: baseline, in: line)
+                    pieces.append(boxes.filter { $0.minX < rect.maxX && rect.minX < $0.maxX }.reduce(rect) { $0.union($1) })
+                }
+                pieces.sort { $0.minX < $1.minX }
+                let turned = (wraps.before || wraps.after) && string.readsRightToLeft(in: string.paragraphRange(for: onWholeLine))
+                let cut = turned ? (left: wraps.after, right: wraps.before) : (left: wraps.before, right: wraps.after)
+                for (index, piece) in pieces.enumerated() {
+                    fill(
+                        from: piece.minX, to: piece.maxX, baseline: baseline, in: line,
+                        cutLeft: cut.left && index == 0, cutRight: cut.right && index == pieces.count - 1
+                    )
                 }
             }
         }
@@ -421,6 +485,14 @@ final class DecoratingLayoutManager: NSLayoutManager {
     }
 }
 
+extension NSString {
+    /// Whether a line wraps at a place inside the stretch.
+    fileprivate func wraps(at place: Int, in stretch: NSRange) -> Bool {
+        guard stretch.location < place, place < NSMaxRange(stretch), let last = UnicodeScalar(character(at: place - 1)) else { return false }
+        return !CharacterSet.newlines.contains(last)
+    }
+}
+
 extension NSAttributedString {
     /// How wide its first `length` characters are, or all of them when it has fewer.
     fileprivate func width(to length: Int) -> CGFloat {
@@ -430,6 +502,16 @@ extension NSAttributedString {
     /// How far its first letter's ink starts from its left.
     fileprivate var inkStart: CGFloat {
         CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(self), .useGlyphPathBounds).minX
+    }
+
+    fileprivate var hasHighlight: Bool {
+        var found = false
+        enumerateAttribute(.motileHighlight, in: NSRange(location: 0, length: length), options: .longestEffectiveRangeNotRequired) { value, _, stop in
+            guard value != nil else { return }
+            found = true
+            stop.pointee = true
+        }
+        return found
     }
 
     /// The whole of the link at the index, unless it is a chip's.
@@ -452,6 +534,22 @@ extension NSAttributedString {
 }
 
 extension NSLayoutManager {
+    /// The boxes of the inline code that starts where the range starts, or ends where it ends, or
+    /// goes on past it where the line `wraps`.
+    fileprivate func codeBoxes(atEndsOf range: NSRange, wraps: (before: Bool, after: Bool), in storage: NSTextStorage) -> [CGRect] {
+        var boxes: [CGRect] = []
+        storage.enumerateAttribute(.backgroundColor, in: range) { value, code, _ in
+            guard (value as? PlatformColor) === Typesetter.inlineCodeBackground else { return }
+            var whole = NSRange()
+            _ = storage.attribute(.backgroundColor, at: code.location, longestEffectiveRange: &whole, in: NSRange(location: 0, length: storage.length))
+            let starts = code.location == range.location && (wraps.before || whole.location == range.location)
+            let ends = NSMaxRange(code) == NSMaxRange(range) && (wraps.after || NSMaxRange(whole) == NSMaxRange(range))
+            guard starts || ends else { return }
+            boxes += inlineCodeBoxes(code)
+        }
+        return boxes
+    }
+
     func drawInlineCode(_ range: NSRange, at origin: CGPoint) {
         Typesetter.inlineCodeBackground.setFill()
         for box in inlineCodeBoxes(range) { RoundedBox.fill(box.offsetBy(dx: origin.x, dy: origin.y), radius: Radius.xs) }
@@ -521,6 +619,42 @@ final class TextSystem {
         layout.allowsNonContiguousLayout = false
     }
 
+    /// The text before it was cut to the lines that show, and the width it was cut at.
+    private var uncut: (text: NSAttributedString, width: CGFloat?)?
+
+    /// Shows only the first `lines`, the last of which ends in "…" where there is more. 0 shows them all.
+    func cut(to lines: Int) {
+        guard lines > 0 else { return }
+        container.maximumNumberOfLines = lines
+        container.lineBreakMode = .byTruncatingTail
+    }
+
+    /// Ends the last line in "…" where the text goes on after its paragraph, which the text system leaves out.
+    private func cut(atWidth width: CGFloat) {
+        guard let text = uncut?.text, uncut?.width != width else { return }
+        uncut?.width = width
+        if !storage.isEqual(to: text) { storage.setAttributedString(text) }
+        layout.ensureLayout(for: container)
+        var lines = 0
+        var last = NSRange()
+        // What isn't shown is on one more line, which has no size.
+        layout.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: layout.numberOfGlyphs)) { [container] _, _, _, glyphs, stop in
+            lines += 1
+            last = glyphs
+            stop.pointee = ObjCBool(lines == container.maximumNumberOfLines)
+        }
+        guard last.length > 0, layout.truncatedGlyphRange(inLineFragmentForGlyphAt: last.location).location == NSNotFound else { return }
+        var end = NSMaxRange(layout.characterRange(forGlyphRange: last, actualGlyphRange: nil))
+        guard (text.string as NSString).substring(from: end).contains(where: { !$0.isWhitespace }) else { return }
+        while end > 0, (text.string as NSString).character(at: end - 1) == 0x0A { end -= 1 }
+        guard end > 0 else { return }
+        var attributes = text.attributes(at: end - 1, effectiveRange: nil)
+        let endsInCode = attributes.removeValue(forKey: .backgroundColor) != nil
+        let cut = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: 0, length: end)))
+        cut.append(NSAttributedString(string: endsInCode ? " …" : "…", attributes: attributes))
+        storage.setAttributedString(cut)
+    }
+
     /// Whether a line is laid out only once it is asked for, after all those before it.
     private var inOrder = false {
         didSet {
@@ -549,6 +683,10 @@ final class TextSystem {
     /// Replaces the text, touching only what follows the part that stayed the same. Streamed
     /// text only ever grows at its end, so most of the layout is kept.
     func update(to new: NSAttributedString) {
+        if container.maximumNumberOfLines > 0 {
+            guard uncut?.text.isEqual(to: new) != true else { return }
+            uncut = (new, nil)
+        }
         if storage.isEqual(to: new) { return }
         let old = storage.string as NSString
         let common = old.commonPrefix(with: new.string, options: .literal).utf16.count
@@ -620,6 +758,7 @@ final class TextSystem {
         guard storage.length > 0 else { return 0 }
         inOrder = false
         setWidth(width)
+        cut(atWidth: width)
         layout.ensureLayout(for: container)
         var height = layout.usedRect(for: container).height
         // A code box that ends the text reaches below its last line, with nothing after it to
@@ -880,7 +1019,14 @@ extension RowTextView {
 
     /// Places the view so that its text takes `frame`.
     func place(_ frame: CGRect) {
-        self.frame = frame.insetBy(dx: -Self.overhang, dy: 0)
+        var frame = frame.insetBy(dx: -Self.overhang, dy: 0)
+        frame.size.height += highlightRoom
+        self.frame = frame
+    }
+
+    /// The room the line under highlighted words takes below the last line's letters.
+    var highlightRoom: CGFloat {
+        content.hasHighlight ? Self.overhang : 0
     }
 
     /// Lays out a little of every kind of text once, at launch, so that the first reply doesn't

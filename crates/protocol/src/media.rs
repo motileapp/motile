@@ -59,26 +59,46 @@ pub fn is_id(id: &str) -> bool {
 /// `text` with the path of each image that has spaces in angle brackets, as Markdown asks of one
 /// and agents often leave out: `![Report](/a b.pdf)` reads as `![Report](</a b.pdf>)`.
 pub fn bracket_spaced_images(text: &str) -> Cow<'_, str> {
-    let mut code: Option<Vec<Range<usize>>> = None;
-    let (mut bracketed, mut copied, mut from) = (String::new(), 0, 0);
-    while let Some(found) = text[from..].find("![") {
-        let alt = from + found + 2;
-        from = alt;
-        let Some((path, end)) = spaced_path(text, alt) else { continue };
-        if code.get_or_insert_with(|| code_ranges(text)).iter().any(|range| range.contains(&alt)) {
-            continue;
+    Bracketed::new(text).text
+}
+
+/// What `bracket_spaced_images` gives, and where the brackets it added are.
+pub struct Bracketed<'a> {
+    pub text: Cow<'a, str>,
+    added: Vec<usize>,
+}
+
+impl<'a> Bracketed<'a> {
+    pub fn new(text: &'a str) -> Self {
+        let mut code: Option<Vec<Range<usize>>> = None;
+        let (mut bracketed, mut copied, mut from, mut added) = (String::new(), 0, 0, Vec::new());
+        while let Some(found) = text[from..].find("![") {
+            let alt = from + found + 2;
+            from = alt;
+            let Some((path, end)) = spaced_path(text, alt) else { continue };
+            if code.get_or_insert_with(|| code_ranges(text)).iter().any(|range| range.contains(&alt)) {
+                continue;
+            }
+            bracketed.push_str(&text[copied..path.start]);
+            added.push(bracketed.len());
+            bracketed.push('<');
+            bracketed.push_str(&text[path.clone()]);
+            added.push(bracketed.len());
+            bracketed.push('>');
+            (copied, from) = (path.end, end);
         }
-        bracketed.push_str(&text[copied..path.start]);
-        bracketed.push('<');
-        bracketed.push_str(&text[path.clone()]);
-        bracketed.push('>');
-        (copied, from) = (path.end, end);
+        if copied == 0 {
+            return Self { text: Cow::Borrowed(text), added };
+        }
+        bracketed.push_str(&text[copied..]);
+        Self { text: Cow::Owned(bracketed), added }
     }
-    if copied == 0 {
-        return Cow::Borrowed(text);
+
+    /// Where `range` of the bracketed text is in the text as it was written.
+    pub fn written(&self, range: Range<usize>) -> Range<usize> {
+        let before = |at: usize| self.added.partition_point(|added| *added < at);
+        range.start - before(range.start)..range.end - before(range.end)
     }
-    bracketed.push_str(&text[copied..]);
-    Cow::Owned(bracketed)
 }
 
 /// Where the path of the image whose alt text starts at `alt` is, when it has spaces and no angle

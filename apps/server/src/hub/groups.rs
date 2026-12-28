@@ -133,7 +133,7 @@ impl Hub {
         };
         self.store.save_thread(&stored)?;
         self.store.save_group(&record)?;
-        let live = Live::new(stored, self.media.clone(), self.readable.clone());
+        let live = Live::new(stored, self.media.clone(), self.readable.clone(), self.highlighted.clone());
         let group = self.group_of(&record, &live.stored.thread, false, None);
         self.lock_threads().insert(record.chat_id.clone(), Slot::new(live));
         self.lock_groups()

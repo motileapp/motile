@@ -109,6 +109,7 @@ const COMMANDS: &[(&str, &str, usize)] = &[
     ("rightPanel.diff", "Show Changes", 3),
     ("rightPanel.files", "Show Files", 3),
     ("rightPanel.agents", "Show Agents", 3),
+    ("rightPanel.highlights", "Show Highlights", 3),
     ("rightPanel.sideChat", "New Side Chat", 3),
     ("rightPanel.pullRequest", "Show Pull Request", 3),
     ("rightPanel.pullRequests", "Show All Pull Requests", 3),

@@ -39,6 +39,8 @@ enum PanelTab: Hashable, Codable, Identifiable {
     case agents
     /// The images and videos of the thread.
     case media
+    /// What the agent and the user highlighted in the chat.
+    case highlights
     /// A bot's `MEMORY.md`.
     case memory
     /// What a bot does by itself, on a schedule or when something changes.
@@ -84,7 +86,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
     static let newTerminal = PanelTab.terminal("")
 
     /// A group chat's tabs, always open in this order.
-    static let group: [PanelTab] = [.members, .media]
+    static let group: [PanelTab] = [.members, .media, .highlights]
 
     var id: String {
         switch self {
@@ -93,6 +95,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .files: "files"
         case .agents: "agents"
         case .media: "media"
+        case .highlights: "highlights"
         case .memory: "memory"
         case .routines: "routines"
         case .pages: "pages"
@@ -138,7 +141,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
     var path: String? {
         switch self {
         case .file(let path), .change(_, let path): path
-        case .diff, .files, .agents, .media, .memory, .routines, .pages, .chat, .members, .screen, .pullRequest, .pullRequestNumber, .pullRequests, .actions, .actionRun, .linear, .linearIssue, .ricrac,
+        case .diff, .files, .agents, .media, .highlights, .memory, .routines, .pages, .chat, .members, .screen, .pullRequest, .pullRequestNumber, .pullRequests, .actions, .actionRun, .linear, .linearIssue, .ricrac,
             .ricracIssue, .sideChat, .terminal, .blank:
             nil
         }
@@ -150,6 +153,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .files: "Files"
         case .agents: "Agents"
         case .media: "Media"
+        case .highlights: "Highlights"
         case .memory: "Memory"
         case .routines: "Routines"
         case .pages: "Pages"
@@ -184,6 +188,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .linear: "i"
         case .ricrac: "r"
         case .media: "m"
+        case .highlights: "h"
         case .screen: "c"
         case .newTerminal: "t"
         default: nil
@@ -196,6 +201,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .files: .folder
         case .agents: .bot
         case .media: .images
+        case .highlights: .highlighter
         case .memory: .brain
         case .routines: .repeat
         case .pages: .layoutDashboard
@@ -253,9 +259,9 @@ struct PanelOrder {
     let defaults: [PanelTab]
 
     static let launcher = PanelOrder(defaults: [
-        .agents, .newSideChat, .files, .newTerminal, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media, .screen,
+        .agents, .newSideChat, .highlights, .files, .newTerminal, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media, .screen,
     ])
-    static let bot = PanelOrder(defaults: [.routines, .media, .pages, .agents, .screen, .memory, .files])
+    static let bot = PanelOrder(defaults: [.routines, .media, .highlights, .pages, .agents, .screen, .memory, .files])
 
     /// The saved order without what isn't offered, and with what is new in its place.
     func loaded(_ ids: [String]) -> [PanelTab] {

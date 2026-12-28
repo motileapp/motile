@@ -23,6 +23,7 @@ use super::selection_bar::{Release, WithSelectionBar};
 use super::sender::AVATAR_FACE;
 use crate::store::Store;
 use crate::store::gallery::Finding;
+use crate::store::highlights::HighlightChange;
 use crate::theme::{self, ControlSize, Radius, colors};
 use crate::ui::jump_button::{JUMP_BUTTON_GAP, jump_button};
 use crate::ui::selection_bar::{SelectionAction, SelectionBar};
@@ -95,6 +96,8 @@ pub struct TranscriptView {
     lit_media: Option<LitMedia>,
     /// What a selection of a reply can do, over it, and where it was drawn last.
     selection_bar: Option<Selected>,
+    /// Where the button went down for the first of a row of clicks.
+    pressed_at: Rc<Cell<Option<Point<Pixels>>>>,
     selection_bar_placed: Rc<Cell<Option<Bounds<Pixels>>>>,
     _ticks: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -172,6 +175,7 @@ impl TranscriptView {
             outlined: None,
             lit_media: None,
             selection_bar: None,
+            pressed_at: Rc::default(),
             selection_bar_placed: Rc::default(),
             _ticks: ticks,
             _subscriptions: subscriptions,
@@ -847,6 +851,22 @@ impl TranscriptView {
     /// The pointer let go of a selection in the row `key`: the selection bar shows over the words of
     /// a reply or a message, until a press elsewhere, Esc, or the selection or the thread goes.
     fn selection_released(&mut self, key: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.show_selection_bar(key, at, None, cx);
+    }
+
+    /// A click on a highlight shows the bar that removes it.
+    fn highlight_clicked(&mut self, key: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(clicked) = crate::ui::rich_text::highlight_at(key, at) else { return };
+        self.show_selection_bar(key, at, Some(clicked), cx);
+    }
+
+    fn show_selection_bar(
+        &mut self,
+        key: u64,
+        at: Point<Pixels>,
+        clicked: Option<(SharedString, String)>,
+        cx: &mut Context<Self>,
+    ) {
         let model = self.model.read(cx);
         let reply = model.rows.iter().find(|model| {
             rows::row_key(&model.row.id) == key
@@ -866,8 +886,11 @@ impl TranscriptView {
             }
         });
         let release = Rc::new(Cell::new(Release::InWindow(at)));
+        let (clicked, words) = clicked.unzip();
+        let (words, highlight) =
+            (words.unwrap_or_default(), clicked.as_ref().map(|id| HighlightChange::Remove(vec![id.to_string()])));
         self.selection_bar =
-            Some(Selected { row_id, release, item_id, thread_id, words: String::new(), _escape: escape });
+            Some(Selected { row_id, release, item_id, thread_id, words, highlight, clicked, _escape: escape });
         cx.notify();
     }
 
@@ -887,18 +910,18 @@ impl TranscriptView {
         true
     }
 
-    /// Quotes the words selected, or starts a side chat that quotes them.
-    fn press_selection_bar(&mut self, side_chat: bool, cx: &mut Context<Self>) {
+    fn press_selection_bar(
+        &mut self,
+        act: impl FnOnce(&mut Store, Selected, &mut Context<Store>),
+        cx: &mut Context<Self>,
+    ) {
         let Some(selected) = self.selection_bar.take() else { return };
         self.selection_bar_placed.set(None);
         cx.notify();
         if selected.words.trim().is_empty() {
             return;
         }
-        self.store.update(cx, |store, cx| match side_chat {
-            true => store.side_chat_quoting(selected.words, &selected.item_id, cx),
-            false => store.quote(selected.words, &selected.item_id, cx),
-        });
+        self.store.update(cx, |store, cx| act(store, selected, cx));
     }
 
     /// The selection bar this frame, with the words selected now, once the selection is still there
@@ -910,23 +933,43 @@ impl TranscriptView {
     ) -> Option<(String, SelectionBar, Rc<Cell<Release>>)> {
         let thread_id = self.model.read(cx).thread_id.clone();
         let selected = self.selection_bar.as_ref()?;
-        if selected.thread_id != thread_id || !TextSelection::has_selection(window, cx) {
+        let clicked = selected.clicked.is_some();
+        if selected.thread_id != thread_id || !clicked && !TextSelection::has_selection(window, cx) {
             self.selection_bar = None;
             return None;
         }
-        let words = TextSelection::selected_text(window, cx);
-        let selected = self.selection_bar.as_mut()?;
-        selected.words = words;
+        if !clicked {
+            let words = TextSelection::selected_text(window, cx);
+            let change = crate::ui::rich_text::highlight_change(&words, cx);
+            let selected = self.selection_bar.as_mut()?;
+            (selected.words, selected.highlight) = (words, change);
+        }
+        let selected = self.selection_bar.as_ref()?;
         let view = cx.entity().downgrade();
-        let press = move |side_chat: bool| {
+        let press = move |act: fn(&mut Store, Selected, &mut Context<Store>)| {
             let view = view.clone();
             move |_: &mut Window, cx: &mut App| {
-                let _ = view.update(cx, |view, cx| view.press_selection_bar(side_chat, cx));
+                let _ = view.update(cx, |view, cx| view.press_selection_bar(act, cx));
             }
         };
-        let mut actions = vec![SelectionAction::new("quote", "Quote", press(false))];
+        let mut actions = vec![SelectionAction::new(
+            "quote",
+            "Quote",
+            press(|store, selected, cx| store.quote(selected.words, &selected.item_id, cx)),
+        )];
         if self.store.read(cx).starts_side_chats() {
-            actions.push(SelectionAction::new("messages-square", "Side Chat", press(true)));
+            actions.push(SelectionAction::new(
+                "messages-square",
+                "Side Chat",
+                press(|store, selected, cx| store.side_chat_quoting(selected.words, &selected.item_id, cx)),
+            ));
+        }
+        if let Some(change) = &selected.highlight {
+            let act = press(|store, selected, cx| {
+                let Some(change) = selected.highlight else { return };
+                store.highlight(change, &selected.row_id, &selected.item_id, cx);
+            });
+            actions.push(SelectionAction::new(change.symbol(), change.title(), act));
         }
         Some((selected.row_id.clone(), SelectionBar::new("selection-bar", actions), selected.release.clone()))
     }
@@ -936,23 +979,34 @@ impl TranscriptView {
     fn watch_around_selection_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (view, placed) = (cx.entity().downgrade(), self.selection_bar_placed.clone());
         let shown = self.selection_bar.is_some();
+        let down = self.pressed_at.clone();
+        let from = down.clone();
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
                 let pressed = view.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
                     let on_bar = placed.get().is_some_and(|bar| bar.contains(&event.position));
+                    if phase.capture() && event.button == MouseButton::Left {
+                        down.set((!on_bar && event.click_count == 1).then_some(event.position));
+                    }
                     if shown && phase.capture() && !on_bar {
                         let _ = pressed.update(cx, |view, cx| view.hide_selection_bar(cx));
                     }
                 });
                 let released = view.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if !phase.bubble() || event.button != MouseButton::Left || !TextSelection::has_selection(window, cx)
-                    {
+                    if !phase.bubble() || event.button != MouseButton::Left {
                         return;
                     }
                     let Some(key) = crate::ui::rich_text::pressed_row(cx) else { return };
+                    if !TextSelection::has_selection(window, cx) {
+                        let still = |from: Point<Pixels>| (event.position - from).magnitude() <= 4.;
+                        if from.take().is_some_and(still) {
+                            let _ = released.update(cx, |view, cx| view.highlight_clicked(key, event.position, cx));
+                        }
+                        return;
+                    }
                     let _ = released.update(cx, |view, cx| view.selection_released(key, event.position, cx));
                 });
             },
@@ -1010,6 +1064,9 @@ struct Selected {
     item_id: String,
     thread_id: Option<String>,
     words: String,
+    highlight: Option<HighlightChange>,
+    /// The highlight that was clicked, with nothing selected.
+    clicked: Option<SharedString>,
     _escape: Subscription,
 }
 
@@ -1047,6 +1104,7 @@ impl Render for TranscriptView {
         crate::ui::rich_text::forget_painted_text();
         self.selection_bar_placed.set(None);
         let selection_bar = self.follow_selection_bar(window, cx);
+        let clicked = self.selection_bar.as_ref().and_then(|selected| selected.clicked.clone());
         let viewport = self.viewport_height(cx);
         let show_jump = !self.pinned(cx)
             && !self.model.read(cx).rows.is_empty()
@@ -1191,6 +1249,7 @@ impl Render for TranscriptView {
                             Some((row_id, bar, release)) if *row_id == model.row.id => WithSelectionBar::new(
                                 row,
                                 bar.clone(),
+                                clicked.clone(),
                                 release.clone(),
                                 shown_area.clone(),
                                 placed.clone(),

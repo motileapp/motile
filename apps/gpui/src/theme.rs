@@ -80,6 +80,8 @@ pub struct Colors {
     pub warning_tint: Hsla,
     /// What marks something quietly, like a default or the keys that pick a row.
     pub accent_tint: Hsla,
+    /// The line under highlighted words.
+    pub highlight: Hsla,
     /// What lies over the window behind a modal or the media viewer.
     pub scrim: Hsla,
     /// The scrim behind small text over a picture.
@@ -115,6 +117,7 @@ impl Colors {
             success_tint: thinned(t.success, Opacity::ColorTint),
             warning_tint: thinned(t.warning, Opacity::ColorTint),
             accent_tint: thinned(t.accent_tinted, Opacity::AccentTint),
+            highlight: thinned(t.highlighter, Opacity::Highlighter),
             scrim: thinned(t.overlay, Opacity::Overlay),
             scrim_stronger: thinned(t.overlay, Opacity::OverlayStronger),
             syntax: [

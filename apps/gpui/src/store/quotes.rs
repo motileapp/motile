@@ -73,7 +73,7 @@ impl Store {
 
     /// Puts the link the core wrote after the draft, its chips read first so that the composer
     /// shows it as a chip at once, and the composer takes the keys.
-    fn append_to_draft(&mut self, answer: Reply, cx: &mut Context<Self>) {
+    pub(super) fn append_to_draft(&mut self, answer: Reply, cx: &mut Context<Self>) {
         let link = match answer {
             Ok(answer) => answer["link"].as_str().unwrap_or_default().to_string(),
             Err(error) => return self.fail(error),

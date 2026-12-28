@@ -103,6 +103,7 @@ fun PanelTabContent(active: PanelTab?) {
     if (active is PanelTab.SideChat) return key(active.threadID) { SideChatSurface(active.threadID) }
     if (active == PanelTab.Agents && store.panelTarget != null) return AgentsSurface()
     if (active == PanelTab.Media) store.panelTarget?.let { return MediaSurface(it.threadID) }
+    if (active == PanelTab.Highlights) store.panelTarget?.let { return HighlightsSurface(it.threadID) }
     if (active == PanelTab.Screen) store.panelTarget?.let { return ScreenSurface(it) }
     val detail = store.rightPanel.tabs.detail
     if (store.selectedChat && detail != null && active == store.rightPanel.detailHome) return ChatDetailSurface(detail)
@@ -121,6 +122,7 @@ fun PanelTabContent(active: PanelTab?) {
         is PanelTab.Change -> key(active) { ChangeSurface(target, active.turn, active.path) }
         PanelTab.Agents -> AgentsSurface()
         PanelTab.Media -> MediaSurface(target.threadID)
+        PanelTab.Highlights -> HighlightsSurface(target.threadID)
         PanelTab.Screen -> ScreenSurface(target)
         PanelTab.Routines, PanelTab.Pages, PanelTab.Memory -> PanelMessage("Only a bot has these.")
         PanelTab.Members -> PanelMessage("Only a group chat has members.")
@@ -472,6 +474,7 @@ private fun launcherEntries(store: AppStore, target: PanelTarget): List<Launcher
             PanelTab.Ricrac -> if (!store.isOn(Integration.Ricrac)) null else {
                 LauncherEntry(tab, Symbol.Ricrac, if (store.ricracConnected) "Ricrac" else "Connect Ricrac", store.ricracUnavailable) { panel.open(tab) }
             }
+            PanelTab.Highlights -> LauncherEntry(tab, Symbol.Highlighter, "Highlights", null) { panel.open(tab) }
             PanelTab.Media -> LauncherEntry(tab, Symbol.Images, "Media", null) { panel.open(tab) }
             PanelTab.Screen -> if (!store.showsScreen) null else LauncherEntry(tab, Symbol.Monitor, "Screen", null) { panel.open(tab) }
             is PanelTab.SideChat -> {

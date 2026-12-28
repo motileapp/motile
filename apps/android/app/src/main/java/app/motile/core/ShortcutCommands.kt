@@ -216,12 +216,13 @@ fun AppStore.perform(command: String): Boolean {
             if (folderUnavailable != null || panelTarget?.repository != true) return false
             rightPanel.showDiff()
         }
-        "rightPanel.files", "rightPanel.agents", "rightPanel.media" -> {
+        "rightPanel.files", "rightPanel.agents", "rightPanel.highlights", "rightPanel.media" -> {
             if ((if (command == "rightPanel.files") folderUnavailable else panelUnavailable) != null) return false
             rightPanel.open(
                 when (command) {
                     "rightPanel.files" -> PanelTab.Files
                     "rightPanel.agents" -> PanelTab.Agents
+                    "rightPanel.highlights" -> PanelTab.Highlights
                     else -> PanelTab.Media
                 },
             )

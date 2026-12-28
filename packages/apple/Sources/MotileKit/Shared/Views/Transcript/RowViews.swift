@@ -67,6 +67,9 @@ protocol RowOwner: AnyObject {
     /// Whether a side chat can start that quotes words of the messages, and starts it.
     var quotesInSideChats: Bool { get }
     func sideChat(quoting words: String, rowID: String)
+    /// Whether words of the messages can be highlighted, and changes a row's highlights.
+    var highlights: Bool { get }
+    func highlight(_ change: HighlightChange, rowID: String)
     /// The pointer let go of a selection in the row's text, or the row's selection went.
     func rowSelected(_ view: RowView)
     func rowDeselected(_ view: RowView)
@@ -98,6 +101,8 @@ protocol RowOwner: AnyObject {
 /// each only as far as the selection goes on it.
 struct TextSelection {
     let words: String
+    /// What highlighting it does.
+    let highlight: HighlightChange?
     let first: CGRect
     let last: CGRect
     /// Where the pointer let go of it.
@@ -693,7 +698,7 @@ final class UserRowView: RowView {
         let lines = text.lineRects(of: range).map { convert($0, from: text) }
         guard let first = lines.first, let last = lines.last, let storage = text.textStorage else { return nil }
         let words = TextSystem.withLineBreaks(storage.attributedSubstring(from: range).withSkillNames)
-        return TextSelection(words: words, first: first, last: last, focus: text.releasePoint.map { convert($0, from: text) })
+        return TextSelection(words: words, highlight: storage.highlightChange(of: range), first: first, last: last, focus: text.releasePoint.map { convert($0, from: text) })
     }
     #endif
 
@@ -729,6 +734,10 @@ final class UserRowView: RowView {
         text.onSideChat = quotes && owner?.quotesInSideChats == true ? { [weak self] words in
             guard let self else { return }
             self.owner?.sideChat(quoting: words, rowID: self.rowID)
+        } : nil
+        text.onHighlight = quotes && owner?.highlights == true ? { [weak self] change in
+            guard let self else { return }
+            self.owner?.highlight(change, rowID: self.rowID)
         } : nil
         meta.onReply = quotes ? { [weak self] in
             guard let self else { return }
@@ -853,7 +862,11 @@ final class UserRowView: RowView {
         meta.isHidden = chat
         attachments.frame = CGRect(x: padding, y: fit.top, width: fit.innerWidth, height: fit.files.height)
         attachments.layout(width: fit.innerWidth)
-        clip.frame = CGRect(x: padding - RowTextView.overhang, y: fit.top + fit.files.height + fit.between, width: fit.textWidth + 2 * RowTextView.overhang, height: shown.textHeight)
+        let highlightRoom = shown.textHeight < textHeight ? 0 : text.highlightRoom
+        clip.frame = CGRect(
+            x: padding - RowTextView.overhang, y: fit.top + fit.files.height + fit.between, width: fit.textWidth + 2 * RowTextView.overhang,
+            height: shown.textHeight + highlightRoom
+        )
         text.place(CGRect(x: RowTextView.overhang, y: 0, width: fit.textWidth, height: textHeight))
         layoutMore(shown, open: open)
         layoutStamp(sent, shown: shown, fit: fit)
@@ -1241,6 +1254,10 @@ final class ProseRowView: RowView {
             guard let self else { return }
             self.owner?.sideChat(quoting: words, rowID: self.rowID)
         } : nil
+        text.onHighlight = owner?.highlights == true ? { [weak self] change in
+            guard let self else { return }
+            self.owner?.highlight(change, rowID: self.rowID)
+        } : nil
         above = row.above
     }
 
@@ -1250,7 +1267,7 @@ final class ProseRowView: RowView {
         let lines = text.lineRects(of: range).map { convert($0, from: text) }
         guard let first = lines.first, let last = lines.last, let storage = text.textStorage else { return nil }
         let words = TextSystem.withLineBreaks(Typesetter.words(of: storage.attributedSubstring(from: range).skillsWritten))
-        return TextSelection(words: words, first: first, last: last, focus: text.releasePoint.map { convert($0, from: text) })
+        return TextSelection(words: words, highlight: storage.highlightChange(of: range), first: first, last: last, focus: text.releasePoint.map { convert($0, from: text) })
     }
     #endif
 

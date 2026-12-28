@@ -94,6 +94,9 @@ struct MotileApp: App {
                 Button("Show Agents") { store.rightPanel.open(.agents) }
                     .shortcut("rightPanel.agents", in: keys)
                     .disabled(menu.panelUnavailable)
+                Button("Show Highlights") { store.rightPanel.open(.highlights) }
+                    .shortcut("rightPanel.highlights", in: keys)
+                    .disabled(menu.panelUnavailable)
                 Button("Show Pull Request") { store.rightPanel.open(.pullRequest) }
                     .shortcut("rightPanel.pullRequest", in: keys)
                     .disabled(menu.panelUnavailable || menu.pullRequestsUnavailable)

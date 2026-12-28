@@ -51,6 +51,8 @@ What the programs agree on.
 - `alerts.rs`: what a server tells the devices of its threads (an agent finished, failed, needs the
   user), what its agents do, and sealing a push to a phone's own device key, converted to X25519, so
   that the auth server that delivers it never reads it.
+- `highlights.rs`: where a passage is in a message, by its first and last words, whatever Markdown is in
+  it. A highlight is the bytes of the message it was found in.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
 - `select.rs`: which account a new thread starts on, and which one a thread goes on with when its
   account reaches its limit.
@@ -143,7 +145,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `hub.rs`, `hub/`: the live state of every thread. `hub/list.rs` is the thread list the clients
   follow, only what changed for one that comes back. `hub/children.rs` is the agents an agent
   starts, `hub/asks.rs` the bots and the threads it didn't start that an agent asks, whose replies
-  come back to it, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
+  come back to it, `hub/threads.rs` the motile tools that find and change threads, `hub/highlights.rs`
+  the highlights, the agents' found in the thread's messages or as they write them, `hub/side_chats.rs` the
   side chats the user starts beside a thread, `hub/forks.rs` the forks of a thread and merging them back, and
   `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
@@ -258,6 +261,9 @@ for tests. `api.rs` is the JSON the client and the core exchange.
   `project_search.rs` makes Go to File's and Search Project Contents' answers ready to show.
 - `voice.rs`: the voice settings and the dictations, on this device or a server; `voice/polish.rs`
   the dictionaries and the fillers every engine's text goes through.
+- `highlights.rs`: the words of messages the user highlighted, or an agent with `highlight_for_user`:
+  where the rows show them, what a selection in a row is of the message, and a thread's, for the panel's
+  Highlights tab, a page at a time.
 - `gallery.rs`, `media_list.rs`: a thread's images and videos, for the panel's Media tab, loaded a
   page at a time as it scrolls: at once from the cache, checked with the server behind.
 - `server_links.rs`: the links between the account's servers and where the canvas places them.
@@ -522,6 +528,10 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "run greet.py" | Under supervised access, asks before each tool call |
 | "think it over" | Thinks in Markdown between its steps: a line with code, then a list, a link and a code block (Claude Code) |
 | "show the screenshot" | Makes an image, reads it (the Read row shows it when opened) and shows it |
+| "highlight the version" | Highlights what its reply will start with, "All three services run 1.4.2 now…", with `highlight_for_user`, then ends with that reply |
+| "highlight the plan" | Highlights all of a long reply: paragraphs, a list, code and a quote (Claude Code) |
+| "highlight it" | Says when the staging database runs out of space, then highlights that (Claude Code) |
+| "highlight with {…}" | Says "It is up. It is up, and done.", calls `highlight_for_user` with that JSON and ends with what it answers (Claude Code) |
 | "send the screenshot along the way" | Makes an image, sends it with `send_to_user`, runs the tests and ends with a short reply |
 | "show the logo" | Writes an SVG and shows it |
 | "point at the files" | Writes `lib/greeting.py`, `cd`s into a style guide outside its folder, and answers with links to them and their lines, paths in code, a bare file name found by searching, a path of no file and a link that opens nothing, which show as file chips and text |
@@ -584,6 +594,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "work for a while" (a bot) | Takes two seconds before it answers, so that a routine falls due behind it |
 | "ask a background agent" (a bot) | Starts an agent in the background and ends its turn; once the agent reports, wakes by itself with no message of the user's, runs a command and says what it found; "and check again" has it start another agent first |
 | "ask an agent", "ask another server" (a bot) | Starts an agent that looks over the deploys, on the first server its server controls for "another server", and waits for what it found |
+| "highlight the version" (a bot) | Highlights which version is out with `highlight_for_user` in its answer; in a group chat Scout does |
 | "make a page", "make a diagram page", "make a heatmap page", "make a shopping page", "make a long page" (a bot) | Saves a page with `save_page`: "CI health" (a card with a chart and a table), "Release pipeline" (a `Diagram`), "Activity" (a `Heatmap`), "Random shopping list" (`fixtures/openui/shopping-list.oui`), "Changelog" (120 cards, to scroll) |
 | "make a broken page" (a bot) | Saves a page whose program Motile can't draw, is told why, and saves it again fixed |
 | "list the hardware" (a bot) | Answers with prose around a program of a table of links, badges and prices; in a group chat Scout does, and the others say the total looks right |

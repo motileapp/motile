@@ -1177,7 +1177,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(copy.exists)
     }
 
-    func testAHoldOnTheUsersMessageOffersCopyThenQuoteAndSideChat() {
+    func testAHoldOnTheUsersMessageOffersCopyThenQuoteAndHighlight() {
         openSidebar()
         guard let thread = row("Screenshot of the Landing Page") else { return XCTFail("no row") }
         thread.tap()
@@ -1189,7 +1189,40 @@ final class GestureTests: XCTestCase {
         message.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 10)).press(forDuration: 0.8)
         XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 3))
         let shown = app.menuItems.allElementsBoundByIndex.filter(\.isHittable).sorted { $0.frame.minX < $1.frame.minX }
-        XCTAssertEqual(shown.prefix(3).map(\.label), ["Copy", "Quote", "Side Chat"])
+        XCTAssertEqual(shown.prefix(3).map(\.label), ["Copy", "Quote", "Highlight"])
+    }
+
+    /// A tap on words the agent highlighted brings up their menu, whose Remove Highlight takes the
+    /// highlight away, and a word held is highlighted again. In a thread of its own, deleted after.
+    func testATapOnAHighlightOffersToRemoveItAndAHeldWordIsHighlighted() {
+        addTeardownBlock { [self] in deleteThread("Deploy to Production") }
+        app.buttons["Threads"].tap()
+        XCTAssertTrue(shown(newThread))
+        newThread.tap()
+        send("Deploy it and highlight the version")
+        let replies = app.textViews.containing(NSPredicate(format: "value BEGINSWITH 'All three services'"))
+        guard let reply = lastShown(replies) else { return XCTFail("no reply") }
+        settle("the reply") { reply.frame.minY }
+        let words = reply.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: 12))
+        words.tap()
+        pickOfWords("Remove Highlight")
+        sleep(2)
+        words.tap()
+        sleep(1)
+        XCTAssertFalse(app.menuItems["Copy"].exists)
+        words.press(forDuration: 0.8)
+        pickOfWords("Highlight")
+        sleep(2)
+        words.tap()
+        XCTAssertTrue(app.menuItems["Remove Highlight"].waitForExistence(timeout: 3))
+    }
+
+    /// Taps what the menu of selected words offers, on the page of the menu that has it.
+    private func pickOfWords(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 3), file: file, line: line)
+        let item = app.menuItems[title]
+        for _ in 0..<3 where !(item.exists && item.isHittable) { app.buttons["Forward"].firstMatch.tap() }
+        pick(item, file: file, line: line)
     }
 
     /// With a word of a program selected, a drag on the program's text still scrolls the

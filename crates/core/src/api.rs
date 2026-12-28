@@ -21,6 +21,7 @@ use crate::connection::PathKind;
 use crate::find::FoundRow;
 use crate::gateway;
 use crate::git::Control;
+use crate::highlights::HighlightView;
 use crate::keybindings::{Rule, View as KeybindingsView};
 use crate::limits;
 use crate::link::State;
@@ -1048,6 +1049,39 @@ pub enum Command {
         #[serde(default)]
         again: bool,
     },
+    /// Has the thread's latest `count` highlights loaded for its Highlights tab, and sends them with
+    /// `thread_highlights`, those kept on this device at once. What changes of them comes the same
+    /// way as long as the thread is open.
+    ListHighlights {
+        thread_id: String,
+        count: usize,
+    },
+    /// Highlights `text`, selected in the row's text about `start`, in UTF-16 units. A highlight it
+    /// overlaps grows into it.
+    AddHighlight {
+        thread_id: String,
+        item_id: String,
+        row_id: String,
+        text: String,
+        start: u32,
+    },
+    RemoveHighlight {
+        thread_id: String,
+        item_id: String,
+        highlight_id: String,
+    },
+    /// Brings the highlight into sight and has it lit with `reveal`.
+    RevealHighlight {
+        thread_id: String,
+        item_id: String,
+        highlight_id: String,
+    },
+    /// Answers with `link`, the link a message writes to answer the highlight.
+    HighlightLink {
+        thread_id: String,
+        item_id: String,
+        highlight_id: String,
+    },
     /// Brings the row of the item into sight, its turn loaded and its fold open, with `reveal`,
     /// lighting the image or the video `media` in it.
     RevealRow {
@@ -1605,6 +1639,16 @@ pub enum Event {
         #[serde(flatten)]
         change: Change,
     },
+    /// The thread's highlights as far as they are loaded, the latest first, and how many it has in all.
+    /// `loaded` once they are the server's, and `error` when the server couldn't be asked.
+    ThreadHighlights {
+        thread_id: String,
+        highlights: Vec<HighlightView>,
+        total: usize,
+        loaded: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// The agents the thread's agent has started, in the order it started them.
     Agents {
         thread_id: String,
@@ -1719,6 +1763,7 @@ impl Event {
             | Event::Live { thread_id, .. }
             | Event::Agents { thread_id, .. }
             | Event::ThreadMedia { thread_id, .. }
+            | Event::ThreadHighlights { thread_id, .. }
             | Event::AgentRows { thread_id, .. }
             | Event::Spans { thread_id, .. }
             | Event::UiPatch { thread_id, .. }

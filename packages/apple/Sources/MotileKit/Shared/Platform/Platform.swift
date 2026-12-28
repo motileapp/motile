@@ -374,6 +374,17 @@ enum RoundedBox {
         context.fillPath()
     }
 
+    /// Fills the box with the side a line break cuts left square.
+    static func fill(_ rect: CGRect, radius: CGFloat, cutLeft: Bool, cutRight: Bool) {
+        guard let context = Platform.drawing, rect.width > 0, rect.height > 0 else { return }
+        let left = cutLeft ? rect.minX - radius : rect.minX
+        let right = cutRight ? rect.maxX + radius : rect.maxX
+        context.saveGState()
+        context.clip(to: rect)
+        fill(CGRect(x: left, y: rect.minY, width: right - left, height: rect.height), radius: radius)
+        context.restoreGState()
+    }
+
     static func stroke(_ rect: CGRect, radius: CGFloat) {
         guard let context = Platform.drawing, rect.width > 0, rect.height > 0 else { return }
         context.setLineWidth(1)

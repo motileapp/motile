@@ -231,7 +231,7 @@ impl Hub {
 
     /// The thread `given` names for the caller to read: a thread of this server, a bot's chat by the
     /// bot's id or name, or a bot's own chat, by its id or, given none, as the chat it works in.
-    fn readable_thread(&self, caller: &Caller, given: &str) -> anyhow::Result<String> {
+    pub(super) fn readable_thread(&self, caller: &Caller, given: &str) -> anyhow::Result<String> {
         let given = given.trim();
         let own = &caller.thread_id;
         let names_own = given.is_empty() || given == own || (given.len() >= 8 && own.starts_with(given));

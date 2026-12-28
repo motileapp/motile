@@ -105,7 +105,8 @@ pub fn instructions(turn: &Turn) -> String {
 const SENDING_MID_TURN: &str = " Text you write before a tool call may reach the user only as a one-line summary, \
      without its images, files or programs, and it folds away once your turn ends. When the user must see something \
      before your turn ends, such as a screenshot, a draft, or what a question you are about to ask refers to, send it \
-     with the motile tool send_to_user. Put everything else in your final message.";
+     with the motile tool send_to_user. Put everything else in your final message. When the user asks for a \
+     highlight or a note, use highlight_for_user.";
 
 const READING_THE_GUIDE: &str = "\n\nBefore you write a program, read the motile tool openui_guide: the language, \
      Motile's components and functions, and the tools a program's Query and Mutation call. Read all of its pages, once \

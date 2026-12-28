@@ -156,6 +156,9 @@ fun Color.wash(lit: Boolean = false): Color = at(if (lit) Opacity.ColorTintStron
 /** A reply's text. */
 val Palette.proseForeground: Color get() = foreground.at(Opacity.Prose, dark = this === Palette.dark)
 
+/** The line under highlighted words. */
+val Palette.highlight: Color get() = highlighter.at(Opacity.Highlighter, dark = this === Palette.dark)
+
 /** The scrim at its opacity. */
 val Palette.scrim: Color @Composable @ReadOnlyComposable get() = overlay.at(Opacity.Overlay)
 

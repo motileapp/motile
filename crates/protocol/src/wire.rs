@@ -1,6 +1,7 @@
 //! Messages between a client and a server. Every stream starts with one `Request` from the client; the
 //! server answers with one `Message`, or with a stream of them for `Subscribe` and `Open`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -1066,6 +1067,8 @@ pub const QUESTION_TOOL: &str = "AskUserQuestion";
 /// The motile tool an agent shows the user a message with before its turn ends, as text it writes
 /// before a tool call may reach the user only as a summary.
 pub const SEND_TO_USER_TOOL: &str = "mcp__motile__send_to_user";
+/// The motile tool an agent highlights words of its messages for the user with.
+pub const HIGHLIGHT_TOOL: &str = "mcp__motile__highlight_for_user";
 
 /// What the server tells an agent to have it go on with what it was doing.
 pub const CONTINUE_PROMPT: &str = "Continue where you left off.";
@@ -1094,8 +1097,8 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// 9: the home and the ghost shapes of a bot's face. 10: the scroll and the spool shapes. 11: the face
 /// of a bot that asks with ask_bot, and the bot a notice of its reply is of. 12: the effort an agent
 /// that acts from another thread ran at. 14: forks and what was merged back of them. 15: the exit codes
-/// of commands.
-pub const ITEMS_FORMAT: u32 = 15;
+/// of commands. 16: highlights.
+pub const ITEMS_FORMAT: u32 = 16;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -1125,8 +1128,32 @@ pub struct Item {
     /// 34 has lost it, as it has `context` and `programs`, until every server is updated.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "blocks")]
     pub ui: BTreeMap<u32, Value>,
+    /// The words of it the user or an agent highlighted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub highlights: Vec<Highlight>,
     #[serde(flatten)]
     pub kind: ItemKind,
+}
+
+/// A stretch of an item's message highlighted in it.
+/// Part of an item: a change a client of the format before would drop raises `ITEMS_FORMAT`.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Highlight {
+    pub id: String,
+    /// Where it starts and ends in `Item::message`, in bytes.
+    pub start: u32,
+    pub end: u32,
+    /// Who highlighted it.
+    #[serde(default, skip_serializing_if = "Actor::is_unknown")]
+    pub by: Actor,
+    pub at: f64,
+}
+
+/// A highlight of a thread's, by which its list of them, the latest first, goes on.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct HighlightAt {
+    pub id: String,
+    pub at: f64,
 }
 
 impl Item {
@@ -1143,6 +1170,16 @@ impl Item {
     /// The ids of every file it has, with the images that stand for its videos.
     pub fn media_ids(&self) -> impl Iterator<Item = &String> {
         self.media.iter().flat_map(|media| std::iter::once(&media.id).chain(&media.poster))
+    }
+
+    /// What the user or an agent says in it to the other, a plan to approve too.
+    pub fn message(&self) -> Option<Cow<'_, str>> {
+        match &self.kind {
+            ItemKind::User { by: Actor::Server { .. }, .. } => None,
+            ItemKind::User { text, .. } | ItemKind::Assistant { text } => Some(Cow::Borrowed(text)),
+            ItemKind::Tool { call } => call.sent_to_user().or_else(|| call.plan()).map(Cow::Owned),
+            _ => None,
+        }
     }
 
     /// Whether it is a message the agent sent the user with `send_to_user`.
@@ -1520,6 +1557,15 @@ impl ToolCall {
         }
         let input: Value = serde_json::from_str(&self.input).ok()?;
         input["message"].as_str().map(str::to_string)
+    }
+
+    /// The plan the call presents, unless it is no `PLAN_TOOL` call.
+    pub fn plan(&self) -> Option<String> {
+        if self.name != PLAN_TOOL {
+            return None;
+        }
+        let input: Value = serde_json::from_str(&self.input).ok()?;
+        input["plan"].as_str().map(str::to_string)
     }
 }
 
@@ -1940,6 +1986,30 @@ pub enum Request {
         item_id: String,
         block: u32,
         state: Value,
+    },
+    /// The thread's latest `count` highlights, or those before `before`. `ThreadHighlights` answers.
+    ThreadHighlights {
+        thread_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<HighlightAt>,
+        count: u32,
+    },
+    /// Highlights a stretch of an item's message, in the place of the item's highlights `replaces`
+    /// names, which it grew out of. The client names it `highlight_id`. `Ok` answers.
+    AddHighlight {
+        thread_id: String,
+        item_id: String,
+        highlight_id: String,
+        start: u32,
+        end: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        replaces: Vec<String>,
+    },
+    /// `Ok` answers.
+    RemoveHighlight {
+        thread_id: String,
+        item_id: String,
+        highlight_id: String,
     },
     /// Runs one of the tools a program reads and changes the thread's folder with, as
     /// `ui_tools` lists them. A `run` under any access but full needs `confirmed`, which the
@@ -5725,6 +5795,15 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         found: Option<u32>,
     },
+    /// The items the highlights asked for are in, at revision `rev`, and how many highlights the
+    /// thread has. `end` is the last of those asked for when the thread has more before it.
+    ThreadHighlights {
+        items: Vec<Item>,
+        total: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end: Option<HighlightAt>,
+        rev: u64,
+    },
     UiToolResult {
         result: Value,
     },
@@ -5814,14 +5893,15 @@ mod tests {
                 "pub struct PointedFile ",
                 "pub enum ItemKind ",
                 "pub struct Subagent ",
-                "pub enum Actor "
+                "pub enum Actor ",
+                "pub struct Highlight "
             ]
             .iter()
             .all(|name| shape.contains(name))
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (15, "11f79b430b3f662a".to_string()),
+            (16, "a0805d69e80446d5".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );
@@ -5869,6 +5949,7 @@ mod tests {
             parent: None,
             actor: Default::default(),
             ui: BTreeMap::new(),
+            highlights: Vec::new(),
             kind: ItemKind::Assistant { text: "hi".into() },
         };
         let json = serde_json::to_value(&item).unwrap();

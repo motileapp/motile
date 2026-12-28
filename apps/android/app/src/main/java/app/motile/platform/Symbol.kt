@@ -109,6 +109,7 @@ enum class Symbol(val character: String?) {
     GripVertical("\uE0EB"),
     HardDrive("\uE0ED"),
     Hand("\uE1D7"),
+    Highlighter("\uE0F4"),
     Hourglass("\uE296"),
     FileBraces("\uE36B"),
     Image("\uE0F6"),

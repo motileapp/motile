@@ -64,6 +64,7 @@ pub struct Tokens {
     pub merged_foreground: Hsla,
     pub pink: Hsla,
     pub skill: Hsla,
+    pub highlighter: Hsla,
     pub find_match: Hsla,
     pub find_current: Hsla,
     pub find_current_foreground: Hsla,
@@ -222,6 +223,7 @@ impl Tokens {
             merged_foreground: hex(0xffffff),
             pink: hex(0xb7377c),
             skill: hex(0x47730d),
+            highlighter: hex(0x3bb071),
             find_match: hex(0xfbe5a0),
             find_current: hex(0xf0ad3a),
             find_current_foreground: hex(0x22242b),
@@ -380,6 +382,7 @@ impl Tokens {
             merged_foreground: hex(0xffffff),
             pink: hex(0xf28cc0),
             skill: hex(0xa3e635),
+            highlighter: hex(0x7df0a0),
             find_match: hex(0x584816),
             find_current: hex(0xe8a23c),
             find_current_foreground: hex(0x17140c),
@@ -539,6 +542,7 @@ impl Tokens {
             "merged-foreground" => self.merged_foreground,
             "pink" => self.pink,
             "skill" => self.skill,
+            "highlighter" => self.highlighter,
             "find-match" => self.find_match,
             "find-current" => self.find_current,
             "find-current-foreground" => self.find_current_foreground,
@@ -672,6 +676,7 @@ pub enum Opacity {
     ChipTint,
     ChipTintLit,
     ChipEdge,
+    Highlighter,
     OpencodeFill,
 }
 
@@ -703,6 +708,7 @@ impl Opacity {
             Opacity::ChipTint => 0.05,
             Opacity::ChipTintLit => 0.12,
             Opacity::ChipEdge => 0.1,
+            Opacity::Highlighter => 1.,
             Opacity::OpencodeFill => 0.2,
         }
     }
@@ -734,6 +740,7 @@ impl Opacity {
             Opacity::ChipTint => 0.07,
             Opacity::ChipTintLit => 0.14,
             Opacity::ChipEdge => 0.1,
+            Opacity::Highlighter => 0.4,
             Opacity::OpencodeFill => 0.28,
         }
     }

@@ -321,6 +321,7 @@ mod tests {
             bot_id: None,
             group_id: None,
             face: None,
+            after_highlight: false,
         };
         Alert::new(new, "a".into(), 1.0)
     }

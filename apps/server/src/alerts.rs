@@ -20,7 +20,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::access::Access;
-use crate::hub::Hub;
+use crate::hub::{Highlighted, Hub};
 use crate::reply_line::reply_line;
 
 /// How long the end of a turn the server started by itself waits, as its agent may go on at once.
@@ -47,6 +47,8 @@ const ACTIVE_LATELY: Duration = Duration::from_secs(2 * 60);
 const LEFT_HEARD_WITHIN: Duration = Duration::from_secs(8);
 /// How long after a push that failed it is tried again, once for each.
 const RETRIES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];
+/// A turn that ends within this of what its agent highlighted doesn't alert a device that heard of that.
+const HIGHLIGHT_SAYS_END_SECS: f64 = 60.0;
 const ALERTS_BUFFER: usize = 256;
 /// How many parents up a thread's top parent is looked for.
 const DEEPEST_PARENT: usize = 32;
@@ -66,6 +68,7 @@ impl Alerts {
         let (sender, _) = broadcast::channel(ALERTS_BUFFER);
         let pushes = access.auth().is_some().then(|| Holder::start(Pusher::start(access.clone())));
         let subscription = hub.subscribe(None).await;
+        let highlights = hub.watch_highlights();
         let (releases, released) = mpsc::unbounded_channel();
         let watcher = Watcher {
             hub,
@@ -79,12 +82,13 @@ impl Alerts {
             routine_chats: HashSet::new(),
             projects: HashMap::new(),
             states: HashMap::new(),
+            highlighted: HashMap::new(),
             releases,
             sent: None,
             sent_at: None,
             held: false,
         };
-        tokio::spawn(watcher.run(subscription.first, subscription.updates, released));
+        tokio::spawn(watcher.run(subscription.first, subscription.updates, released, highlights));
         Arc::new(Self { sender, pushes, active: Mutex::default() })
     }
 
@@ -201,6 +205,8 @@ struct Watcher {
     projects: HashMap<String, String>,
     /// What each thread is doing and since when, for the work.
     states: HashMap<String, (WorkState, f64)>,
+    /// When each thread's agent last highlighted something.
+    highlighted: HashMap<String, f64>,
     releases: mpsc::UnboundedSender<Release>,
     /// The work last pushed, when, and whether newer work waits to be.
     sent: Option<ServerWork>,
@@ -214,11 +220,15 @@ impl Watcher {
         first: Message,
         mut updates: broadcast::Receiver<Message>,
         mut released: mpsc::UnboundedReceiver<Release>,
+        mut highlights: broadcast::Receiver<Highlighted>,
     ) {
         self.take(first).await;
         loop {
             let due = self.work_due();
             tokio::select! {
+                // A highlight is heard before the end of the turn that made it.
+                biased;
+                Ok(highlighted) = highlights.recv() => self.highlight(highlighted),
                 update = updates.recv() => match update {
                     Ok(message) => self.take(message).await,
                     Err(RecvError::Lagged(_)) => {
@@ -287,6 +297,7 @@ impl Watcher {
             Message::ThreadDeleted { thread_id } => {
                 self.threads.remove(&thread_id);
                 self.states.remove(&thread_id);
+                self.highlighted.remove(&thread_id);
             }
             _ => {}
         }
@@ -369,6 +380,18 @@ impl Watcher {
         }
     }
 
+    fn highlight(&mut self, highlighted: Highlighted) {
+        let Some(watched) = self.threads.get(&highlighted.thread_id) else { return };
+        let thread = watched.thread.clone();
+        // What an agent started by another has to say goes to that one, as the end of its turn does.
+        let started = thread.parent.as_ref().is_some_and(|parent| !parent.side);
+        if thread.archived_at.is_some() || started {
+            return;
+        }
+        self.highlighted.insert(highlighted.thread_id, now());
+        self.alert(&thread, AlertKind::Highlight, said(&highlighted.words));
+    }
+
     /// Alerts for the end of a turn the server started by itself, if the thread still rests there.
     fn release(&mut self, release: Release) {
         let Some(watched) = self.threads.get(&release.thread_id) else { return };
@@ -407,6 +430,8 @@ impl Watcher {
         if bot.is_some_and(|bot| bot.muted) || group.is_some_and(|group| group.muted) {
             return;
         }
+        let ended_well = matches!(kind, AlertKind::Finished | AlertKind::Replied | AlertKind::Routine);
+        let highlighted = self.highlighted.get(&thread.id).is_some_and(|at| now() - at < HIGHLIGHT_SAYS_END_SECS);
         let new = NewAlert {
             server_id: self.server_id.clone(),
             thread_id: thread.id.clone(),
@@ -417,6 +442,7 @@ impl Watcher {
             bot_id: bot.map(|bot| bot.id.clone()),
             group_id: group.map(|group| group.id.clone()),
             face: bot.map(|bot| bot.face),
+            after_highlight: ended_well && highlighted,
         };
         let alert = Alert::new(new, uuid::Uuid::new_v4().to_string(), now());
         let _ = self.alerts.send(alert.clone());
@@ -1154,6 +1180,7 @@ mod tests {
             bot_id: None,
             group_id: None,
             face: None,
+            after_highlight: false,
         };
         let alert = Alert::new(new, "a".into(), 1.0);
         let sealed = seal_alert(&targets, alert.clone());
@@ -1179,6 +1206,7 @@ mod tests {
             bot_id: None,
             group_id: None,
             face: None,
+            after_highlight: false,
         };
         Alert::new(new, id.into(), 1.0)
     }

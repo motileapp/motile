@@ -7,7 +7,8 @@ use std::sync::Mutex;
 use motile_protocol::link::LinkRequest;
 use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
-    Access, Agent, Item, ItemKind, Media, Queued, QueuedUpdate, Thread, ThreadAt, ThreadParent, Tokens, UsageBucket,
+    Access, Agent, Highlight, Item, ItemKind, Media, Queued, QueuedUpdate, Thread, ThreadAt, ThreadParent, Tokens,
+    UsageBucket,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
@@ -74,6 +75,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0056_moved_media.sql"),
     include_str!("../migrations/0057_item_media.sql"),
     include_str!("../migrations/0058_forks.sql"),
+    include_str!("../migrations/0059_highlights.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -919,6 +921,31 @@ impl Store {
         Ok(counts)
     }
 
+    /// The thread's highlights, each with the id of its item.
+    pub fn highlights(&self, thread_id: &str) -> rusqlite::Result<Vec<(String, Highlight)>> {
+        let columns = "id, json_extract(payload, '$.highlights')";
+        let mut highlights = Vec::new();
+        let connection = self.reader();
+        forks::walk(&connection, thread_id, (columns, "highlighted"), (0, u64::MAX), false, &mut |row, _| {
+            let item: String = row.get(0)?;
+            let held: Vec<Highlight> = serde_json::from_str(row.get_ref(1)?.as_str()?).unwrap_or_default();
+            highlights.extend(held.into_iter().map(|highlight| (item.clone(), highlight)));
+            Ok(true)
+        })?;
+        Ok(highlights)
+    }
+
+    /// Hands `each` what the user and the agent said in the thread, the latest first, until it answers false.
+    pub fn walk_messages(&self, thread_id: &str, each: &mut dyn FnMut(Item) -> bool) -> rusqlite::Result<()> {
+        // Written as `items_messages` is, so that it reads only those.
+        let filter = "json_extract(payload, '$.parent') IS NULL
+             AND (json_extract(payload, '$.type') IN ('user', 'assistant')
+                  OR json_extract(payload, '$.call.name') IN ('mcp__motile__send_to_user', 'ExitPlanMode'))";
+        forks::walk(&self.reader(), thread_id, ("payload", filter), (0, u64::MAX), true, &mut |row, span| {
+            Ok(forks::read(row.get_ref(0)?.as_str()?, span).is_none_or(&mut *each))
+        })
+    }
+
     /// The items changed after revision `since`, in transcript order.
     pub fn items_since(&self, thread_id: &str, since: u64) -> rusqlite::Result<Vec<Item>> {
         Ok(self.items_since_at_most(thread_id, since, usize::MAX)?.unwrap_or_default())
@@ -1134,10 +1161,12 @@ impl Store {
         let (media, videos) = media_counts(item);
         // Kept prepared: parsing it with every trigger on the items takes longer than most writes.
         let mut write = connection.prepare_cached(
-            "INSERT INTO items (thread_id, id, seq, rev, payload, media_count, video_count, media_sent)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO items (thread_id, id, seq, rev, payload, media_count, video_count, media_sent,
+                                highlighted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(thread_id, id) DO UPDATE SET rev = excluded.rev, payload = excluded.payload,
-             media_count = excluded.media_count, video_count = excluded.video_count, media_sent = excluded.media_sent",
+             media_count = excluded.media_count, video_count = excluded.video_count, media_sent = excluded.media_sent,
+             highlighted = excluded.highlighted",
         )?;
         write.execute(params![
             thread_id,
@@ -1148,6 +1177,7 @@ impl Store {
             media,
             videos,
             media > 0 && item.is_sent_to_user(),
+            !item.highlights.is_empty(),
         ])?;
         Ok(())
     }

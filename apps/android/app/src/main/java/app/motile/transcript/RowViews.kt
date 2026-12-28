@@ -81,6 +81,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,6 +97,7 @@ import app.motile.core.FoundMarks
 import app.motile.core.FoundSpan
 import app.motile.core.GroupFace
 import app.motile.core.HandoffEnd
+import app.motile.core.HighlightChange
 import app.motile.core.MovedThread
 import app.motile.core.ShownIn
 import app.motile.core.Time
@@ -125,6 +127,9 @@ import app.motile.theme.symbolSide
 import app.motile.theme.wash
 import app.motile.transcript.openui.UiRow
 import app.motile.ui.ActionButton
+import app.motile.ui.MenuPopup
+import app.motile.ui.pressPosition
+import app.motile.ui.rememberMenuState
 import app.motile.ui.AgentAvatar
 import app.motile.ui.AgentAvatars
 import app.motile.ui.AgentIcon
@@ -690,53 +695,94 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
     val actions = LocalTranscript.current
     val blocks = remember(prose, palette) { prose.blocks.get(palette) }
     val marks = prose.source.shown(actions.model.marks(row.id))
-    val selection = rememberSelectionState()
-    val quotes = Modifier.copiesWritten(selection, "\n").quotes(selection, row.id, "\n", actions)
-    QuoteFirst {
-        SelectionContainer(selection, quotes) {
-            val content: @Composable () -> Unit = {
-                for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
-            }
-            val (above, below) = boxRoom(row.room(actions.chat))
-            // Ending a turn's work in a chat, it keeps the speaker's gap under its last baseline, and
-            // never less than its gap under what ends it without one, as a rule, code or a table.
-            val room = if (row.gapBelow && actions.chat) Modifier.padding(top = above).layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints)
-                val baseline = placeable[LastBaseline].takeIf { it != AlignmentLine.Unspecified } ?: placeable.height
-                val height = maxOf(baseline + ChatBubble.speakerGap.dp.roundToPx(), placeable.height + below.roundToPx())
-                layout(placeable.width, height) { placeable.place(0, 0) }
-            } else Modifier.padding(top = above, bottom = below)
-            Column(Modifier.fillMaxWidth().then(room)) { content() }
+    QuotableSelection(row.id, "\n") {
+        val (above, below) = boxRoom(row.room(actions.chat))
+        // Ending a turn's work in a chat, it keeps the speaker's gap under its last baseline, and
+        // never less than its gap under what ends it without one, as a rule, code or a table.
+        val room = if (row.gapBelow && actions.chat) Modifier.padding(top = above).layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            val baseline = placeable[LastBaseline].takeIf { it != AlignmentLine.Unspecified } ?: placeable.height
+            val height = maxOf(baseline + ChatBubble.speakerGap.dp.roundToPx(), placeable.height + below.roundToPx())
+            layout(placeable.width, height) { placeable.place(0, 0) }
+        } else Modifier.padding(top = above, bottom = below)
+        Column(Modifier.fillMaxWidth().then(room)) {
+            for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
         }
     }
 }
 
-/** A message's text, selectable, which copies its paragraphs a blank line apart, and quotes them where the message of the row `quotes` can be quoted. */
+/** A message's text, selectable, which copies its paragraphs a blank line apart. */
 @Composable
-private fun MessageSelection(modifier: Modifier = Modifier, quotes: String? = null, content: @Composable () -> Unit) {
-    val actions = LocalTranscript.current
-    val selection = rememberSelectionState()
-    val copies = modifier.copiesWritten(selection, "\n\n")
-    QuoteFirst { SelectionContainer(selection, if (quotes == null) copies else copies.quotes(selection, quotes, "\n\n", actions), content) }
-}
+private fun MessageSelection(modifier: Modifier = Modifier, quotes: String? = null, content: @Composable () -> Unit) =
+    QuotableSelection(quotes, "\n\n", modifier, content)
 
-/** Adds Quote in the open thread, and Side Chat where it can have side chats, for the words selected of the message or the reply the row shows. */
-private fun Modifier.quotes(selection: SelectionState, rowID: String, separator: String, actions: TranscriptActions): Modifier {
-    if (!actions.ofThread) return this
-    return appendTextContextMenuComponents {
-        item(QuoteFirstMenu.key, "Quote") {
-            val words = TextMarks.copied(selection.selectedTexts, separator)
-            selection.clear()
-            close()
-            if (words.isNotBlank()) actions.quote(words, rowID)
-        }
-        if (actions.startsSideChats) {
-            item(QuoteFirstMenu.sideChatKey, "Side Chat") {
-                val words = TextMarks.copied(selection.selectedTexts, separator)
+/** Text to select, whose pieces copy joined by `separator`, with what can be done to words of the row's message where it is given and its thread open. */
+@Composable
+private fun QuotableSelection(rowID: String?, separator: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val actions = LocalTranscript.current
+    val texts = LocalRowTexts.current
+    val selection = rememberSelectionState()
+    val place = remember { SelectionPlace() }
+    val copies = modifier.copiesWritten(selection, separator)
+    val row = rowID.takeIf { actions.ofThread } ?: return QuoteFirst(place) { SelectionContainer(selection, copies, content) }
+    val acts = copies.appendTextContextMenuComponents {
+        for (act in WordsAct.of(selection.selectedTexts, separator, row, actions, start = { texts?.start(place.bounds) ?: 0 })) {
+            item(act.key, act.title) {
+                act.run()
                 selection.clear()
                 close()
-                if (words.isNotBlank()) actions.sideChat(words, rowID)
             }
+        }
+    }
+    QuoteFirst(place) {
+        HighlightMenuArea(menu = { id -> WordsAct.of(texts?.highlighted(id).orEmpty(), separator, row, actions, start = { 0 }) }) {
+            SelectionContainer(selection, acts, content)
+        }
+    }
+}
+
+/** Where a selection is on the screen, as its toolbar was last told. */
+private class SelectionPlace {
+    var bounds: (LayoutCoordinates) -> Rect = { Rect.Zero }
+}
+
+/** What the menu of selected words, or of a highlight's, does with them. */
+private class WordsAct(val key: Any, val title: String, val symbol: Symbol, val run: () -> Unit) {
+    companion object {
+        /** The acts on the words of the `pieces`, or none where there are no words. `start` says where they start in the row's text. */
+        fun of(pieces: List<AnnotatedString>, separator: String, rowID: String, actions: TranscriptActions, start: () -> Int): List<WordsAct> {
+            val change = HighlightChange.of(pieces) ?: return emptyList()
+            val words = TextMarks.copied(pieces, separator)
+            val quote = WordsAct(QuoteFirstMenu.key, "Quote", Symbol.Quote) { actions.quote(words, rowID) }
+            val sideChat = WordsAct(QuoteFirstMenu.sideChatKey, "Side Chat", Symbol.MessagesSquare) { actions.sideChat(words, rowID) }
+                .takeIf { actions.startsSideChats }
+            return when (change) {
+                is HighlightChange.Add -> listOfNotNull(
+                    quote, WordsAct(QuoteFirstMenu.highlightKey, change.title, change.symbol) { actions.highlight(words, start(), rowID) }, sideChat,
+                )
+                is HighlightChange.Remove -> listOfNotNull(
+                    WordsAct(QuoteFirstMenu.removeKey, change.title, change.symbol) { actions.removeHighlights(change.ids, rowID) }, quote, sideChat,
+                )
+            }
+        }
+    }
+}
+
+/** Has a tap on a highlight in it open the highlight's `menu` where the finger is. */
+@Composable
+private fun HighlightMenuArea(menu: (id: String) -> List<WordsAct>, content: @Composable () -> Unit) {
+    val state = rememberMenuState()
+    var tapped by remember { mutableStateOf("") }
+    val onTap = remember<(String) -> Unit> {
+        { id ->
+            tapped = id
+            state.openAtPress()
+        }
+    }
+    Box(Modifier.pressPosition(state), propagateMinConstraints = true) {
+        CompositionLocalProvider(LocalHighlightTap provides onTap, content = content)
+        MenuPopup(state) {
+            for (act in menu(tapped)) item(act.title, act.symbol, run = act.run)
         }
     }
 }
@@ -763,12 +809,12 @@ private fun Modifier.copiesWritten(selection: SelectionState, separator: String)
         }
 }
 
-/** Has a selection's toolbar and its menu start with Copy, Quote and Side Chat, which the text's own items would otherwise come before. */
+/** Has a selection's toolbar and its menu start with Copy, Quote, Highlight and Side Chat, or with Remove Highlight, which the text's own items would otherwise come before. */
 @Composable
-private fun QuoteFirst(content: @Composable () -> Unit) {
+private fun QuoteFirst(place: SelectionPlace, content: @Composable () -> Unit) {
     val toolbar = LocalTextContextMenuToolbarProvider.current
     val dropdown = LocalTextContextMenuDropdownProvider.current
-    val firsts = remember(toolbar, dropdown) { toolbar?.let(::QuoteFirstMenu) to dropdown?.let(::QuoteFirstMenu) }
+    val firsts = remember(toolbar, dropdown) { toolbar?.let { QuoteFirstMenu(it, place) } to dropdown?.let { QuoteFirstMenu(it, place) } }
     CompositionLocalProvider(
         LocalTextContextMenuToolbarProvider provides firsts.first,
         LocalTextContextMenuDropdownProvider provides firsts.second,
@@ -776,8 +822,9 @@ private fun QuoteFirst(content: @Composable () -> Unit) {
     )
 }
 
-private class QuoteFirstMenu(private val platform: TextContextMenuProvider) : TextContextMenuProvider {
+private class QuoteFirstMenu(private val platform: TextContextMenuProvider, private val place: SelectionPlace) : TextContextMenuProvider {
     override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+        place.bounds = dataProvider::contentBounds
         platform.showTextContextMenu(
             object : TextContextMenuDataProvider by dataProvider {
                 override fun data(): TextContextMenuData {
@@ -791,8 +838,10 @@ private class QuoteFirstMenu(private val platform: TextContextMenuProvider) : Te
     companion object {
         val key = Any()
         val sideChatKey = Any()
+        val highlightKey = Any()
+        val removeKey = Any()
         val copyKey = Any()
-        private val firstKeys = listOf(copyKey, key, sideChatKey)
+        private val firstKeys = listOf(removeKey, copyKey, key, highlightKey, sideChatKey)
     }
 }
 
@@ -808,7 +857,10 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, written: (Int) 
             Row(placed.fillMaxWidth().padding(start = (if (block.marker != null) block.markerIndent else block.indent).dp)) {
                 block.marker?.let { marker ->
                     Box(Modifier.markerRoom(block.markerRoom)) {
-                        MarkedText(marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent, sent = { written(block.markerOffset + it) })
+                        MarkedText(
+                            marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent,
+                            sent = { written(block.markerOffset + it) }, underlinesHighlights = false,
+                        )
                     }
                 }
                 MarkedText(block.text, style, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent, sent = { written(block.offset + it) })

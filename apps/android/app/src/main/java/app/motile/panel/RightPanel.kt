@@ -79,6 +79,8 @@ sealed interface PanelTab {
     data object Agents : PanelTab
     /** The images and videos of the thread. */
     data object Media : PanelTab
+    /** What the user and the agents highlighted in the chat. */
+    data object Highlights : PanelTab
     /** A bot's `MEMORY.md`. */
     data object Memory : PanelTab
     /** What a bot does by itself, on a schedule or when something changes. */
@@ -129,6 +131,7 @@ sealed interface PanelTab {
             Files -> "files"
             Agents -> "agents"
             Media -> "media"
+            Highlights -> "highlights"
             Memory -> "memory"
             Routines -> "routines"
             Pages -> "pages"
@@ -160,6 +163,7 @@ sealed interface PanelTab {
             Files -> "Files"
             Agents -> "Agents"
             Media -> "Media"
+            Highlights -> "Highlights"
             Memory -> "Memory"
             Routines -> "Routines"
             Pages -> "Pages"
@@ -197,6 +201,7 @@ sealed interface PanelTab {
             Linear -> 'i'
             Ricrac -> 'r'
             Media -> 'm'
+            Highlights -> 'h'
             Screen -> 'c'
             Terminal.launcher -> 't'
             else -> null
@@ -208,6 +213,7 @@ sealed interface PanelTab {
             Files -> Symbol.Folder
             Agents -> Symbol.Bot
             Media -> Symbol.Images
+            Highlights -> Symbol.Highlighter
             Memory -> Symbol.Brain
             Routines -> Symbol.Repeat
             Pages -> Symbol.LayoutDashboard
@@ -229,6 +235,7 @@ sealed interface PanelTab {
             Files -> mapOf("tab" to "files")
             Agents -> mapOf("tab" to "agents")
             Media -> mapOf("tab" to "media")
+            Highlights -> mapOf("tab" to "highlights")
             Memory -> mapOf("tab" to "memory")
             Routines -> mapOf("tab" to "routines")
             Pages -> mapOf("tab" to "pages")
@@ -252,13 +259,14 @@ sealed interface PanelTab {
 
     companion object {
         /** A group chat's tabs, always open in this order. */
-        val group: List<PanelTab> get() = listOf(Members, Media)
+        val group: List<PanelTab> get() = listOf(Members, Media, Highlights)
 
         fun of(json: JSON?): PanelTab? = when (json?.string("tab")) {
             "diff" -> Diff
             "files" -> Files
             "agents" -> Agents
             "media" -> Media
+            "highlights" -> Highlights
             "memory" -> Memory
             "routines" -> Routines
             "pages" -> Pages
@@ -382,13 +390,15 @@ class PanelOrder(val default: List<PanelTab>) {
     companion object {
         val launcher = PanelOrder(
             listOf(
-                PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Terminal.launcher, PanelTab.Diff, PanelTab.PullRequest,
+                PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Highlights, PanelTab.Files, PanelTab.Terminal.launcher, PanelTab.Diff, PanelTab.PullRequest,
                 PanelTab.PullRequests, PanelTab.Actions, PanelTab.Linear, PanelTab.Ricrac, PanelTab.Media, PanelTab.Screen,
             ),
         )
 
         val bot = PanelOrder(
-            listOf(PanelTab.Routines, PanelTab.Media, PanelTab.Pages, PanelTab.Agents, PanelTab.Screen, PanelTab.Memory, PanelTab.Files),
+            listOf(
+                PanelTab.Routines, PanelTab.Media, PanelTab.Highlights, PanelTab.Pages, PanelTab.Agents, PanelTab.Screen, PanelTab.Memory, PanelTab.Files,
+            ),
         )
 
         /** `order` with `tab` moved to `index` among the `shown` tabs without it: before the shown tab it lands before, or after the last one. */

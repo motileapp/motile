@@ -113,6 +113,7 @@ enum Symbol: String {
     case hardDrive = "\u{e0ed}"
     case gripVertical = "\u{e0eb}"
     case hand = "\u{e1d7}"
+    case highlighter = "\u{e0f4}"
     case hourglass = "\u{e296}"
     case fileBraces = "\u{e36b}"
     case image = "\u{e0f6}"
