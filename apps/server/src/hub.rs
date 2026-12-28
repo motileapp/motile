@@ -680,6 +680,8 @@ struct Run {
     instructed: bool,
     /// It refused MCP servers it was given, so it isn't kept for another turn.
     stale: bool,
+    /// It was ended as its thread moves, and what it still says of the messages that go along doesn't count.
+    cut_off: bool,
     /// The turn that runs failed because the account's sign-in stopped working.
     signed_out: bool,
     /// True once the process and everything it started have ended.
@@ -6518,6 +6520,7 @@ impl Hub {
             background: Background::default(),
             turn_id: None,
             steerable: false,
+            cut_off: false,
             instructed: mcp.as_ref().is_some_and(|mcp| mcp.computer_use.is_some()),
             mcp,
             stale: false,
@@ -6608,11 +6611,13 @@ impl Hub {
         let (interrupted, stale) = (run.interrupted.load(Ordering::Relaxed), run.stale);
         // The process goes, and with it what it watches and what it was given for another turn.
         if live.moves_next() && run.background.agents == 0 {
-            if !live.given.is_empty() || !run.background.is_empty() {
+            let cut_off = !live.given.is_empty() || !run.background.is_empty();
+            if cut_off {
                 run.runner.stop(Stop::Terminate);
             }
             if let Some(run) = &mut live.run {
                 run.input = None;
+                run.cut_off = cut_off;
             }
             return Ok(());
         }
@@ -6890,6 +6895,9 @@ impl Hub {
         }
         let Some(mut live) = self.live(thread_id).await else { return };
         let live = &mut *live;
+        if live.run.as_ref().is_some_and(|run| run.cut_off) {
+            return;
+        }
         let was_running = live.stored.thread.running;
         // What works in the background after the turn can end without waking the agent, when the
         // usage limit stopped it all, and what it asked can be taken back.
@@ -7073,8 +7081,7 @@ impl Hub {
             }
             AgentEvent::Completed { mut summary, result_text, preempted } => {
                 live.set_thinking(false);
-                // A turn that was given a message goes on with it.
-                if preempted && live.steering() && !live.moves_next() {
+                if preempted && live.goes_on_with_given() && !live.moves_next() {
                     return Ok(());
                 }
                 live.fail_dropped_tools(store)?;
@@ -7135,6 +7142,12 @@ impl Hub {
             AgentEvent::Steerable => {
                 if let Some(run) = &mut live.run {
                     run.steerable = true;
+                }
+            }
+            // Nothing starts here once the user stopped the thread. One that moves takes the message along.
+            AgentEvent::TooLate { id } if live.stopping() => {
+                if !live.moves_next() {
+                    live.given.retain(|given| given.id != id);
                 }
             }
             AgentEvent::TooLate { id } => {
@@ -7869,10 +7882,11 @@ impl Live {
         self.run.as_ref().is_some_and(|run| run.resting.is_none() && run.interrupted.load(Ordering::Relaxed))
     }
 
-    /// A message was sent now to the turn that runs, and the agent hasn't taken it yet.
-    fn steering(&self) -> bool {
-        let stopped = self.run.as_ref().is_some_and(|run| run.interrupted.load(Ordering::Relaxed));
-        !stopped && !self.given.is_empty()
+    /// Whether the turn goes on with a message it was given and hasn't taken yet. Once stopped, only
+    /// Antigravity's does: it still answers each message, while Claude Code ends the turn just once.
+    fn goes_on_with_given(&self) -> bool {
+        let answers_each = self.stored.thread.agent == Agent::Antigravity;
+        !self.given.is_empty() && (answers_each || !self.stopping())
     }
 
     /// Whether the thread moves to another server as soon as its turn ends.
