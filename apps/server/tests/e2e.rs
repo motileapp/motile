@@ -3261,6 +3261,107 @@ async fn a_message_codex_refuses_as_its_turn_ends_starts_the_next_turn() {
     assert_eq!(harness.recorded_turns().len(), 1, "the process that worked takes the message");
 }
 
+/// A thread of Antigravity's that looks over greet.py until it is written to.
+async fn antigravity_that_works(harness: &Harness, connection: &Connection) -> (String, Transcript, Follow) {
+    let new_thread = harness.new_thread(connection, Agent::Antigravity).await;
+    let thread_id = send(connection, None, new_thread, "Look over greet.py until I write").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(connection, &thread_id, 0).await;
+    while !transcript.tools().contains(&("Bash", ToolStatus::Succeeded)) {
+        transcript.apply(next(&mut follow).await);
+    }
+    (thread_id, transcript, follow)
+}
+
+#[tokio::test]
+async fn messages_sent_now_join_the_turn_antigravity_works_on() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0.05").await;
+    let connection = harness.connect().await;
+    let (thread_id, mut transcript, mut follow) = antigravity_that_works(&harness, &connection).await;
+
+    steer(&connection, &thread_id, "Say pineapple").await;
+    steer(&connection, &thread_id, "Say mango").await;
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(
+        messages_and_turn_ends(&transcript),
+        vec!["Look over greet.py until I write", "Say pineapple", "Say mango", "(turn end)"],
+        "only the last one's answer ends the turn"
+    );
+    assert_eq!(
+        transcript.texts().concat(),
+        "I looked over greet.py.You also said: Say pineappleYou also said: Say mango"
+    );
+    assert!(transcript.errors().is_empty() && transcript.queued.is_empty());
+    assert_eq!(harness.recorded_turns().len(), 1);
+}
+
+#[tokio::test]
+async fn a_message_antigravity_refuses_is_answered_once_it_can_be() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0").await;
+    let connection = harness.connect().await;
+    let (thread_id, mut transcript, mut follow) = antigravity_that_works(&harness, &connection).await;
+
+    steer(&connection, &thread_id, "Too late: look at the tests too").await;
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(
+        messages_and_turn_ends(&transcript),
+        vec!["Look over greet.py until I write", "Too late: look at the tests too", "(turn end)"]
+    );
+    assert_eq!(
+        transcript.texts(),
+        ["I looked over greet.py.", "Antigravity here. You said: Too late: look at the tests too"]
+    );
+    assert!(transcript.errors().is_empty());
+    assert_eq!(harness.recorded_turns().len(), 1);
+}
+
+#[tokio::test]
+async fn a_message_sent_now_while_antigravity_waits_for_an_answer_follows_its_turn() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Antigravity).await;
+    let thread_id = send(&connection, None, new_thread, "Run greet.py").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let approval = first_approval(&mut transcript, &mut follow).await;
+
+    steer(&connection, &thread_id, "Say pineapple").await;
+    while transcript.queued.is_empty() {
+        transcript.apply(next(&mut follow).await);
+    }
+    let message_id = transcript.queued[0].id.clone();
+    let refused = connection.request(&Request::SendQueued { thread_id: thread_id.clone(), message_id }).await.unwrap();
+    assert!(matches!(refused, Message::Error { message } if message.contains("waits for your answer")));
+
+    let allow = Request::Answer { thread_id, approval_id: approval.id, allow: true, answers: HashMap::new() };
+    assert_eq!(connection.request(&allow).await.unwrap(), Message::Ok);
+    while transcript.turn_ends().len() < 2 {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(messages_and_turn_ends(&transcript), vec!["Run greet.py", "(turn end)", "Say pineapple", "(turn end)"]);
+    assert!(transcript.errors().is_empty());
+}
+
+#[tokio::test]
+async fn stopping_antigravity_ends_a_turn_a_message_joined() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0.3").await;
+    let connection = harness.connect().await;
+    let (thread_id, mut transcript, mut follow) = antigravity_that_works(&harness, &connection).await;
+
+    steer(&connection, &thread_id, "Say pineapple").await;
+    assert_eq!(connection.request(&Request::Stop { thread_id }).await.unwrap(), Message::Ok);
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(
+        messages_and_turn_ends(&transcript),
+        vec!["Look over greet.py until I write", "Say pineapple", "(turn end)"]
+    );
+    assert!(transcript.turn_ends()[0].stopped);
+    assert_eq!(harness.recorded_turns().len(), 1);
+}
+
 /// Sends a message to the turn that runs, which takes it at once.
 async fn steer(connection: &Connection, thread_id: &str, text: &str) {
     let request = Request::Send {

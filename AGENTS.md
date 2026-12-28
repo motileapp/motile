@@ -512,8 +512,8 @@ client by the pid in `build/dev/app.pid`. Judge speed with `scripts/ci-demo.sh`,
 
 `scripts/fake-agent` stands in for Claude Code, Codex and Antigravity in the tests, the demo and
 the dev clients. It replays the recorded output in `fixtures/` or makes up a turn, depending on the
-prompt. As Antigravity (`acp`) it only looks around and answers, but for "run greet.py" and
-"which color":
+prompt. As Antigravity (`acp`) it only looks around and answers, but for "run greet.py",
+"which color" and "look over greet.py until I write":
 
 | Prompt | What it does |
 | --- | --- |
@@ -554,8 +554,8 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "go on with the agent" | In a process of its own, starts that agent again with `SendMessage` and waits for its report (Claude Code) |
 | "run the workflow" | Runs a workflow of two phases, whose last agent fails (Claude Code) |
 | "wait for more" | Sent now while it writes, waits for the next message sent now, which stops it before its answer, so it is never repeated (Claude Code) |
-| "look over greet.py until I write" | Looks over greet.py and ends its turn only once told "too late" (Codex) |
-| "too late" | Sent while it works, is refused once the turn ends, as a steer that comes as the turn ends is (Codex) |
+| "look over greet.py until I write" | Looks over greet.py and ends its turn only once told "too late" (Codex), or anything (Antigravity) |
+| "too late" | Sent while it works, is refused once the turn ends, as a steer that comes as the turn ends is (Codex, Antigravity) |
 | "which color" | Asks the user a question |
 | "$compact", "/compact" | Compacts its context in a turn of its own, as Claude Code and Codex do |
 | "ask a few questions" | Asks three questions at once, one with a recommended option and one that takes several (Claude Code) |

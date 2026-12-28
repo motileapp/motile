@@ -1,7 +1,8 @@
 //! `agy acp`, Google's Antigravity through the Agent Client Protocol: JSON-RPC over stdin and
 //! stdout, one message a line. The process is asked to initialize, to authenticate with the
 //! account's own Google sign-in, to start or resume a session, and to run a prompt; what the turn
-//! does comes back as `session/update` notifications, and the prompt's answer ends it. It asks
+//! does comes back as `session/update` notifications, and the prompt's answer ends it. A prompt sent
+//! while another runs joins its turn: the one before is answered at once, the last one ends it. It asks
 //! before a tool call that needs approval, and asks the user its questions the same way.
 //!
 //! Google allows Antigravity in other apps only through this unmodified server signed in with its
@@ -24,6 +25,7 @@ use serde_json::{Value, json};
 
 use super::ask::Acp;
 use super::environment::Environment;
+use super::updates::is_older;
 use super::{AgentEvent, ModelUsage, Settings, ToolImage, Turn};
 
 const INITIALIZE: u64 = 1;
@@ -34,6 +36,10 @@ const FIRST_TURN: u64 = 4;
 const SETUP: &str = "setup:";
 /// How the id of a prompt for a turn after the first starts.
 const MESSAGE: &str = "message:";
+/// The first version that takes a prompt into the turn that runs. The ones before queue it.
+const STEERS_SINCE: &str = "1.5.0";
+/// How it refuses a prompt while its turn waits for an answer of the user's.
+const CANT_JOIN: &str = "Can't add this prompt";
 /// The sign-in the CLI's `--login` keeps, a Google account's.
 const AUTH_METHOD: &str = "oauth-personal";
 /// What the CLI answers a session with when it has no sign-in.
@@ -447,6 +453,11 @@ pub fn input(session_id: &str, prompt: &str, id: &str, settings: Settings) -> St
     settings + &prompt_line(format!("{MESSAGE}{id}"), session_id, prompt)
 }
 
+/// A prompt for the turn that runs, which reads it once its tool call or its reply is done.
+pub fn steer(session_id: &str, prompt: &str, id: &str) -> String {
+    prompt_line(format!("{MESSAGE}{id}"), session_id, prompt)
+}
+
 /// Stops the turn that runs; its prompt then answers that it was cancelled.
 pub fn stop(session_id: &str) -> String {
     line(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}}))
@@ -584,7 +595,12 @@ pub struct Parser {
     session_id: Option<String>,
     /// What readies the session before the first prompt, sent one after the other.
     setup: VecDeque<String>,
+    prompted: bool,
     accepted: bool,
+    /// This version takes prompts into the turn that runs.
+    steers: bool,
+    /// The messages the turn refused as it waited for the user, which follow it.
+    refused: Vec<String>,
     /// It hasn't answered yet whether it is signed in.
     signing_in: bool,
     /// The turn has ended; the next one starts in the same process.
@@ -646,7 +662,10 @@ impl Parser {
             effort: turn.effort.map(String::from),
             session_id: None,
             setup: VecDeque::new(),
+            prompted: false,
             accepted: false,
+            steers: false,
+            refused: Vec::new(),
             signing_in: true,
             ended: false,
             text: None,
@@ -677,6 +696,10 @@ impl Parser {
                 return self.next_setup();
             }
             if let Some(message_id) = id.strip_prefix(MESSAGE) {
+                if error["message"].as_str().is_some_and(|said| said.starts_with(CANT_JOIN)) {
+                    self.refused.push(message_id.to_string());
+                    return vec![];
+                }
                 let mut events = vec![AgentEvent::Taken { id: message_id.to_string() }];
                 events.extend(self.turn_end(message));
                 return events;
@@ -688,6 +711,8 @@ impl Parser {
         }
         match (id.as_u64(), error.is_null()) {
             (Some(INITIALIZE), true) => {
+                let version = message["result"]["agentInfo"]["version"].as_str();
+                self.steers = version.is_some_and(|version| !is_older(version, STEERS_SINCE));
                 vec![AgentEvent::Write(request(AUTHENTICATE, "authenticate", json!({"methodId": AUTH_METHOD})))]
             }
             (Some(AUTHENTICATE | SESSION), false) if signed_out(error) => self.signed_out(),
@@ -739,7 +764,8 @@ impl Parser {
         if let Some(next) = self.setup.pop_front() {
             return vec![AgentEvent::Write(next)];
         }
-        let Some(session_id) = self.session_id.as_deref().filter(|_| !self.accepted) else { return vec![] };
+        let Some(session_id) = self.session_id.as_deref().filter(|_| !self.prompted) else { return vec![] };
+        self.prompted = true;
         let prompt = prompt_line(FIRST_TURN, session_id, &self.prompt);
         vec![AgentEvent::Write(prompt), AgentEvent::Thinking { active: true }]
     }
@@ -752,6 +778,11 @@ impl Parser {
         self.ended = true;
         let error = &message["error"];
         let result = &message["result"];
+        let stopped = result["stopReason"] == "cancelled";
+        let refused_messages = std::mem::take(&mut self.refused);
+        if !stopped {
+            events.extend(refused_messages.into_iter().map(|id| AgentEvent::TooLate { id }));
+        }
         if signed_out(error) {
             events.extend(self.signed_out());
             return events;
@@ -762,7 +793,6 @@ impl Parser {
         if limited {
             events.push(AgentEvent::Limited { resets_at: None });
         }
-        let stopped = result["stopReason"] == "cancelled";
         let refused = result["stopReason"] == "refusal";
         let unverified = std::mem::take(&mut self.unverified);
         let summary =
@@ -770,7 +800,9 @@ impl Parser {
         let result_text = error_text
             .or_else(|| refused.then(|| "Antigravity refused to go on.".to_string()))
             .or_else(|| unverified.then(|| VERIFY.to_string()));
-        events.push(AgentEvent::Completed { summary, result_text, preempted: false });
+        // Whether a message joined the turn, which then goes on, only the hub knows.
+        let preempted = !summary.is_error && !stopped;
+        events.push(AgentEvent::Completed { summary, result_text, preempted });
         events
     }
 
@@ -786,11 +818,15 @@ impl Parser {
 
     fn parse_update(&mut self, update: &Value) -> Vec<AgentEvent> {
         let mut events = Vec::new();
-        if std::mem::take(&mut self.ended) {
-            events.extend([AgentEvent::Woke, AgentEvent::Thinking { active: true }]);
-        }
-        if !std::mem::replace(&mut self.accepted, true) {
-            events.push(AgentEvent::Accepted);
+        // The session also tells of its commands, its title and its context, before a prompt too.
+        if works_on_prompt(update) {
+            if std::mem::take(&mut self.ended) {
+                events.extend([AgentEvent::Woke, AgentEvent::Thinking { active: true }]);
+            }
+            if !std::mem::replace(&mut self.accepted, true) {
+                events.push(AgentEvent::Accepted);
+                events.extend(self.steers.then_some(AgentEvent::Steerable));
+            }
         }
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => {
@@ -945,6 +981,11 @@ impl Parser {
         events.push(AgentEvent::Approval(approval));
         events
     }
+}
+
+fn works_on_prompt(update: &Value) -> bool {
+    let works = ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"];
+    update["sessionUpdate"].as_str().is_some_and(|update| works.contains(&update))
 }
 
 fn signed_out(error: &Value) -> bool {
@@ -1318,6 +1359,72 @@ mod tests {
         assert!(
             matches!(&taken[..], [AgentEvent::Taken { id }, AgentEvent::Text { .. }, AgentEvent::Completed { summary, .. }]
             if id == "m2" && summary.stopped)
+        );
+    }
+
+    #[test]
+    fn what_the_session_tells_before_its_prompt_doesnt_keep_the_prompt_from_being_sent() {
+        let mut picked = turn(Access::Supervised);
+        picked.model = Some("claude-opus-5-5");
+        let mut parser = Parser::new(&picked, "/srv/api", "Fix it");
+        let set = started(&mut parser).pop().unwrap();
+        for told in ["available_commands_update", "usage_update", "session_info_update"] {
+            let update = json!({"jsonrpc": "2.0", "method": "session/update",
+                "params": {"sessionId": "s1", "update": {"sessionUpdate": told}}});
+            assert_eq!(parser.parse(&update.to_string()), []);
+        }
+        let mut sent = vec![set];
+        while sent.last().unwrap()["method"] == "session/set_config_option" {
+            let answer = json!({"jsonrpc": "2.0", "id": sent.last().unwrap()["id"], "result": {}});
+            sent.extend(written(&parser.parse(&answer.to_string())));
+        }
+        assert_eq!(sent.last().unwrap()["method"], "session/prompt");
+    }
+
+    #[test]
+    fn a_turn_takes_messages_from_1_5_on_once_it_works_on_its_prompt() {
+        let steerable = |version: &str| {
+            let mut parser = Parser::new(&turn(Access::Full), "/srv/api", "Fix it");
+            parser
+                .parse(&json!({"jsonrpc": "2.0", "id": 1, "result": {"agentInfo": {"version": version}}}).to_string());
+            parser.parse(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#);
+            parser.parse(&json!({"jsonrpc": "2.0", "id": 3, "result": session()}).to_string());
+            parser.parse(
+                &json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update":
+                    {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Looking"}}}})
+                .to_string(),
+            )
+        };
+        assert_eq!(steerable("1.4.5"), [AgentEvent::Accepted]);
+        assert_eq!(steerable("1.5.0"), [AgentEvent::Accepted, AgentEvent::Steerable]);
+        assert_eq!(steerable("1.6.4"), [AgentEvent::Accepted, AgentEvent::Steerable]);
+
+        let sent = written(&[AgentEvent::Write(steer("s1", "And the tests", "m2"))]);
+        assert_eq!((sent[0]["id"].as_str(), sent[0]["method"].as_str()), (Some("message:m2"), Some("session/prompt")));
+    }
+
+    #[test]
+    fn a_message_refused_while_the_turn_waits_for_the_user_follows_it_unless_it_was_stopped() {
+        // As Antigravity 1.6.4 refuses it.
+        let refused = json!({"jsonrpc": "2.0", "id": "message:m2", "error": {"code": -32603, "message":
+            "Can't add this prompt to session s1: the running prompt is waiting for a permission or question answer; \
+             answer it or send session/cancel, then send this prompt again"}})
+        .to_string();
+        let ends = |stop_reason: &str| {
+            let mut parser = Parser::new(&turn(Access::Supervised), "/srv/api", "Fix it");
+            started(&mut parser);
+            assert_eq!(parser.parse(&refused), [], "the turn goes on");
+            parser.parse(&json!({"jsonrpc": "2.0", "id": 4, "result": {"stopReason": stop_reason}}).to_string())
+        };
+        let ended = ends("end_turn");
+        assert!(
+            matches!(&ended[..], [AgentEvent::Accepted, AgentEvent::TooLate { id }, AgentEvent::Completed { preempted: true, .. }] if id == "m2"),
+            "{ended:?}"
+        );
+        let stopped = ends("cancelled");
+        assert!(
+            matches!(&stopped[..], [AgentEvent::Accepted, AgentEvent::Completed { preempted: false, .. }]),
+            "{stopped:?}"
         );
     }
 

@@ -671,6 +671,8 @@ struct Run {
     background: Background,
     /// The agent's own name for the turn that runs.
     turn_id: Option<String>,
+    /// Antigravity takes messages into the turn that runs.
+    steerable: bool,
     /// The MCP servers the process has: those it started with, or was given since.
     mcp: Option<McpAccess>,
     /// It was told how to use the computer use driver, as it started or with a prompt since.
@@ -3390,6 +3392,9 @@ impl Hub {
         self.go_on_with(live, &live.queued[index].clone())?;
         if !idle {
             if !live.steer(&self.store, index)? {
+                if !live.takes_messages() && !live.activity.approvals.is_empty() {
+                    bail!("The agent waits for your answer. Answer it first, then send this again.");
+                }
                 bail!("The agent isn't ready yet. Send it again in a moment.");
             }
             return Ok(());
@@ -6503,6 +6508,7 @@ impl Hub {
             input: Some(input),
             background: Background::default(),
             turn_id: None,
+            steerable: false,
             instructed: mcp.as_ref().is_some_and(|mcp| mcp.computer_use.is_some()),
             mcp,
             stale: false,
@@ -7048,7 +7054,7 @@ impl Hub {
             }
             AgentEvent::Completed { mut summary, result_text, preempted } => {
                 live.set_thinking(false);
-                // A turn stopped for the message it was given goes on with it.
+                // A turn that was given a message goes on with it.
                 if preempted && live.steering() {
                     return Ok(());
                 }
@@ -7106,6 +7112,11 @@ impl Hub {
                 self.turn_begins(live)?;
                 live.untold_memory_turn();
                 self.resume(live)?
+            }
+            AgentEvent::Steerable => {
+                if let Some(run) = &mut live.run {
+                    run.steerable = true;
+                }
             }
             AgentEvent::TooLate { id } => {
                 let Some(message) = live.given.iter().find(|given| given.id == id) else { return Ok(()) };
@@ -7893,11 +7904,20 @@ impl Live {
         Ok(true)
     }
 
+    /// Whether the turn that runs takes messages: Antigravity's does once it works on its prompt,
+    /// except while it waits for the user.
+    fn takes_messages(&self) -> bool {
+        if self.stored.thread.agent != Agent::Antigravity {
+            return true;
+        }
+        self.run.as_ref().is_some_and(|run| run.steerable) && self.activity.approvals.is_empty()
+    }
+
     /// Writes the queued message to the turn that runs, which takes it at once. `false` when the
     /// agent can't take it.
     fn steer(&mut self, store: &Store, index: usize) -> anyhow::Result<bool> {
         // Compacting summarizes a conversation that has stopped, so it waits for the turn to end.
-        if agents::compacts(&self.queued[index].text, &self.queued[index].attachments) {
+        if agents::compacts(&self.queued[index].text, &self.queued[index].attachments) || !self.takes_messages() {
             return Ok(false);
         }
         self.note_skills(&self.queued[index].skills.clone());
