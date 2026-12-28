@@ -60,6 +60,7 @@ extension Theme {
     static let mergedForeground = tone(0xffffff, 0xffffff)
     static let pink = tone(0xb7377c, 0xf28cc0)
     static let skill = tone(0x47730d, 0xa3e635)
+    static let highlighter = tone(0x3bb071, 0x7df0a0)
     static let findMatch = tone(0xfbe5a0, 0x584816)
     static let findCurrent = tone(0xf0ad3a, 0xe8a23c)
     static let findCurrentForeground = tone(0x22242b, 0x17140c)
@@ -219,6 +220,7 @@ extension Theme {
         case "merged-foreground": mergedForeground
         case "pink": pink
         case "skill": skill
+        case "highlighter": highlighter
         case "find-match": findMatch
         case "find-current": findCurrent
         case "find-current-foreground": findCurrentForeground
@@ -378,6 +380,7 @@ extension Color {
     static let themeMergedForeground = Color(platform: Theme.mergedForeground)
     static let themePink = Color(platform: Theme.pink)
     static let themeSkill = Color(platform: Theme.skill)
+    static let themeHighlighter = Color(platform: Theme.highlighter)
     static let themeFindMatch = Color(platform: Theme.findMatch)
     static let themeFindCurrent = Color(platform: Theme.findCurrent)
     static let themeFindCurrentForeground = Color(platform: Theme.findCurrentForeground)
@@ -477,7 +480,7 @@ extension Color {
 
 /// How much of a colour shows: every opacity in the clients is one of these.
 enum Opacity {
-    case overlay, overlayStronger, prose, disabled, lit, litPicture, shadow, shadowStronger, shadowStrongest, colorTint, colorTintStronger, colorTintChart, colorTintChartStronger, colorTintChartStrongest, shimmerBandEdge, shimmerBandMiddle, glow, glowFaint, glowBright, glassTint, accentOpacity, accentTint, chipTint, chipTintLit, chipEdge, opencodeFill
+    case overlay, overlayStronger, prose, disabled, lit, litPicture, shadow, shadowStronger, shadowStrongest, colorTint, colorTintStronger, colorTintChart, colorTintChartStronger, colorTintChartStrongest, shimmerBandEdge, shimmerBandMiddle, glow, glowFaint, glowBright, glassTint, accentOpacity, accentTint, chipTint, chipTintLit, chipEdge, highlighter, opencodeFill
 
     var light: CGFloat {
         switch self {
@@ -506,6 +509,7 @@ enum Opacity {
         case .chipTint: 0.05
         case .chipTintLit: 0.12
         case .chipEdge: 0.1
+        case .highlighter: 1
         case .opencodeFill: 0.2
         }
     }
@@ -537,6 +541,7 @@ enum Opacity {
         case .chipTint: 0.07
         case .chipTintLit: 0.14
         case .chipEdge: 0.1
+        case .highlighter: 0.4
         case .opencodeFill: 0.28
         }
     }

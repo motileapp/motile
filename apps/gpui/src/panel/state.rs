@@ -39,6 +39,8 @@ pub enum PanelTab {
     Agents,
     /// The images and videos of the thread.
     Media,
+    /// What the agent and the user highlighted in the chat.
+    Highlights,
     /// A bot's `MEMORY.md`.
     Memory,
     /// What a bot does by itself, on a schedule or when something changes.
@@ -98,7 +100,7 @@ impl PanelTab {
 
     /// A group chat's tabs, always open in this order.
     pub fn group() -> Vec<PanelTab> {
-        vec![PanelTab::Members, PanelTab::Media]
+        vec![PanelTab::Members, PanelTab::Media, PanelTab::Highlights]
     }
 
     pub fn id(&self) -> String {
@@ -112,6 +114,7 @@ impl PanelTab {
             PanelTab::Files => "files".into(),
             PanelTab::Agents => "agents".into(),
             PanelTab::Media => "media".into(),
+            PanelTab::Highlights => "highlights".into(),
             PanelTab::Memory => "memory".into(),
             PanelTab::Routines => "routines".into(),
             PanelTab::Pages => "pages".into(),
@@ -174,6 +177,7 @@ impl PanelTab {
             PanelTab::Files => "Files".into(),
             PanelTab::Agents => "Agents".into(),
             PanelTab::Media => "Media".into(),
+            PanelTab::Highlights => "Highlights".into(),
             PanelTab::Memory => "Memory".into(),
             PanelTab::Routines => "Routines".into(),
             PanelTab::Pages => "Pages".into(),
@@ -202,6 +206,7 @@ impl PanelTab {
             PanelTab::Files => "folder",
             PanelTab::Agents => "bot",
             PanelTab::Media => "images",
+            PanelTab::Highlights => "highlighter",
             PanelTab::Memory => "brain",
             PanelTab::Routines => "repeat",
             PanelTab::Pages => "layout-dashboard",
@@ -232,6 +237,7 @@ impl PanelTab {
             PanelTab::Linear => Some('i'),
             PanelTab::Ricrac => Some('r'),
             PanelTab::Media => Some('m'),
+            PanelTab::Highlights => Some('h'),
             PanelTab::Screen => Some('c'),
             PanelTab::Terminal(_) => Some('t'),
             _ => None,
@@ -299,9 +305,10 @@ impl PanelDetail {
 }
 
 /// What a blank tab offers to open, in the order it offers them until the user moves them.
-pub static LAUNCHER: [PanelTab; 12] = [
+pub static LAUNCHER: [PanelTab; 13] = [
     PanelTab::Agents,
     PanelTab::NEW_SIDE_CHAT,
+    PanelTab::Highlights,
     PanelTab::Files,
     PanelTab::NEW_TERMINAL,
     PanelTab::Diff,
@@ -315,9 +322,10 @@ pub static LAUNCHER: [PanelTab; 12] = [
 ];
 
 /// A bot's tabs, in the order they open in until the user moves them, alike for every bot.
-pub static BOT_TABS: [PanelTab; 7] = [
+pub static BOT_TABS: [PanelTab; 8] = [
     PanelTab::Routines,
     PanelTab::Media,
+    PanelTab::Highlights,
     PanelTab::Pages,
     PanelTab::Agents,
     PanelTab::Screen,
@@ -1758,6 +1766,7 @@ mod tests {
             saved(&[
                 "agents",
                 "side_chat",
+                "highlights",
                 "ricrac",
                 "media",
                 "screen",
@@ -1785,6 +1794,7 @@ mod tests {
                 "ricrac",
                 "agents",
                 "side_chat",
+                "highlights",
                 "files",
                 "terminal",
                 "diff",
@@ -1792,6 +1802,27 @@ mod tests {
                 "pull_requests",
                 "actions",
                 "linear",
+                "media",
+                "screen"
+            ])
+        );
+
+        let mut order = LAUNCHER.to_vec();
+        place_in_order(&mut order, &shown, &PanelTab::Agents, 8);
+        assert_eq!(
+            ids(&order),
+            saved(&[
+                "side_chat",
+                "highlights",
+                "files",
+                "terminal",
+                "diff",
+                "pull_request",
+                "pull_requests",
+                "actions",
+                "linear",
+                "ricrac",
+                "agents",
                 "media",
                 "screen"
             ])
@@ -1803,26 +1834,7 @@ mod tests {
             ids(&order),
             saved(&[
                 "side_chat",
-                "files",
-                "terminal",
-                "diff",
-                "pull_request",
-                "pull_requests",
-                "actions",
-                "linear",
-                "ricrac",
-                "agents",
-                "media",
-                "screen"
-            ])
-        );
-
-        let mut order = LAUNCHER.to_vec();
-        place_in_order(&mut order, &shown, &PanelTab::Agents, 6);
-        assert_eq!(
-            ids(&order),
-            saved(&[
-                "side_chat",
+                "highlights",
                 "files",
                 "terminal",
                 "diff",
@@ -1838,7 +1850,7 @@ mod tests {
         );
 
         let mut order = LAUNCHER.to_vec();
-        place_in_order(&mut order, &shown, &PanelTab::Files, 2);
+        place_in_order(&mut order, &shown, &PanelTab::Files, 3);
         assert_eq!(order, LAUNCHER.to_vec());
     }
 
@@ -1859,16 +1871,25 @@ mod tests {
     #[test]
     fn a_bot_s_tabs_start_in_their_order_and_its_screen_keeps_its_place_where_it_is_hidden() {
         let order = saved_order(&BOT_TABS, &[]);
-        assert_eq!(ids(&order), saved(&["routines", "media", "pages", "agents", "screen", "memory", "files"]));
+        assert_eq!(
+            ids(&order),
+            saved(&["routines", "media", "highlights", "pages", "agents", "screen", "memory", "files"])
+        );
         let shown: Vec<PanelTab> = order.iter().filter(|tab| **tab != PanelTab::Screen).cloned().collect();
 
         let mut moved = order.clone();
         place_in_order(&mut moved, &shown, &PanelTab::Files, 0);
-        assert_eq!(ids(&moved), saved(&["files", "routines", "media", "pages", "agents", "screen", "memory"]));
+        assert_eq!(
+            ids(&moved),
+            saved(&["files", "routines", "media", "highlights", "pages", "agents", "screen", "memory"])
+        );
 
         let mut moved = order.clone();
-        place_in_order(&mut moved, &shown, &PanelTab::Routines, 5);
-        assert_eq!(ids(&moved), saved(&["media", "pages", "agents", "screen", "memory", "files", "routines"]));
+        place_in_order(&mut moved, &shown, &PanelTab::Routines, 6);
+        assert_eq!(
+            ids(&moved),
+            saved(&["media", "highlights", "pages", "agents", "screen", "memory", "files", "routines"])
+        );
     }
 
     fn file(path: &str) -> PanelTab {

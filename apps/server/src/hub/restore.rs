@@ -259,7 +259,7 @@ impl Hub {
         let states = super::bots::load(&self.store, &chats, &self.bots_folder, self.bot_screens.own())?;
         let groups = super::groups::load(&self.store, &chats)?;
         for stored in chats {
-            let live = Live::new(stored, self.media.clone(), self.readable.clone());
+            let live = Live::new(stored, self.media.clone(), self.readable.clone(), self.highlighted.clone());
             self.lock_threads().insert(live.stored.thread.id.clone(), Slot::new(live));
         }
         let mut bots = Vec::new();

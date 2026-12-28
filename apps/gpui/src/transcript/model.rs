@@ -81,6 +81,7 @@ impl RowModel {
                 sender_bot: None,
                 work_below: false,
                 after_own: false,
+                highlights: Vec::new(),
             }
         };
         Self::new(Row {

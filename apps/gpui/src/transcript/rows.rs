@@ -26,8 +26,9 @@ use super::view::{LitMedia, TranscriptView};
 use crate::models::{AttachedFile, ShownIn, duration, elapsed};
 use crate::panel::state::PanelTab;
 use crate::store::Store;
+use crate::store::highlights::HighlightChange;
 use crate::theme::{self, Colors, ControlSize, IconSize, Opacity, Radius, Surface, TextSize, colors};
-use crate::ui::rich_text::{OnQuote, Quoting, Sent};
+use crate::ui::rich_text::{Highlighted, OnQuote, Quoting, Sent};
 use crate::ui::skill_chip::{Kind, Lead};
 use crate::ui::{ActionButton, GatewayMark, Highlight, edges, icons};
 
@@ -331,6 +332,8 @@ fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Mark
     let (shown, styled, runs) = shown_para(para, plain, cx);
     let found: Vec<(Range<usize>, bool)> =
         found.iter().filter_map(|(range, current)| Some((para_moved(para, &shown, range)?, *current))).collect();
+    let highlights =
+        para.highlights.iter().filter_map(|(range, id)| Some((para_moved(para, &shown, range)?, id.clone()))).collect();
     let text = SharedString::from(shown.text);
     let code: Vec<Range<usize>> =
         styled.iter().filter(|(_, bits)| prose::is_code(*bits)).map(|(range, _)| range.clone()).collect();
@@ -342,6 +345,7 @@ fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Mark
         .faces(shown.faces)
         .tinted(code, c.inline_code)
         .tint_size(crate::fonts::inline_code_size(size).into())
+        .highlights(highlights)
         .found(found, cx)
         .sent(find::stretch(text, para.source))
         .when(fitted, |text| text.fitted())
@@ -396,6 +400,7 @@ fn plain(
     links: &[(Range<usize>, String)],
     skills: &[(Range<usize>, Kind)],
     faces: &[(Range<usize>, Lead)],
+    highlights: &[Highlighted],
     found: &[(Range<usize>, bool)],
     sent: Option<&Sent>,
     color: Hsla,
@@ -426,6 +431,11 @@ fn plain(
             faces.iter().filter(|(range, _)| inside(range)).map(|(range, lead)| (shift(range), lead.clone())).collect();
         let found: Vec<(Range<usize>, bool)> =
             found.iter().filter(|(range, _)| inside(range)).map(|(range, current)| (shift(range), *current)).collect();
+        let highlights: Vec<Highlighted> = highlights
+            .iter()
+            .filter(|(range, _)| inside(range))
+            .map(|(range, id)| (shift(range), id.clone()))
+            .collect();
         let words: SharedString = text[part.clone()].to_string().into();
         let newlines = 1 + words.len() - words.trim_end_matches('\n').len();
         let last = index + 1 == count;
@@ -455,6 +465,7 @@ fn plain(
             })
             .skills(skills)
             .faces(faces)
+            .highlights(highlights)
             .found(found, cx)
             .when_some(in_bubble, |text, trailing| text.fitted().trailing(trailing));
         let text = match sent.cloned() {
@@ -798,8 +809,8 @@ pub fn code_box(
         })
 }
 
-/// Quoting the words selected of the message or the reply the row shows, and starting a side chat
-/// with them, where the transcript quotes.
+/// Quoting the words selected of the message or the reply the row shows, starting a side chat with
+/// them and highlighting them, where the transcript quotes.
 fn quoting(model: &RowModel, ctx: &RowContext, cx: &App) -> Option<Quoting> {
     ctx.quotes_replies().then(|| {
         let (store, item_id) = (ctx.store.clone(), model.row.item.clone());
@@ -809,9 +820,15 @@ fn quoting(model: &RowModel, ctx: &RowContext, cx: &App) -> Option<Quoting> {
                 store.update(cx, |store, cx| store.side_chat_quoting(words, &item_id, cx))
             }) as OnQuote
         });
+        let highlight = {
+            let (store, item_id, row_id) = (store.clone(), item_id.clone(), model.row.id.clone());
+            Rc::new(move |change: HighlightChange, cx: &mut App| {
+                store.update(cx, |store, cx| store.highlight(change, &row_id, &item_id, cx))
+            })
+        };
         let quote =
             Rc::new(move |words: String, cx: &mut App| store.update(cx, |store, cx| store.quote(words, &item_id, cx)));
-        Quoting { quote, side_chat }
+        Quoting { quote, side_chat, highlight }
     })
 }
 
@@ -1587,6 +1604,17 @@ fn bubble_content(
     let sent = shown.sent(text);
     let found: Vec<(Range<usize>, bool)> =
         found.iter().filter_map(|(range, current)| Some((shown.moved(range)?, *current))).collect();
+    let highlights: Vec<Highlighted> = match &model.row.kind {
+        RowKind::User { highlights, .. } => highlights
+            .iter()
+            .filter_map(|mark| {
+                let marks = Marks { ranges: vec![[mark.start, mark.len]], current: None };
+                let (range, _) = marks.in_text(text, 0).into_iter().next()?;
+                Some((shown.moved(&range)?, mark.id.clone().into()))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     let has_files = !attachments.is_empty();
     let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx)) - BUBBLE_PADDING * 2.;
     let cut = if collapsible { cut_height(&shown.text, widest, window) } else { None };
@@ -1628,6 +1656,7 @@ fn bubble_content(
                 &shown.links,
                 &shown.labels,
                 &shown.faces,
+                &highlights,
                 &found,
                 Some(&sent),
                 color,
@@ -2837,6 +2866,7 @@ pub fn error_box(
                 .child(text_box(TextSize::Sm, 20.5).w_full().text_color(c.destructive).child(plain(
                     id,
                     message,
+                    &[],
                     &[],
                     &[],
                     &[],

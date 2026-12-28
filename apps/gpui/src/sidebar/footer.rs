@@ -48,9 +48,7 @@ impl SidebarFooter {
     fn account_menu(&self, cx: &App) -> ActionMenu {
         let store = self.store.read(cx);
         let email = store.account.user.as_ref().map(|user| user.email.clone()).unwrap_or_default();
-        let initial =
-            store.account_name().unwrap_or(&email).chars().next().map(|first| first.to_uppercase().to_string());
-        let picture = account_picture(store.account_picture.clone(), initial.unwrap_or_default(), cx);
+        let picture = account_picture(store, PICTURE.side(), cx);
         let handle = self.store.clone();
         let header = email.clone();
         ActionMenu::icon("account", "circle-user", email, move |_, _| {
@@ -83,28 +81,30 @@ impl SidebarFooter {
 
 /// The picture, which fills its button but for a margin.
 const PICTURE: IconSize = IconSize::Xl;
-const PICTURE_SIDE: f32 = PICTURE.side();
 
 /// The account's picture, or the first letter of its name on a disc until there is one.
-fn account_picture(file: Option<std::path::PathBuf>, initial: String, cx: &App) -> AnyElement {
+pub fn account_picture(store: &Store, side: f32, cx: &App) -> AnyElement {
     let c = colors(cx);
     let (border, foreground) = (c.border, c.foreground);
+    let email = store.account.user.as_ref().map(|user| user.email.as_str()).unwrap_or_default();
+    let initial = store.account_name().unwrap_or(email).chars().next();
+    let initial = initial.map(|first| first.to_uppercase().to_string()).unwrap_or_default();
     let disc = move || {
         div()
-            .size(px(PICTURE_SIDE))
+            .size(px(side))
             .rounded_full()
             .flex()
             .items_center()
             .justify_center()
             .bg(border)
             .text_color(foreground)
-            .text_size(TextSize::nearest(PICTURE_SIDE * 0.5))
+            .text_size(TextSize::nearest(side * 0.5))
             .font_weight(FontWeight::SEMIBOLD)
             .child(initial.clone())
             .into_any_element()
     };
-    let Some(file) = file else { return disc() };
-    img(file).size(px(PICTURE_SIDE)).rounded_full().object_fit(ObjectFit::Cover).with_fallback(disc).into_any_element()
+    let Some(file) = store.account_picture.clone() else { return disc() };
+    img(file).size(px(side)).rounded_full().object_fit(ObjectFit::Cover).with_fallback(disc).into_any_element()
 }
 
 impl Render for SidebarFooter {

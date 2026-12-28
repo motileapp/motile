@@ -77,6 +77,7 @@ class SideChats {
             if (store.transcript.threadID != id) {
                 store.core.send("close_thread", json("thread_id" to id))
                 store.threadMedia -= id
+                store.threadHighlights -= id
             }
         }
         opened = null

@@ -223,7 +223,8 @@ impl Client {
             | Event::PageGone { .. }
             | Event::Groups { .. }
             | Event::GroupUpsert { .. }
-            | Event::GroupDeleted { .. } => {}
+            | Event::GroupDeleted { .. }
+            | Event::ThreadHighlights { .. } => {}
         }
     }
 
@@ -1147,6 +1148,7 @@ fn lengthen(store: &Store, thread_id: &str, turns: u64) -> Vec<u64> {
                 files: Vec::new(),
                 parent: None,
                 actor: Default::default(),
+                highlights: Vec::new(),
                 ui,
                 kind,
             };
@@ -1407,6 +1409,7 @@ fn lengthen_turn(store: &Store, thread_id: &str, notes: u64) -> u64 {
             files: Vec::new(),
             parent: None,
             actor: Default::default(),
+            highlights: Vec::new(),
             ui: Default::default(),
             kind,
         };

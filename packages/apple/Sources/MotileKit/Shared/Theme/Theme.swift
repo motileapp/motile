@@ -56,6 +56,8 @@ enum Theme {
     static let destructiveTint = thinned(destructive, .colorTint)
     static let successTint = thinned(success, .colorTint)
     static let warningTint = thinned(warning, .colorTint)
+    /// The line under highlighted words.
+    static let highlight = thinned(highlighter, .highlighter)
     /// The scrim at its opacity.
     static let scrim = thinned(overlay, .overlay)
     /// The scrim behind small text over a picture.

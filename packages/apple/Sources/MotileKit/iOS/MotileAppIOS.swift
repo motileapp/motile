@@ -131,6 +131,9 @@ struct MotileCommands: Commands {
             Button("Show Agents") { store.rightPanel.open(.agents) }
                 .shortcut("rightPanel.agents", in: keys)
                 .disabled(store.panelUnavailable != nil)
+            Button("Show Highlights") { store.rightPanel.open(.highlights) }
+                .shortcut("rightPanel.highlights", in: keys)
+                .disabled(store.panelUnavailable != nil)
             Button("Show Pull Request") { store.rightPanel.open(.pullRequest) }
                 .shortcut("rightPanel.pullRequest", in: keys)
                 .disabled(store.panelUnavailable != nil || store.pullRequestsUnavailable != nil)

@@ -20,6 +20,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -49,6 +51,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
@@ -70,6 +73,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import app.motile.DemoHooks
 import app.motile.platform.scaled
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asAndroidPath
@@ -110,6 +114,7 @@ import app.motile.theme.Radius
 import app.motile.theme.Surface
 import app.motile.theme.Theme
 import app.motile.theme.at
+import app.motile.theme.highlight
 import app.motile.theme.value
 import app.motile.theme.symbolSide
 import app.motile.ui.ActionButton
@@ -415,7 +420,33 @@ class RowTexts {
         }
         return first?.second ?: end
     }
+
+    /** The words of the highlight `id`, a part for each piece, from the top. */
+    fun highlighted(id: String): List<AnnotatedString> = pieces
+        .filter { it.coordinates?.isAttached == true }
+        .sortedWith(compareBy({ it.coordinates?.positionInWindow()?.y }, { it.coordinates?.positionInWindow()?.x }))
+        .flatMap { piece ->
+            val text = piece.layout?.layoutInput?.text ?: return@flatMap emptyList()
+            text.getStringAnnotations(TextMarks.highlight, 0, text.length).filter { it.item == id }.map { text.subSequence(it.start, it.end) }
+        }
+
+    /** Where what `bounds` gives the box of, in a piece's coordinates, starts in the text the core sent. */
+    fun start(bounds: (LayoutCoordinates) -> Rect): Int {
+        var nearest: Pair<Float, Int>? = null
+        for (piece in pieces) {
+            val layout = piece.layout ?: continue
+            val box = bounds(piece.coordinates?.takeIf { it.isAttached } ?: continue)
+            val at = Offset(box.left + 1, box.top + 1)
+            if (at.y < 0 || at.y > layout.size.height) continue
+            val beside = max(0f, max(-at.x, at.x - layout.size.width))
+            if (nearest == null || beside < nearest.first) nearest = beside to piece.sent(layout.getOffsetForPosition(at))
+        }
+        return nearest?.second ?: 0
+    }
 }
+
+/** Where a tap on a highlight goes, with the highlight's id, where highlights can be changed. */
+val LocalHighlightTap = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 /** The pieces of the row being composed, which its texts join. */
 val LocalRowTexts = staticCompositionLocalOf<RowTexts?> { null }
@@ -455,6 +486,7 @@ fun MarkedText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Ellipsis,
     inlineContent: Map<String, InlineTextContent> = emptyMap(),
+    underlinesHighlights: Boolean = true,
 ) {
     val piece = rememberTextPiece(sent)
     val palette = LocalPalette.current
@@ -463,6 +495,7 @@ fun MarkedText(
         TextMarks.all
             .flatMap { text.getStringAnnotations(it, 0, text.length) }
     }
+    val highlights = remember(text) { text.getStringAnnotations(TextMarks.highlight, 0, text.length) }
     val (codes, chips) = remember(marks) { marks.partition { it.tag == TextMarks.code } }
     val mentions = remember(marks) { marks.filter { it.tag in TextMarks.mentions } }
     val transcript = if (mentions.isEmpty()) null else LocalTranscript.current
@@ -481,9 +514,17 @@ fun MarkedText(
     val lights = if (opens.isEmpty()) modifier else modifier.lightsChip { at ->
         lit = at?.let { point -> layout?.let { laid -> opens.firstOrNull { laid.holds(it.start, it.end, point) }?.start } }
     }
-    val drawn = if (marks.isEmpty() && found.isEmpty()) lights else lights.drawBehind {
+    val onHighlight = LocalHighlightTap.current
+    val taps = if (highlights.isEmpty() || onHighlight == null) lights else lights.watchesTaps { point ->
+        val laid = layout ?: return@watchesTaps
+        val at = laid.getOffsetForPosition(point)
+        if (shown.hasLinkAnnotations(at, at + 1)) return@watchesTaps
+        highlights.firstOrNull { laid.holds(it.start, it.end, point) }?.let { onHighlight(it.item) }
+    }
+    val drawn = if (marks.isEmpty() && found.isEmpty() && highlights.isEmpty()) taps else taps.drawBehind {
         val laid = layout ?: return@drawBehind
         for (code in codes) drawCode(laid, code.start, code.end, palette)
+        if (underlinesHighlights) drawHighlights(laid, highlights.map { FoundSpan(it.start, it.end, current = false) }, style, codes, palette.highlight)
         drawFound(laid, found, style, palette)
         for (mark in chips) {
             val open = when (mark.tag) {
@@ -536,7 +577,27 @@ private fun Modifier.lightsChip(at: (Offset?) -> Unit): Modifier = pointerInput(
     }
 }
 
-/** Whether the chip from `start` to `end` is drawn under `point`, on any of its lines. */
+/** Says where a finger taps. It only watches, so the text's links, its selection and the scrolling still take the touches. */
+@Composable
+private fun Modifier.watchesTaps(onTap: (Offset) -> Unit): Modifier {
+    val tapped by rememberUpdatedState(onTap)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                var change = down
+                while (change.pressed) {
+                    change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull null
+                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) return@withTimeoutOrNull null
+                }
+                change
+            }
+            if (up != null) tapped(up.position)
+        }
+    }
+}
+
+/** Whether what stands from `start` to `end` is drawn under `point`, on any of its lines. */
 private fun TextLayoutResult.holds(start: Int, end: Int, point: Offset): Boolean = SkillChip.pieces(this, start, end).any { piece ->
     point.y in getLineTop(piece.line)..getLineBottom(piece.line) && point.x in piece.left..piece.right
 }
@@ -623,24 +684,51 @@ fun TextLayoutResult.stretches(start: Int, end: Int): List<Stretch> {
     return stretches
 }
 
-/** A box behind each match, as tall as its font around the baseline, the current one in its own colour. */
+/** What a span takes of a line, and whether the line before it and the one after go on with it. */
+private class SpanLine(val index: Int, val from: Int, val to: Int, val goesBefore: Boolean, val goesOn: Boolean)
+
+private fun TextLayoutResult.lines(span: FoundSpan): List<SpanLine> {
+    val text = layoutInput.text
+    if (span.end <= span.start || span.end > text.length) return emptyList()
+    fun wraps(at: Int) = at > span.start && at < span.end && text[at - 1] != '\n'
+    return (getLineForOffset(span.start)..getLineForOffset(span.end - 1)).mapNotNull { line ->
+        val from = max(span.start, getLineStart(line))
+        val to = min(span.end, getLineEnd(line, visibleEnd = true))
+        if (to <= from) null else SpanLine(line, from, to, wraps(getLineStart(line)), wraps(getLineEnd(line)))
+    }
+}
+
+/** A box behind each match, the current one in its own colour, as tall as its font around the baseline and rounded only where the match starts and ends, not where a line wraps. */
 fun DrawScope.drawFound(layout: TextLayoutResult, found: List<FoundSpan>, style: TextStyle, palette: Palette) {
-    for (span in found) {
-        val text = layout.layoutInput.text
-        if (span.end <= span.start || span.end > text.length) continue
-        val em = emOf(text, style, span.start).toPx()
-        val pad = 1.dp.toPx()
-        for (line in layout.getLineForOffset(span.start)..layout.getLineForOffset(span.end - 1)) {
-            val from = max(span.start, layout.getLineStart(line))
-            val to = min(span.end, layout.getLineEnd(line, visibleEnd = true))
-            if (to <= from) continue
-            val baseline = layout.getLineBaseline(line)
-            for ((left, right) in layout.stretches(from, to)) drawRoundRect(
-                if (span.current) palette.findCurrent else palette.findMatch,
-                topLeft = Offset(left - pad, baseline - em * 0.95f - pad),
-                size = Size(right - left + pad * 2, em * 1.25f + pad * 2),
-                cornerRadius = CornerRadius(Radius.xs.toPx()),
-            )
+    val pad = 1.dp.toPx()
+    val round = CornerRadius(Radius.xs.toPx())
+    for (span in found) for (line in layout.lines(span)) {
+        val em = emOf(layout.layoutInput.text, style, span.start).toPx()
+        val leftToRight = layout.getParagraphDirection(line.from) == ResolvedTextDirection.Ltr
+        val stretches = layout.stretches(line.from, line.to)
+        stretches.forEachIndexed { index, (left, right) ->
+            val cutLeft = index == 0 && if (leftToRight) line.goesBefore else line.goesOn
+            val cutRight = index == stretches.lastIndex && if (leftToRight) line.goesOn else line.goesBefore
+            val (atLeft, atRight) = (if (cutLeft) CornerRadius.Zero else round) to (if (cutRight) CornerRadius.Zero else round)
+            val top = layout.getLineBaseline(line.index) - em * 0.95f - pad
+            val box = RoundRect(Rect(left - pad, top, right + pad, top + em * 1.25f + pad * 2), atLeft, atRight, atRight, atLeft)
+            drawPath(Path().apply { addRoundRect(box) }, if (span.current) palette.findCurrent else palette.findMatch)
+        }
+    }
+}
+
+/** A line under each highlight, clear of its letters and rounded on every line of the text, which goes under all of one of the `codes` it starts or ends with. */
+private fun DrawScope.drawHighlights(
+    layout: TextLayoutResult, highlights: List<FoundSpan>, style: TextStyle, codes: List<AnnotatedString.Range<String>>, color: Color,
+) {
+    val height = 1.5.dp.toPx()
+    val room = TextMarks.codeRoom.toPx()
+    for (span in highlights) for (line in layout.lines(span)) {
+        val before = if (codes.any { it.start == line.from || line.goesBefore && line.from in it.start..<it.end }) room else 0f
+        val after = if (codes.any { it.end == line.to || line.goesOn && line.to in it.start + 1..it.end }) room else 0f
+        val top = layout.getLineBaseline(line.index) + emOf(layout.layoutInput.text, style, span.start).toPx() * 0.3f + 2.dp.toPx()
+        for ((left, right) in layout.stretches(line.from, line.to)) {
+            drawRoundRect(color, Offset(left - before, top), Size(right + after - left + before, height), CornerRadius(height / 2))
         }
     }
 }

@@ -212,7 +212,7 @@ impl Hub {
         self.store.save_thread(&stored)?;
         self.store.save_bot(&record)?;
         self.store.save_routine(&tidy)?;
-        let live = Live::new(stored, self.media.clone(), self.readable.clone());
+        let live = Live::new(stored, self.media.clone(), self.readable.clone(), self.highlighted.clone());
         let routines = vec![tidy];
         let bot = Bot {
             own_screen: self.bot_screens.own(),

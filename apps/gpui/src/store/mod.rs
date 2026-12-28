@@ -17,6 +17,7 @@ mod forks;
 pub mod gallery;
 pub mod gateway;
 mod git;
+pub mod highlights;
 mod history;
 pub mod integrations;
 pub mod linear;
@@ -511,6 +512,8 @@ pub struct Store {
     pub agents: Vec<AgentView>,
     /// The images and videos of the threads open, as far as their Media tabs have them loaded.
     pub thread_media: HashMap<String, gallery::ThreadMedia>,
+    /// The highlights of the threads whose Highlights tab was shown since they were opened.
+    pub thread_highlights: HashMap<String, highlights::ThreadHighlights>,
     /// The row Show in Chat looks for, which the thread shows it looks for once that takes a moment.
     pub finding: Option<gallery::Finding>,
     /// The drafts whose first message is on its way, until the client has the thread it started.
@@ -780,6 +783,7 @@ impl Store {
             transcript_is_loading: false,
             agents: Vec::new(),
             thread_media: HashMap::new(),
+            thread_highlights: HashMap::new(),
             finding: None,
             sending_drafts: HashMap::new(),
             outbox: Vec::new(),
@@ -983,6 +987,7 @@ impl Store {
         let Some(open) = self.open_thread_id.take() else { return };
         self.keep_place(open.clone(), None, cx);
         self.thread_media.remove(&open);
+        self.thread_highlights.remove(&open);
         self.send(Command::CloseThread { thread_id: open });
     }
 
@@ -1327,6 +1332,14 @@ impl Store {
                 let shown = [&self.transcript, &self.side_transcript];
                 if shown.iter().any(|shown| shown.read(cx).thread_id.as_ref() == Some(&thread_id)) {
                     self.apply_thread_media(thread_id, list, change);
+                }
+            }
+            Event::ThreadHighlights { thread_id, highlights, total, loaded, error } => {
+                let shown = [&self.transcript, &self.side_transcript];
+                if shown.iter().any(|shown| shown.read(cx).thread_id.as_ref() == Some(&thread_id)) {
+                    let highlights = highlights.into_iter().map(highlights::ThreadHighlight::new).collect();
+                    let kept = highlights::ThreadHighlights { highlights, total, loaded, error };
+                    self.thread_highlights.insert(thread_id, kept);
                 }
             }
             Event::Backup { backup } => self.backup = Some(backup),

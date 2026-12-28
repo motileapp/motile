@@ -112,7 +112,7 @@ extension AppStore {
         core.send("reply_link", ["thread_id": threadID, "row_id": rowID]) { [weak self] result in self?.appendToDraft(result) }
     }
 
-    private func appendToDraft(_ result: Result<JSON, CoreBridge.CoreError>) {
+    func appendToDraft(_ result: Result<JSON, CoreBridge.CoreError>) {
         switch result {
         case .success(let answer):
             appendLink(answer.string("link"), inDraft: composerKey(.main)) { [weak self] in

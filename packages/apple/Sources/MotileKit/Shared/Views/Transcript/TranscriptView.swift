@@ -65,6 +65,8 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Starts a side chat that quotes the words of a row's reply, while `startsSideChats` says it can.
     var onSideChat: ((String, String) -> Void)?
     var startsSideChats: () -> Bool = { false }
+    /// Highlights words of a row's message, or removes their highlights.
+    var onHighlight: ((HighlightChange, String) -> Void)?
     var onOpenFileLink: ((FileLink, String?) -> Void)?
     var describeThread: ((ThreadLink) -> String?)?
     /// A row asked for was brought into sight.
@@ -1615,15 +1617,11 @@ final class TranscriptView: FlippedView, RowOwner {
         return selectionBar.bounds.contains(selectionBar.convert(inWindow, from: nil))
     }
 
-    private func pressSelectionBar(sideChat: Bool) {
+    private func pressSelectionBar(_ act: (TextSelection, String) -> Void) {
         guard let id = selectedRowID, let view = views[id], let selection = view.selectedWords else { return hideSelectionBar() }
         hideSelectionBar()
         view.clearSelection()
-        if sideChat {
-            onSideChat?(selection.words, id)
-        } else {
-            onQuote?(selection.words, id)
-        }
+        act(selection, id)
     }
     #else
     private func placeSelectionBar() {}
@@ -1746,11 +1744,20 @@ final class TranscriptView: FlippedView, RowOwner {
 
     func rowSelected(_ view: RowView) {
         #if os(macOS)
-        guard quotesReplies, view.selectedWords != nil else { return hideSelectionBar() }
+        guard quotesReplies, let selection = view.selectedWords else { return hideSelectionBar() }
         selectedRowID = view.rowID
-        var actions = [SelectionBar.Action(symbol: .quote, title: "Quote") { [weak self] in self?.pressSelectionBar(sideChat: false) }]
+        var actions = [SelectionBar.Action(symbol: .quote, title: "Quote") { [weak self] in
+            self?.pressSelectionBar { self?.onQuote?($0.words, $1) }
+        }]
         if onSideChat != nil, startsSideChats() {
-            actions.append(SelectionBar.Action(symbol: .messagesSquare, title: "Side Chat") { [weak self] in self?.pressSelectionBar(sideChat: true) })
+            actions.append(SelectionBar.Action(symbol: .messagesSquare, title: "Side Chat") { [weak self] in
+                self?.pressSelectionBar { self?.onSideChat?($0.words, $1) }
+            })
+        }
+        if highlights, let change = selection.highlight {
+            actions.append(SelectionBar.Action(symbol: change.symbol, title: change.title) { [weak self] in
+                self?.pressSelectionBar { self?.onHighlight?(change, $1) }
+            })
         }
         selectionBar.show(actions)
         placeSelectionBar()
@@ -1849,6 +1856,8 @@ final class TranscriptView: FlippedView, RowOwner {
     func fork(after itemID: String) { onFork?(itemID) }
     var quotesInSideChats: Bool { onSideChat != nil && startsSideChats() }
     func sideChat(quoting words: String, rowID: String) { onSideChat?(words, rowID) }
+    var highlights: Bool { onHighlight != nil }
+    func highlight(_ change: HighlightChange, rowID: String) { onHighlight?(change, rowID) }
 
     func openFileLink(_ link: FileLink, botID: String?) { onOpenFileLink?(link, botID) }
 

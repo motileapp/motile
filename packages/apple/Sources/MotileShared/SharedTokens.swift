@@ -61,6 +61,7 @@ public enum SharedTokens {
     public static let mergedForeground: (light: UInt32, dark: UInt32) = (0xffffff, 0xffffff)
     public static let pink: (light: UInt32, dark: UInt32) = (0xb7377c, 0xf28cc0)
     public static let skill: (light: UInt32, dark: UInt32) = (0x47730d, 0xa3e635)
+    public static let highlighter: (light: UInt32, dark: UInt32) = (0x3bb071, 0x7df0a0)
     public static let findMatch: (light: UInt32, dark: UInt32) = (0xfbe5a0, 0x584816)
     public static let findCurrent: (light: UInt32, dark: UInt32) = (0xf0ad3a, 0xe8a23c)
     public static let findCurrentForeground: (light: UInt32, dark: UInt32) = (0x22242b, 0x17140c)
@@ -182,6 +183,7 @@ public enum SharedTokens {
     public static let chipTintOpacity: (light: CGFloat, dark: CGFloat) = (0.05, 0.07)
     public static let chipTintLitOpacity: (light: CGFloat, dark: CGFloat) = (0.12, 0.14)
     public static let chipEdgeOpacity: (light: CGFloat, dark: CGFloat) = (0.1, 0.1)
+    public static let highlighterOpacity: (light: CGFloat, dark: CGFloat) = (1, 0.4)
     public static let opencodeFillOpacity: (light: CGFloat, dark: CGFloat) = (0.2, 0.28)
 }
 

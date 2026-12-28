@@ -16,6 +16,7 @@ use gpui_kit::base::{
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::store::highlights::HighlightChange;
 use crate::transcript::rows::{MARKER_INDENT, marker_overrun};
 use crate::ui::skill_chip::{self, Kind};
 
@@ -24,13 +25,20 @@ pub type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 /// Does something with the words selected.
 pub type OnQuote = Rc<dyn Fn(String, &mut App)>;
 
-/// Quotes the words selected, or starts a side chat that quotes them where one can start, which
-/// the menu of a selection offers.
+/// Highlighted words of a text, with the highlight's id.
+pub type Highlighted = (Range<usize>, SharedString);
+
+/// Quotes the words selected, starts a side chat that quotes them where one can start, or highlights
+/// them, which the menu of a selection offers.
 #[derive(Clone)]
 pub struct Quoting {
     pub quote: OnQuote,
     pub side_chat: Option<OnQuote>,
+    pub highlight: OnHighlight,
 }
+
+pub type OnHighlight = Rc<dyn Fn(HighlightChange, &mut App)>;
+
 type LinkPress = Rc<std::cell::Cell<Option<Point<Pixels>>>>;
 
 /// Where each byte of a text is in the text its transcript row was searched in, in UTF-16 units.
@@ -38,6 +46,8 @@ pub type Sent = Rc<dyn Fn(usize) -> u32>;
 
 /// How far inline code's box reaches past its glyphs, and the room the text beside it keeps.
 pub const TINT_PAD: Pixels = px(4.);
+/// How thick the line under a highlight is.
+const HIGHLIGHT_LINE: Pixels = px(1.5);
 
 pub struct RichText {
     id: ElementId,
@@ -57,6 +67,8 @@ pub struct RichText {
     faces: Vec<(Range<usize>, skill_chip::Lead)>,
     /// The runs it was given, which the current match of finding recolours.
     runs: Option<Vec<TextRun>>,
+    /// Highlighted words, on boxes behind them.
+    highlights: Rc<Vec<Highlighted>>,
     /// What finding in the thread found, on boxes behind it, and whether each is the current match.
     found: Vec<(Range<usize>, bool)>,
     /// The transcript row it is in.
@@ -95,6 +107,36 @@ pub fn press_row(row: Option<u64>, cx: &mut App) {
     }
     pressed.row = row;
     pressed.held = row.is_some();
+}
+
+/// What highlighting `words`, selected in the row pressed last, does.
+pub fn highlight_change(words: &str, cx: &App) -> Option<HighlightChange> {
+    let mut ids: Vec<String> = Vec::new();
+    let mut all = true;
+    let mut start = None;
+    for kept in cx.try_global::<PressedRow>()?.kept.values() {
+        let text = kept.copied.borrow();
+        let Some(selected) = text.selected.clone().filter(|selected| !selected.is_empty()) else { continue };
+        if let Some(sent) = &text.sent {
+            let from = sent(selected.start);
+            start = Some(start.map_or(from, |start: u32| start.min(from)));
+        }
+        let mut at = selected.start;
+        let within = |range: &Range<usize>| range.start < selected.end && range.end > selected.start;
+        for (range, id) in text.highlights.iter().filter(|(range, _)| within(range)) {
+            all &= text.text[at..range.start.max(at)].trim().is_empty();
+            at = range.end.min(selected.end);
+            if !ids.iter().any(|held| held == id.as_ref()) {
+                ids.push(id.to_string());
+            }
+        }
+        all &= text.text[at..selected.end].trim().is_empty();
+    }
+    let start = start?;
+    if all && !ids.is_empty() {
+        return Some(HighlightChange::Remove(ids));
+    }
+    Some(HighlightChange::Add { words: words.to_string(), start })
 }
 
 /// The transcript row a press fell in while the button is still down after it.
@@ -185,6 +227,8 @@ pub struct Kept {
 struct Copied {
     text: SharedString,
     links: Rc<Vec<(Range<usize>, String)>>,
+    highlights: Rc<Vec<Highlighted>>,
+    sent: Option<Sent>,
     selected: Option<Range<usize>>,
 }
 
@@ -271,6 +315,7 @@ impl RichText {
             links: Rc::new(Vec::new()),
             on_link: None,
             tinted: Vec::new(),
+            highlights: Rc::default(),
             tint: Hsla::transparent_black(),
             tint_glyphs: None,
             skills: Vec::new(),
@@ -360,6 +405,12 @@ impl RichText {
         self
     }
 
+    /// Sets off the highlighted words. Nothing that changes the layout.
+    pub fn highlights(mut self, highlights: Vec<Highlighted>) -> Self {
+        self.highlights = Rc::new(highlights);
+        self
+    }
+
     /// Sets off what finding in the thread found, by bytes of the text, the current match in its
     /// own colours. Nothing that changes the layout.
     pub fn found(mut self, found: Vec<(Range<usize>, bool)>, cx: &App) -> Self {
@@ -393,22 +444,13 @@ impl RichText {
 
     /// The room the text beside each tinted stretch keeps from it, but at the ends of its lines.
     fn tint_room(&self) -> Vec<(usize, Pixels)> {
-        let bytes = self.text.as_bytes();
-        let beside = |at: usize| bytes.get(at).is_some_and(|byte| *byte != b'\n');
-        self.tinted
-            .iter()
-            .flat_map(|range| {
-                let before = (range.start > 0 && beside(range.start - 1)).then_some((range.start, TINT_PAD));
-                let after = beside(range.end).then_some((range.end, TINT_PAD));
-                before.into_iter().chain(after)
-            })
-            .collect()
+        tint_room(&self.text, &self.tinted)
     }
 
     /// The tint behind a stretch, a rounded box on each line it reaches, `pad` longer than its
     /// glyphs at each end. The room after its end, kept past its glyphs, isn't tinted.
     #[allow(clippy::too_many_arguments)]
-    fn paint_tint(
+    pub fn paint_tint(
         text: &str,
         layout: &TextLayout,
         range: Range<usize>,
@@ -422,6 +464,64 @@ impl RichText {
         for (from_x, to_x, top) in line_spans(text, layout, range, room) {
             let tint = Bounds::from_corners(point(from_x - pad, top + inset), point(to_x + pad, top + inset + height));
             window.paint_quad(fill(tint, color).corner_radii(px(4.)));
+        }
+    }
+
+    /// The box behind a match, rounded only where it starts and ends, not where a line wraps, or the
+    /// line under a highlight, clear of its letters and rounded on every line of the text, which goes
+    /// under all of the inline code its lines start or end with.
+    fn paint_marked(
+        &self,
+        layout: &TextLayout,
+        range: Range<usize>,
+        height: Pixels,
+        highlight: bool,
+        color: Hsla,
+        window: &mut Window,
+    ) {
+        let pad = if highlight { px(0.) } else { px(2.) };
+        let reach = |on_code: &dyn Fn(&Range<usize>) -> bool| match highlight && self.tinted.iter().any(on_code) {
+            true => TINT_PAD,
+            false => pad,
+        };
+        let trail = reach(&|code| code.end == range.end);
+        let room = self.tint_room().into_iter().find(|(at, _)| highlight && *at == range.end);
+        let room = room.filter(|_| trail != pad).map_or(px(0.), |(_, room)| room);
+        let inset = (layout.line_height() - height) / 2.;
+        for line in hard_lines(&self.text, range.clone()) {
+            let after = if line.end == range.end { room } else { px(0.) };
+            let pieces = line_spans(&self.text, layout, line.clone(), after);
+            let right_to_left = layout
+                .line_layout_for_index(line.start)
+                .and_then(|line| line.reading_order.as_ref()?.first().map(|order| order.right_to_left()));
+            let in_order = right_to_left.is_none();
+            let wraps = wraps_in(&self.text, layout, &line);
+            let tops: Vec<Pixels> = pieces.iter().map(|(_, _, top)| *top).collect();
+            for (index, (from_x, to_x, top)) in pieces.into_iter().enumerate() {
+                let wrapped = |at: Option<&usize>| at.filter(|_| in_order).copied();
+                let before = match wrapped(index.checked_sub(1).and_then(|before| wraps.get(before))) {
+                    Some(at) => reach(&|code| code.start <= at && at < code.end),
+                    None if in_order => reach(&|code| code.start == line.start),
+                    None => pad,
+                };
+                let past = match wrapped(wraps.get(index)) {
+                    Some(at) => reach(&|code| code.start < at && at < code.end),
+                    None if in_order && line.end == range.end => trail,
+                    None => pad,
+                };
+                let (left, right, top, bottom) = (from_x - before, to_x + past, top + inset, top + inset + height);
+                if highlight {
+                    let under = (bottom + px(1.)).round();
+                    let line = Bounds::from_corners(point(left, under), point(right, under + HIGHLIGHT_LINE));
+                    window.paint_quad(fill(line, color).corner_radii(HIGHLIGHT_LINE / 2.));
+                    continue;
+                }
+                let cuts = wrap_cuts(&tops, index, right_to_left.unwrap_or(false));
+                let mark = Bounds::from_corners(point(left, top), point(right, bottom));
+                let (left, right) = (if cuts.0 { px(0.) } else { px(4.) }, if cuts.1 { px(0.) } else { px(4.) });
+                let corners = Corners { top_left: left, bottom_left: left, top_right: right, bottom_right: right };
+                window.paint_quad(fill(mark, color).corner_radii(corners));
+            }
         }
     }
 
@@ -553,7 +653,8 @@ impl RichText {
                 return;
             }
             cx.stop_propagation();
-            text_menu(selected, on_quote.clone()).show(event.position, window, cx);
+            let change = highlight_change(&selected, cx);
+            text_menu(selected, on_quote.clone(), change).show(event.position, window, cx);
         });
     }
 
@@ -598,6 +699,18 @@ impl RichText {
             window.paint_quad(fill(quad, color));
         }
     }
+}
+
+/// The room beside tinted stretches for the ends of their tints.
+pub fn tint_room(text: &str, tinted: &[Range<usize>]) -> Vec<(usize, Pixels)> {
+    let bytes = text.as_bytes();
+    let beside = |at: usize| bytes.get(at).is_some_and(|byte| *byte != b'\n');
+    let room = tinted.iter().flat_map(|range| {
+        let before = (range.start > 0 && beside(range.start - 1)).then_some((range.start, TINT_PAD));
+        let after = beside(range.end).then_some((range.end, TINT_PAD));
+        before.into_iter().chain(after)
+    });
+    room.collect()
 }
 
 impl IntoElement for RichText {
@@ -659,6 +772,8 @@ impl Element for RichText {
             let mut copied = kept.copied.borrow_mut();
             copied.text = self.text.clone();
             copied.links = self.links.clone();
+            copied.highlights = self.highlights.clone();
+            copied.sent = self.sent.clone();
         }
         let styled = std::mem::replace(&mut self.styled, StyledText::new(""));
         let styled = styled.with_spacing(self.tint_room()).with_kept(self.kept_chips()).with_trailing(self.trailing);
@@ -691,6 +806,7 @@ impl Element for RichText {
                 text: self.text.clone(),
                 layout: self.styled.layout().clone(),
                 bounds,
+                highlights: self.highlights.clone(),
             };
             SELECTABLE.with_borrow_mut(|collected| collected.as_mut().map(|collected| collected.push(laid_out)));
         }
@@ -709,7 +825,16 @@ impl Element for RichText {
     ) {
         let layout = self.styled.layout().clone();
         if let (Some(row), Some(sent)) = (self.row, self.sent.clone()) {
-            PAINTED_TEXT.with_borrow_mut(|painted| painted.push(PaintedText { row, layout: layout.clone(), sent }));
+            PAINTED_TEXT.with_borrow_mut(|painted| {
+                painted.push(PaintedText {
+                    row,
+                    text: self.text.clone(),
+                    layout: layout.clone(),
+                    links: self.links.clone(),
+                    highlights: self.highlights.clone(),
+                    sent,
+                })
+            });
         }
         let shown = if layout.len() == self.text.len() { self.text.clone() } else { layout.text().into() };
         let projection = kept.handle.update_runs(&[TextSelectionRun::new(shown, layout.clone(), bounds)], cx);
@@ -720,19 +845,23 @@ impl Element for RichText {
         let glyphs =
             self.tint_glyphs.unwrap_or_else(|| window.text_style().font_size.to_pixels(window.rem_size()) * 1.22);
         let room = self.tint_room();
+        let behind = window.text_style().font_size.to_pixels(window.rem_size()) * 1.22 + px(2.);
         for range in self.tinted.clone() {
             let after = room.iter().find(|(at, _)| *at == range.end).map_or(px(0.), |(_, room)| *room);
             Self::paint_tint(&self.text, &layout, range, glyphs, TINT_PAD, after, self.tint, window);
         }
+        for (range, _) in self.highlights.iter() {
+            let color = crate::theme::colors(cx).highlight;
+            self.paint_marked(&layout, range.clone(), behind, true, color, window);
+        }
         if !self.found.is_empty() {
             let c = crate::theme::colors(cx);
-            let height = window.text_style().font_size.to_pixels(window.rem_size()) * 1.22 + px(2.);
             for (range, current) in self.found.clone() {
                 let color = if current { c.find_current } else { c.find_match };
                 if current {
                     note_current_match(&layout, range.clone());
                 }
-                Self::paint_tint(&self.text, &layout, range, height, px(2.), px(0.), color, window);
+                self.paint_marked(&layout, range, behind, false, color, window);
             }
         }
         for (name, kind) in self.skills.clone() {
@@ -822,6 +951,36 @@ impl Element for RichText {
     }
 }
 
+/// The parts of a stretch of the text between its line breaks.
+fn hard_lines(text: &str, range: Range<usize>) -> Vec<Range<usize>> {
+    let Some(words) = text.get(range.clone()) else { return vec![range] };
+    let mut start = range.start;
+    let lines = words.split('\n').map(|line| {
+        let part = start..start + line.len();
+        start = part.end + 1;
+        part
+    });
+    lines.filter(|part| !part.is_empty()).collect()
+}
+
+/// Whether the left and the right of a piece are cut where its line wraps, among the pieces of one
+/// paragraph with their lines at `tops`, from the left on each line.
+fn wrap_cuts(tops: &[Pixels], index: usize, right_to_left: bool) -> (bool, bool) {
+    let top = tops[index];
+    let leftmost = index == 0 || tops[index - 1] != top;
+    let rightmost = tops.get(index + 1).is_none_or(|next| *next != top);
+    let (goes_before, goes_on) = (tops[0] != top, tops[tops.len() - 1] != top);
+    let (left, right) = if right_to_left { (goes_on, goes_before) } else { (goes_before, goes_on) };
+    (left && leftmost, right && rightmost)
+}
+
+/// Where the lines wrap within a stretch of one paragraph.
+fn wraps_in(text: &str, layout: &TextLayout, range: &Range<usize>) -> Vec<usize> {
+    let Some(line) = layout.line_layout_for_index(range.start) else { return Vec::new() };
+    let line_start = text[..range.start.min(text.len())].rfind('\n').map_or(0, |at| at + 1);
+    line.wrap_indices().map(|at| line_start + at).filter(|at| *at > range.start && *at < range.end).collect()
+}
+
 /// Where a stretch of the text is on each line it reaches: from, to and the line's top. The room
 /// after its end, kept past its glyphs, is left out, and so are the spaces a line ends with.
 fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels) -> Vec<(Pixels, Pixels, Pixels)> {
@@ -837,8 +996,7 @@ fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels
         });
         return spans.collect();
     }
-    let breaks: Vec<usize> =
-        line.wrap_indices().map(|at| line_start + at).filter(|at| *at > range.start && *at < range.end).collect();
+    let breaks = wraps_in(text, layout, &range);
     let starts = std::iter::once(range.start).chain(breaks.iter().copied());
     let ends = breaks.iter().copied().chain(std::iter::once(range.end));
     starts
@@ -941,19 +1099,26 @@ fn thread_under(
 }
 
 /// What a right click on selected text offers, as the Mac's text views offer it: Copy first, then
-/// Quote and Side Chat where the words can be quoted.
-fn text_menu(selected: String, on_quote: Option<Quoting>) -> crate::ui::menu::Menu {
+/// Quote, Side Chat and Highlight where the words can be quoted.
+fn text_menu(selected: String, on_quote: Option<Quoting>, change: Option<HighlightChange>) -> crate::ui::menu::Menu {
     let query = search_url(&selected);
     let copied = selected.clone();
     let menu = crate::ui::menu::Menu::new()
         .symbol_item("Copy", "copy", move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())));
     let menu = match on_quote {
-        Some(Quoting { quote, side_chat }) => {
+        Some(Quoting { quote, side_chat, highlight }) => {
             let words = selected.clone();
             let menu = menu.symbol_item("Quote", "quote", move |_, cx| quote(words.clone(), cx));
-            match side_chat {
+            let menu = match side_chat {
                 Some(side_chat) => {
-                    menu.symbol_item("Side Chat", "messages-square", move |_, cx| side_chat(selected.clone(), cx))
+                    let words = selected.clone();
+                    menu.symbol_item("Side Chat", "messages-square", move |_, cx| side_chat(words.clone(), cx))
+                }
+                None => menu,
+            };
+            match change {
+                Some(change) => {
+                    menu.symbol_item(change.title(), change.symbol(), move |_, cx| highlight(change.clone(), cx))
                 }
                 None => menu,
             }
@@ -1000,7 +1165,7 @@ fn plain_run(len: usize, font: Font, color: Hsla) -> TextRun {
     TextRun { len, font, color, background_color: None, underline: None, strikethrough: None }
 }
 
-fn prose_runs(para: &TextPara, color: Hsla, weight: FontWeight, cx: &App) -> Vec<TextRun> {
+pub fn prose_runs(para: &TextPara, color: Hsla, weight: FontWeight, cx: &App) -> Vec<TextRun> {
     let c = colors(cx);
     let text = para.text.as_ref();
     let mut cuts: Vec<usize> = vec![0, text.len()];
@@ -1266,6 +1431,19 @@ pub(crate) mod tests {
     #[test]
     fn a_search_takes_the_words_as_they_are_typed() {
         assert_eq!(super::search_url("café  au\nlait?"), "https://www.google.com/search?q=caf%C3%A9+au+lait%3F");
+    }
+
+    #[test]
+    fn a_mark_is_cut_only_where_its_line_wraps() {
+        let cuts = |tops: &[f32], right_to_left| {
+            let tops: Vec<Pixels> = tops.iter().map(|top| px(*top)).collect();
+            (0..tops.len()).map(|index| wrap_cuts(&tops, index, right_to_left)).collect::<Vec<_>>()
+        };
+        assert_eq!(cuts(&[0.], false), [(false, false)]);
+        assert_eq!(cuts(&[0., 20., 40.], false), [(false, true), (true, true), (true, false)]);
+        assert_eq!(cuts(&[0., 20.], true), [(true, false), (false, true)]);
+        assert_eq!(cuts(&[0., 0., 20.], false), [(false, false), (false, true), (true, false)]);
+        assert_eq!(hard_lines("one\n\ntwo three", 1..9), [1..3, 5..9]);
     }
 
     pub(crate) fn headless_window<V: Render>(
@@ -2091,13 +2269,13 @@ pub fn forget_current_match() {
     CURRENT_MATCH.set(None);
 }
 
-/// Text of a transcript's row painted since the transcript last drew.
 /// Quotable text laid out while a selection's lines are looked for.
 struct Selectable {
     handle: TextSelectionHandle,
     text: SharedString,
     layout: TextLayout,
     bounds: Bounds<Pixels>,
+    highlights: Rc<Vec<Highlighted>>,
 }
 
 thread_local! {
@@ -2110,16 +2288,19 @@ pub fn note_selectable() {
 }
 
 /// Where each line of the selection is in the quotable text laid out since `note_selectable`, in
-/// the window and in the order they read, each only as far as the selection goes on it.
-pub fn selected_lines(cx: &mut App) -> Vec<Bounds<Pixels>> {
+/// the window and in the order they read, each only as far as the selection goes on it. With a
+/// `clicked` highlight, where its lines are.
+pub fn selected_lines(clicked: Option<&str>, cx: &mut App) -> Vec<Bounds<Pixels>> {
     let laid_out = SELECTABLE.take().unwrap_or_default();
     let mut lines = Vec::new();
     for text in laid_out {
         let run = TextSelectionRun::new(text.text.clone(), text.layout.clone(), text.bounds);
         let projection = text.handle.update_runs(&[run], cx);
-        let Some(range) = projection.ranges().iter().flatten().next().cloned().filter(|range| !range.is_empty()) else {
-            continue;
+        let range = match clicked {
+            Some(id) => text.highlights.iter().find(|(_, held)| held == id).map(|(range, _)| range.clone()),
+            None => projection.ranges().iter().flatten().next().cloned(),
         };
+        let Some(range) = range.filter(|range| !range.is_empty()) else { continue };
         let line_height = text.layout.line_height();
         let mut start = range.start;
         for piece in text.text[range].split('\n') {
@@ -2136,9 +2317,13 @@ pub fn selected_lines(cx: &mut App) -> Vec<Bounds<Pixels>> {
     lines
 }
 
+/// Text of a transcript's row painted since the transcript last drew.
 struct PaintedText {
     row: u64,
+    text: SharedString,
     layout: TextLayout,
+    links: Rc<Vec<(Range<usize>, String)>>,
+    highlights: Rc<Vec<Highlighted>>,
     sent: Sent,
 }
 
@@ -2149,6 +2334,25 @@ thread_local! {
 /// Forgets the text of the rows painted before, as the transcript draws them again.
 pub fn forget_painted_text() {
     PAINTED_TEXT.with_borrow_mut(Vec::clear);
+}
+
+/// The highlight a click at `at` in the row falls on, off its links, and its words in the row.
+pub fn highlight_at(row: u64, at: Point<Pixels>) -> Option<(SharedString, String)> {
+    PAINTED_TEXT.with_borrow(|painted| {
+        let mut of_row: Vec<&PaintedText> = painted.iter().filter(|text| text.row == row).collect();
+        let id = of_row.iter().find_map(|text| {
+            let index = text.layout.index_for_position(at).ok()?;
+            let on_link = text.links.iter().any(|(range, _)| range.contains(&index));
+            let (_, id) = text.highlights.iter().find(|(range, _)| range.contains(&index) && !on_link)?;
+            Some(id.clone())
+        })?;
+        of_row.sort_by_key(|text| (text.sent)(0));
+        let words = of_row.iter().flat_map(|text| {
+            text.highlights.iter().filter(|(_, held)| *held == id).map(|(range, _)| &text.text[range.clone()])
+        });
+        let words = words.collect::<Vec<_>>().join("\n");
+        Some((id, words))
+    })
 }
 
 /// Where the first whole line of the row's text at or below `y` in the window starts, in the

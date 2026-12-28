@@ -125,6 +125,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import app.motile.core.bot
 import app.motile.core.openBotChat
+import app.motile.core.highlight
+import app.motile.core.removeHighlights
 import app.motile.core.selectedChat
 
 /** What a row needs from the transcript around it. */
@@ -245,6 +247,15 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Quotes `words` of the reply the row shows in the thread's draft. Only the open thread's replies are quoted and answered, not a side chat's or an agent's. */
     fun quote(words: String, rowID: String) {
         if (ofThread) store.quote(words, rowID)
+    }
+
+    /** Highlights `words` of the message or the reply the row shows, which start about at `start` in its text. */
+    fun highlight(words: String, start: Int, rowID: String) {
+        if (ofThread) store.highlight(words, start, rowID)
+    }
+
+    fun removeHighlights(ids: List<String>, rowID: String) {
+        if (ofThread) store.removeHighlights(ids, rowID)
     }
 
     /** Whether a selection of the open thread's replies can start a side chat. */

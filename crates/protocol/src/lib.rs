@@ -11,6 +11,7 @@ pub mod bot_mentions;
 pub mod file_links;
 pub mod frame;
 pub mod gateway_wire;
+pub mod highlights;
 pub mod identity;
 pub mod link;
 pub mod media;
@@ -45,7 +46,9 @@ pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
 /// (`frame::write_frame_packed`), and a client is answered so. The first gateways of
 /// `GATEWAY_ALPN_ZSTD` can't read them, and those of 9 December 2026 answer to it without either.
 pub const GATEWAY_ALPN_PACKED: &[u8] = b"motile-gateway/3";
-pub const PROTOCOL_VERSION: u32 = 68;
+pub const PROTOCOL_VERSION: u32 = 69;
+/// The first protocol whose servers keep highlights.
+pub const HIGHLIGHTS_PROTOCOL: u32 = 69;
 /// The first protocol whose servers fork threads and merge the forks back.
 pub const FORKS_PROTOCOL: u32 = 68;
 /// The first protocol whose servers count what agents sent with `send_to_user` among a thread's media.

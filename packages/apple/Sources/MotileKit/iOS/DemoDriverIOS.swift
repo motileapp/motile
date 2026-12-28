@@ -21,7 +21,9 @@ import UserNotifications
 ///     dictation press|start|download|dismiss|stop|send|cancel|remove  presses the microphone, or what dictation offers
 ///     dictation hold|hold send|hold stop|hold cancel|release  holds the microphone down, moves the finger, lets go
 ///     dictation server|device           sends what is dictated to the first server, or this device
-///     panel diff|files|agents|screen|terminal|close  opens a tab of the panel, or closes the panel
+///     highlight <words>                 highlights the words in the last reply that has them
+///     highlights show|reply|remove <n>  does that with the nth highlight of the Highlights tab, counting from 0
+///     panel diff|files|agents|highlights|screen|terminal|close  opens a tab of the panel, or closes the panel
 ///     panel pip                         shows the server's screen in picture in picture
 ///     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
 ///     agent <n>                         opens the nth agent of the agents tab, counting from 0
@@ -329,6 +331,7 @@ enum DemoDriver {
             case "files": store.rightPanel.open(.files)
             case "agents": store.rightPanel.open(.agents)
             case "media": store.rightPanel.open(.media)
+            case "highlights": store.rightPanel.open(.highlights)
             case "routines": store.rightPanel.open(.routines)
             case "pages": store.rightPanel.open(.pages)
             case "memory": store.rightPanel.open(.memory)
@@ -585,6 +588,19 @@ enum DemoDriver {
             case "show": store.showInChat(shown.viewed)
             case "add": store.addToMessage(shown.media, name: shown.name)
             default: store.view(threadMedia: threadID, shown.id)
+            }
+        case "highlight":
+            guard let row = proseRow(saying: rest, store: store) else { return }
+            store.highlight(.add(words: rest, start: 0), ofRow: row.id)
+        case "highlights":
+            let words = rest.split(separator: " ").map(String.init)
+            guard let threadID = store.transcript.threadID, let kept = store.threadHighlights[threadID]?.highlights,
+                let highlight = words.last.flatMap(Int.init).flatMap({ kept.dropFirst($0).first })
+            else { return }
+            switch words.first {
+            case "reply": store.reply(to: highlight, of: threadID)
+            case "remove": store.removeHighlight(highlight.id, itemID: highlight.itemID, of: threadID)
+            default: store.showInChat(highlight, of: threadID)
             }
         case "pan": views(ZoomingScrollView.self).last?.pan(toward: rest)
         case "zoom":

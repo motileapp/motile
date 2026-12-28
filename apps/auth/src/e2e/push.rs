@@ -266,6 +266,7 @@ fn alert(kind: AlertKind) -> Alert {
         bot_id: None,
         group_id: None,
         face: None,
+        after_highlight: false,
     }
 }
 

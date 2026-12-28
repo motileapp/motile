@@ -30,7 +30,9 @@ import app.motile.theme.Palette
 import app.motile.theme.TextSize
 import app.motile.theme.fontSize
 import app.motile.theme.Theme
+import app.motile.theme.proseForeground
 import app.motile.transcript.TableBlock
+import app.motile.transcript.TextMarks
 import app.motile.transcript.Typesetter
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -307,6 +309,10 @@ sealed interface PullRequestText {
         /** The panel's text size, as it is on the Mac. */
         val SIZE = TextSize.Sm
 
+        /** What a highlight shows of its message, which has nothing but paragraphs. */
+        fun excerpt(json: JSON?): List<ProsePart.Paragraph> =
+            json?.let { ProseSetter.prose(it, Theme.palette.proseForeground) }.orEmpty().filterIsInstance<ProsePart.Paragraph>()
+
         /** The blocks, their text in the muted colour, or in the text's own when `strong`. */
         fun blocks(json: List<JSON>, strong: Boolean = false): List<PullRequestText> = json.map { block ->
             if (block.string("kind") == "code") Code(ProseSetter.code(block.string("code"), block.ints("spans"))) else Prose(ProseSetter.prose(block, strong))
@@ -327,7 +333,10 @@ sealed interface ProsePart {
         val indent: Float,
         val marker: AnnotatedString?,
         val quote: Int,
-    ) : ProsePart
+    ) : ProsePart {
+        /** How far in its text starts, in points. */
+        val textStart: Float get() = quote * Typesetter.QUOTE_INDENT + indent + if (marker != null) Typesetter.LIST_INDENT else 0f
+    }
 
     class Rule(override val above: Float, val quote: Int) : ProsePart
 
@@ -394,10 +403,13 @@ private object ProseSetter {
         else -> BLOCK_GAP
     }
 
-    fun prose(json: JSON, strong: Boolean = false): List<ProsePart> {
+    fun prose(json: JSON, strong: Boolean = false): List<ProsePart> =
+        prose(json, if (strong) Theme.palette.foreground else Theme.palette.mutedForeground)
+
+    fun prose(json: JSON, body: Color): List<ProsePart> {
         val palette = Theme.palette
         val text = json.string("text")
-        val whole = styled(json, text, palette, if (strong) palette.foreground else palette.mutedForeground)
+        val whole = styled(json, text, palette, body)
         val paras = json.objects("paras").filter { para ->
             val start = para.int("start")
             val len = para.int("len")
@@ -499,6 +511,7 @@ private object ProseSetter {
                 }
             }
         }
+        val codes = mutableListOf<IntRange>()
         for (run in runs(json)) {
             val (start, len, style) = run
             if (!inRange(start, len)) continue
@@ -507,13 +520,12 @@ private object ProseSetter {
             val code = style and 4 != 0
             val heading = headings.any { start in it }
             when {
-                code -> addStyle(
-                    SpanStyle(
-                        fontFamily = Theme.mono, fontSize = codeSize, color = palette.foreground,
-                        background = palette.backgroundAccent, fontWeight = if (bold || heading) FontWeight.SemiBold else null,
-                    ),
-                    start, start + len,
-                )
+                code -> {
+                    val weight = if (bold || heading) FontWeight.SemiBold else null
+                    addStyle(SpanStyle(fontFamily = Theme.mono, fontSize = codeSize, color = palette.foreground, fontWeight = weight), start, start + len)
+                    addStringAnnotation(TextMarks.code, "", start, start + len)
+                    codes += start until start + len
+                }
                 heading -> if (italic) addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, start + len)
                 bold || italic -> addStyle(
                     SpanStyle(
@@ -525,6 +537,7 @@ private object ProseSetter {
             }
             if (style and 8 != 0) addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), start, start + len)
         }
+        TextMarks.makeRoomAroundCode(this, text, codes)
         for (link in json.objects("links")) {
             val start = link.int("start")
             val len = link.int("len")

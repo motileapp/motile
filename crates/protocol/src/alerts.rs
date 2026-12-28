@@ -35,6 +35,8 @@ pub enum AlertKind {
     Replied,
     /// A bot's routine ran and found something to tell.
     Routine,
+    /// An agent highlighted something for the user.
+    Highlight,
     #[serde(other)]
     Other,
 }
@@ -61,6 +63,7 @@ impl AlertKind {
             Self::Dialog => "Waits on a dialog on the screen",
             Self::Replied => "Replied",
             Self::Routine => "Ran a routine",
+            Self::Highlight => "Highlighted for you",
             Self::Other => "Needs you",
         }
     }
@@ -74,6 +77,7 @@ impl AlertKind {
             Self::Dialog => "An agent waits on a dialog",
             Self::Replied => "A bot replied",
             Self::Routine => "A bot ran a routine",
+            Self::Highlight => "An agent highlighted something for you",
             _ => "An agent needs you",
         }
     }
@@ -106,6 +110,9 @@ pub struct Alert {
     /// The face of `bot_id`, which the clients draw as the notification's sender.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<BotFace>,
+    /// The turn that ended had just highlighted something, which says it for a device that wants highlights.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub after_highlight: bool,
 }
 
 pub struct NewAlert {
@@ -118,6 +125,7 @@ pub struct NewAlert {
     pub bot_id: Option<String>,
     pub group_id: Option<String>,
     pub face: Option<BotFace>,
+    pub after_highlight: bool,
 }
 
 impl Alert {
@@ -141,6 +149,7 @@ impl Alert {
             bot_id: new.bot_id,
             group_id: new.group_id,
             face: new.face,
+            after_highlight: new.after_highlight,
         }
     }
 }
@@ -156,6 +165,7 @@ pub struct AlertChoices {
     pub plan: bool,
     pub dialog: bool,
     pub limit: bool,
+    pub highlight: bool,
     pub bot_replied: bool,
     pub bot_routine: bool,
     pub group_replied: bool,
@@ -163,6 +173,7 @@ pub struct AlertChoices {
     /// Approvals, questions, plans and dialogs.
     pub bot_waits: bool,
     pub bot_limit: bool,
+    pub bot_highlight: bool,
     /// A phone's alerts play the system's sound.
     pub sound: bool,
 }
@@ -189,17 +200,23 @@ impl AlertChoices {
             plan: on,
             dialog: on,
             limit: on,
+            highlight: on,
             bot_replied: on,
             bot_routine: on,
             group_replied: on,
             bot_failed: on,
             bot_waits: on,
             bot_limit: on,
+            bot_highlight: on,
             sound: on,
         }
     }
 
     pub fn wants(&self, alert: &Alert) -> bool {
+        let chat = alert.bot_id.is_some() || alert.group_id.is_some();
+        if alert.after_highlight && if chat { self.bot_highlight } else { self.highlight } {
+            return false;
+        }
         match (&alert.bot_id, &alert.group_id) {
             (None, None) => self.threads_want(alert.kind),
             (None, Some(_)) if matches!(alert.kind, AlertKind::Replied | AlertKind::Finished) => self.group_replied,
@@ -221,6 +238,7 @@ impl AlertChoices {
             AlertKind::Plan => self.plan,
             AlertKind::Dialog => self.dialog,
             AlertKind::Limit => self.limit,
+            AlertKind::Highlight => self.highlight,
             AlertKind::Replied | AlertKind::Routine => false,
             AlertKind::Other => true,
         }
@@ -233,6 +251,7 @@ impl AlertChoices {
             AlertKind::Failed => self.bot_failed,
             AlertKind::Approval | AlertKind::Question | AlertKind::Plan | AlertKind::Dialog => self.bot_waits,
             AlertKind::Limit => self.bot_limit,
+            AlertKind::Highlight => self.bot_highlight,
             AlertKind::Other => true,
         }
     }
@@ -462,6 +481,7 @@ mod tests {
             bot_id: None,
             group_id: None,
             face: None,
+            after_highlight: false,
         };
         Alert::new(new, "a".into(), 1.0)
     }
@@ -472,6 +492,20 @@ mod tests {
         assert_eq!(alert(AlertKind::Finished, None).body, "Finished");
         assert_eq!(alert(AlertKind::Replied, Some("Deploys went out fine.")).body, "Deploys went out fine.");
         assert_eq!(alert(AlertKind::Replied, None).body, "Replied");
+    }
+
+    #[test]
+    fn a_highlight_stands_for_the_end_of_its_turn_where_highlights_are_wanted() {
+        let highlight = alert(AlertKind::Highlight, Some("All three services run 1.4.2"));
+        assert_eq!(highlight.body, "Highlighted for you · All three services run 1.4.2");
+        let ended = Alert { after_highlight: true, ..alert(AlertKind::Finished, None) };
+        let (all, without) = (AlertChoices::default(), AlertChoices { highlight: false, ..AlertChoices::default() });
+        let only = AlertChoices { highlight: true, ..AlertChoices::none() };
+        assert_eq!((all.wants(&highlight), all.wants(&ended)), (true, false));
+        assert_eq!((without.wants(&highlight), without.wants(&ended)), (false, true));
+        assert_eq!((only.wants(&highlight), only.wants(&ended)), (true, false));
+        let of_bot = Alert { bot_id: Some("scout".into()), ..highlight };
+        assert!(!only.wants(&of_bot) && without.wants(&of_bot));
     }
 
     #[test]

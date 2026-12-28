@@ -279,7 +279,7 @@ impl Hub {
         if let Some((thread_id, worktree)) = thread_worktree(&stored) {
             self.lock_worktrees().insert(thread_id, worktree);
         }
-        let mut live = Live::new(stored, self.media.clone(), self.readable.clone());
+        let mut live = Live::new(stored, self.media.clone(), self.readable.clone(), self.highlighted.clone());
         live.take_history(&self.store, forks::moved_links(moved.items, from))?;
         self.announce(&live.stored.thread);
         self.add_thread(live);

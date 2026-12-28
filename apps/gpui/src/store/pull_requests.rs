@@ -485,7 +485,7 @@ impl RawText {
                         .into_iter()
                         .map(|para| markdown::Para { start: para.start, len: para.len, kind: para.kind.into_core() })
                         .collect(),
-                    chips: Vec::new(),
+                    ..Default::default()
                 };
                 Text::Prose(prose::prepare(&prose))
             }

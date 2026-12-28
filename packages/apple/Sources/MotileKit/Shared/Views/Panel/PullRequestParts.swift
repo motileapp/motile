@@ -237,17 +237,19 @@ extension PullRequestPage.Tone {
     }
 }
 
-/// Text set by `Typesetter`, drawn in a text view of the transcript's, as tall as it needs.
+/// Text set by `Typesetter`, drawn in a text view of the transcript's, as tall as it needs, or as its first `lines`.
 struct ProseText: View {
     let text: NSAttributedString
+    var lines = 0
 
     var body: some View {
-        ProseTextView(text: text).padding(.horizontal, -RowTextView.overhang)
+        ProseTextView(text: text, lines: lines).padding(.horizontal, -RowTextView.overhang)
     }
 }
 
 private struct ProseTextView {
     let text: NSAttributedString
+    let lines: Int
 
     fileprivate static func height(of view: RowTextView, proposal: ProposedViewSize) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 2 * RowTextView.overhang else { return nil }
@@ -258,7 +260,7 @@ private struct ProseTextView {
 #if os(macOS)
 extension ProseTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> RowTextView {
-        RowTextView.make()
+        RowTextView.make(lines: lines)
     }
 
     func updateNSView(_ view: RowTextView, context: Context) {
@@ -274,7 +276,7 @@ extension ProseTextView: NSViewRepresentable {
 #else
 extension ProseTextView: UIViewRepresentable {
     func makeUIView(context: Context) -> RowTextView {
-        RowTextView.make()
+        RowTextView.make(lines: lines)
     }
 
     func updateUIView(_ view: RowTextView, context: Context) {

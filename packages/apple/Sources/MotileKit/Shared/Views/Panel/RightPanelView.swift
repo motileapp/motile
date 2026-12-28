@@ -56,6 +56,8 @@ struct PanelContent: View {
             AgentsSurface()
         } else if active == .media, let target = store.panelTarget {
             MediaSurface(threadID: target.threadID)
+        } else if active == .highlights, let target = store.panelTarget {
+            HighlightsSurface(threadID: target.threadID)
         } else if active == .screen, let target = store.panelTarget {
             ScreenSurface(target: target)
         } else if store.selectedChat, let detail = store.rightPanel.tabs.detail, active == store.rightPanel.detailHome {
@@ -78,6 +80,7 @@ struct PanelContent: View {
             case .change(let turn, let path): ChangeSurface(target: target, turn: turn, path: path).id(active)
             case .agents: AgentsSurface()
             case .media: MediaSurface(threadID: target.threadID)
+            case .highlights: HighlightsSurface(threadID: target.threadID)
             case .screen: ScreenSurface(target: target)
             case .memory, .routines, .pages, .chat: PanelMessage(text: "Only a bot has these.")
             case .members: PanelMessage(text: "Only a group chat has members.")
@@ -672,6 +675,8 @@ private struct PanelLauncher: View {
             }
         case .media:
             return Entry(symbol: .images, title: "Media", reason: nil) { panel.open(.media) }
+        case .highlights:
+            return Entry(symbol: .highlighter, title: "Highlights", reason: nil) { panel.open(.highlights) }
         case .screen:
             let connected = store.server(target.serverID)?.state == .connected
             return Entry(symbol: .monitor, title: "Screen", reason: connected ? nil : "Your server isn't connected.") { panel.open(.screen) }

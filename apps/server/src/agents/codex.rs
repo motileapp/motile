@@ -1189,6 +1189,7 @@ mod tests {
             parent: None,
             actor: Default::default(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind: motile_protocol::wire::ItemKind::User {
                 text: "Earlier".into(),
                 attachments: vec![],

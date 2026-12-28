@@ -643,6 +643,8 @@ final class AppStore {
     private(set) var agents: [AgentInfo] = []
     /// The images and videos of the threads open, as far as the core has sent them.
     var threadMedia: [String: ThreadMedia] = [:]
+    /// The highlights of the threads whose Highlights tab was shown since they were opened.
+    var threadHighlights: [String: ThreadHighlights] = [:]
     /// Those around the one the viewer shows, when it was opened from the thread.
     @ObservationIgnored var viewerMedia: ThreadMedia?
     /// The agents each thread showed last, for the lists kept of threads that aren't open.
@@ -1229,6 +1231,8 @@ final class AppStore {
             return takeReveal(event)
         case "thread_media":
             return takeThreadMedia(event)
+        case "thread_highlights":
+            return takeThreadHighlights(event)
         case "agents":
             let threadID = event.string("thread_id")
             let agents = event.objects("agents").map { AgentInfo(json: $0) }
@@ -3663,6 +3667,7 @@ final class AppStore {
         transcript.leave { keepPlace($0, threadID: open) }
         core.send("close_thread", ["thread_id": open])
         threadMedia[open] = nil
+        threadHighlights[open] = nil
         openThreadID = nil
     }
 

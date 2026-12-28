@@ -10,6 +10,7 @@ use motile_core::render::markdown::{BOLD, CODE, ITALIC, Para, ParaKind, Prose, S
 use motile_core::render::rows::{ChipMember, SkillChip};
 use motile_protocol::quotes;
 
+use crate::ui::rich_text::Highlighted;
 use crate::ui::skill_chip::Kind;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +79,8 @@ pub struct TextPara {
     pub runs: Vec<(Range<usize>, u32)>,
     pub links: Vec<(Range<usize>, String)>,
     pub chips: Vec<Chip>,
+    /// The highlighted words of it, with the highlight's id.
+    pub highlights: Vec<Highlighted>,
     /// More room above it than its style keeps, where a list, a quote or a table ended.
     pub extra_above: f32,
     /// Where its text starts in the row's, in UTF-16 units.
@@ -249,6 +252,16 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
             .filter_map(|chip| Some(Chip::of(piece.range(chip.start - start, chip.len)?, chip)))
             .collect();
 
+        let highlights: Vec<Highlighted> = prose
+            .highlights
+            .iter()
+            .filter(|mark| mark.start < end && mark.start + mark.len > start)
+            .filter_map(|mark| {
+                let (from, to) = (mark.start.max(start) - start, (mark.start + mark.len).min(end) - start);
+                Some((piece.range(from, to - from)?, mark.id.clone().into()))
+            })
+            .collect();
+
         match &para.kind {
             ParaKind::Pre { depth, language, spans, .. } => {
                 let spans = spans.as_ref().map(|spans| {
@@ -275,6 +288,7 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
                         runs,
                         links,
                         chips,
+                        highlights,
                         extra_above: 0.,
                         source: start,
                     },
@@ -303,6 +317,7 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
                 let mut runs = runs;
                 let mut links = links;
                 let mut chips = chips;
+                let mut highlights = highlights;
                 let mut source = start;
                 if let ParaStyle::ListItem { marker: Some(_), depth, quote } = &style {
                     // The text starts with the marker and a tab.
@@ -328,6 +343,11 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
                             .map(|chip| Chip { range: shift(&chip.range), ..chip })
                             .filter(|chip| !chip.range.is_empty())
                             .collect();
+                        highlights = highlights
+                            .iter()
+                            .map(|(range, id)| (shift(range), id.clone()))
+                            .filter(|(range, _)| !range.is_empty())
+                            .collect();
                         style = ParaStyle::ListItem { depth: *depth, marker: Some(marker.into()), quote: *quote };
                     }
                 }
@@ -337,6 +357,7 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
                     runs,
                     links,
                     chips,
+                    highlights,
                     extra_above,
                     source,
                 }));

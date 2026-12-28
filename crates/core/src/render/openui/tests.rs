@@ -23,6 +23,7 @@ fn assistant(id: &str, seq: u64, text: &str) -> Item {
         parent: None,
         actor: Default::default(),
         ui: BTreeMap::new(),
+        highlights: Vec::new(),
         kind: ItemKind::Assistant { text: text.into() },
     }
 }

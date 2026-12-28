@@ -657,6 +657,7 @@ final class RowTextView: PointerTextView {
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
     var onSideChat: ((String) -> Void)?
+    var onHighlight: ((HighlightChange) -> Void)?
     /// The pointer let go of a selection here, and the selection went.
     var onSelected: (() -> Void)?
     var onDeselected: (() -> Void)?
@@ -670,8 +671,9 @@ final class RowTextView: PointerTextView {
     private var system: TextSystem!
     private var tables: [TableView] = []
 
-    static func make(wraps: Bool = true, trimsLineRoom: Bool = true) -> RowTextView {
+    static func make(wraps: Bool = true, trimsLineRoom: Bool = true, lines: Int = 0) -> RowTextView {
         let system = TextSystem(trimsLineRoom: trimsLineRoom)
+        system.cut(to: lines)
         // The view takes the storage as its own while it is made.
         let view = withExtendedLifetime(system.storage) { RowTextView(frame: .zero, textContainer: system.container) }
         view.system = system
@@ -792,10 +794,20 @@ final class RowTextView: PointerTextView {
         pressDidNothing = true
         // The text view follows the pointer inside `mouseDown` until it is let go.
         super.mouseDown(with: event)
-        guard selectedRange().length > 0 else { return openMissedChip(pressedWith: event) }
+        guard selectedRange().length > 0 || selectHighlight(clickedWith: event) else { return openMissedChip(pressedWith: event) }
         let release = NSApp.currentEvent.flatMap { $0.type == .leftMouseUp && $0.window === window ? $0.locationInWindow : nil }
         releasePoint = (release ?? window?.mouseLocationOutsideOfEventStream).map { convert($0, from: nil) }
         onSelected?()
+    }
+
+    /// A click on a highlight selects it, which brings up the bar that removes it.
+    private func selectHighlight(clickedWith event: NSEvent) -> Bool {
+        guard pressDidNothing, onHighlight != nil, event.clickCount == 1, let storage = textStorage,
+            let index = characterIndex(under: convert(event.locationInWindow, from: nil)),
+            storage.chipRange(at: index) == nil, let range = storage.highlightRange(at: index)
+        else { return false }
+        setSelectedRange(range)
+        return true
     }
 
     /// Among letters that read from right to left, AppKit takes a click on a chip's icon for one beside the chip.
@@ -889,8 +901,8 @@ final class RowTextView: PointerTextView {
         }
     }
 
-    /// A selection's menu starts with Copy, then Quote where the message can be quoted and Side
-    /// Chat where a side chat can start.
+    /// A selection's menu starts with Copy, then Quote where the message can be quoted, Side Chat
+    /// where a side chat can start and Highlight.
     override func menu(for event: NSEvent) -> NSMenu? {
         guard !inProgram else { return nil }
         let menu = super.menu(for: event)
@@ -906,6 +918,9 @@ final class RowTextView: PointerTextView {
             let words = TextSystem.withLineBreaks(Typesetter.words(of: storage.attributedSubstring(from: selected).skillsWritten))
             items.append(quoteItem("Quote", symbol: .quote) { onQuote(words) })
             if let onSideChat { items.append(quoteItem("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
+            if let onHighlight, let change = storage.highlightChange(of: selected) {
+                items.append(quoteItem(change.title, symbol: change.symbol) { onHighlight(change) })
+            }
         }
         guard !items.isEmpty else { return menu }
         for (index, item) in (items + [.separator()]).enumerated() { menu.insertItem(item, at: index) }

@@ -75,7 +75,7 @@ const NOTIFICATION_MODES: [Mode; 4] = [Mode::Off, Mode::Notifications, Mode::Sou
 type NotificationSetting = fn(&mut NotificationSettings) -> &mut bool;
 /// A switch of the alerts the user wants: its title and its setting.
 type AlertChoiceRow = (&'static str, NotificationSetting);
-const THREAD_ALERT_ROWS: [AlertChoiceRow; 7] = [
+const THREAD_ALERT_ROWS: [AlertChoiceRow; 8] = [
     ("Finished", |settings| &mut settings.choices.finished),
     ("Failed", |settings| &mut settings.choices.failed),
     ("Needs approval", |settings| &mut settings.choices.approval),
@@ -83,14 +83,16 @@ const THREAD_ALERT_ROWS: [AlertChoiceRow; 7] = [
     ("Has a plan", |settings| &mut settings.choices.plan),
     ("Waits on a dialog", |settings| &mut settings.choices.dialog),
     ("Usage limit reached", |settings| &mut settings.choices.limit),
+    ("Highlighted for you", |settings| &mut settings.choices.highlight),
 ];
-const BOT_ALERT_ROWS: [AlertChoiceRow; 6] = [
+const BOT_ALERT_ROWS: [AlertChoiceRow; 7] = [
     ("Replied", |settings| &mut settings.choices.bot_replied),
     ("Ran a routine", |settings| &mut settings.choices.bot_routine),
     ("Group chat replies", |settings| &mut settings.choices.group_replied),
     ("Failed", |settings| &mut settings.choices.bot_failed),
     ("Needs you", |settings| &mut settings.choices.bot_waits),
     ("Usage limit reached", |settings| &mut settings.choices.bot_limit),
+    ("Highlighted for you", |settings| &mut settings.choices.bot_highlight),
 ];
 const SHOW_IN_FILES: &str = if cfg!(target_os = "macos") {
     "Show in Finder"

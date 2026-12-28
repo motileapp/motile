@@ -386,12 +386,12 @@ enum PullRequestText {
                 }
                 return .code(code)
             }
-            return .prose(resized(Typesetter.prose(block, look: .panel)))
+            return .prose(sized(Typesetter.prose(block, look: .panel)))
         }
     }
 
     /// The text with every font made smaller by as much as the panel's text is.
-    private static func resized(_ text: NSAttributedString) -> NSAttributedString {
+    static func sized(_ text: NSAttributedString) -> NSAttributedString {
         let factor = size / Theme.proseSize
         let result = NSMutableAttributedString(attributedString: text)
         // Not of `result`, where a font just changed is met again as part of a longer range.

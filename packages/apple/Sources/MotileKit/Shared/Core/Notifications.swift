@@ -30,17 +30,19 @@ struct AlertChoices: Codable, Equatable {
     var plan = true
     var dialog = true
     var limit = true
+    var highlight = true
     var botReplied = true
     var botRoutine = true
     var groupReplied = true
     var botFailed = true
     var botWaits = true
     var botLimit = true
+    var botHighlight = true
 
     enum CodingKeys: String, CodingKey {
-        case finished, failed, approval, question, plan, dialog, limit
+        case finished, failed, approval, question, plan, dialog, limit, highlight
         case botReplied = "bot_replied", botRoutine = "bot_routine", groupReplied = "group_replied"
-        case botFailed = "bot_failed", botWaits = "bot_waits", botLimit = "bot_limit"
+        case botFailed = "bot_failed", botWaits = "bot_waits", botLimit = "bot_limit", botHighlight = "bot_highlight"
     }
 
     struct Row {
@@ -56,6 +58,7 @@ struct AlertChoices: Codable, Equatable {
         Row(title: AlertKind.plan.label, choice: \.plan),
         Row(title: AlertKind.dialog.label, choice: \.dialog),
         Row(title: AlertKind.limit.label, choice: \.limit),
+        Row(title: AlertKind.highlight.label, choice: \.highlight),
     ]
 
     static let bots: [Row] = [
@@ -65,6 +68,7 @@ struct AlertChoices: Codable, Equatable {
         Row(title: AlertKind.failed.label, choice: \.botFailed),
         Row(title: AlertKind.other.label, choice: \.botWaits),
         Row(title: AlertKind.limit.label, choice: \.botLimit),
+        Row(title: AlertKind.highlight.label, choice: \.botHighlight),
     ]
 }
 
@@ -118,6 +122,7 @@ extension AlertKind {
         case .dialog: "Waits on a dialog"
         case .replied: "Replied"
         case .routine: "Ran a routine"
+        case .highlight: "Highlighted for you"
         case .other: "Needs you"
         }
     }
@@ -134,13 +139,14 @@ extension AlertKind {
         case .dialog: .appWindow
         case .replied: .messageSquare
         case .routine: .repeat
+        case .highlight: .highlighter
         case .other: .bell
         }
     }
 
     var color: Color {
         switch self {
-        case .finished, .replied, .routine: .themeSuccess
+        case .finished, .replied, .routine, .highlight: .themeSuccess
         case .failed: .themeDestructive
         case .approval, .question, .plan, .limit, .dialog, .other: .themeWarning
         }

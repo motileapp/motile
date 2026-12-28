@@ -67,11 +67,12 @@ fn draw_over_rows(bar: &SelectionBar, origin: Point<Pixels>, size: Size<Pixels>,
 }
 
 /// A reply's row with the selection bar over the words selected in it, drawn above the rows
-/// around it. `area` says where the transcript is in sight, `release` where the pointer let go,
+/// around it, or over the `clicked` highlight. `area` says where the transcript is in sight, `release` where the pointer let go,
 /// and `placed` where the bar went.
 pub struct WithSelectionBar {
     row: AnyElement,
     bar: SelectionBar,
+    clicked: Option<SharedString>,
     release: Rc<Cell<Release>>,
     area: Rc<dyn Fn(Bounds<Pixels>) -> Bounds<Pixels>>,
     placed: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -81,11 +82,12 @@ impl WithSelectionBar {
     pub fn new(
         row: AnyElement,
         bar: SelectionBar,
+        clicked: Option<SharedString>,
         release: Rc<Cell<Release>>,
         area: Rc<dyn Fn(Bounds<Pixels>) -> Bounds<Pixels>>,
         placed: Rc<Cell<Option<Bounds<Pixels>>>>,
     ) -> Self {
-        Self { row, bar, release, area, placed }
+        Self { row, bar, clicked, release, area, placed }
     }
 }
 
@@ -130,7 +132,7 @@ impl Element for WithSelectionBar {
     ) -> Self::PrepaintState {
         crate::ui::rich_text::note_selectable();
         self.row.prepaint(window, cx);
-        let lines = crate::ui::rich_text::selected_lines(cx);
+        let lines = crate::ui::rich_text::selected_lines(self.clicked.as_deref(), cx);
         let (Some(first), Some(last)) = (lines.first(), lines.last()) else { return };
         let focus = match self.release.get() {
             Release::InWindow(at) => {

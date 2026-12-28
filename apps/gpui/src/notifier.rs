@@ -162,6 +162,7 @@ mod tests {
             bot_id: None,
             group_id: None,
             face: None,
+            after_highlight: false,
         };
         let alert = Alert::new(new("motile"), "a".into(), 0.);
         assert_eq!(text(&alert), ("Fix the login".into(), "motile\nNeeds your approval · Run greet.py".into()));

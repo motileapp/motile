@@ -80,6 +80,7 @@ mod children;
 mod dialogs;
 mod forks;
 mod groups;
+mod highlights;
 mod linked;
 mod list;
 mod memory_watch;
@@ -267,6 +268,8 @@ pub struct Hub {
     skill_listings: std::sync::Mutex<HashMap<(String, String), SkillListing>>,
     /// The skills of a project, once they changed.
     skill_updates: broadcast::Sender<Message>,
+    /// What the agents highlight, as they do.
+    highlighted: broadcast::Sender<Highlighted>,
     skill_watch: std::sync::Mutex<skill_watch::SkillWatch>,
     memory_watch: std::sync::Mutex<memory_watch::MemoryWatch>,
     /// The models and efforts the user picked to write with.
@@ -493,10 +496,22 @@ struct GitRead {
 /// Whether the user allowed what the server asked, and what they chose.
 type UserAnswer = (bool, HashMap<String, String>);
 
+/// The agent of the thread highlighted `words` for the user.
+#[derive(Clone, Debug)]
+pub struct Highlighted {
+    pub thread_id: String,
+    pub words: String,
+}
+
 struct Live {
     stored: StoredThread,
     media: MediaStore,
     readable: Readable,
+    highlighted: broadcast::Sender<Highlighted>,
+    /// The passages the agent highlighted in the turn that runs and hasn't written yet.
+    upcoming: Vec<highlights::Upcoming>,
+    /// The message the agent is writing.
+    writing: Option<String>,
     /// Items the running turn may still change, by id. Everything else is only on disk.
     open: HashMap<String, Item>,
     /// Open items whose latest text isn't on disk yet.
@@ -737,6 +752,7 @@ impl Hub {
             Readable::new(home, data_folder, &[&worktrees_folder, &no_project_folder, &projects_folder, &bots_folder]);
         let link_use = linked::LinkUse::read(&store);
         let mut threads = store.load_threads()?;
+        let highlighted = broadcast::channel(UPDATES_BUFFER).0;
         for stored in &mut threads {
             stored.thread.agents = link_use.working_for(&stored.thread.id);
         }
@@ -773,7 +789,7 @@ impl Hub {
                 kept_to_continue.push(thread.id.clone());
                 store.set_setting(TO_CONTINUE, Some(&serde_json::to_string(&kept_to_continue)?))?;
             }
-            let mut live = Live::new(stored, media.clone(), readable.clone());
+            let mut live = Live::new(stored, media.clone(), readable.clone(), highlighted.clone());
             live.queued = queued.remove(&live.stored.thread.id).unwrap_or_default();
             live.recover(&store)?;
             live.activity.agents = live.stored.thread.agents;
@@ -843,6 +859,7 @@ impl Hub {
             skills: std::sync::Mutex::default(),
             skill_listings: std::sync::Mutex::default(),
             skill_updates: broadcast::channel(UPDATES_BUFFER).0,
+            highlighted,
             skill_watch: std::sync::Mutex::default(),
             memory_watch: std::sync::Mutex::default(),
             writers: std::sync::Mutex::new([WriterPurpose::Text, WriterPurpose::Dictation].map(|purpose| {
@@ -2760,7 +2777,7 @@ impl Hub {
                 if let Some((thread_id, worktree)) = thread_worktree(&stored) {
                     self.lock_worktrees().insert(thread_id, worktree);
                 }
-                let mut live = Live::new(stored, self.media.clone(), self.readable.clone());
+                let mut live = Live::new(stored, self.media.clone(), self.readable.clone(), self.highlighted.clone());
                 live.fork_from = side_chat.and_then(|start| start.fork_from);
                 let slot = Slot::new(live);
                 // Held until its history is copied, which needn't hold up the projects.
@@ -4294,6 +4311,11 @@ impl Hub {
             let _ =
                 self.skill_updates.send(Message::ProjectSkills { project_id: project_id.to_string(), accounts: now });
         }
+    }
+
+    /// What the agents highlight, as they do.
+    pub fn watch_highlights(&self) -> broadcast::Receiver<Highlighted> {
+        self.highlighted.subscribe()
     }
 
     /// The skills of each project, whenever they change.
@@ -6930,6 +6952,7 @@ impl Hub {
         );
         if !more_text {
             live.release_held(store)?;
+            live.writing = None;
         }
         match event {
             AgentEvent::Session { id, model } => {
@@ -6966,14 +6989,19 @@ impl Hub {
             }
             AgentEvent::SessionMissing => self.session_missing(live)?,
             AgentEvent::TextStarted { .. } => live.set_thinking(false),
-            AgentEvent::TextDelta { id, text } => live.hold_text(store, id, text)?,
+            AgentEvent::TextDelta { id, text } => {
+                live.writing = Some(id.clone());
+                live.hold_text(store, id, text)?
+            }
             AgentEvent::Text { id, text } => {
                 live.held.remove(&id);
                 if text.is_empty() {
                     return Ok(());
                 }
                 live.set_thinking(false);
-                live.finish_text(store, id, text)?;
+                live.finish_text(store, id.clone(), text)?;
+                live.writing = None;
+                live.highlight_upcoming(store, &id)?;
             }
             AgentEvent::Thinking { active } => live.set_thinking(active),
             AgentEvent::ThinkingText { id, text } => live.upsert(store, id, ItemKind::Thinking { text })?,
@@ -6988,7 +7016,10 @@ impl Hub {
                 self.note_tool(live, &id, &name);
                 live.tool_input(store, id, name, input)?
             }
-            AgentEvent::ToolResult { id, output, is_error } => live.tool_result(store, id, output, is_error)?,
+            AgentEvent::ToolResult { id, output, is_error } => {
+                live.tool_result(store, id.clone(), output, is_error)?;
+                live.highlight_upcoming(store, &id)?;
+            }
             AgentEvent::ToolImages { id, images } => live.tool_images(store, id, images)?,
             AgentEvent::Tool { mut call } => {
                 live.set_thinking(false);
@@ -6996,7 +7027,9 @@ impl Hub {
                 if let Some(agent) = call.agent.as_mut().filter(|agent| agent.runs_on.is_none()) {
                     agent.runs_on = Some(Box::new(self.runs_on(live, &call.input)));
                 }
-                live.upsert(store, call.id.clone(), ItemKind::Tool { call: *call })?;
+                let id = call.id.clone();
+                live.upsert(store, id.clone(), ItemKind::Tool { call: *call })?;
+                live.highlight_upcoming(store, &id)?;
             }
             AgentEvent::Sub { parent, event } => {
                 live.parent = Some(parent);
@@ -7614,11 +7647,19 @@ impl Hub {
 }
 
 impl Live {
-    fn new(stored: StoredThread, media: MediaStore, readable: Readable) -> Self {
+    fn new(
+        stored: StoredThread,
+        media: MediaStore,
+        readable: Readable,
+        highlighted: broadcast::Sender<Highlighted>,
+    ) -> Self {
         Self {
             stored,
             media,
             readable,
+            highlighted,
+            upcoming: Vec::new(),
+            writing: None,
             open: HashMap::new(),
             unsaved: HashSet::new(),
             last_flush: Instant::now(),
@@ -8146,6 +8187,9 @@ impl Live {
             _ if summary.is_error => TurnOutcome::Failed,
             _ => TurnOutcome::Done,
         });
+        if outcome == TurnOutcome::Done {
+            self.highlight_rest(store)?;
+        }
         let item = self.new_item(new_id(), ItemKind::TurnEnd { summary });
         store.save_item(&self.stored.thread.id, &item)?;
         self.ended = Some(item.id.clone());
@@ -8158,6 +8202,8 @@ impl Live {
 
     /// Keeps what the turn that ran did, as ending now with `outcome`.
     fn keep_turn(&mut self, store: &Store, id: String, outcome: TurnOutcome) {
+        self.upcoming.clear();
+        self.writing = None;
         self.note_answers(store, outcome);
         self.end_memory_turn(store, outcome);
         self.keep_for_journal(store, &id, outcome);
@@ -8242,12 +8288,25 @@ impl Live {
         self.save(store, item)
     }
 
-    fn set_ui(&mut self, store: &Store, item_id: &str, block: u32, state: Value) -> anyhow::Result<()> {
-        let found = match self.open.get(item_id) {
+    fn item(&self, store: &Store, item_id: &str) -> anyhow::Result<Option<Item>> {
+        Ok(match self.open.get(item_id) {
             Some(item) => Some(item.clone()),
             None => store.item(&self.stored.thread.id, item_id)?,
-        };
-        let mut item = found.context("That reply is no longer in the thread.")?;
+        })
+    }
+
+    /// Saves an item changed in place, whether the running turn may still change it or not.
+    fn replace(&mut self, store: &Store, mut item: Item) -> anyhow::Result<()> {
+        item.rev = self.next_rev();
+        if let Some(open) = self.open.get_mut(&item.id) {
+            open.clone_from(&item);
+            self.unsaved.remove(&item.id);
+        }
+        self.save(store, item)
+    }
+
+    fn set_ui(&mut self, store: &Store, item_id: &str, block: u32, state: Value) -> anyhow::Result<()> {
+        let mut item = self.item(store, item_id)?.context("That reply is no longer in the thread.")?;
         if !matches!(item.kind, ItemKind::Assistant { .. }) {
             bail!("Only an agent's reply has programs.");
         }
@@ -8255,12 +8314,7 @@ impl Live {
             Value::Null => item.ui.remove(&block),
             state => item.ui.insert(block, state),
         };
-        item.rev = self.next_rev();
-        if let Some(open) = self.open.get_mut(item_id) {
-            open.clone_from(&item);
-            self.unsaved.remove(item_id);
-        }
-        self.save(store, item)
+        self.replace(store, item)
     }
 
     /// Adds a message to the transcript, as the user's message with the images and videos attached
@@ -8356,6 +8410,7 @@ impl Live {
             parent,
             actor: self.actor(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind,
         }
     }
@@ -8454,23 +8509,14 @@ impl Live {
 
     /// Adds the files found since the item was written to those it points at.
     fn add_files(&mut self, store: &Store, item_id: &str, files: Vec<PointedFile>) -> anyhow::Result<()> {
-        let found = match self.open.get(item_id) {
-            Some(item) => Some(item.clone()),
-            None => store.item(&self.stored.thread.id, item_id)?,
-        };
-        let Some(mut item) = found else { return Ok(()) };
+        let Some(mut item) = self.item(store, item_id)? else { return Ok(()) };
         let new: Vec<PointedFile> =
             files.into_iter().filter(|file| !item.files.iter().any(|held| held.named == file.named)).collect();
         if new.is_empty() {
             return Ok(());
         }
         item.files.extend(new);
-        item.rev = self.next_rev();
-        if let Some(open) = self.open.get_mut(item_id) {
-            open.clone_from(&item);
-            self.unsaved.remove(item_id);
-        }
-        self.save(store, item)
+        self.replace(store, item)
     }
 
     /// The folders the running turn's commands changed into, the last first.

@@ -55,6 +55,8 @@ import app.motile.core.groupServers
 import app.motile.core.groupableBots
 import app.motile.core.openRoutineForm
 import app.motile.core.closeRoutineForm
+import app.motile.core.highlight
+import app.motile.core.remove
 
 /**
  * Drives the client without a finger, for looking at it in the emulator: `MOTILE_DEMO_SCRIPT`
@@ -369,6 +371,7 @@ object DemoDriver {
                 "files" -> store.rightPanel.open(PanelTab.Files)
                 "agents" -> store.rightPanel.open(PanelTab.Agents)
                 "media" -> store.rightPanel.open(PanelTab.Media)
+                "highlights" -> store.rightPanel.open(PanelTab.Highlights)
                 "screen" -> store.rightPanel.open(PanelTab.Screen)
                 "routines" -> store.rightPanel.open(PanelTab.Routines)
                 "pages" -> store.rightPanel.open(PanelTab.Pages)
@@ -590,6 +593,21 @@ object DemoDriver {
                     "add" -> store.addToMessage(shown.media, shown.name)
                     else -> store.viewThreadMedia(threadID, shown.id)
                 }
+            }
+            "highlights" -> {
+                // "highlights show 0", "highlights reply 0", "highlights remove 0", by their order in the Highlights tab.
+                val threadID = store.transcript.threadID ?: return
+                val highlight = store.threadHighlights[threadID]?.highlights?.getOrNull(rest.substringAfterLast(' ').toIntOrNull() ?: return) ?: return
+                when (rest.substringBefore(' ')) {
+                    "show" -> store.showInChat(highlight, threadID)
+                    "reply" -> store.reply(highlight, threadID)
+                    "remove" -> store.remove(highlight, threadID)
+                }
+            }
+            "highlight" -> {
+                // "highlight the deploy is out" highlights the words in the last reply that has them.
+                val row = store.transcript.rows.lastOrNull { (it.kind as? RowModel.Kind.Prose)?.content?.source?.text?.contains(rest) == true } ?: return
+                store.highlight(rest, 0, row.id)
             }
             "markup" -> DemoHooks.markup?.invoke(rest)
             "branches" -> {

@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,6 +55,7 @@ import app.motile.theme.Radius
 import app.motile.theme.SurfaceBox
 import app.motile.theme.Theme
 import app.motile.theme.wash
+import app.motile.transcript.MarkedText
 import app.motile.ui.ActionButton
 import app.motile.ui.beside
 import app.motile.ui.sharing
@@ -188,7 +190,7 @@ fun PullRequestTextView(blocks: List<PullRequestText>, modifier: Modifier = Modi
 }
 
 @Composable
-private fun CodeBox(text: androidx.compose.ui.text.AnnotatedString, modifier: Modifier = Modifier) {
+private fun CodeBox(text: AnnotatedString, modifier: Modifier = Modifier) {
     SurfaceBox(RoundedCornerShape(Radius.lg), modifier.fillMaxWidth()) {
         Text(text, Modifier.padding(10.dp), style = TextStyle(lineHeight = Theme.codeLineHeight * (PullRequestText.SIZE.points / TextSize.Md.points)))
     }
@@ -202,20 +204,25 @@ private fun ProseView(parts: List<ProsePart>) {
         for (part in parts) {
             val top = Modifier.padding(top = part.above.dp)
             when (part) {
-                is ProsePart.Paragraph -> Row(top.quoteBars(part.quote, palette.border)) {
-                    Spacer(Modifier.width(part.indent.dp))
-                    part.marker?.let { marker ->
-                        Box(Modifier.padding(start = Typesetter.MARKER_INDENT.dp).markerRoom((Typesetter.LIST_INDENT - Typesetter.MARKER_INDENT).dp)) {
-                            Text(marker, style = TextStyle(lineHeight = part.lineHeight))
-                        }
-                    }
-                    Text(part.text, Modifier.weight(1f), style = TextStyle(lineHeight = part.lineHeight))
-                }
+                is ProsePart.Paragraph -> ParagraphView(part)
                 is ProsePart.Rule -> Box(top.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(palette.border))
                 is ProsePart.Code -> CodeBox(part.text, top.padding(start = part.indent.dp))
                 is ProsePart.Table -> TableView(part.block, top)
             }
         }
+    }
+}
+
+@Composable
+fun ParagraphView(part: ProsePart.Paragraph, text: AnnotatedString = part.text, maxLines: Int = Int.MAX_VALUE) {
+    Row(Modifier.padding(top = part.above.dp).quoteBars(part.quote, LocalPalette.current.border)) {
+        Spacer(Modifier.width(part.indent.dp))
+        part.marker?.let { marker ->
+            Box(Modifier.padding(start = Typesetter.MARKER_INDENT.dp).markerRoom((Typesetter.LIST_INDENT - Typesetter.MARKER_INDENT).dp)) {
+                Text(marker, style = TextStyle(lineHeight = part.lineHeight))
+            }
+        }
+        MarkedText(text, TextStyle(lineHeight = part.lineHeight), Modifier.weight(1f), maxLines = maxLines)
     }
 }
 

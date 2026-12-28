@@ -409,6 +409,7 @@ pub fn workflow_items(item: &Item) -> Vec<Item> {
             parent: Some(item.id.clone()),
             actor: Default::default(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind,
         };
         if agent.phase.is_some() && agent.phase != phase {
@@ -502,6 +503,7 @@ mod tests {
             parent: None,
             actor: Default::default(),
             ui: Default::default(),
+            highlights: Vec::new(),
             kind,
         }
     }

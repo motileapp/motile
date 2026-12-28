@@ -368,7 +368,7 @@ impl Store {
                 }
                 self.show_diff(None, None);
             }
-            "rightPanel.files" | "rightPanel.agents" | "rightPanel.media" => {
+            "rightPanel.files" | "rightPanel.agents" | "rightPanel.highlights" | "rightPanel.media" => {
                 let unavailable =
                     if command == "rightPanel.files" { self.folder_unavailable() } else { self.panel_unavailable() };
                 if unavailable.is_some() {
@@ -377,6 +377,7 @@ impl Store {
                 self.open_tab(match command {
                     "rightPanel.files" => PanelTab::Files,
                     "rightPanel.agents" => PanelTab::Agents,
+                    "rightPanel.highlights" => PanelTab::Highlights,
                     _ => PanelTab::Media,
                 });
             }
@@ -559,6 +560,7 @@ fn thread_only(command: &str) -> bool {
             | "rightPanel.diff"
             | "rightPanel.files"
             | "rightPanel.agents"
+            | "rightPanel.highlights"
             | "rightPanel.sideChat"
             | "rightPanel.pullRequest"
             | "rightPanel.pullRequests"

@@ -583,6 +583,8 @@ class AppStore(private val context: Context) {
         private set
     /** The images and videos of the threads open, as far as their Media tabs have them loaded. */
     var threadMedia by mutableStateOf(mapOf<String, ThreadMedia>())
+    /** The highlights of the threads open, once their Highlights tabs asked for them. */
+    var threadHighlights by mutableStateOf(mapOf<String, ThreadHighlights>())
     /** The agents each thread showed last, for the list of a thread that isn't open or whose agents haven't come again yet. */
     private val lastAgents = mutableMapOf<String, List<AgentInfo>>()
     /** The drafts whose first message is on its way, until the client has the thread it started. */
@@ -1098,6 +1100,7 @@ class AppStore(private val context: Context) {
             "found" -> return takeFound(event)
             "reveal" -> return takeReveal(event)
             "thread_media" -> return takeThreadMedia(event)
+            "thread_highlights" -> return takeThreadHighlights(event)
             "rows" -> {
                 val threadID = event.string("thread_id")
                 if (!ShownThreads.contains(threadID)) return null
@@ -3440,6 +3443,7 @@ class AppStore(private val context: Context) {
             transcript.leave { place -> keepPlace(place, it) }
             core.send("close_thread", json("thread_id" to it))
             threadMedia -= it
+            threadHighlights -= it
             openThreadID = null
         }
         val left = selectedDraft

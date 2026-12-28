@@ -26,26 +26,30 @@ data class AlertChoices(
     val plan: Boolean = true,
     val dialog: Boolean = true,
     val limit: Boolean = true,
+    val highlight: Boolean = true,
     val botReplied: Boolean = true,
     val botRoutine: Boolean = true,
     val groupReplied: Boolean = true,
     val botFailed: Boolean = true,
     val botWaits: Boolean = true,
     val botLimit: Boolean = true,
+    val botHighlight: Boolean = true,
 ) {
     val json: JSON
         get() = json(
             "finished" to finished, "failed" to failed, "approval" to approval, "question" to question, "plan" to plan,
-            "dialog" to dialog, "limit" to limit, "bot_replied" to botReplied, "bot_routine" to botRoutine,
+            "dialog" to dialog, "limit" to limit, "highlight" to highlight, "bot_replied" to botReplied, "bot_routine" to botRoutine,
             "group_replied" to groupReplied, "bot_failed" to botFailed, "bot_waits" to botWaits, "bot_limit" to botLimit,
+            "bot_highlight" to botHighlight,
         )
 
     companion object {
         fun of(json: JSON?): AlertChoices {
             fun on(key: String) = json?.optionalBool(key) ?: true
             return AlertChoices(
-                on("finished"), on("failed"), on("approval"), on("question"), on("plan"), on("dialog"), on("limit"),
+                on("finished"), on("failed"), on("approval"), on("question"), on("plan"), on("dialog"), on("limit"), on("highlight"),
                 on("bot_replied"), on("bot_routine"), on("group_replied"), on("bot_failed"), on("bot_waits"), on("bot_limit"),
+                on("bot_highlight"),
             )
         }
 
@@ -57,6 +61,7 @@ data class AlertChoices(
             AlertChoice(AlertKind.Plan.label, { it.plan }) { choices, on -> choices.copy(plan = on) },
             AlertChoice(AlertKind.Dialog.label, { it.dialog }) { choices, on -> choices.copy(dialog = on) },
             AlertChoice(AlertKind.Limit.label, { it.limit }) { choices, on -> choices.copy(limit = on) },
+            AlertChoice(AlertKind.Highlight.label, { it.highlight }) { choices, on -> choices.copy(highlight = on) },
         )
 
         val bots: List<AlertChoice> = listOf(
@@ -66,6 +71,7 @@ data class AlertChoices(
             AlertChoice(AlertKind.Failed.label, { it.botFailed }) { choices, on -> choices.copy(botFailed = on) },
             AlertChoice(AlertKind.Other.label, { it.botWaits }) { choices, on -> choices.copy(botWaits = on) },
             AlertChoice(AlertKind.Limit.label, { it.botLimit }) { choices, on -> choices.copy(botLimit = on) },
+            AlertChoice(AlertKind.Highlight.label, { it.botHighlight }) { choices, on -> choices.copy(botHighlight = on) },
         )
     }
 }
@@ -112,7 +118,7 @@ object NotificationsText {
 }
 
 enum class AlertKind(val raw: String) {
-    Finished("finished"), Failed("failed"), Approval("approval"), Question("question"), Plan("plan"), Limit("limit"), Dialog("dialog"), Replied("replied"), Routine("routine"), Other("other");
+    Finished("finished"), Failed("failed"), Approval("approval"), Question("question"), Plan("plan"), Limit("limit"), Dialog("dialog"), Replied("replied"), Routine("routine"), Highlight("highlight"), Other("other");
 
     /** It waits for the user, rather than telling what happened. */
     val waitsForUser: Boolean get() = this == Approval || this == Question || this == Plan || this == Dialog
@@ -129,6 +135,7 @@ enum class AlertKind(val raw: String) {
             Dialog -> "Waits on a dialog"
             Replied -> "Replied"
             Routine -> "Ran a routine"
+            Highlight -> "Highlighted for you"
             Other -> "Needs you"
         }
 
@@ -144,6 +151,7 @@ enum class AlertKind(val raw: String) {
             Dialog -> Symbol.AppWindow
             Replied -> Symbol.MessageSquare
             Routine -> Symbol.Repeat
+            Highlight -> Symbol.Highlighter
             Other -> Symbol.Bell
         }
 
@@ -156,6 +164,7 @@ enum class AlertKind(val raw: String) {
             Dialog -> "An agent waits on a dialog"
             Replied -> "A bot replied"
             Routine -> "A bot ran a routine"
+            Highlight -> "An agent highlighted something for you"
             else -> "An agent needs you"
         }
 

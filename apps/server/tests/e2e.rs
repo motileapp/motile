@@ -27,14 +27,14 @@ use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
     BotColor, BotFace, BotFile, BotShape, CONTINUE_PROMPT, Change, CheckStatus, ClientForm, ClientInfo, ClientKind,
     ComputerUse, ComputerUseState, ContextUsed, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind,
-    EveryServerSetting, FileKind, ForkPoint, GitAction, GitHubState, GitStage, GitStatus, GroupChat, Interruption,
-    Item, ItemKind, LimitWindow, LineComment, MemoryVersion, MergeMethod, Mergeable, Message, MissedRuns, NewBot,
-    NewGroup, NewRoutine, NewThread, NewWorktree, Preference, Preferences, Project, ProviderSignIn, PullRequestAction,
-    PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind, Request, RestartWhen, ReviewVerdict,
-    Routine, RunFilter, RunOutcome, RunSettings, RunState, ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd,
-    Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, Trigger, TurnChanges,
-    TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable, WatchCheck, WorkflowRunAction, WorktreeCleanup,
-    WriterPurpose, bot_project_id,
+    EveryServerSetting, FileKind, ForkPoint, GitAction, GitHubState, GitStage, GitStatus, GroupChat, Highlight,
+    HighlightAt, Interruption, Item, ItemKind, LimitWindow, LineComment, MemoryVersion, MergeMethod, Mergeable,
+    Message, MissedRuns, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference, Preferences, Project,
+    ProviderSignIn, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind,
+    Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunSettings, RunState, ServerInfo,
+    ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens,
+    ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable,
+    WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -1226,6 +1226,7 @@ fn lengthen(store: &Store, thread_id: &str, turns: u64) -> u64 {
                 parent: None,
                 actor: Default::default(),
                 ui,
+                highlights: Vec::new(),
                 kind,
             };
             store.save_item(thread_id, &item).unwrap();
@@ -1364,6 +1365,7 @@ async fn a_threads_media_is_counted_whole_and_sent_around_the_one_asked_for() {
             files: Vec::new(),
             parent: None,
             ui: Default::default(),
+            highlights: Vec::new(),
             actor: Default::default(),
             kind: ItemKind::Assistant { text },
         };
@@ -6196,6 +6198,242 @@ async fn an_image_the_agent_sends_mid_turn_is_kept_with_its_message() {
     let [media] = &item.media[..] else { panic!("the message shows one image: {:?}", item.media) };
     assert_eq!(std::fs::canonicalize(&media.src).unwrap(), std::fs::canonicalize(&screenshot).unwrap());
     assert_eq!((media.width, media.height), (Some(960), Some(600)));
+}
+
+/// The thread's highlights, each with the id of its item.
+async fn highlights_of(connection: &Connection, thread_id: &str) -> Vec<(String, Highlight)> {
+    let (items, ..) = highlights_page(connection, thread_id, None, 100).await;
+    let highlights = |item: Item| item.highlights.into_iter().map(move |highlight| (item.id.clone(), highlight));
+    items.into_iter().flat_map(highlights).collect()
+}
+
+async fn highlights_page(
+    connection: &Connection,
+    thread_id: &str,
+    before: Option<HighlightAt>,
+    count: u32,
+) -> (Vec<Item>, u32, Option<HighlightAt>) {
+    let request = Request::ThreadHighlights { thread_id: thread_id.to_string(), before, count };
+    let answer = connection.request(&request).await.unwrap();
+    let Message::ThreadHighlights { items, total, end, .. } = answer else { panic!("no highlights") };
+    (items, total, end)
+}
+
+/// What is highlighted, as it is written in the item's message.
+fn highlighted(items: &[Item], (item_id, highlight): &(String, Highlight)) -> String {
+    let message = items.iter().find(|item| item.id == *item_id).and_then(|item| item.message().map(|m| m.into_owned()));
+    message.unwrap()[highlight.start as usize..highlight.end as usize].to_string()
+}
+
+/// Has the fake agent call `highlight_for_user` with `asked`, and gives what it answered.
+async fn highlight_with(connection: &Connection, thread_id: &str, asked: serde_json::Value) -> serde_json::Value {
+    // Escaped, so that the message that asks doesn't read like the passage.
+    let escaped = |text: &str| text.chars().map(|c| format!("\\u{:04x}", c as u32)).collect::<String>();
+    let mut fields = Vec::new();
+    for (key, value) in asked.as_object().unwrap() {
+        let value = value.as_str().map_or_else(|| value.to_string(), |text| format!("\"{}\"", escaped(text)));
+        fields.push(format!("\"{key}\": {value}"));
+    }
+    let answers = |transcript: &Transcript| -> Vec<serde_json::Value> {
+        let answers = transcript.items.iter().filter_map(|item| match &item.kind {
+            ItemKind::Assistant { text } => text.strip_prefix("The tool says: "),
+            _ => None,
+        });
+        answers.map(|answer| serde_json::from_str(answer).unwrap()).collect()
+    };
+    let known = answers(&finished_transcript(connection, thread_id).await).len();
+    let text = format!("Highlight with {{{}}}", fields.join(", "));
+    send(connection, Some(thread_id.to_string()), None, &text).await;
+    let transcript = transcript_once(connection, thread_id, |transcript| answers(transcript).len() > known).await;
+    answers(&transcript).pop().unwrap()
+}
+
+#[tokio::test]
+async fn what_an_agent_highlights_in_its_last_reply_is_listed_and_alerts_in_place_of_the_turns_end() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let mut alerts = connection.follow(&Request::WatchAlerts).await.unwrap();
+    let thread_id = send(&connection, None, new_thread, "Deploy it, then highlight the version").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+
+    let highlights = highlights_of(&connection, &thread_id).await;
+    let [(item_id, highlight)] = &highlights[..] else { panic!("one highlight is kept: {highlights:?}") };
+    let words = "All three services run 1.4.2 now, and the health checks pass";
+    assert_eq!(highlighted(&transcript.items, &highlights[0]), words.replace("1.4.2", "**1.4.2**"));
+    let Actor::Agent { thread_id: by, agent: Agent::Claude, .. } = &highlight.by else { panic!("{:?}", highlight.by) };
+    assert_eq!(*by, thread_id);
+    let item = transcript.items.iter().find(|item| item.id == *item_id).unwrap();
+    assert_eq!(item.highlights, std::slice::from_ref(highlight));
+    assert!(matches!(&item.kind, ItemKind::Assistant { text } if text.starts_with("All three")), "in the reply");
+
+    let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
+    assert_eq!((alert.thread_id.as_str(), alert.kind), (thread_id.as_str(), AlertKind::Highlight));
+    assert_eq!(alert.body, format!("Highlighted for you · {words}"));
+    let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
+    assert_eq!((alert.kind, alert.after_highlight), (AlertKind::Finished, true));
+
+    let remove = Request::RemoveHighlight {
+        thread_id: thread_id.clone(),
+        item_id: item_id.clone(),
+        highlight_id: highlight.id.clone(),
+    };
+    assert_eq!(connection.request(&remove).await.unwrap(), Message::Ok);
+    assert!(highlights_of(&connection, &thread_id).await.is_empty());
+
+    send(&connection, Some(thread_id.clone()), None, "Deploy it again, then highlight the version").await;
+    let again = async {
+        loop {
+            let highlights = highlights_of(&connection, &thread_id).await;
+            if let [(item_id, _)] = &highlights[..] {
+                return item_id.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let again = tokio::time::timeout(Duration::from_secs(20), again).await.expect("a highlight");
+    assert_ne!(again, *item_id, "in the new reply, though the first one says the same");
+}
+
+#[tokio::test]
+async fn a_highlight_says_which_of_the_threads_agents_made_it() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Codex).await;
+    let thread_id = send(&connection, None, new_thread, "Highlight the version").await;
+    finished_transcript(&connection, &thread_id).await;
+    let highlights = highlights_of(&connection, &thread_id).await;
+    let [(_, highlight)] = &highlights[..] else { panic!("one highlight is kept: {highlights:?}") };
+    assert!(matches!(&highlight.by, Actor::Agent { agent: Agent::Codex, .. }), "{:?}", highlight.by);
+}
+
+#[tokio::test]
+async fn what_an_agent_highlights_of_what_it_said_is_highlighted_where_it_said_it() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "If staging needs me, highlight it").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    let highlights = highlights_of(&connection, &thread_id).await;
+    let [(item_id, _)] = &highlights[..] else { panic!("one highlight is kept: {highlights:?}") };
+    let item = transcript.items.iter().find(|item| item.id == *item_id).unwrap();
+    assert!(matches!(&item.kind, ItemKind::Assistant { text } if text.starts_with("The staging database")));
+}
+
+#[tokio::test]
+async fn words_the_user_highlights_are_kept_once_grow_and_a_fork_keeps_its_own() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "What does the note say?").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    let mine = transcript.items.iter().find(|item| matches!(item.kind, ItemKind::User { .. })).unwrap();
+    let add = |id: &str, (start, end): (u32, u32), replaces: &[&str]| Request::AddHighlight {
+        thread_id: thread_id.clone(),
+        item_id: mine.id.clone(),
+        highlight_id: id.into(),
+        start,
+        end,
+        replaces: replaces.iter().map(|id| id.to_string()).collect(),
+    };
+    for nothing in [(9, 10), (5, 5), (4, 900)] {
+        let answer = connection.request(&add("a", nothing, &[])).await;
+        assert!(matches!(answer, Ok(Message::Error { .. }) | Err(_)), "there is nothing to highlight at {nothing:?}");
+    }
+    for _ in 0..2 {
+        assert_eq!(connection.request(&add("a", (10, 18), &[])).await.unwrap(), Message::Ok);
+    }
+    let kept = highlights_of(&connection, &thread_id).await;
+    let [(item_id, highlight)] = &kept[..] else { panic!("one highlight is kept: {kept:?}") };
+    assert_eq!((item_id.as_str(), highlight.start, highlight.end), (mine.id.as_str(), 10, 18));
+    assert!(matches!(highlight.by, Actor::User { .. }), "{:?}", highlight.by);
+
+    assert_eq!(connection.request(&add("b", (10, 22), &["a"])).await.unwrap(), Message::Ok);
+    let grown = highlights_of(&connection, &thread_id).await;
+    let [(_, highlight)] = &grown[..] else { panic!("it grew into one: {grown:?}") };
+    assert_eq!((highlight.id.as_str(), highlight.start, highlight.end), ("b", 10, 22));
+
+    let fork = fork(&connection, &thread_id, None).await;
+    assert_eq!(highlights_of(&connection, &fork).await, grown, "a fork has those of what it was forked from");
+    let remove =
+        Request::RemoveHighlight { thread_id: fork.clone(), item_id: mine.id.clone(), highlight_id: "b".into() };
+    assert_eq!(connection.request(&remove).await.unwrap(), Message::Ok);
+    assert!(highlights_of(&connection, &fork).await.is_empty());
+    assert_eq!(highlights_of(&connection, &thread_id).await, grown, "removed in the fork alone");
+}
+
+#[tokio::test]
+async fn an_agent_highlights_any_message_it_can_name() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "The **launch** is on Friday, tell nobody").await;
+    finished_transcript(&connection, &thread_id).await;
+
+    let answer = highlight_with(&connection, &thread_id, json!({"start": "The **launch**", "end": "Friday"})).await;
+    assert_eq!(answer["passage"], "The **launch** is on Friday", "the user's message reads as it was written");
+    let answer = highlight_with(&connection, &thread_id, json!({"start": "It is up"})).await;
+    let told = answer["error"].as_str().expect("it is in several places");
+    assert!(told.starts_with("Several places read like that") && told.contains("match 2, by the agent"), "{told}");
+    let item_id = told.split("item_id ").nth(2).unwrap().split(',').next().unwrap();
+    let asked = json!({"start": "It is up", "item_id": item_id, "match": 2});
+    assert_eq!(highlight_with(&connection, &thread_id, asked).await["item_id"], item_id);
+    let answer = highlight_with(&connection, &thread_id, json!({"start": "Nobody said this"})).await;
+    assert!(answer["error"].as_str().unwrap().starts_with("No message reads like that"), "{answer}");
+
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    let kept = highlights_of(&connection, &thread_id).await;
+    let mut words: Vec<(String, u32)> =
+        kept.iter().map(|kept| (highlighted(&transcript.items, kept), kept.1.start)).collect();
+    words.sort();
+    assert_eq!(words, [("It is up".to_string(), 10), ("The **launch** is on Friday".to_string(), 0)]);
+
+    let (first, total, end) = highlights_page(&connection, &thread_id, None, 1).await;
+    assert_eq!((first.len(), first[0].id.as_str(), total), (1, item_id, 2), "the latest first");
+    let (second, _, end) = highlights_page(&connection, &thread_id, Some(end.unwrap()), 1).await;
+    assert_eq!((second[0].id.as_str(), end), (transcript.items[0].id.as_str(), None));
+
+    let other = harness.new_thread(&connection, Agent::Claude).await;
+    let other = send(&connection, None, other, "What does the note say?").await;
+    finished_transcript(&connection, &other).await;
+    let asked = json!({"start": "tell nobody", "thread_id": thread_id});
+    assert_eq!(highlight_with(&connection, &other, asked).await["status"], "highlighted");
+    let kept = highlights_of(&connection, &thread_id).await;
+    let by_other = |by: &Actor| matches!(by, Actor::Agent { thread_id, .. } if *thread_id == other);
+    assert_eq!(kept.iter().filter(|(_, highlight)| by_other(&highlight.by)).count(), 1, "from the other thread");
+}
+
+#[tokio::test]
+async fn a_highlight_in_a_group_chat_is_the_members_who_made_it() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let scout = create_bot(&connection, "Scout").await;
+    let ledger = create_bot(&connection, "Ledger").await;
+    let group = create_group(&connection, &[&scout, &ledger]).await;
+    send(&connection, Some(group.chat_id.clone()), None, "Highlight the version").await;
+    group_rested_after(&mut list, None).await;
+
+    let transcript = finished_transcript(&connection, &group.chat_id).await;
+    let kept = highlights_of(&connection, &group.chat_id).await;
+    let [(item_id, highlight)] = &kept[..] else { panic!("one highlight is kept: {kept:?}") };
+    assert!(matches!(&highlight.by, Actor::Bot { bot_id, .. } if *bot_id == scout.id), "{:?}", highlight.by);
+    let said = transcript.items.iter().find(|item| item.id == *item_id).unwrap();
+    assert!(matches!(&said.actor, Actor::Bot { bot_id, .. } if *bot_id == scout.id), "in Scout's own message");
+}
+
+#[tokio::test]
+async fn what_an_agent_never_goes_on_to_write_is_not_highlighted() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "What does the note say?").await;
+    finished_transcript(&connection, &thread_id).await;
+    let asked = json!({"start": "It is up, and", "where": "upcoming"});
+    assert_eq!(highlight_with(&connection, &thread_id, asked).await["status"], "pending");
+    highlight_with(&connection, &thread_id, json!({"start": "Nobody said this"})).await;
+    assert!(highlights_of(&connection, &thread_id).await.is_empty(), "said before it asked, and in a later turn");
 }
 
 #[tokio::test]

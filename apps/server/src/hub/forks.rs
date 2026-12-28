@@ -54,7 +54,7 @@ impl Hub {
         self.store.save_thread(&stored)?;
         self.store.share_media(&from.id, &id)?;
         let worktree = thread_worktree(&stored);
-        let mut live = Live::new(stored, self.media.clone(), self.readable.clone());
+        let mut live = Live::new(stored, self.media.clone(), self.readable.clone(), self.highlighted.clone());
         for item in self.store.changed_history(&from.id, end.seq)? {
             self.store.save_item(&id, &item)?;
         }
