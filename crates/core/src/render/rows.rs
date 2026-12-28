@@ -1694,12 +1694,12 @@ pub const SWITCHES_AFTER: &str = "Switches when this turn ends";
 pub const STEERS_SOON: &str = "Sends once the agent is ready";
 
 /// How a message waits, and what the button that gives it to the agent now says.
-fn waits(message: &Queued) -> (&'static str, Option<&'static str>) {
-    match (message.held, message.switches_to.is_some()) {
+pub fn waits(held: bool, switches: bool, steers: bool) -> (&'static str, Option<&'static str>) {
+    match (held, switches) {
         (true, false) => ("Held", Some("Steer")),
         (true, true) => ("Held", Some("Send")),
         (false, true) => (SWITCHES_AFTER, None),
-        (false, false) if message.steers => (STEERS_SOON, None),
+        (false, false) if steers => (STEERS_SOON, None),
         (false, false) => ("Queued", Some("Steer")),
     }
 }
@@ -1715,7 +1715,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         kind: {
             let text = with_side_chats(&message.text, &message.side_chats);
             let skills = message_chips(&text, &message.skills, &message.attachments);
-            let (status, sends) = waits(message);
+            let (status, sends) = waits(message.held, message.switches_to.is_some(), message.steers);
             RowKind::Queued {
                 text,
                 skills,

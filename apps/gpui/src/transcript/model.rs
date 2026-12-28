@@ -66,7 +66,7 @@ impl RowModel {
         skills.extend(shown);
         skills.sort_by_key(|chip| chip.start);
         let kind = if let Some(switches_to) = queued {
-            let (status, sends) = motile_core::render::rows::waits(false, switches_to.is_some());
+            let (status, sends) = motile_core::render::rows::waits(false, switches_to.is_some(), false);
             RowKind::Queued { text, skills, attachments, status, switches_to, sends, after_own: false }
         } else {
             RowKind::User {
