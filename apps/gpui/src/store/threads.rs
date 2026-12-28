@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use motile_core::api::{Command, Pick, Section};
+use motile_core::api::{Command, Moved, Pick, Section};
 use motile_core::outbox::Outgoing;
 use motile_core::snooze::{self, Choice, Shows, Times};
 use motile_protocol::attachment_marks;
@@ -108,7 +108,7 @@ impl Store {
         self.restore_selection(cx);
     }
 
-    pub(super) fn upsert(&mut self, thread: ThreadInfo) {
+    pub(super) fn upsert(&mut self, thread: ThreadInfo, cx: &mut Context<Self>) {
         let before = self.threads.get(&thread.id).cloned();
         if before.as_ref() == Some(&thread) {
             return;
@@ -125,6 +125,33 @@ impl Store {
         if before.turn_ended_at != thread.turn_ended_at || (before.running && !thread.running) {
             self.workspace_version += 1;
         }
+        if before.moving_to.is_some()
+            && let Some(moved) = thread.moved.as_ref().filter(|moved| moved.to)
+        {
+            self.go_on_there(&thread.id, moved, cx);
+        }
+    }
+
+    /// Opens the thread that moved while it was open on the server it moved to, with what was written
+    /// and attached in the meantime.
+    fn go_on_there(&mut self, thread_id: &str, moved: &Moved, cx: &mut Context<Self>) {
+        let written = self.text(thread_id);
+        if !written.is_empty() {
+            self.set_text(written, &moved.thread_id);
+            self.set_text(String::new(), thread_id);
+        }
+        if let Some(attached) = self.attachments_by_key.remove(thread_id) {
+            self.attachments_by_key.insert(moved.thread_id.clone(), attached.clone());
+            self.upload_to(&attached, &moved.server_id);
+        }
+        self.open_thread_on(&moved.server_id, &moved.thread_id, cx);
+    }
+
+    /// Takes back the move that waits for the thread's turn to end.
+    pub fn keep_here(&mut self, thread_id: &str) {
+        let Some(thread) = self.threads.get(thread_id).cloned() else { return };
+        let change = ThreadChange { keep_here: true, ..Default::default() };
+        self.update_thread(&thread, change, |thread| thread.moving_to = None);
     }
 
     /// A reply in the open thread has been seen once Motile is in front.
@@ -1539,6 +1566,7 @@ mod tests {
             deleting: false,
             children: None,
             moved: None,
+            moving_to: None,
             read_only: false,
             out_of_reach: false,
             forks: false,

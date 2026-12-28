@@ -104,6 +104,9 @@ pub struct Thread {
     /// Set when another thread's agent started this one for a task of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ThreadParent>,
+    /// The user let the thread's agent move it to another server, where it isn't yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<Moving>,
     /// The thread went on on another server, and this one is kept to read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<ThreadAt>,
@@ -128,6 +131,16 @@ pub struct Thread {
     pub dialogs: Vec<Dialog>,
     /// The transcript's revision; a client whose copy is older has catching up to do.
     pub rev: u64,
+}
+
+/// A move of a thread to another server that isn't done.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Moving {
+    /// The server it goes to, by key.
+    pub to: String,
+    /// It is on its way, and takes no messages. Else it waits for the turn to end.
+    #[serde(default)]
+    pub under_way: bool,
 }
 
 /// What a turn runs with.
@@ -427,6 +440,7 @@ impl Bot {
             git_stage: None,
             interruption: self.interruption,
             parent: None,
+            moving: None,
             moved_to: None,
             moved_from: None,
             forked_from: None,
@@ -919,6 +933,7 @@ impl GroupChat {
             git_stage: None,
             interruption: self.interruption,
             parent: None,
+            moving: None,
             moved_to: None,
             moved_from: None,
             forked_from: None,
@@ -1724,6 +1739,9 @@ pub struct ThreadChange {
     /// Drops a dialog the user says isn't the thread's: it stops showing and waiting on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dismissed_dialog: Option<String>,
+    /// Takes back the move that waits for the turn to end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_here: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

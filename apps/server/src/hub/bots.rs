@@ -187,6 +187,7 @@ impl Hub {
             git_stage: None,
             interruption: None,
             parent: None,
+            moving: None,
             moved_to: None,
             moved_from: None,
             forked_from: None,

@@ -103,7 +103,8 @@ reply made up on the spot instead:
 - "ask an unlinked server": a turn that lists the projects of the first server this one doesn't link
   to, which has the user asked to link them first.
 - "move to the other server": a turn that asks to move its thread to the first other server with
-  `move_thread`, and ends.
+  `move_thread`, and ends. "Slowly" has it run the tests four times first, a step every
+  FAKE_AGENT_CHILD_STEP seconds.
 - "ask agents in the background": a turn that starts two agents through it, Codex and Claude Code,
   and ends. Told one finished, it says what that one found.
 - "ask three agents": the same with a third agent, which fails.
@@ -1538,8 +1539,12 @@ def move_to_the_other_server():
     moved = call_motile(turn, "move_thread", {"server": name, "reason": f"{name} has the GPU the tests need."})
     if "error" in moved:
         turn.text(f"I'll stay here: {moved['error']}")
-    else:
-        turn.text(f"I'll go on on {name}.")
+        return turn.done()
+    if "slowly" in message_of(prompt_now[0]).lower():
+        for step in range(4):
+            turn.tool("Bash", {"command": f"python3 -m pytest -q -k part{step + 1}", "description": "Run the tests"},
+                      "1 passed in 0.01s", seconds=CHILD_STEP)
+    turn.text(f"I'll go on on {name}.")
     turn.done()
 
 

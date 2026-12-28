@@ -832,7 +832,7 @@ struct CommandPanel: View {
         let project = store.project(thread.projectID)
         let name = project?.name ?? CoreBridge.pathName(thread.cwd)
         let from = thread.parentID.flatMap { store.anyThread($0)?.title }.map { " · From \($0)" } ?? ""
-        let state = thread.isArchived ? "Archived" : thread.section == .snoozed ? "Snoozed" : thread.outOfReach && thread.unfinished ? "Off" : thread.waitsFor?.phrase.capitalizedFirst ?? (thread.working ? "Working" : thread.monitoring ? "Monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt).capitalizedFirst)
+        let state = thread.isArchived ? "Archived" : thread.section == .snoozed ? "Snoozed" : thread.outOfReach && thread.unfinished ? "Off" : thread.waitsFor?.phrase.capitalizedFirst ?? (thread.moving?.underWay == true ? "Moving" : thread.working ? "Working" : thread.monitoring ? "Monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt).capitalizedFirst)
         return PanelItem(id: "thread-\(thread.id)", title: thread.title, detail: "\(name)\(from) · \(state)", icon: .project(project)) {
             store.reveal(thread.id)
         }

@@ -332,6 +332,8 @@ pub struct Hub {
     link_use: std::sync::Mutex<linked::LinkUse>,
     /// Wakes the task that delivers the notices other servers wait for.
     notices_due: tokio::sync::Notify,
+    /// The threads that move here now, by their server and their id there.
+    arriving: std::sync::Mutex<HashSet<(String, String)>>,
     /// The files of moved threads being fetched from the servers they were on, by id.
     coming_media: std::sync::Mutex<moved_media::ComingMedia>,
     /// Wakes the task that fetches them.
@@ -580,10 +582,9 @@ struct Live {
     /// servers and to move the thread, by id: told the user's answer and what the user chose, or
     /// dropped as a refusal.
     server_asks: HashMap<String, oneshot::Sender<UserAnswer>>,
-    /// The thread is on its way to another server, and takes no messages meanwhile.
-    moving: bool,
-    /// The server the thread moves to once its turn ends, as its agent asked and the user allowed.
-    move_after_turn: Option<String>,
+    /// The last messages, which go along unanswered as the thread moves. They are in the transcript
+    /// already.
+    unanswered: Vec<Queued>,
     /// What the turn that runs has done, kept once it ends.
     tally: Option<Tally>,
     /// The hidden turn that has a bot save its memory before a new session.
@@ -776,6 +777,7 @@ impl Hub {
             let mut live = Live::new(stored, media.clone(), readable.clone());
             live.queued = queued.remove(&live.stored.thread.id).unwrap_or_default();
             live.recover(&store)?;
+            live.stored.thread.moving = None;
             live.activity.agents = live.stored.thread.agents;
             // Its parent was told of the limit before the restart, and hears when it goes on.
             live.told_limit = live.limited();
@@ -816,6 +818,7 @@ impl Hub {
             links: std::sync::OnceLock::new(),
             link_use: std::sync::Mutex::new(link_use),
             notices_due: tokio::sync::Notify::new(),
+            arriving: std::sync::Mutex::default(),
             coming_media: std::sync::Mutex::default(),
             moved_media_due: tokio::sync::Notify::new(),
             link_use_changed: tokio::sync::Notify::new(),
@@ -3099,6 +3102,7 @@ impl Hub {
             git_stage: None,
             interruption: None,
             parent: None,
+            moving: None,
             moved_to: None,
             moved_from: None,
             forked_from: None,
@@ -3733,6 +3737,9 @@ impl Hub {
         if let Some(id) = change.dismissed_dialog {
             thread.dialogs.retain(|dialog| dialog.id != id);
         }
+        if change.keep_here && thread.moving.take_if(|moving| !moving.under_way).is_none() {
+            bail!("The thread is moving already.");
+        }
         if let Some(on) = change.continues {
             let Some(Interruption::Limit { resets_at, continues }) = &mut thread.interruption else {
                 bail!("The thread no longer waits for its usage limit.");
@@ -3926,8 +3933,10 @@ impl Hub {
         Ok(())
     }
 
+    /// Whether an agent works, or a thread is about to move to another server or on its way there.
     pub async fn any_running(&self) -> bool {
-        !self.each_thread(|live| live.busy().then_some(())).await.is_empty()
+        let runs = |live: &mut Live| (live.busy() || live.stored.thread.moving.is_some()).then_some(());
+        !self.each_thread(runs).await.is_empty()
     }
 
     /// Answers with the project's id, also when the folder was a project already.
@@ -6597,6 +6606,16 @@ impl Hub {
             return Ok(());
         }
         let (interrupted, stale) = (run.interrupted.load(Ordering::Relaxed), run.stale);
+        // The process goes, and with it what it watches and what it was given for another turn.
+        if live.moves_next() && run.background.agents == 0 {
+            if !live.given.is_empty() || !run.background.is_empty() {
+                run.runner.stop(Stop::Terminate);
+            }
+            if let Some(run) = &mut live.run {
+                run.input = None;
+            }
+            return Ok(());
+        }
         // A message the agent was given too late for this turn starts its next one.
         let given = !live.given.is_empty();
         self.renew_model(live)?;
@@ -7055,7 +7074,7 @@ impl Hub {
             AgentEvent::Completed { mut summary, result_text, preempted } => {
                 live.set_thinking(false);
                 // A turn that was given a message goes on with it.
-                if preempted && live.steering() {
+                if preempted && live.steering() && !live.moves_next() {
                     return Ok(());
                 }
                 live.fail_dropped_tools(store)?;
@@ -7371,17 +7390,16 @@ impl Hub {
         live.server_asks.clear();
         live.open.clear();
 
+        if live.moves_next()
+            && let Err(error) = live.take_messages_along(&self.store)
+        {
+            tracing::error!(thread_id, "couldn't take the waiting messages along: {error:#}");
+        }
         // What the agent was given and didn't take starts the next turn, already in the transcript.
         let given = std::mem::take(&mut live.given);
         let group = live.stored.group_id.is_some();
         if !interrupted && !given.is_empty() && !group {
-            live.tally = Some(Tally::new(starter_of(&given[0]), given[0].by.device_key(), now()));
-            let prompts: Vec<String> = given.iter().map(|given| prompt(&self.store, thread_id, given)).collect();
-            live.repeated = given.into_iter().map(|given| given.id).collect();
-            if let Err(error) = self.start_turn(live, prompts.join("\n\n")) {
-                tracing::error!(thread_id, "couldn't start the next turn: {error:#}");
-            }
-            return;
+            return self.answer_given(live, given);
         }
         // What waits for an agent at its usage limit goes once the thread continues.
         let waiting = live.queued.iter().position(|queued| !queued.held).filter(|_| !live.limited() && !group);
@@ -7398,6 +7416,18 @@ impl Hub {
         live.send_activity();
         self.announce(&live.stored.thread);
         self.after_turn(live);
+    }
+
+    /// Starts a turn that answers messages which are in the transcript already.
+    fn answer_given(self: &Arc<Self>, live: &mut Live, given: Vec<Queued>) {
+        let Some(first) = given.first() else { return };
+        live.tally = Some(Tally::new(starter_of(first), first.by.device_key(), now()));
+        let thread_id = live.stored.thread.id.clone();
+        let prompts: Vec<String> = given.iter().map(|given| prompt(&self.store, &thread_id, given)).collect();
+        live.repeated = given.into_iter().map(|given| given.id).collect();
+        if let Err(error) = self.start_turn(live, prompts.join("\n\n")) {
+            tracing::error!(thread_id, "couldn't start the next turn: {error:#}");
+        }
     }
 
     fn start_next_turn(self: &Arc<Self>, live: &mut Live, queued: Queued) -> anyhow::Result<()> {
@@ -7506,9 +7536,7 @@ impl Hub {
         self.save_memory_if_full(live);
         self.start_due_routine(live);
         self.go_on_in_group(live);
-        if let Some(to) = live.move_after_turn.take() {
-            tokio::spawn(self.clone().move_once_idle(live.stored.thread.id.clone(), to));
-        }
+        self.move_if_idle(live);
         if let Err(error) = self.send_back_programs(live) {
             tracing::error!(thread_id = live.stored.thread.id, "couldn't send programs back to be fixed: {error:#}");
         }
@@ -7658,8 +7686,7 @@ impl Live {
             tools: None,
             deleted: false,
             server_asks: HashMap::new(),
-            moving: false,
-            move_after_turn: None,
+            unanswered: Vec::new(),
             tally: None,
             quiet: None,
             routine: None,
@@ -7846,6 +7873,24 @@ impl Live {
     fn steering(&self) -> bool {
         let stopped = self.run.as_ref().is_some_and(|run| run.interrupted.load(Ordering::Relaxed));
         !stopped && !self.given.is_empty()
+    }
+
+    /// Whether the thread moves to another server as soon as its turn ends.
+    fn moves_next(&self) -> bool {
+        self.stored.thread.moving.as_ref().is_some_and(|moving| !moving.under_way)
+    }
+
+    /// Puts the messages that wait for the agent in the transcript, for it to answer where the
+    /// thread moves to.
+    fn take_messages_along(&mut self, store: &Store) -> anyhow::Result<()> {
+        self.unanswered = std::mem::take(&mut self.given);
+        let queued = std::mem::take(&mut self.queued);
+        self.save_queued(store)?;
+        for queued in queued {
+            self.unanswered.push(queued.clone());
+            self.append_queued(store, queued)?;
+        }
+        Ok(())
     }
 
     /// The first message that waits for the idle process, unless that still has one to take or waits

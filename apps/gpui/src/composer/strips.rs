@@ -37,7 +37,7 @@ use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
 use crate::ui::parts::{hidden_edges, with_edge_fades};
 use crate::ui::rich_text::RichText;
 use crate::ui::{
-    ActionButton, ChoiceDropdown, DropdownChoice, FadingScroll, Variant, edges, even, icons, logos, sharing,
+    ActionButton, ChoiceDropdown, DropdownChoice, FadingScroll, Spinner, Variant, edges, even, icons, logos, sharing,
     tabular_numbers, tabular_text_width, text_width,
 };
 
@@ -403,6 +403,66 @@ pub fn dialog_strip(store: &Entity<Store>, thread: &ThreadInfo, cx: &App) -> Opt
         .child(dismiss)
         .child(show);
     Some(strip)
+}
+
+/// Where the thread is about to go on, from when the user lets it move until it is there: it waits for
+/// the turn to end, which the user needn't wait for, then it is on its way.
+pub fn moving_strip(
+    store: &Entity<Store>,
+    thread: &ThreadInfo,
+    width: f32,
+    window: &mut Window,
+    cx: &App,
+) -> Option<Div> {
+    let c = colors(cx);
+    let moving = thread.moving_to.as_ref()?;
+    let icon = match moving.under_way {
+        true => Spinner::new(IconSize::Sm).render(cx).into_any_element(),
+        false => icons::symbol("arrow-right-left", IconSize::Sm).into_any_element(),
+    };
+    let words = div()
+        .h(px(HEIGHT))
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(INTERRUPTION_ICON_GAP))
+        .ml(px(WORDS_START))
+        .text_size(TextSize::Xs)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(c.process)
+        .child(div().flex_shrink_0().child(icon))
+        .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(moving.label.clone()));
+    if moving.under_way {
+        return Some(strip(true, None, cx).child(words));
+    }
+    let button =
+        |id: &'static str, title: &'static str| ActionButton::new(id, title).ghost().surface(Surface::Composer);
+    let stay = {
+        let (store, thread_id) = (store.clone(), thread.id.clone());
+        button("move-keep", "Keep Here").help("Don't move the thread").margin(ghost_middle_margin()).on_click(
+            move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.keep_here(&thread_id);
+                    cx.notify();
+                })
+            },
+        )
+    };
+    let (store, thread_id) = (store.clone(), thread.id.clone());
+    let go = button("move-now", "Move Now")
+        .help("Stop the turn and move")
+        .tint(Some(c.process))
+        .margin(ghost_margin())
+        .on_click(move |_, _, cx| store.update(cx, |store, cx| store.stop_thread_id(&thread_id, cx)));
+    let lead = WORDS_START + IconSize::Sm.side() + INTERRUPTION_ICON_GAP;
+    let words_width = lead + text_width(&moving.label, TextSize::Xs, FontWeight::MEDIUM, window);
+    let buttons_width = stay.natural_width(window, cx) + go.natural_width(window, cx);
+    // Where the words don't fit beside the buttons, the buttons go under them.
+    if words_width + SPACER + buttons_width <= width - strip_sides() {
+        return Some(strip(true, None, cx).child(words.flex_1().mr(px(SPACER))).child(stay).child(go));
+    }
+    let buttons = div().w_full().flex().justify_end().child(stay).child(go);
+    Some(strip(true, None, cx).flex_col().items_start().child(words.w_full().pr(px(WORDS_START))).child(buttons))
 }
 
 /// Above a group chat's composer, who answers what it holds when a skill it names changes that: the

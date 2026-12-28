@@ -1258,7 +1258,7 @@ extension ThreadInfo {
     /// approval, its usage limit, or a reply they haven't seen. None while it or its agents work.
     var attentionColor: Color? {
         if waitsFor != nil { return .themeWarning }
-        if working || gitStage != nil || monitoring { return nil }
+        if working || moving != nil || gitStage != nil || monitoring { return nil }
         if interruption != nil || woke { return .themeWarning }
         if unread { return .themeSuccess }
         return nil
@@ -1294,6 +1294,15 @@ struct ThreadStatus: View {
                 symbol(asking.symbol)
             }
             .tooltip(thread.asking == nil ? thread.children?.waitingText ?? "" : "")
+        } else if thread.moving?.underWay == true {
+            label("Moving", Color.themeProcess) {
+                Spinner(size: .sm)
+            }
+        } else if let moved = thread.moved, moved.to {
+            label("Moved", Color.themeMutedStrongerForeground) {
+                symbol(.arrowRightLeft)
+            }
+            .tooltip(moved.label)
         } else if thread.waitsOnAgents {
             let agents = thread.children?.running ?? 0
             HStack(spacing: Self.gap) {

@@ -809,6 +809,16 @@ pub fn thread_status(thread: &ThreadInfo, read_only: bool, cx: &App) -> AnyEleme
             .tooltip(tooltip(waiting))
             .into_any_element();
     }
+    if thread.is_under_way() {
+        return label("Moving".into(), c.process, Spinner::new(IconSize::Sm).render(cx).into_any_element())
+            .into_any_element();
+    }
+    if let Some(moved) = thread.moved.as_ref().filter(|moved| moved.to) {
+        return label("Moved".into(), c.muted_stronger_foreground, symbol("arrow-right-left"))
+            .id(SharedString::from(format!("moved-{}", thread.id)))
+            .tooltip(tooltip(moved.label.clone()))
+            .into_any_element();
+    }
     if thread.waits_on_agents() {
         let agents = thread.children.as_ref().map_or(0, |children| children.running);
         let help = thread.children.as_ref().and_then(|children| children.running_text.clone()).unwrap_or_default();
