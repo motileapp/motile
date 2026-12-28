@@ -546,7 +546,7 @@ struct SettingsPage: View {
 
     @ViewBuilder private var agentAccounts: some View {
         if store.servers.isEmpty {
-            SettingsNote("Your agents and the accounts they work with are set on each of your servers, once you have one.")
+            SettingsNote("Your providers and their accounts are set on each of your servers, once you have one.")
         } else {
             ForEach(store.servers) { server in
                 Section {

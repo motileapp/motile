@@ -9,7 +9,7 @@ A server is a Mac, a Linux machine or a Windows PC that runs your agents and kee
 3. Links the machine to your account with the code in the command.
 4. Starts a service that comes back after crashes and reboots.
 
-Then sign in to what you use, on the server: `claude`, `codex login`, `opencode auth login`, `gh auth login`. Antigravity signs in from the client, in **Settings → Agent Providers**, or with `agy login` on the server.
+Then sign in to what you use, on the server: `claude`, `codex login`, `opencode auth login`, `gh auth login`. Antigravity signs in from the client, in **Settings → Providers**, or with `agy login` on the server.
 
 `motile status` shows the server's account, agents and service, `motile logs` follows its log, and `motile uninstall` removes the service.
 
@@ -21,7 +21,7 @@ Then sign in to what you use, on the server: `claude`, `codex login`, `opencode 
 
 ## More than one account
 
-Add a second Claude Code, Codex or OpenCode account in **Settings → Agent Providers**. An OpenCode account signs in to the providers you pick, as many as you like, on your own server and never through Motile. An account can have variables of its own too, for an API key or a router. The model menu lists every account, and a thread can move to another one once its agent has finished.
+Add a second Claude Code, Codex or OpenCode account in **Settings → Providers**. An OpenCode account signs in to the providers you pick, as many as you like, on your own server and never through Motile. An account can have variables of its own too, for an API key or a router. The model menu lists every account, and a thread can move to another one once its agent has finished.
 
 ## A gateway
 

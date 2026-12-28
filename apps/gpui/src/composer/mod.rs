@@ -752,7 +752,7 @@ impl Composer {
         let help = store.shortcuts.help("Model, effort and access", "modelPicker.toggle");
         let gateway_mark = store.composer_gateway_mark(&self.scope);
         let model_title = match fit {
-            _ if model.is_none() => Some("No agent".to_string()),
+            _ if model.is_none() => Some("No provider".to_string()),
             SettingsFit::ShortModel => store.composer_model_short_name(&self.scope),
             SettingsFit::Symbols => None,
             _ => store.composer_model_label(&self.scope),

@@ -169,7 +169,7 @@ impl Breakdown {
 
     fn label(self) -> &'static str {
         match self {
-            Breakdown::Agents => "Agents",
+            Breakdown::Agents => "Providers",
             Breakdown::Models => "Models",
             Breakdown::Projects => "Projects",
         }

@@ -229,11 +229,11 @@ struct SpendingView: View {
             ForEach(report.agents) { series in
                 ForEach(Array(report.starts.enumerated()), id: \.offset) { index, start in
                     AreaMark(x: .value("Time", start), y: .value("Spent", value(of: series, at: index)), stacking: .unstacked)
-                        .foregroundStyle(by: .value("Agent", series.agent.name))
+                        .foregroundStyle(by: .value("Provider", series.agent.name))
                         .interpolationMethod(.monotone)
                         .opacity(Opacity.colorTintChart.value(for: scheme))
                     LineMark(x: .value("Time", start), y: .value("Spent", value(of: series, at: index)))
-                        .foregroundStyle(by: .value("Agent", series.agent.name))
+                        .foregroundStyle(by: .value("Provider", series.agent.name))
                         .interpolationMethod(.monotone)
                         .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                 }

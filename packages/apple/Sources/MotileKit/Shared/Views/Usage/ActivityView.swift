@@ -27,7 +27,7 @@ struct ActivityView: View {
 
         var label: String {
             switch self {
-            case .agents: "Agents"
+            case .agents: "Providers"
             case .models: "Models"
             case .projects: "Projects"
             }

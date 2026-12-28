@@ -72,14 +72,14 @@ fun ServerSync.line(now: Double): String {
 val Server.installedAgents: String
     get() {
         val named = agents.entries.sortedBy { it.key.raw }.map { "${it.key.title} ${it.value}" }
-        return if (named.isEmpty()) "no agent installed" else named.joinToString(", ")
+        return if (named.isEmpty()) "no provider installed" else named.joinToString(", ")
     }
 
 /** Why its accounts can't be shown or changed, if they can't. */
 val Server.accountsUnavailable: String?
     get() {
         if (state != Server.State.Connected) return settingsDescription
-        if (!switchesAccounts) return "Update it to give its agents more accounts"
+        if (!switchesAccounts) return "Update it to give its providers more accounts"
         return null
     }
 

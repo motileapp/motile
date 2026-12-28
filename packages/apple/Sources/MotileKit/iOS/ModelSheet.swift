@@ -2,8 +2,7 @@
 import SwiftUI
 
 /// What a model's chip opens on iOS, as a server's chip opens the server's sheet: the model as the
-/// thread's server runs it, in the system's grouped list, in a sheet titled with its name, and as
-/// tall as the list.
+/// thread's server runs it, in the system's grouped list, in a sheet as tall as the list.
 struct ModelSheet: View {
     private static let listMargin: CGFloat = 24
     /// The sheet's bar, with its title and close button.
@@ -29,7 +28,7 @@ struct ModelSheet: View {
             }
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
             .measuresListHeight($listHeight)
-            .navigationTitle(offer.name)
+            .navigationTitle("Model Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
@@ -39,7 +38,10 @@ struct ModelSheet: View {
 
     private func details(_ offer: ModelOffer) -> [Detail] {
         let mention = mentioned.mention
-        var details = [Detail(title: "Agent", value: offer.source, icon: .agent(mention.agent))]
+        var details = [
+            Detail(title: "Model", value: offer.name),
+            Detail(title: "Provider", value: offer.source, icon: .agent(mention.agent)),
+        ]
         if offer.model == nil { details.append(Detail(title: "Runs", value: offer.missing, icon: .symbol(.circleAlert))) }
         if let efforts = offer.efforts { details.append(Detail(title: "Reasoning", value: efforts, icon: .symbol(.gauge))) }
         if let contexts = offer.contexts { details.append(Detail(title: "Context", value: contexts, icon: .symbol(.layers))) }

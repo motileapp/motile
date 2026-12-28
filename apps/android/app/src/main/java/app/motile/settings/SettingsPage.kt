@@ -259,7 +259,7 @@ private fun SettingsGroups.backup(store: AppStore, navigator: SettingsNavigator,
 }
 
 private fun SettingsGroups.agentAccounts(store: AppStore, edit: (Server, AgentAccount, Boolean) -> Unit, remove: (Removal) -> Unit) {
-    if (store.servers.isEmpty()) return note("Your agents and the accounts they work with are set on each of your servers, once you have one.")
+    if (store.servers.isEmpty()) return note("Your providers and their accounts are set on each of your servers, once you have one.")
     store.servers.forEachIndexed { index, server ->
         group(
             id = if (index == 0) "agent-accounts" else "agent-accounts/${server.id}",

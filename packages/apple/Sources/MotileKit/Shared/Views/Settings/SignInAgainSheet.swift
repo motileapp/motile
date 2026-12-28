@@ -28,7 +28,7 @@ struct SignInAgainSheet: View {
     private var thread: ThreadInfo? { store.threads[request.threadID] }
     private var server: Server? { thread.flatMap { store.server($0.serverID) } }
     private var account: AgentAccount? { server?.agentAccounts.first { $0.id == request.accountID } }
-    private var agentName: String { account?.agent.name ?? "the agent" }
+    private var agentName: String { account?.agent.name ?? "the provider" }
     private var serverName: String { server?.shortName ?? "its server" }
 
     private var signsInHere: Bool { account.map { server?.signsIn($0.agent) == true } ?? false }

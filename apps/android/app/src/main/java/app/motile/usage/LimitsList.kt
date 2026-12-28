@@ -41,7 +41,7 @@ fun LimitsList(model: UsageModel, modifier: Modifier = Modifier) {
             is Loaded.Failed -> note(limits.message)
             is Loaded.Ready -> {
                 val report = limits.value
-                if (report.sections.isEmpty() && report.notes.isEmpty()) note("No agent is installed on these servers.")
+                if (report.sections.isEmpty() && report.notes.isEmpty()) note("No provider is installed on these servers.")
                 val notes = report.notes.joinToString("\n").ifEmpty { null }
                 report.sections.forEachIndexed { index, section ->
                     group("limits/$index", footer = notes.takeIf { index == report.sections.lastIndex }) {

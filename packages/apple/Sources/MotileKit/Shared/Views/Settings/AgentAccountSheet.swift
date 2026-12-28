@@ -195,7 +195,7 @@ struct AgentAccountSheet: View {
     @ViewBuilder private var listForm: some View {
         if isNew && installed.count > 1 {
             Section {
-                Picker("Agent", selection: $account.agent) {
+                Picker("Provider", selection: $account.agent) {
                     ForEach(installed, id: \.self) { Text($0.name).tag($0) }
                 }
             }
@@ -294,7 +294,7 @@ struct AgentAccountSheet: View {
         } header: {
             Text("Sign In")
         } footer: {
-            Text("Run it in a terminal on \(server.shortName). Who is signed in shows in the list once the agent says.")
+            Text("Run it in a terminal on \(server.shortName). Who is signed in shows in the list once the provider says.")
                 .foregroundStyle(Color.themeMutedForeground)
         }
     }
@@ -386,7 +386,7 @@ struct AgentAccountSheet: View {
         } else if signsInHere {
             FormField("Sign In", caption: signInCaption, failure: signIn.error) { signInSteps }
         } else {
-            FormField("Sign In", caption: "Run it in a terminal on \(server.shortName). Who is signed in shows in the list once the agent says.") {
+            FormField("Sign In", caption: "Run it in a terminal on \(server.shortName). Who is signed in shows in the list once the provider says.") {
                 CommandBox(command: account.signInCommand)
             }
         }

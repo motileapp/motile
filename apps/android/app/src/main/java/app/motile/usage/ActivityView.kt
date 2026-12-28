@@ -142,7 +142,7 @@ private enum class ActivityMeasure(val raw: String, val label: String) {
 private enum class Split(val raw: String, val label: String) { Source("source", "Source"), Project("project", "Project") }
 
 private enum class TurnBreakdown(val raw: String, val label: String) {
-    Agents("agents", "Agents"), Models("models", "Models"), Projects("projects", "Projects")
+    Agents("agents", "Providers"), Models("models", "Models"), Projects("projects", "Projects")
 }
 
 private enum class Who(val raw: String, val label: String) { You("you", "You"), Agents("agents", "Agents") }
