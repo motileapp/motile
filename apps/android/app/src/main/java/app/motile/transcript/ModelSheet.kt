@@ -38,7 +38,7 @@ fun ModelSheet(mentioned: MentionedModel) {
 }
 
 private fun ModelOffer.details(mention: ModelMention): List<Detail> = buildList {
-    add(Detail("Agent", source, Detail.Icon.AgentOf(mention.agent)))
+    add(Detail("Provider", source, Detail.Icon.AgentOf(mention.agent)))
     if (model == null) add(Detail("Runs", missing, Detail.Icon.Of(Symbol.CircleAlert)))
     efforts?.let { add(Detail("Reasoning", it, Detail.Icon.Of(Symbol.Gauge))) }
     contexts?.let { add(Detail("Context", it, Detail.Icon.Of(Symbol.Layers))) }

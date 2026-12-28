@@ -2073,7 +2073,9 @@ impl Hub {
             let latest = hub.agent_updates.latest(agent);
             let failed = match ran {
                 Err(error) => Some(error),
-                Ok(()) if after.is_none() => Some("It ran, but the agent isn't where Motile looks for it.".to_string()),
+                Ok(()) if after.is_none() => {
+                    Some("It ran, but the provider isn't where Motile looks for it.".to_string())
+                }
                 Ok(()) => match (&after, &latest) {
                     (Some(version), Some(latest))
                         if before == after && crate::agents::updates::is_older(version, latest) =>

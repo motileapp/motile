@@ -21,7 +21,7 @@ enum class SettingsSection(val raw: String) {
             Voice -> "Voice"
             Keyboard -> "Keybindings"
             Servers -> "Servers"
-            Accounts -> "Agent Providers"
+            Accounts -> "Providers"
             AgentGateway -> "Agent Gateway"
             McpGateway -> "MCP Gateway"
             Projects -> "Projects"
@@ -105,7 +105,7 @@ data class SettingsEntry(
             SettingsEntry("voice-shortcut", "Dictation Shortcut", SettingsSection.Voice, "dictation keys hold toggle push to talk ctrl shift d"),
             SettingsEntry("voice-microphones", "Microphone Priority", SettingsSection.Voice, "dictation microphone bluetooth wired headset built-in"),
             SettingsEntry("voice-tests", "Test microphone", SettingsSection.Voice, "dictation test model microphone loopback play back"),
-            SettingsEntry("agent-accounts", "Agent Providers", SettingsSection.Accounts, "agents versions updates install claude codex antigravity gemini opencode sign in accounts folder subscription plan api key router"),
+            SettingsEntry("agent-accounts", "Providers", SettingsSection.Accounts, "agents versions updates install claude codex antigravity gemini opencode sign in accounts folder subscription plan api key router"),
             SettingsEntry("servers", "Servers", SettingsSection.Servers, "add remove unlink unlinked delete copies machine agents connected"),
             SettingsEntry("links", "Connect Servers", SettingsSection.Servers, "link linked servers canvas command commands agents other server move"),
             SettingsEntry("backup", "Backup", SettingsSection.Servers, "s3 bucket r2 b2 minio storage sync media restore"),

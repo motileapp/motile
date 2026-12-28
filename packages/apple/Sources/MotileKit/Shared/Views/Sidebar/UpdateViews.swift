@@ -113,7 +113,7 @@ struct GatewayUpdateRow: View {
 struct ServerUpdateStatus<Otherwise: View>: View {
     @Environment(AppStore.self) private var store
     let server: Server
-    /// It offers to update the server's agents too, which the Servers settings leave to the Agent Providers page.
+    /// It offers to update the server's agents too, which the Servers settings leave to the Providers page.
     var agents = true
     var variant: ButtonVariant = .secondary
     var size: ControlSize = .small
@@ -187,7 +187,7 @@ struct ServerUpdateStatus<Otherwise: View>: View {
             otherwise()
         } else if case let updating = server.agentReleases.filter(\.updating), let first = updating.first {
             HStack(spacing: 6) {
-                fitting(updating.count == 1 ? "\(first.pendingTitle) \(first.agent.name)" : "Updating \(updating.count) agents", or: first.pendingTitle)
+                fitting(updating.count == 1 ? "\(first.pendingTitle) \(first.agent.name)" : "Updating \(updating.count) providers", or: first.pendingTitle)
                 Spinner(size: size.symbol)
                     .foregroundStyle(Color.themeMutedForeground)
             }
@@ -197,12 +197,12 @@ struct ServerUpdateStatus<Otherwise: View>: View {
             HStack(spacing: 6) {
                 Image(.circleCheck, size: size.symbol)
                     .foregroundStyle(Color.themeSuccess)
-                fitting(updated.count == 1 ? "\(first.agent.name) \(first.version.map { "v\($0)" } ?? "updated")" : "\(updated.count) agents updated", or: "Updated")
+                fitting(updated.count == 1 ? "\(first.agent.name) \(first.version.map { "v\($0)" } ?? "updated")" : "\(updated.count) providers updated", or: "Updated")
             }
             .padding(margin)
             .tooltip("New threads use the new versions. Running agents keep theirs until they start again.")
         } else if case let failed = server.agentReleases.filter({ $0.failure != nil }), !failed.isEmpty {
-            // What failed is said in full on the Agent Providers page, which tries it again.
+            // What failed is said in full on the Providers page, which tries it again.
             ActionButton(
                 "Failed", icon: .triangleAlert, help: failedHelp(failed), variant: variant, size: size, tint: .themeWarning, margin: margin
             ) {
@@ -237,7 +237,7 @@ struct ServerUpdateStatus<Otherwise: View>: View {
 
     private func failedHelp(_ failed: [AgentRelease]) -> String {
         let names = ListFormatter.localizedString(byJoining: failed.map { "\($0.agent.name)'s" })
-        return "\(names) \(failed.count == 1 ? "update" : "updates") on \(server.shortName) didn't work. See why in the Agent Providers settings."
+        return "\(names) \(failed.count == 1 ? "update" : "updates") on \(server.shortName) didn't work. See why in the Providers settings."
     }
 
     private var updateHelp: String {

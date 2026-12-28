@@ -24,7 +24,7 @@ pub fn limits(report: &LimitsReport, store: &Entity<Store>, width: f32, cx: &App
         .flex_col()
         .gap(px(40.))
         .when(report.sections.is_empty() && report.notes.is_empty(), |view| {
-            view.child(super::note("No agent is installed on these servers.", cx))
+            view.child(super::note("No provider is installed on these servers.", cx))
         })
         .children(report.sections.iter().enumerate().map(|(index, section)| {
             let windows = (!section.windows.is_empty()).then(|| {

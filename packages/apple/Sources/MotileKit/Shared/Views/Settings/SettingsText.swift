@@ -45,7 +45,7 @@ extension Server {
 
     static let answerDialogsCaption = "With computer use on, agents answer system dialogs themselves."
     static let autoApproveCaption = "Agents with full access never wait for an approval: your server allows whatever they still ask for. Questions and plans still wait for you."
-    static let autoUpdateCaption = "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there."
+    static let autoUpdateCaption = "A server installs each new release of Motile and of its providers as it comes out, and restarts once no agent works there."
 
     static let availabilityCaption = "A server that is sometimes on shows as off while it can't be reached, with its threads as they last were."
 
@@ -69,13 +69,13 @@ extension Server {
 
     var installedAgents: String {
         let agents = agents.sorted { $0.key.rawValue < $1.key.rawValue }.map { "\($0.key.name) \($0.value)" }
-        return agents.isEmpty ? "no agent installed" : agents.joined(separator: ", ")
+        return agents.isEmpty ? "no provider installed" : agents.joined(separator: ", ")
     }
 
     /// Why its accounts can't be shown or changed, if they can't.
     var accountsUnavailable: String? {
         guard state == .connected else { return settingsDescription }
-        guard switchesAccounts else { return "Update it to give its agents more accounts" }
+        guard switchesAccounts else { return "Update it to give its providers more accounts" }
         return nil
     }
 

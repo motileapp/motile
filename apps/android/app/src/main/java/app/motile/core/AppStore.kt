@@ -1978,7 +1978,7 @@ class AppStore(private val context: Context) {
 
     /** The model the composer shows, with the account when its agent has more than one. */
     fun composerModelLabel(scope: ComposerScope): String {
-        val model = composerModel(scope) ?: return "No agent"
+        val model = composerModel(scope) ?: return "No provider"
         return composerServer(scope)?.label(model, composerAccountID(scope)) ?: model.shortName
     }
 
@@ -3849,7 +3849,7 @@ class AppStore(private val context: Context) {
             val project = project(draft?.projectID)
             val model = composerModel
             if (draft == null || project == null || model == null) {
-                errorMessage = "No agent is installed. Install Claude Code, Codex, Antigravity or OpenCode on your server and try again."
+                errorMessage = "No provider is installed. Install Claude Code, Codex, Antigravity or OpenCode on your server and try again."
                 return
             }
             val settings = buildMap<String, Any?> {

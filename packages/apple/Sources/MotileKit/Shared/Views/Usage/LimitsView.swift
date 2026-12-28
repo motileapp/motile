@@ -14,7 +14,7 @@ struct LimitsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 40) {
             if report.sections.isEmpty && report.notes.isEmpty {
-                UsageNote(text: "No agent is installed on these servers.")
+                UsageNote(text: "No provider is installed on these servers.")
             }
             ForEach(report.sections) { section in
                 VStack(alignment: .leading, spacing: 10) {

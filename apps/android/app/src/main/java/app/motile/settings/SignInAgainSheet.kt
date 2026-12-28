@@ -39,7 +39,7 @@ fun SignInAgainSheet(request: ThreadSignIn) {
     val signIn = providers.signIn
     val server = store.server(store.threads[request.threadID]?.serverID)
     val account = server?.agentAccounts?.firstOrNull { it.id == request.accountID }
-    val agentName = account?.agent?.title ?: "the agent"
+    val agentName = account?.agent?.title ?: "the provider"
     val serverName = server?.shortName ?: "its server"
     val signsInHere = account != null && server.signsIn(account.agent)
     val signsInToProviders = signsInHere && account.agent.signsInToProviders

@@ -188,7 +188,7 @@ impl Render for SignInAgainSheet {
         let server_name = self.server(store).map_or("its server".to_string(), |server| server.short_name.clone());
         let others = self.server(store).map(|server| server.agent_accounts.clone()).unwrap_or_default();
         let account = self.account(cx);
-        let agent = account.as_ref().map_or("the agent", |account| agent_name(account.agent));
+        let agent = account.as_ref().map_or("the provider", |account| agent_name(account.agent));
         let account_title = match &account {
             Some(account)
                 if others.iter().filter(|other| other.agent == account.agent && !other.gateway).count() > 1 =>
