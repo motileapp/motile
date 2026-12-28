@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use motile_protocol::wire::{BotColor, BotFace, BotFile, BotShape};
 use rusqlite::{Connection, params};
 
+use crate::reply_line::reply_line;
 use crate::store::{Store, as_text, from_text};
 
 /// How much of the session's context a turn may leave used before the bot saves its memory and
@@ -125,11 +126,7 @@ pub fn instructions(brief: &BotBrief) -> String {
 
 /// The start of a reply, as the sidebar shows it.
 pub fn latest_text(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(LATEST_CHARS) {
-        Some((at, _)) => format!("{}…", line[..at].trim_end()),
-        None => line,
-    }
+    reply_line(text, LATEST_CHARS)
 }
 
 /// The bots `filter` picks, each with the change that last logged it.
@@ -259,13 +256,5 @@ mod tests {
         write_file(&home, BotFile::Memory, "The user lives in Lisbon.\n").unwrap();
         make_home(&home, "Juniper").unwrap();
         assert_eq!(read_file(&home, BotFile::Memory).unwrap(), "The user lives in Lisbon.\n");
-    }
-
-    #[test]
-    fn the_latest_text_is_one_line_cut_short() {
-        assert_eq!(latest_text("Hello\n\nthere  you"), "Hello there you");
-        let long = "word ".repeat(100);
-        let cut = latest_text(&long);
-        assert!(cut.ends_with('…') && cut.chars().count() <= LATEST_CHARS + 1);
     }
 }

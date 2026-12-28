@@ -73,7 +73,7 @@ OpenUI Lang 1.0, the language of the programs agents show in their replies, for 
 the core alike.
 
 - `lexer.rs` … `serialize.rs`, `js.rs`: the language, streamed. `runtime.rs` is what a host drives,
-  `fences.rs` finds a reply's programs.
+  `fences.rs` finds a reply's programs, `summary.rs` reads a reply and its programs on one line.
 - `motile.rs`, `components.rs`, `functions/`: Motile's library, open-intelligent-ui's.
   `prompt.rs` writes the prompt the agents are taught with.
 - `LAYOUT.md`: every component's geometry and behaviour. Every client follows it.

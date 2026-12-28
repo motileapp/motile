@@ -22,6 +22,7 @@ use tokio::sync::broadcast;
 
 use super::{Caller, Hub, Live, NewMessage, Slot, TitleSource, agent_name, new_id, plain_message, thread_worktree};
 use crate::mcp::StartAgent;
+use crate::reply_line::reply_line;
 use crate::{bot_memory, git};
 
 /// The tool call that starts an agent, whatever the agent calls the server.
@@ -37,6 +38,8 @@ const STATE_REPLY_CHARS: usize = 20_000;
 /// How much of a tool call's input an approval shows.
 const APPROVAL_INPUT_CHARS: usize = 4000;
 const PROGRESS_CHARS: usize = 120;
+/// How much of a reply the notice of it shows.
+pub(super) const SUMMARY_CHARS: usize = PROGRESS_CHARS * 2;
 
 #[derive(Serialize, Clone)]
 pub struct ChildState {
@@ -1071,7 +1074,7 @@ impl Hub {
                         title: thread.title.clone(),
                         event,
                         agent: thread.agent,
-                        summary: turn.summary.as_deref().map(one_line),
+                        summary: turn.summary.as_deref().map(|summary| reply_line(summary, SUMMARY_CHARS)),
                         repair: false,
                         server: None,
                         journal_only: true,
@@ -1193,7 +1196,7 @@ impl Hub {
             self.store.save_thread(&live.stored)?;
         }
         let summary = match state.status {
-            Status::Finished => state.reply.as_deref().map(one_line),
+            Status::Finished => state.reply.as_deref().map(|reply| reply_line(reply, SUMMARY_CHARS)),
             Status::Failed => state.error.as_deref().map(one_line),
             Status::Asking => {
                 state.questions.as_ref().and_then(|questions| questions[0]["question"].as_str()).map(one_line)
@@ -1424,7 +1427,7 @@ fn doing(call: &ToolCall, cwd: &str) -> String {
 pub(super) fn one_line(text: &str) -> String {
     let plain = text.replace("**", "").replace('`', "");
     let line = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(PROGRESS_CHARS * 2) {
+    match line.char_indices().nth(SUMMARY_CHARS) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line,
     }

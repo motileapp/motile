@@ -41,6 +41,7 @@ pub mod serialize;
 mod shared_tests;
 pub mod source;
 pub mod store;
+pub mod summary;
 pub mod value;
 
 pub use element::{ActionPlan, ActionStep, Binding, Element};
@@ -57,4 +58,5 @@ pub use query::{Timer, ToolCall, ToolError};
 pub use runtime::{Effects, Event, FieldSpec, Forms, NoForms, Runtime, Step};
 pub use schema::{Field, Schema};
 pub use serialize::serialize;
+pub use summary::summary;
 pub use value::{Map, Value};

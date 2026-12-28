@@ -8,9 +8,10 @@ use anyhow::{Context, bail};
 use motile_protocol::wire::{Actor, AgentNotice, Bot, CONTINUE_PROMPT, NoticeBot, NoticeEvent, TurnOutcome};
 use serde_json::{Value, json};
 
-use super::children::{Ended, NOTICE_REPLY_CHARS, Status, cut, ended_before, one_line, rank};
+use super::children::{Ended, NOTICE_REPLY_CHARS, SUMMARY_CHARS, Status, cut, ended_before, one_line, rank};
 use super::{Caller, Hub, Live, NewMessage};
 use crate::mcp::AskBot;
+use crate::reply_line::reply_line;
 use crate::store::Store;
 
 /// How many askers a question may pass through, each asking the next bot.
@@ -290,7 +291,7 @@ impl Hub {
             Some(Ended { reply, .. }) => {
                 let reply = reply.unwrap_or_else(|| "It finished without a reply.".to_string());
                 let text = format!("{named} replied:\n\n{}", cut(&reply, NOTICE_REPLY_CHARS, &thread.id));
-                (NoticeEvent::Finished, text, Some(one_line(&reply)))
+                (NoticeEvent::Finished, text, Some(reply_line(&reply, SUMMARY_CHARS)))
             }
         };
         let notice = AgentNotice {

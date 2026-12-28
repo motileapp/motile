@@ -15,6 +15,7 @@ use motile_protocol::wire::{CopiedMemoryVersion, MemoryFileKind};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+use crate::reply_line::reply_line;
 use crate::store::Store;
 
 pub const MEMORY: &str = "MEMORY.md";
@@ -816,7 +817,8 @@ fn journal_line(at: &str, entry: &Entry) -> String {
     let on = entry.server.map(|server| format!(", on {}", one_line(server, TITLE_CHARS))).unwrap_or_default();
     let title = one_line(entry.title, TITLE_CHARS);
     let mut line = format!("- {at} {} \"{title}\" (thread {}{on})", entry.outcome, entry.thread_id);
-    if let Some(summary) = entry.summary.map(|summary| one_line(summary, SUMMARY_CHARS)).filter(|text| !text.is_empty())
+    if let Some(summary) =
+        entry.summary.map(|summary| reply_line(summary, SUMMARY_CHARS)).filter(|text| !text.is_empty())
     {
         line += &format!(": {summary}");
     }
@@ -1375,6 +1377,20 @@ mod tests {
             text,
             "found where it went"
         );
+    }
+
+    #[test]
+    fn a_card_is_journaled_as_what_it_says() {
+        let entry = Entry {
+            at: 0.0,
+            outcome: "Finished",
+            title: "Redeem",
+            thread_id: "t1",
+            server: None,
+            summary: Some("```openui-lang\nroot = Card([Caption(\"Cash\"), Title(\"$66.00\")])\n```"),
+            turn: "u1",
+        };
+        assert_eq!(journal_line("now", &entry), "- now Finished \"Redeem\" (thread t1): Cash: $66.00");
     }
 
     #[test]
