@@ -3,7 +3,11 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
+
+use crate::access::Access;
+use crate::hub::Hub;
 
 /// How often a server looks for the stop `motile stop` asks for.
 #[cfg(windows)]
@@ -161,22 +165,23 @@ pub async fn ended(data: &Path) {
     }
 }
 
-/// How often the server looks whether an agent works, to keep the machine awake while one does.
+/// How often the server looks whether the machine is to stay awake.
 const AWAKE_CHECK: Duration = Duration::from_secs(15);
 
-/// Keeps the machine from sleeping while any agent works, and lets it sleep again once none does.
-pub fn keep_awake_while_working(hub: std::sync::Arc<crate::hub::Hub>) {
-    tokio::spawn(async move {
-        let mut awake = None;
-        loop {
-            match hub.any_running().await {
-                true if awake.is_none() => awake = crate::platform::keep_awake(),
-                false => awake = None,
-                true => {}
-            }
-            tokio::time::sleep(AWAKE_CHECK).await;
+/// Keeps the machine from sleeping: one that is always on for as long as this isn't dropped, one that
+/// is sometimes on while any agent works.
+pub async fn keep_awake(hub: Arc<Hub>, access: Arc<Access>) {
+    #[cfg(target_os = "macos")]
+    crate::platform::release_left_awake();
+    let mut awake = None;
+    loop {
+        match access.is_always_on().await || hub.any_running().await {
+            true if awake.is_none() => awake = crate::platform::keep_awake(),
+            false => awake = None,
+            true => {}
         }
-    });
+        tokio::time::sleep(AWAKE_CHECK).await;
+    }
 }
 
 /// Says the server has closed what it had to, so the session may end.

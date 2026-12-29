@@ -560,8 +560,7 @@ impl Server {
     /// The first protocol whose servers keep updates for the servers that are off.
     pub const QUEUED_UPDATES_PROTOCOL: u32 = 50;
 
-    pub const AVAILABILITY_CAPTION: &str =
-        "A server that is sometimes on shows as off while it can't be reached, with its threads as they last were.";
+    pub const AVAILABILITY_CAPTION: &str = "A server that is always on never goes to sleep by itself. One that is sometimes on may while no agent works there, and shows as off while it can't be reached, with its threads as they last were.";
 
     pub fn connected(&self) -> bool {
         self.state == State::Connected

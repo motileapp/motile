@@ -47,7 +47,7 @@ extension Server {
     static let autoApproveCaption = "Agents with full access never wait for an approval: your server allows whatever they still ask for. Questions and plans still wait for you."
     static let autoUpdateCaption = "A server installs each new release of Motile and of its providers as it comes out, and restarts once no agent works there."
 
-    static let availabilityCaption = "A server that is sometimes on shows as off while it can't be reached, with its threads as they last were."
+    static let availabilityCaption = "A server that is always on never goes to sleep by itself. One that is sometimes on may while no agent works there, and shows as off while it can't be reached, with its threads as they last were."
 
     static let restoredBotsCaption = "Their routines stay paused until you turn them on."
 
