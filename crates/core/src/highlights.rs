@@ -583,6 +583,8 @@ mod tests {
         assert_eq!(selected(&reply, 0, "See hub.rs", 0), "See `src/hub.rs");
         assert_eq!(marked(&reply, &[("a", "hub.rs` and")])[0][0].1.trim(), "hub.rs and");
         assert_eq!(selected(&reply, 0, "and Fix it", 0), "and [Fix it");
+        let quote = item("a", 1, "assistant", "Read [it is up](motile://quote/s1/t1/i1) first.", vec![]);
+        assert_eq!(selected(&quote, 0, "Read it is up", 0), "Read [it is up](motile://quote/s1/t1/i1)");
     }
 
     #[test]

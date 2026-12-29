@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
+use motile_protocol::quotes::Kind;
 use motile_protocol::search::{self, Matcher};
 use motile_protocol::wire::{
     Ask, ForkPoint, Interruption, ItemKind, Message, NewThread, NewWorktree, Project, Speaker, Thread, ThreadChange,
@@ -21,9 +22,12 @@ use crate::mcp::{
     AddProject, CreateThread, ForkThread, LinkPullRequest, ListThreads, QueueAction, ReadPullRequest, ThreadQueue,
     UpdateThread, cut,
 };
+use crate::reply_line::reply_line;
 
 pub(super) const LISTED: usize = 30;
 pub(super) const MOST_LISTED: usize = 100;
+/// How much of a message's start its link says.
+const OPENING_CHARS: usize = 80;
 const QUEUED_CHARS: usize = 2000;
 const BODY_CHARS: usize = 6000;
 const PULL_REQUEST_EVENTS: usize = 20;
@@ -246,12 +250,15 @@ impl Hub {
     /// The message a search found a thread by, and where `read_thread` reads it.
     fn found_json(&self, message: &ThreadMatch) -> anyhow::Result<Value> {
         let item = self.store.item(&message.thread_id, &message.item_id)?;
+        let said = item.as_ref().and_then(|item| item.message()).unwrap_or_default();
+        let opening = reply_line(&said, OPENING_CHARS);
         Ok(json!({
             "said_by": match message.speaker {
                 Speaker::User => "user",
                 Speaker::Agent => "agent",
             },
             "excerpt": message.excerpt,
+            "link": self.message_link(Kind::Reply, &message.thread_id, &message.item_id, &opening),
             "item_id": message.item_id,
             "position": item.map(|item| item.seq),
         }))

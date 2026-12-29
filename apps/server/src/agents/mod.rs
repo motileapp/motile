@@ -143,9 +143,10 @@ fn starting_agents(bot: bool) -> String {
          reply. list_highlights finds what the user and the agents highlighted, in every thread or one, and \
          highlight_for_user highlights a message of any thread.{projects} \
          Given `server`, they do it on another of the user's servers, which list_servers \
-         lists{moving}. To point the user at a thread, write the `link` these tools give it, a Markdown link to \
-         motile://thread/…, which the clients show as a chip that opens it. A motile tool that isn't listed may \
-         load only when first used: look it up with your tool search, or call it by name, before you decide it's missing."
+         lists{moving}. To point the user at a thread, a message or words in one, write the `link` \
+         these tools give it, a Markdown link the clients show as a chip that opens it. read_thread says how to link \
+         a message. A motile tool that isn't listed may load only when first used: \
+         look it up with your tool search, or call it by name, before you decide it's missing."
     )
 }
 

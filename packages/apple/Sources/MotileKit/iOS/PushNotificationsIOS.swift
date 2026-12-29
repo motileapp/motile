@@ -296,6 +296,7 @@ struct PushNotificationsSync: ViewModifier {
                 }
             }
             .onOpenURL { url in
+                if let quote = QuoteLink(url: url) { return store.openQuote(quote) }
                 guard let link = ThreadLink(url: url) else { return }
                 push.open(link)
             }

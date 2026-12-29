@@ -1610,6 +1610,7 @@ final class ToolRowView: RowView {
             self.owner?.rowWillSelect(self)
         }
         detail.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
+        detail.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         detail.onFileLink = { [weak self] link in self?.owner?.openFileLink(link, botID: self?.chatBubble?.member?.botID) }
         header.onHover = { [weak self] point in
             guard let self else { return }

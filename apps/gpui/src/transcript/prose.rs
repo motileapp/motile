@@ -83,6 +83,8 @@ pub struct Chip {
     pub url: Option<String>,
     /// The bot an @mention names, with its face.
     pub member: Option<ChipMember>,
+    /// The link, the path or the model's id the text writes for it.
+    pub written: Option<String>,
 }
 
 impl Chip {
@@ -111,7 +113,12 @@ impl Chip {
             .or_else(|| chip.file.as_ref().map(crate::transcript::file_links::address))
             .or_else(|| chip.member.as_ref().map(crate::transcript::mention_cards::chip_url))
             .or_else(|| chip.attachment.as_ref().map(crate::transcript::attachment_links::address));
-        Self { range, label: chip.label.clone(), kind, url, member: chip.member.clone() }
+        let written = (chip.quote.as_ref().map(|quote| &quote.written))
+            .or_else(|| chip.thread.as_ref().map(|thread| &thread.written))
+            .or_else(|| chip.file.as_ref().map(|file| &file.written))
+            .or_else(|| chip.model.as_ref().map(|model| &model.written))
+            .cloned();
+        Self { range, label: chip.label.clone(), kind, url, member: chip.member.clone(), written }
     }
 }
 
@@ -238,6 +245,20 @@ fn block_of(kind: &ParaKind) -> String {
     }
 }
 
+/// `text` as it is copied: each chip as the reply writes it.
+fn copied(text: &str, chips: &[Chip]) -> String {
+    let mut copied = String::with_capacity(text.len());
+    let mut at = 0;
+    for chip in chips {
+        let Some(written) = &chip.written else { continue };
+        copied.push_str(&text[at..chip.range.start]);
+        copied.push_str(written);
+        at = chip.range.end;
+    }
+    copied.push_str(&text[at..]);
+    copied
+}
+
 /// Reads the core's prose into blocks.
 pub fn prepare(prose: &Prose) -> PreparedProse {
     let units: Vec<u16> = prose.text.encode_utf16().collect();
@@ -269,8 +290,6 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
             plain.push('\n');
         }
         previous = Some(para);
-        plain.push_str(&piece.text);
-
         let runs: Vec<(Range<usize>, u32)> = prose
             .runs
             .iter()
@@ -297,6 +316,7 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
             .filter(|chip| chip.start >= start && chip.start + chip.len <= end)
             .filter_map(|chip| Some(Chip::of(piece.range(chip.start - start, chip.len)?, chip)))
             .collect();
+        plain.push_str(&copied(&piece.text, &chips));
 
         let highlights: Vec<Highlighted> = prose
             .highlights
@@ -630,6 +650,13 @@ mod tests {
         let ProseBlock::Para(item) = &prose("- > quoted").blocks[0] else { panic!("not a paragraph") };
         assert_eq!(item.style.indents(22., 0.), Indents { text: 36., marker: 4., bars: vec![23.] });
         assert_eq!(item.style.indents(22., 22.), Indents { text: 58., marker: 4., bars: vec![45.] });
+    }
+
+    #[test]
+    fn a_reply_is_copied_with_its_quotes_as_it_writes_them() {
+        let link = "[Drag to rotate, pinch or scroll to zoom](motile://quote/s1/t1/i1)";
+        let prepared = prose(&format!("- See {link}, then\n- {link}"));
+        assert_eq!(prepared.plain, format!("•\tSee {link}, then\n•\t{link}"));
     }
 
     #[test]

@@ -149,6 +149,8 @@ reply made up on the spot instead:
   otherwise; told what the bot replied, says it.
 - "link a thread": lists the threads with `list_threads` and answers with the link of the first
   other one, which the clients show as its chip (Claude Code).
+- "link a message": reads the oldest of the last five threads and answers with a link to what the user asked in it
+  and one that quotes its last reply (Claude Code).
 - "look over": a turn that reads greet.py and runs the tests, a step every FAKE_AGENT_CHILD_STEP
   seconds, and says what it would change. Codex does the same.
 
@@ -1569,6 +1571,25 @@ def link_a_thread():
         turn.text("There is no other thread to link to.")
         return turn.done()
     turn.text(f"The closest one is {others[0]['link']}. It already touched `greet.py`, so start from there.")
+    turn.done()
+
+
+def link_a_message():
+    """Reads another thread and answers with a link to what the user asked in it, and one that quotes
+    words of its last reply, which show as chips that bring them into sight."""
+    turn = Turn("00000000-0000-4000-8000-0000011c4e55")
+    listed = call_motile(turn, "list_threads", {"limit": 5})
+    others = [thread for thread in listed.get("threads", []) if thread["status"] != "running"]
+    if not others:
+        turn.text("There is no other thread to link to.")
+        return turn.done()
+    read = call_motile(turn, "read_thread", {"thread_id": others[-1]["id"]})
+    asked = next(item for item in read["items"] if item["type"] == "user")
+    replied = [item for item in read["items"] if item["type"] == "assistant"][-1]
+    said = lambda item: re.sub(r"\[[^\]]*\]\([^)]*\)", "\n", item["text"])
+    words = lambda item: " ".join(max(re.split(r"[*`\[\]_\n]", said(item)), key=len).split()[:12])
+    turn.text(f"You asked [{words(asked)}]({read['thread']['reply_url']}{asked['item_id']}), and it ended with "
+              f"[{words(replied)}]({read['thread']['quote_url']}{replied['item_id']}).")
     turn.done()
 
 
@@ -3326,6 +3347,7 @@ SCRIPTED = {
     "show a broken ui": show_a_broken_ui,
     "can't draw all of what you showed": fix_the_ui,
     "link a thread": link_a_thread,
+    "link a message": link_a_message,
     "ask another account": ask_another_account,
     "ask another server": ask_another_server,
     "list the other server's projects": list_the_other_servers_projects,

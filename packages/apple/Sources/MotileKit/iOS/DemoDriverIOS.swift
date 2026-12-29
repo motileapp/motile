@@ -315,7 +315,11 @@ enum DemoDriver {
             store.mergeBack(thread)
         case "follow":
             let links = store.transcript.rows.reversed().lazy.compactMap { row -> QuoteLink? in
-                guard case .user(let text, _, _, _, _, _) = row.kind else { return nil }
+                let text: NSAttributedString
+                switch row.kind {
+                case .user(let words, _, _, _, _, _), .prose(let words, _): text = words
+                default: return nil
+                }
                 var found: QuoteLink?
                 text.enumerateAttribute(.motileQuoteLink, in: NSRange(location: 0, length: text.length)) { value, _, stop in
                     guard let quote = (value as? String).flatMap(QuoteLink.init(written:)), quote.isReply == (rest == "reply") else { return }

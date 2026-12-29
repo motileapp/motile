@@ -1033,15 +1033,17 @@ const GROUP_PROJECT_PREFIX: &str = "group:";
 
 /// The members a message @mentions, by their names, in the order it first names each. A name is
 /// matched whole and in any case, the longest that fits: "@Scout" names Scout, "@Scouting" no one.
-/// An `@` inside a link to a thread, a bot or a server names no one.
+/// An `@` inside a link to a thread, a bot or a server, or inside a quote, names no one.
 pub fn mentioned<'a>(text: &str, members: &'a [(String, String)]) -> Vec<&'a str> {
     let lower = text.to_lowercase();
     let names: Vec<(&str, String)> =
         members.iter().map(|(bot_id, name)| (bot_id.as_str(), name.to_lowercase())).collect();
-    let links = crate::thread_links::scheme_links(&lower, "motile://");
+    let links = crate::thread_links::scheme_links(&lower, "motile://").into_iter().map(|(range, _, _)| range);
+    let quotes = crate::quotes::pointers(&lower).into_iter().map(|pointer| pointer.range);
+    let links: Vec<_> = links.chain(quotes).collect();
     let mut found: Vec<&'a str> = Vec::new();
     for (at, _) in lower.match_indices('@') {
-        if links.iter().any(|(range, _, _)| range.contains(&at)) {
+        if links.iter().any(|range| range.contains(&at)) {
             continue;
         }
         let rest = &lower[at + 1..];
@@ -5969,6 +5971,7 @@ mod tests {
         assert_eq!(mentioned("ask @Scout Two", &members), ["big"]);
         assert!(mentioned("@Scouting, ledger and a@ b", &members).is_empty());
         assert!(mentioned("Read [Fix @Scout's bug](motile://thread/s1/t1)", &members).is_empty());
+        assert!(mentioned(r"See [@Scout \[example\]](motile://quote/s1/t1/i%231)", &members).is_empty());
         assert_eq!(members_title(&["Scout".into(), "Ledger".into()]), "Scout & Ledger");
         assert_eq!(members_title(&["Scout".into(), "Ledger".into(), "Nap".into()]), "Scout, Ledger & Nap");
     }
