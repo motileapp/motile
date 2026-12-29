@@ -1,8 +1,9 @@
 import Foundation
 
-/// A reply a message quotes or answers: a Markdown link to `motile://quote/<server>/<thread>/<item>`
-/// whose text is the words quoted, or to `motile://reply/…` whose text is how the reply starts. The
-/// composer and the transcript show it as a chip that brings the reply into sight.
+/// A message that another quotes or answers, or that an agent points at: a Markdown link to
+/// `motile://quote/<server>/<thread>/<item>` whose text is the words quoted, or to `motile://reply/…`
+/// whose text is how the message starts. The composer and the transcript show it as a chip that
+/// brings the message into sight.
 struct QuoteLink: Equatable {
     let isReply: Bool
     let serverID: String
@@ -33,33 +34,24 @@ struct QuoteLink: Equatable {
         self.written = written
     }
 
-    /// The address the link goes to: `motile://quote/…` of `[words](motile://quote/…)`.
+    /// The address of its chip, which holds the link itself: two quotes of one message go to the same place.
     var url: URL? {
-        guard let open = written.range(of: "](motile://", options: .backwards) else { return nil }
-        return URL(string: String(written[written.index(open.lowerBound, offsetBy: 2)..<written.index(before: written.endIndex)]))
+        var components = URLComponents()
+        (components.scheme, components.host) = ("motile", isReply ? "reply" : "quote")
+        components.queryItems = [URLQueryItem(name: "written", value: written)]
+        return components.url
     }
 
-    /// Whether the address is a quote's or an answer's.
-    static func isAddress(_ url: URL) -> Bool {
-        url.scheme == "motile" && (url.host == "quote" || url.host == "reply")
+    /// The quote or the answer whose chip has the address.
+    init?(url: URL) {
+        guard url.scheme == "motile", url.host == "quote" || url.host == "reply",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let written = items.first(where: { $0.name == "written" })?.value else { return nil }
+        self.init(written: written)
     }
 
     static func mayBeIn(_ text: String) -> Bool {
         text.contains("](motile://quote/") || text.contains("](motile://reply/")
-    }
-}
-
-extension NSAttributedString {
-    /// The quote or the answer of the chip whose address is `url`.
-    func quoteLink(to url: URL) -> QuoteLink? {
-        guard QuoteLink.isAddress(url) else { return nil }
-        var found: QuoteLink?
-        enumerateAttribute(.motileQuoteLink, in: NSRange(location: 0, length: length)) { value, _, stop in
-            guard let written = value as? String, let quote = QuoteLink(written: written), quote.url == url else { return }
-            found = quote
-            stop.pointee = true
-        }
-        return found
     }
 }
 

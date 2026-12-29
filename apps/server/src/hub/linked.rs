@@ -10,6 +10,7 @@ use iroh::endpoint::RecvStream;
 use motile_protocol::link::{
     CallerBot, LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller,
 };
+use motile_protocol::quotes::{self, Kind};
 use motile_protocol::wire::{
     Access, Agent, AgentNotice, Ask, ItemKind, LinkActivity, Moving, NoticeEvent, Project, RunsOn, ServerMap, Subagent,
     Thread, ToolStatus,
@@ -31,6 +32,8 @@ use crate::store::Store;
 
 const LINK_USE: &str = "link_use";
 pub(super) const SERVER_MAP: &str = "server_map";
+/// The caller's own thread, as the tools that read threads take it.
+const CURRENT: &str = "current";
 const NO_LINKS: &str = "This server can't reach the account's other servers.";
 /// How long a notice that didn't arrive waits before it is sent again, at first and at most.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -165,6 +168,12 @@ impl Hub {
         motile_protocol::thread_links::link(links.as_ref().map(|links| links.me()), thread_id, title)
     }
 
+    /// A Markdown link to a message of a thread here, or to `text` of it, which the clients show as a
+    /// chip that brings it into sight. None on a server with no account.
+    pub(super) fn message_link(&self, kind: Kind, thread_id: &str, item_id: &str, text: &str) -> Option<String> {
+        quotes::link(kind, self.links()?.me(), thread_id, item_id, text)
+    }
+
     /// The caller's thread: its own, or for an agent of another server, a thread as that agent's
     /// is, in the project here with the same repository as its own. A bot's chat, or a group
     /// chat's, is in no project: the one it is kept in holds no repository.
@@ -231,9 +240,16 @@ impl Hub {
 
     /// The thread `given` names for the caller to read: a thread of this server, a bot's chat by the
     /// bot's id or name, or a bot's own chat, by its id or, given none, as the chat it works in.
+    /// `current` is the one the caller works in.
     pub(super) fn readable_thread(&self, caller: &Caller, given: &str) -> anyhow::Result<String> {
         let given = given.trim();
         let own = &caller.thread_id;
+        if given == CURRENT {
+            if caller.remote.is_some() {
+                bail!("The thread you work in is on your own server. Leave out `server`.");
+            }
+            return Ok(own.clone());
+        }
         let names_own = given.is_empty() || given == own || (given.len() >= 8 && own.starts_with(given));
         if self.calls_from_chat(caller) && names_own {
             return Ok(own.clone());
@@ -302,8 +318,9 @@ impl Hub {
                 request.thread_id = self.readable_thread(caller, &request.thread_id)?;
                 // A few at a time, so that the agents reading threads leave readers to the clients.
                 let _turn = self.thread_reads.acquire().await?;
-                let store = self.store.clone();
-                tokio::task::spawn_blocking(move || crate::mcp::read_thread(&store, &request)).await??
+                let (store, server) = (self.store.clone(), self.links().map(|links| links.me().to_string()));
+                tokio::task::spawn_blocking(move || crate::mcp::read_thread(&store, server.as_deref(), &request))
+                    .await??
             }
             "ask_bot" => self.ask_bot(caller, read(arguments)?).await?,
             "list_accounts" => self.accounts_for(caller).await?,

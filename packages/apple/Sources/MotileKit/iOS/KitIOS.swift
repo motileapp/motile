@@ -807,7 +807,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
         if onLink?(url) == true { return }
         if let file = FileLink(url: url) {
             onFileLink?(file)
-        } else if let quote = system.storage.quoteLink(to: url) {
+        } else if let quote = QuoteLink(url: url) {
             onQuoteLink?(quote)
         } else if let attachment = AttachmentLink(url: url) {
             onAttachmentLink?(attachment)

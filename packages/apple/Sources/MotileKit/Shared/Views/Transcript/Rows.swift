@@ -387,7 +387,7 @@ final class RowModel {
     /// The plain text of the row, for copying a whole reply.
     var plainText: String? {
         switch kind {
-        case .prose(let text, _): TextSystem.withLineBreaks(Typesetter.words(of: text))
+        case .prose(let text, _): TextSystem.withLineBreaks(Typesetter.words(of: text.skillsWritten))
         case .code(let content): "```\(content.language)\n\(content.code)\n```"
         case .ui(let content): "```\(content.code.language)\n\(content.code.code)\n```"
         default: nil

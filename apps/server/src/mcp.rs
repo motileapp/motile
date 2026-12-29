@@ -15,6 +15,7 @@ use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use motile_protocol::highlights;
+use motile_protocol::quotes::{self, Kind};
 use motile_protocol::wire::{
     Actor, Agent, Day, HandoffEnd, Item, ItemKind, MissedRuns, NewRoutine, Routine, RoutineChange, RunOutcome, Trigger,
     WatchCheck,
@@ -340,9 +341,9 @@ impl Tools {
     /// Lists what the user and the agents highlighted in your server's threads, the latest first:
     /// in all of them, the archived ones and the bots' chats too, or in one. Use it when the user
     /// asks about their highlights, or to find something they marked. Each comes with its
-    /// `passage`, who highlighted it and when, and the `thread_id`, `item_id` and `position` to read
-    /// it at with read_thread. For what led up to it, give read_thread the position as
-    /// `before_position`. `threads` says which threads they are in.
+    /// `passage`, a `link` that shows the user where it is, who highlighted it and when, and the
+    /// `thread_id`, `item_id` and `position` to read it at with read_thread. For what led up to it,
+    /// give read_thread the position as `before_position`. `threads` says which threads they are in.
     #[tool(name = "list_highlights", annotations(title = "List highlights", read_only_hint = true))]
     async fn list_highlights(
         &self,
@@ -355,7 +356,9 @@ impl Tools {
     /// Reads a thread of this server: its messages, or everything that happened in it, a page at
     /// a time from the latest back. `next` in the answer is what to add to the same call for the
     /// next page, null when there is none. A message with `highlights` has passages the user or an
-    /// agent marked as important.
+    /// agent marked as important. To point the user at a message, link to the thread's `reply_url`
+    /// with the message's `item_id` after it, as `[how it starts](<reply_url><item_id>)`, or for
+    /// words of it, to its `quote_url`, with those words, exactly as it says them, as the link's text.
     #[tool(name = "read_thread", annotations(title = "Read a thread", read_only_hint = true))]
     async fn read_thread(
         &self,
@@ -626,9 +629,10 @@ impl Tools {
 
     /// Lists your server's threads, the last active first, or searches them with `query`, by their
     /// titles and what was said in them, the best first. Each comes with what agent_status says of
-    /// its work, and one found by a message with `found`: an excerpt of its best message, and the
-    /// `item_id` and `position` to read it at with read_thread. For what led up to it, give
-    /// read_thread the position as `before_position`, for what came after it, as `after_position`.
+    /// its work, and one found by a message with `found`: an excerpt of its best message, a `link` that
+    /// shows the user that message, and the `item_id` and `position` to read it at with read_thread.
+    /// For what led up to it, give read_thread the position as `before_position`, for what came after
+    /// it, as `after_position`.
     #[tool(name = "list_threads", annotations(title = "List threads", read_only_hint = true))]
     async fn list_threads(
         &self,
@@ -1549,8 +1553,8 @@ pub struct ReadThread {
     /// Another server of your account, by its name or key from list_servers, to do this there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
-    /// The thread's id, or its first 8 characters or more, or a bot's id or name for its chat. A bot
-    /// leaves it empty for its own chat.
+    /// The thread's id, or its first 8 characters or more, or a bot's id or name for its chat.
+    /// `current` for the thread you work in. A bot leaves it empty for its own chat.
     #[serde(default)]
     pub thread_id: String,
     /// `messages` for what the user and the agents said, the plans they made and the errors that
@@ -1591,12 +1595,17 @@ pub enum View {
     Activity,
 }
 
-/// A page of the thread's items, the oldest first, with what to add to the same call for the next.
-pub fn read_thread(store: &Store, request: &ReadThread) -> anyhow::Result<Value> {
+/// A page of the thread's items, the oldest first, with what to add to the same call for the next, and
+/// how the addresses of its messages start on `server`, this one.
+pub fn read_thread(store: &Store, server: Option<&str>, request: &ReadThread) -> anyhow::Result<Value> {
     let thread_id = &request.thread_id;
     let thread = store.thread_summary(thread_id)?.context("No thread on this server has that id.")?;
-    let thread = json!({"id": thread_id, "title": thread.title, "project": thread.project,
-                        "agent": agent_name(thread.agent), "model": thread.model});
+    let mut thread = json!({"id": thread_id, "title": thread.title, "project": thread.project,
+                            "agent": agent_name(thread.agent), "model": thread.model});
+    if let Some(server) = server {
+        thread["reply_url"] = json!(quotes::url(Kind::Reply, server, thread_id, ""));
+        thread["quote_url"] = json!(quotes::url(Kind::Quote, server, thread_id, ""));
+    }
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let room = PAGE_BYTES.saturating_sub(json_bytes(&thread) + CUT_NOTE.len() + ENVELOPE_BYTES);
     let mut page = Page { entries: Vec::new(), room, more: false };
@@ -1936,7 +1945,7 @@ mod tests {
     }
 
     fn read(store: &Store, request: ReadThread) -> Value {
-        read_thread(store, &request).unwrap()
+        read_thread(store, None, &request).unwrap()
     }
 
     #[test]
@@ -1969,6 +1978,17 @@ mod tests {
         let last = read(&store, request(4));
         assert_eq!(last["items"][0]["text"], "Turn ended");
         assert_eq!(last["next"], Value::Null);
+    }
+
+    #[test]
+    fn a_thread_says_how_to_link_to_its_messages_within_its_page() {
+        let (_folder, store) = store_with_thread();
+        let request = ReadThread { thread_id: "t".into(), ..Default::default() };
+        let read = read_thread(&store, Some("s1"), &request).unwrap();
+        let address = |key: &str| format!("{}msg_1#1", read["thread"][key].as_str().unwrap());
+        assert_eq!(address("reply_url"), "motile://reply/s1/t/msg_1#1");
+        let quoted = &quotes::pointers(&format!("[Fix the login]({})", address("quote_url")))[0];
+        assert_eq!((quoted.kind, quoted.thread_id.as_str(), quoted.item_id.as_str()), (Kind::Quote, "t", "msg_1#1"));
     }
 
     #[test]
@@ -2119,7 +2139,7 @@ mod tests {
         assert_eq!((&first["text_truncated"], &first["next_text_offset"]), (&json!(true), &json!(10)));
         assert_eq!(slice(Some(20))["text"], "xxxxx");
         assert_eq!(slice(Some(20))["next_text_offset"], Value::Null);
-        assert!(read_thread(&store, &ReadThread { thread_id: "nope".into(), ..Default::default() }).is_err());
+        assert!(read_thread(&store, None, &ReadThread { thread_id: "nope".into(), ..Default::default() }).is_err());
     }
 
     #[test]

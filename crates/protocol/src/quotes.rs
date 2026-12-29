@@ -1,5 +1,5 @@
-//! How a message quotes a reply or answers one: a Markdown link to
-//! `motile://quote/<server>/<thread>/<item>` whose text is the words it quotes, or to
+//! How a message quotes a reply or answers one, and how an agent points the user at one: a Markdown
+//! link to `motile://quote/<server>/<thread>/<item>` whose text is the words it quotes, or to
 //! `motile://reply/<server>/<thread>/<item>` whose text is how the reply starts. The clients draw it
 //! as a chip that brings the reply into sight, and the server tells the agent what it points at.
 //! The link's text keeps `\`, `[` and `]` behind a backslash, so a quote is never cut by them.
@@ -201,11 +201,12 @@ fn decode(part: &str) -> Option<String> {
                 decoded.push(u8::from_str_radix(hex, 16).ok()?);
                 at += 3;
             }
-            byte if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') => {
+            byte if byte.is_ascii_whitespace() || byte.is_ascii_control() => return None,
+            // An agent writes an item's id as it reads it, as `msg_01#1`.
+            byte => {
                 decoded.push(byte);
                 at += 1;
             }
-            _ => return None,
         }
     }
     String::from_utf8(decoded).ok()
@@ -241,6 +242,14 @@ mod tests {
         assert_eq!(found.url(), "motile://reply/s1/t1/i1");
         assert_eq!(link(Kind::Reply, "s1", "t1", "i1", " ").unwrap(), "[Reply](motile://reply/s1/t1/i1)");
         assert_eq!(link(Kind::Quote, "s1", "t1", "i1", " \n"), None);
+    }
+
+    #[test]
+    fn an_id_an_agent_wrote_as_it_reads_is_the_one_it_names() {
+        let found = &pointers("[Fixed](motile://reply/s1/t1/msg_01:a#1)")[0];
+        assert_eq!(found.item_id, "msg_01:a#1");
+        assert_eq!(found.url(), "motile://reply/s1/t1/msg_01%3Aa%231");
+        assert_eq!(parse("motile://reply/s1/t1/a b"), None);
     }
 
     #[test]

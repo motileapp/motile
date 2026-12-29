@@ -8253,6 +8253,8 @@ async fn an_agent_drives_other_threads_only_within_its_own_access() {
     let (said, _) = call_tool(url, token, "read_thread", read).await;
     let read: serde_json::Value = serde_json::from_str(&said).unwrap();
     assert_eq!(read["items"][0]["item_id"], message["item_id"]);
+    let (said, failed) = call_tool(url, token, "read_thread", json!({"thread_id": "current"})).await;
+    assert!(!failed && said.contains(&format!("\"id\":\"{caller}\"")), "{said}");
 
     let rename = json!({"thread_id": greeter, "title": "Zebra crossing"});
     let (said, failed) = call_tool(url, token, "update_thread", rename).await;
@@ -10609,6 +10611,37 @@ async fn project_of(harness: &Harness, connection: &Connection) -> Project {
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
     projects.into_iter().find(|project| project.path == path).expect("the project is there")
+}
+
+#[tokio::test]
+async fn an_agent_links_to_the_messages_of_a_thread_and_to_those_on_another_server() {
+    use motile_protocol::quotes::{self, Kind};
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let new_thread = new_thread_in(&project, AgentAccess::Full);
+    let first = send(&connection, None, new_thread.clone(), "Say hello").await;
+    let said = finished_transcript(&connection, &first).await;
+    let asking = send(&connection, None, new_thread, "Link a message").await;
+    let transcript = finished_transcript(&connection, &asking).await;
+    let reply = transcript.texts().last().unwrap().to_string();
+    let linked = quotes::pointers(&reply);
+    assert_eq!(linked.iter().map(|link| link.kind).collect::<Vec<_>>(), [Kind::Reply, Kind::Quote], "{reply}");
+    for link in &linked {
+        assert_eq!((&link.server, &link.thread_id), (&studio.key(), &first));
+        let item = said.items.iter().find(|item| item.id == link.item_id).expect("a message of the thread");
+        assert!(item.message().unwrap().contains(link.text.trim_end_matches('…')), "{reply}");
+    }
+
+    let there = workshop.connect().await;
+    let new_thread = new_thread_in(&project_of(&workshop, &there).await, AgentAccess::Full);
+    let far = send(&there, None, new_thread, "Say hello to the zebra").await;
+    let said = finished_transcript(&there, &far).await;
+    let ask = async |tool, arguments| studio.hub.forward_tool(&first, &workshop.key(), tool, arguments).await.unwrap();
+    let found = ask("list_threads", json!({"query": "zebra"})).await["threads"][0]["found"]["link"].clone();
+    let found = quotes::pointers(found.as_str().unwrap()).remove(0);
+    assert_eq!((found.server, &found.thread_id, found.text.as_str()), (workshop.key(), &far, "Say hello to the zebra"));
+    assert!(said.items.iter().any(|item| item.id == found.item_id));
+    let read = ask("read_thread", json!({"thread_id": far})).await;
+    assert_eq!(read["thread"]["quote_url"], quotes::url(Kind::Quote, &workshop.key(), &far, ""));
 }
 
 #[tokio::test]

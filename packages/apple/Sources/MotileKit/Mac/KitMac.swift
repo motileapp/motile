@@ -896,7 +896,7 @@ final class RowTextView: PointerTextView {
     func open(_ url: URL) {
         if onLink?(url) == true { return }
         if let file = FileLink(url: url) { return onFileLink?(file) ?? () }
-        if let quote = textStorage?.quoteLink(to: url) { return onQuoteLink?(quote) ?? () }
+        if let quote = QuoteLink(url: url) { return onQuoteLink?(quote) ?? () }
         if let attachment = AttachmentLink(url: url) { return onAttachmentLink?(attachment) ?? () }
         guard let thread = ThreadLink(url: url), let onThreadLink else { return Platform.open(url) }
         onThreadLink(thread)

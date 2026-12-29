@@ -567,6 +567,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | A message that links to a thread (`@`, or Add to chat on a side chat) | Reads the thread with `read_thread` and says what it will do (Claude Code) |
 | A message that names a bot (`@`), to a thread or a bot | Asks it with `ask_bot` when the message starts with "ask", and reads its chat with `read_thread` otherwise; told its reply, says it (Claude Code) |
 | "link a thread" | Lists the threads with `list_threads` and answers with the link of the first resting one, which shows as its chip (Claude Code) |
+| "link a message" | Reads the oldest resting one of the last five threads with `read_thread` and answers with a link to what the user asked in it and one that quotes its last reply, which show as chips that bring them into sight (Claude Code) |
 | "leave an agent working" | Starts an agent in the background that works until the process is stopped (Claude Code) |
 | "go on with the agent" | In a process of its own, starts that agent again with `SendMessage` and waits for its report (Claude Code) |
 | "run the workflow" | Runs a workflow of two phases, whose last agent fails (Claude Code) |

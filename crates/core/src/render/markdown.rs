@@ -12,13 +12,13 @@ use serde::{Deserialize, Serialize};
 
 use motile_protocol::media::Bracketed;
 use motile_protocol::model_mentions::Mention;
-use motile_protocol::thread_links;
 use motile_protocol::wire::PointedFile;
+use motile_protocol::{quotes, thread_links};
 
 use super::file_links;
 use super::highlight::Spans;
 use super::memory_links;
-use super::rows::{ChipFile, ChipThread, SkillChip, mention_chips};
+use super::rows::{ChipFile, ChipQuote, ChipThread, SkillChip, mention_chips};
 use crate::bots::groups::MemberView;
 use crate::highlights::Mark;
 
@@ -197,6 +197,8 @@ struct CodeBlock {
 enum Target {
     Web,
     Thread,
+    /// A message, or words of one.
+    Quote,
     File(ChipFile),
     /// Nowhere a client can open: its text is drawn as text.
     Nowhere,
@@ -445,7 +447,7 @@ impl Builder<'_> {
         if self.strike > 0 {
             style |= STRIKE;
         }
-        if self.links.last().is_some_and(|link| matches!(link.target, Target::Web | Target::Thread)) {
+        if self.links.last().is_some_and(|link| matches!(link.target, Target::Web | Target::Thread | Target::Quote)) {
             style |= LINK;
         }
         if style == 0 {
@@ -786,7 +788,7 @@ impl Builder<'_> {
                     false => dest_url,
                 };
                 let target = self.target(&dest_url);
-                if matches!(target, Target::Thread) {
+                if matches!(target, Target::Thread | Target::Quote) {
                     self.prose.text.push(CHIP_ROOM);
                     self.length += 1;
                 }
@@ -847,14 +849,14 @@ impl Builder<'_> {
                 let Some(OpenLink { start, from, url, target }) = self.links.pop() else { return };
                 let len = self.length - start;
                 match target {
-                    Target::Thread if from == self.prose.text.len() => {
+                    Target::Thread | Target::Quote if from == self.prose.text.len() => {
                         self.prose.text.pop();
                         self.length -= 1;
                     }
                     Target::Thread => {
                         let Some((server, thread_id)) = thread_links::parse(&url) else { return };
                         let title = thread_links::label(&self.prose.text[from..]);
-                        let label = motile_protocol::quotes::chip_label(&title);
+                        let label = quotes::chip_label(&title);
                         if label != self.prose.text[from..] {
                             self.cut(start + 1, from);
                             self.push_plain(&label);
@@ -879,6 +881,7 @@ impl Builder<'_> {
                             attachment: None,
                         });
                     }
+                    Target::Quote => self.end_quote(start, from, &url),
                     Target::File(file) => {
                         if file_links::names(&self.prose.text[from..], &file) {
                             self.cut(start, from);
@@ -899,6 +902,9 @@ impl Builder<'_> {
         if thread_links::parse(url).is_some() {
             return Target::Thread;
         }
+        if quotes::parse(url).is_some() {
+            return Target::Quote;
+        }
         if let Some(file) = file_links::from_link(url, self.files) {
             return Target::File(file);
         }
@@ -909,6 +915,32 @@ impl Builder<'_> {
                 && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
         });
         if opens { Target::Web } else { Target::Nowhere }
+    }
+
+    /// Makes the link that ends, whose text starts at `from`, the chip of the message it points at.
+    fn end_quote(&mut self, start: u32, from: usize, url: &str) {
+        let Some((kind, server_id, thread_id, item_id)) = quotes::parse(url) else { return };
+        let text = self.prose.text[from..].to_string();
+        let Some(written) = quotes::link(kind, &server_id, &thread_id, &item_id, &text) else { return };
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let label = quotes::chip_label(&words);
+        self.cut(start + 1, from);
+        self.push_plain(&label);
+        self.stands_for(start);
+        self.prose.chips.push(SkillChip {
+            start,
+            len: self.length - start,
+            name: item_id.clone(),
+            label,
+            command: false,
+            thread: None,
+            file: None,
+            quote: Some(ChipQuote { kind, server_id, thread_id, item_id, written }),
+            member: None,
+            model: None,
+            server: None,
+            attachment: None,
+        });
     }
 
     /// A chip for a model: its symbol's room, then its name as its id says it.
@@ -1054,6 +1086,60 @@ mod tests {
         let thread = chip.thread.as_ref().unwrap();
         assert_eq!(thread.url, "motile://thread/s1/t1");
         assert_eq!(thread.written, "[Fix the clamp](motile://thread/s1/t1)");
+    }
+
+    /// Each chip's text, and the reply it points at as `reveal_quote` takes it.
+    fn quoted(markdown: &str) -> (String, Vec<(String, String)>) {
+        let blocks = parse(markdown);
+        let prose = prose(&blocks, 0);
+        assert!(prose.links.is_empty());
+        let chips = prose
+            .chips
+            .iter()
+            .map(|chip| {
+                assert_eq!(utf16_slice(&prose.text, chip.start, chip.len), format!("{CHIP_ROOM}{}", chip.label));
+                (chip.label.clone(), chip.quote.as_ref().expect("a quote's chip").written.clone())
+            })
+            .collect();
+        (prose.text.clone(), chips)
+    }
+
+    #[test]
+    fn links_to_messages_and_their_words_are_chips_wherever_they_are() {
+        let (text, chips) = quoted("You asked [create a scene](motile://reply/s1/t1/msg_01#1), then more.");
+        assert_eq!(text, "You asked \u{a0}create a scene, then more.");
+        assert_eq!(chips, [("create a scene".into(), "[create a scene](motile://reply/s1/t1/msg_01%231)".into())]);
+
+        let link = |words: &str| format!("[{words}](motile://quote/s1/t1/i1)");
+        for around in ["**{}**", "- one\n- {}", "> {}", "| a | b |\n|---|---|\n| {} | c |"] {
+            let (_, chips) = quoted(&around.replace("{}", &link("keep it")));
+            assert_eq!(chips, [("keep it".into(), link("keep it"))], "{around}");
+        }
+        let (_, two) = quoted(&format!("{} and {}", link("keep it"), link("drop it")));
+        assert_eq!(two, [("keep it".into(), link("keep it")), ("drop it".into(), link("drop it"))]);
+    }
+
+    #[test]
+    fn a_quote_s_chip_keeps_all_its_words_behind_a_short_label() {
+        let words = "Drag to rotate, pinch or scroll to zoom, and tap a Superbox to unplug it";
+        let (text, chips) = quoted(&format!("See [{words}](motile://quote/s1/t1/i1)."));
+        assert_eq!(text, "See \u{a0}Drag to rotate, pinch….");
+        assert_eq!(chips[0].1, format!("[{words}](motile://quote/s1/t1/i1)"));
+
+        let (_, styled) = quoted(r"[**call** items\[0\] first](motile://quote/s1/t1/i1)");
+        assert_eq!(
+            styled,
+            [("call items[0] first".into(), r"[call items\[0\] first](motile://quote/s1/t1/i1)".into())]
+        );
+    }
+
+    #[test]
+    fn a_link_to_a_message_that_is_not_whole_yet_or_has_no_words_is_no_chip() {
+        for markdown in
+            ["See [it](motile://reply/s1/t1/i", "See [it](motile://reply/s1/t1)", "See [](motile://quote/s1/t1/i1)."]
+        {
+            assert!(prose(&parse(markdown), 0).chips.is_empty(), "{markdown}");
+        }
     }
 
     /// The files the server found, in its thread's folder `/srv/api` and in a clone the agent worked in.
