@@ -58,6 +58,7 @@ use crate::find::{self, Find};
 use crate::follow::{self, Followed};
 use crate::gateway::{self, GatewayEvent, GatewayLink};
 use crate::git;
+use crate::goals::{self, GoalView};
 use crate::highlights::{self, Ask as HighlightsAsk, Highlights};
 use crate::keybindings::Keybindings;
 use crate::limits;
@@ -2581,7 +2582,7 @@ impl Core {
                     let moved = Moved::of(&cached.thread, |id| self.server_name(id));
                     let moving_to = MovingTo::of(&cached.thread, |id| self.server_name(id));
                     let view = view_of(&server_id, &cached.thread, cached.seen_at, children, moved, out_of_reach);
-                    ThreadView { moving_to, ..view }
+                    ThreadView { moving_to, goal_shown: self.goal_shown(&cached.thread), ..view }
                 })
                 .collect();
             self.servers.push(Server {
@@ -4028,11 +4029,16 @@ impl Core {
         ThreadView {
             deleting: self.deleting.contains(&thread.id),
             moving_to,
+            goal_shown: self.goal_shown(thread),
             pick,
             forks,
             merges_into: merges_into.map(|forked| forked.thread_id.clone()),
             ..view
         }
+    }
+
+    fn goal_shown(&self, thread: &Thread) -> Option<GoalView> {
+        thread.goal.as_ref().map(|goal| goals::view(goal, &self.named(), thread.running))
     }
 
     /// Keeps what the user picked for the thread's next message, and shows it.
@@ -9429,7 +9435,16 @@ impl Core {
             let bot = &bot;
             let view = bots::view(server_id, bot, seen_at(bot), out_of_reach, holder);
             let instructions = server.instructions.get(&bot.id).cloned();
-            BotView { instructions, ..bots::with_children(view, children_in(&server.threads, &family, &bot.chat_id)) }
+            let goal_shown = bot.goal.as_ref().and_then(|_| {
+                let chat = bot.chat();
+                let changed = server.link.as_ref().and_then(|link| link.changes.applied(&chat, now()));
+                self.goal_shown(&changed.unwrap_or(chat))
+            });
+            BotView {
+                instructions,
+                goal_shown,
+                ..bots::with_children(view, children_in(&server.threads, &family, &bot.chat_id))
+            }
         };
         server.bots.values().filter(|bot| shown(bot)).map(view).collect()
     }
@@ -10184,6 +10199,7 @@ fn stopped(thread: Thread) -> Thread {
         git_stage: None,
         terminals: Vec::new(),
         dialogs: Vec::new(),
+        goal: None,
         ..thread
     }
 }
@@ -10207,6 +10223,7 @@ fn view_of(
     ThreadView {
         moved,
         moving_to: None,
+        goal_shown: None,
         out_of_reach,
         read_only: thread.moved_to.is_some(),
         unread: is_unread(thread, seen_at, children.as_ref()),
@@ -10876,6 +10893,7 @@ mod tests {
             server_group: None,
             terminals: Vec::new(),
             dialogs: Vec::new(),
+            goal: None,
             rev: 3,
         }
     }

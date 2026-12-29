@@ -123,6 +123,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import app.motile.core.ThreadGoal
 import app.motile.core.bot
 import app.motile.core.openBotChat
 import app.motile.core.highlight
@@ -373,7 +374,10 @@ private data class StartedBy(val end: Boolean)
 /** The thread a side chat asks about, named above the first row. */
 private data class ContextFrom(val title: String)
 
-private class Kept(var parent: String?, var bottom: Dp)
+/** What the thread's agent works towards, under the last row and the working line. */
+private data object GoalEntry
+
+private class Kept(var parent: String?, var bottom: Dp, var goal: ThreadGoal?)
 
 object TranscriptView {
     /** The room between the last row and the composer, which the bottom padding the transcript is given starts with. */
@@ -431,13 +435,18 @@ fun TranscriptView(
     val shown = remember(model.version, pending) { rows + pending }
     // The way back to a parent and the room under the rows stay the kept rows' until the next thread's replace them.
     val parentNow = if (ofThread) store.parentThread?.id else null
-    val kept = remember(model) { Kept(parentNow, contentPadding.calculateBottomPadding()) }
+    // The goal of a thread whose server is out of reach can't be cleared.
+    val goalNow = if (ofAgent) null else model.threadID?.let(store::anyThread)?.takeIf { !it.outOfReach }?.goal
+    val kept = remember(model) { Kept(parentNow, contentPadding.calculateBottomPadding(), goalNow) }
     if (!model.keepsRows) {
         kept.parent = parentNow
         kept.bottom = contentPadding.calculateBottomPadding()
+        kept.goal = goalNow
     }
     val parent = kept.parent
-    val entries: List<Any> = remember(shown, model.showsWorking, parent != null, model.earlier, contextFrom) {
+    val goal = kept.goal
+    var goalOpen by remember(model, resets, goal?.detail) { mutableStateOf(false) }
+    val entries: List<Any> = remember(shown, model.showsWorking, parent != null, model.earlier, contextFrom, goal != null) {
         buildList {
             if (parent != null && !model.earlier) add(StartedBy(end = false))
             if (contextFrom != null && !model.earlier) add(ContextFrom(contextFrom))
@@ -446,6 +455,7 @@ fun TranscriptView(
                 val above = shown.getOrNull(at - 1)?.takeIf { it.kind is RowModel.Kind.Member }
                 add(at, Working(above?.id))
             })
+            if (goal != null) add(GoalEntry)
             if (parent != null) add(StartedBy(end = true))
         }
     }
@@ -820,6 +830,7 @@ fun TranscriptView(
                             is RowModel -> entry.contentType
                             is StartedBy -> "started-by"
                             is ContextFrom -> "context-from"
+                            is GoalEntry -> "goal"
                             else -> "working"
                         }
                     },
@@ -851,6 +862,19 @@ fun TranscriptView(
                                 entry is StartedBy && entry.end && topInSight -> Box(Modifier.height(ControlSize.Large.height))
                                 entry is StartedBy && parent != null -> StartedByLine { store.openStartedThread(parent) }
                                 entry is ContextFrom -> ContextFromLine(entry.title)
+                                entry is GoalEntry -> if (goal != null) {
+                                    // It stands in the room the working line or a turn's end keeps under it, and in a
+                                    // chat a speaker's gap below a bubble.
+                                    val above = entries.getOrNull(index - 1)
+                                    val tucked = above is Working || (above as? RowModel)?.kind is RowModel.Kind.TurnEnd
+                                    val apart = actions.chat && (above as? RowModel)?.keepsRoomBelow == false
+                                    GoalLine(
+                                        goal, goalOpen, inset = if (actions.chat) ChatBubbleView.padding else 0.dp,
+                                        if (tucked) Modifier.raised(MessageMeta.roomBelow) else Modifier.padding(top = if (apart) ChatBubble.speakerGap.dp else 0.dp),
+                                        onToggle = { goalOpen = !goalOpen },
+                                        onClear = { model.threadID?.let(store::anyThread)?.let(store::clearGoal) },
+                                    )
+                                }
                                 // In a group chat it waits for the line of the member who answers, to stand beside its name.
                                 actions.chat && faces > 0.dp && (entries.getOrNull(index - 1) as? RowModel)?.kind is RowModel.Kind.User -> {}
                                 // Beside the name of the member at work, its line draws it.
@@ -1117,6 +1141,7 @@ private fun entryKey(entry: Any): String = when (entry) {
     is RowModel -> entry.id
     is StartedBy -> "started-by-${entry.end}"
     is ContextFrom -> "context-from"
+    is GoalEntry -> "goal"
     is Working -> entry.member?.let { "working-$it" } ?: "working"
     else -> "working"
 }

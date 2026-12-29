@@ -15,12 +15,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use motile_protocol::wire::{
-    Access, Agent, Approval, Item, ItemKind, SkillMention, Subagent, Tokens, ToolStatus, TurnSummary, Workflow,
-    WorkflowAgent,
+    Access, Agent, Approval, Goal, GoalState, Item, ItemKind, SkillMention, Subagent, Tokens, ToolStatus, TurnSummary,
+    Workflow, WorkflowAgent,
 };
 use serde_json::{Value, json};
 
-use super::{AgentEvent, Background, ModelUsage, Turn, content_images};
+use super::{AgentEvent, Background, GoalChange, ModelUsage, Prompt, Turn, content_images};
 use crate::computer_use::{self, DriverAccess};
 use crate::forks::ForkAt;
 use crate::mcp::McpAccess;
@@ -37,6 +37,8 @@ const AGENT_ID: &str = "agentId: ";
 pub const NO_CONVERSATION: &str = "No conversation found";
 /// What it says when the session it is to fork has no such message.
 const NO_MESSAGE: &str = "No message found with message.uuid";
+/// The model of what Claude Code says itself.
+const SYNTHETIC: &str = "<synthetic>";
 /// What the answer to `mcp_lines` is known by.
 const MCP_SETUP: &str = "mcp_setup:";
 /// How claude.ai's connectors are named among the MCP servers.
@@ -195,14 +197,28 @@ fn computer_use_tool(tool: &str) -> String {
     format!("mcp__{}__{tool}", computer_use::SERVER_NAME)
 }
 
+/// Starts the ids of the lines that clear a goal without the user having asked in a message, so that
+/// nothing of what they do shows.
+const QUIET: &str = "60a1c1ea-0000-4000-8000-";
+
+/// The line that clears the goal the session has.
+pub fn clear_goal_line() -> String {
+    let id = format!("{QUIET}{}", &random_id()[QUIET.len()..]);
+    format!("{}\n", json!({"type": "user", "uuid": id, "message": {"role": "user", "content": "/goal clear"}}))
+}
+
+fn is_quiet(id: &Value) -> bool {
+    id.as_str().is_some_and(|id| id.starts_with(QUIET))
+}
+
 /// The line that gives Claude Code `prompt`, where it runs the last of `skills` the prompt names.
-pub fn input(prompt: &str, skills: &[SkillMention], id: &str) -> String {
-    let content = super::skills::claude_content(prompt, skills);
+pub fn input(prompt: &Prompt, skills: &[SkillMention], id: &str) -> String {
+    let content = prompt.claude_content(skills);
     format!("{}\n", json!({"type": "user", "uuid": id, "message": {"role": "user", "content": content}}))
 }
 
-pub fn steer(prompt: &str, skills: &[SkillMention], id: &str) -> String {
-    let message = json!({"role": "user", "content": super::skills::claude_content(prompt, skills)});
+pub fn steer(prompt: &Prompt, skills: &[SkillMention], id: &str) -> String {
+    let message = json!({"role": "user", "content": prompt.claude_content(skills)});
     let line = json!({"type": "user", "uuid": id, "message": message, "priority": "now", "origin": {"kind": "human"}});
     format!("{line}\n")
 }
@@ -329,6 +345,8 @@ pub struct Parser {
     /// The turn ran a command of Claude Code's own, such as `/compact`, which ends it with a result
     /// of no turns.
     local_command: bool,
+    /// A command the user didn't send runs, such as the one that clears a goal, up to its result.
+    quiet: bool,
     /// The turn compacted the conversation, which says so in a row of its own.
     compacted: bool,
     /// What Claude Code said about a failed API call, which it reports again as the turn's error.
@@ -360,6 +378,9 @@ impl Parser {
         if let Some(parent) = object["parent_tool_use_id"].as_str() {
             return self.parse_subagent(parent, &object);
         }
+        if self.quiet && self.is_of_quiet_command(&object) {
+            return vec![];
+        }
         match object["type"].as_str() {
             Some("system") => self.parse_system(&object),
             Some("stream_event") => self.parse_stream_event(&object["event"]),
@@ -373,14 +394,20 @@ impl Parser {
                 self.note_rate_limit(&object["rate_limit_info"]);
                 vec![]
             }
+            Some("assistant") if goal_set(&object).is_some() => goal_set(&object).into_iter().collect(),
             Some("assistant") => {
                 let grown = self.note_context(&object["message"]["usage"]);
                 let mark = object["uuid"].as_str().map(|id| AgentEvent::Mark { id: id.to_string() });
-                self.parse_assistant(&object["message"]).into_iter().chain(grown).chain(mark).collect()
+                let cleared = says(&object, "Goal cleared").then_some(AgentEvent::Goal(GoalChange::Cleared));
+                self.parse_assistant(&object["message"]).into_iter().chain(cleared).chain(grown).chain(mark).collect()
             }
             Some("user") if object["isReplay"] == true => {
                 let taken = object["uuid"].as_str().map(|id| AgentEvent::Taken { id: id.to_string() });
                 taken.into_iter().chain(self.local_output(&object)).collect()
+            }
+            Some("command_lifecycle") if is_quiet(&object["command_uuid"]) => {
+                self.quiet = object["state"] == "started";
+                vec![]
             }
             // A message the next one cut off before the model answered it is never repeated.
             Some("command_lifecycle") if matches!(object["state"].as_str(), Some("started" | "completed")) => {
@@ -389,6 +416,7 @@ impl Parser {
                     None => vec![],
                 }
             }
+            Some("user") if object["goal_not_met"] == true => unmet_goal(&object["message"]).into_iter().collect(),
             Some("user") => parse_user(&object["message"]),
             Some("control_request") => parse_control_request(&object),
             Some("control_response") => mcp_refused(&object["response"]),
@@ -397,7 +425,9 @@ impl Parser {
                 vec![AgentEvent::ApprovalWithdrawn { id }]
             }
             // A resumed session whose monitor was cut off starts by ending a turn nobody took.
-            Some("result") if object["num_turns"] == 0 && object["is_error"] == false && !self.local_command => vec![],
+            Some("result") if ran_nothing(&object) && !self.local_command && object["local_command"].is_null() => {
+                vec![]
+            }
             Some("result") if missing_session(&object) => vec![AgentEvent::SessionMissing],
             Some("result") => {
                 self.ended = true;
@@ -413,6 +443,18 @@ impl Parser {
                 usage.into_iter().chain(limited).chain(signed_out).chain(taken).chain(fast).chain([result]).collect()
             }
             _ => vec![],
+        }
+    }
+
+    fn is_of_quiet_command(&mut self, object: &Value) -> bool {
+        match object["type"].as_str() {
+            Some("assistant") => object["message"]["model"] == SYNTHETIC,
+            Some("user") => is_quiet(&object["uuid"]),
+            Some("result") if ran_nothing(object) => {
+                self.quiet = false;
+                true
+            }
+            _ => false,
         }
     }
 
@@ -607,6 +649,9 @@ impl Parser {
                 let woke = std::mem::take(&mut self.ended).then_some(AgentEvent::Woke);
                 session.into_iter().chain(woke).collect()
             }
+            Some("informational") if content_text(&object["content"]).starts_with("Goal cleared") => {
+                vec![AgentEvent::Goal(GoalChange::Cleared)]
+            }
             Some("background_tasks_changed") => vec![AgentEvent::Background(background(&object["tasks"]))],
             _ => vec![],
         }
@@ -708,6 +753,34 @@ impl Parser {
         self.anonymous_blocks += 1;
         format!("{message_id}#done{}", self.anonymous_blocks)
     }
+}
+
+/// A result that ends no turn of the model's.
+fn ran_nothing(result: &Value) -> bool {
+    result["num_turns"] == 0 && result["is_error"] == false
+}
+
+/// Whether Claude Code says this itself, in place of its model.
+fn says(object: &Value, start: &str) -> bool {
+    object["message"]["model"] == SYNTHETIC && content_text(&object["message"]["content"]).starts_with(start)
+}
+
+/// The goal it says is set, which shows as the thread's goal and not as a reply.
+fn goal_set(object: &Value) -> Option<AgentEvent> {
+    const SET: &str = "Goal set: ";
+    if !says(object, SET) {
+        return None;
+    }
+    let said = content_text(&object["message"]["content"]);
+    let goal = object["local_command_run"]["args"].as_str().unwrap_or(&said[SET.len()..]);
+    Some(AgentEvent::Goal(GoalChange::Set { text: goal.trim().to_string() }))
+}
+
+/// What a check that found the goal not met says of why, after the goal itself.
+fn unmet_goal(message: &Value) -> Option<AgentEvent> {
+    let said = content_text(&message["content"]);
+    let (_, reason) = said.split_once("]: ")?;
+    Some(AgentEvent::Goal(GoalChange::Unmet { reason: reason.trim().to_string() }))
 }
 
 fn parse_user(message: &Value) -> Vec<AgentEvent> {
@@ -881,6 +954,28 @@ pub fn spent_before(sessions_folder: &Path, cwd: &str, session_id: &str) -> Vec<
     model_usage(&state["modelUsage"])
 }
 
+/// The goal the session has, or how its last one ended, as its last `goal_status` says. `None` once it was
+/// cleared.
+pub fn session_goal(sessions_folder: &Path, cwd: &str, session_id: &str) -> Option<Goal> {
+    let mut file = File::open(session_file(sessions_folder, cwd, session_id)?).ok()?;
+    let line = last_line_with(&mut file, GOAL_STATUS, 1 << 20).ok()??;
+    goal_of(&serde_json::from_slice::<Value>(&line).ok()?["attachment"])
+}
+
+/// A `sentinel` is the user setting the goal, or clearing it; the others are what a check found.
+fn goal_of(status: &Value) -> Option<Goal> {
+    let (met, by_user) = (status["met"] == true, status["sentinel"] == true);
+    if met && by_user {
+        return None;
+    }
+    let state = match (status["failed"] == true, met) {
+        (true, _) => GoalState::Failed,
+        (false, true) => GoalState::Met,
+        (false, false) => GoalState::Active,
+    };
+    Some(Goal { text: text(&status["condition"])?.trim().to_string(), state, reason: text(&status["reason"]) })
+}
+
 /// The session's file, looked for in the folder Claude Code keeps `cwd`'s sessions in before every
 /// other: a session can have moved, and a long folder's name is shortened.
 fn session_file(sessions_folder: &Path, cwd: &str, session_id: &str) -> Option<PathBuf> {
@@ -896,6 +991,7 @@ fn session_file(sessions_folder: &Path, cwd: &str, session_id: &str) -> Option<P
 }
 
 const COST_STATE: &[u8] = br#""type":"cost-state""#;
+const GOAL_STATUS: &[u8] = br#""type":"goal_status""#;
 
 /// The last line of `file` with `marker` in it, read from the end a `chunk` at a time.
 fn last_line_with(file: &mut File, marker: &[u8], chunk: u64) -> std::io::Result<Option<Vec<u8>>> {
@@ -919,9 +1015,11 @@ fn last_line_with(file: &mut File, marker: &[u8], chunk: u64) -> std::io::Result
                 }
             },
         };
-        let has_marker = |line: &&[u8]| line.windows(marker.len()).any(|window| window == marker);
-        if let Some(line) = block[whole_from..].split(|byte| *byte == b'\n').rev().find(has_marker) {
-            return Ok(Some(line.to_vec()));
+        let lines = &block[whole_from..];
+        if let Some(at) = memchr::memmem::rfind(lines, marker) {
+            let from = memchr::memrchr(b'\n', &lines[..at]).map_or(0, |index| index + 1);
+            let to = memchr::memchr(b'\n', &lines[at..]).map_or(lines.len(), |index| at + index);
+            return Ok(Some(lines[from..to].to_vec()));
         }
         block.truncate(whole_from);
         carried = block;
@@ -1407,6 +1505,77 @@ mod tests {
         let ended = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}"#;
         assert!(matches!(parser.parse(ended)[..], [AgentEvent::Completed { .. }]));
         assert_eq!(parser.parse(ended), vec![], "the next empty result is a resumed session's again");
+    }
+
+    #[test]
+    fn a_goal_is_told_as_the_thread_s_and_not_as_a_reply() {
+        let mut parser = Parser::default();
+        let says = |text: &str, run: Value| {
+            let content = json!([{"type": "text", "text": text}]);
+            let message = json!({"id": "g", "model": SYNTHETIC, "content": content});
+            json!({"type": "assistant", "uuid": "u", "message": message, "local_command_run": run}).to_string()
+        };
+        let set = |text: &str| AgentEvent::Goal(GoalChange::Set { text: text.into() });
+        let run = json!({"command": "goal", "args": "all green"});
+        assert_eq!(parser.parse(&says("Goal set: all green", run)), [set("all green")]);
+        assert_eq!(parser.parse(&says("Goal set: all green", Value::Null)), [set("all green")]);
+
+        let unmet = json!({"type": "user", "isSynthetic": true, "goal_not_met": true, "message": {"content":
+            [{"type": "text", "text": "Stop hook feedback:\n[all green]: two tests fail"}]}});
+        let reason = "two tests fail".to_string();
+        assert_eq!(parser.parse(&unmet.to_string()), [AgentEvent::Goal(GoalChange::Unmet { reason })]);
+
+        let cleared = parser.parse(&says("Goal cleared: all green", Value::Null));
+        assert!(cleared.contains(&AgentEvent::Goal(GoalChange::Cleared)));
+        assert!(matches!(&cleared[0], AgentEvent::Text { text, .. } if text == "Goal cleared: all green"));
+        let ended = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":0,"local_command":"goal"}"#;
+        assert!(parser.parse(ended).iter().any(|event| matches!(event, AgentEvent::Completed { .. })));
+    }
+
+    #[test]
+    fn a_goal_the_server_clears_leaves_no_trace_and_the_prompt_after_it_does() {
+        let line: Value = serde_json::from_str(&clear_goal_line()).unwrap();
+        let id = line["uuid"].as_str().unwrap();
+        assert!(uuid::Uuid::parse_str(id).is_ok());
+        let step = |id: &str, state: &str| {
+            json!({"type": "command_lifecycle", "command_uuid": id, "state": state}).to_string()
+        };
+        let mut parser = Parser::default();
+        let content = json!([{"type": "text", "text": "Goal cleared: all green"}]);
+        let lines = [
+            step(id, "queued"),
+            step(id, "started"),
+            json!({"type": "assistant", "message": {"id": "g", "model": SYNTHETIC, "content": content}}).to_string(),
+            json!({"type": "user", "uuid": id, "isReplay": true, "message": {"content": "x"}}).to_string(),
+            json!({"type": "result", "is_error": false, "num_turns": 0, "local_command": "goal"}).to_string(),
+            step(id, "completed"),
+        ];
+        assert_eq!(lines.iter().flat_map(|line| parser.parse(line)).collect::<Vec<_>>(), []);
+        assert_eq!(parser.parse(&step("m1", "started")), [AgentEvent::Taken { id: "m1".into() }]);
+    }
+
+    #[test]
+    fn a_session_s_file_says_whether_its_goal_was_met_or_cleared() {
+        let folder = tempfile::tempdir().unwrap();
+        let project = folder.path().join("projects/-srv");
+        std::fs::create_dir_all(&project).unwrap();
+        let mut lines = vec![json!({"type": "user"}).to_string()];
+        let mut goal = |status: Value| {
+            lines.push(json!({"attachment": status}).to_string());
+            lines.push(json!({"type": "assistant"}).to_string());
+            let text = lines.join("\n").replace(r#"{"condition"#, r#"{"type":"goal_status","condition"#);
+            std::fs::write(project.join("s.jsonl"), text).unwrap();
+            session_goal(folder.path(), "/srv", "s").map(|goal| (goal.state, goal.reason))
+        };
+        assert_eq!(goal(json!({"condition": "x", "met": false, "sentinel": true})), Some((GoalState::Active, None)));
+        let reason = || Some("why".to_string());
+        assert_eq!(goal(json!({"condition": "x", "met": false, "reason": "why"})), Some((GoalState::Active, reason())));
+        assert_eq!(goal(json!({"condition": "x", "met": true, "reason": "why"})), Some((GoalState::Met, reason())));
+        assert_eq!(
+            goal(json!({"condition": "x", "met": false, "failed": true, "reason": "why"})),
+            Some((GoalState::Failed, reason()))
+        );
+        assert_eq!(goal(json!({"condition": "x", "met": true, "sentinel": true})), None);
     }
 
     #[test]

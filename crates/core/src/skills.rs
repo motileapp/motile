@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use motile_protocol::skills::{Answering, answering, is_name_character, member_skills, unmet_text};
+use motile_protocol::skills::{Answering, GOAL, answering, is_name_character, member_skills, unmet_text};
 use motile_protocol::wire::{Skill, SkillMention, SkillSource, members_title};
 use serde::Serialize;
 
@@ -109,7 +109,8 @@ pub fn offered(skills: &[Skill], bot: bool) -> Vec<Offered> {
 pub fn group_offered(members: &[(String, Vec<Skill>)]) -> Vec<Offered> {
     let mut offered: Vec<Offered> = Vec::new();
     for (name, skills) in members {
-        for skill in skills {
+        // A member answers in a turn of its own and works towards no goal.
+        for skill in skills.iter().filter(|skill| skill.name != GOAL) {
             match offered.iter_mut().find(|offered| offered.skill.name == skill.name) {
                 Some(known) => known.holders.push(name.clone()),
                 None => offered.push(Offered { skill: skill.clone(), bot: true, holders: vec![name.clone()] }),
@@ -288,8 +289,9 @@ pub fn menu(before_cursor: &str, offered: &[Offered], commands: Commands) -> Opt
         server: None,
         member: None,
     });
+    let runs = |offer: &&Offered| at_start || offer.skill.name != GOAL;
     let mut ranked: Vec<(u32, &Offered)> =
-        offered.iter().filter_map(|offer| Some((score(&offer.skill, &query)?, offer))).collect();
+        offered.iter().filter(runs).filter_map(|offer| Some((score(&offer.skill, &query)?, offer))).collect();
     ranked.sort_by_key(|(score, offer)| (*score, offer.skill.label.to_lowercase()));
     let rows = ranked.into_iter().map(|(_, offer)| {
         let (source, symbol) = offer_source(offer);
@@ -569,6 +571,20 @@ mod tests {
         assert!(sources.contains(&("review", "Personal")), "every member has it");
         assert!(sources.contains(&("ship-it", "Scout")));
         assert_eq!(group.rows.iter().filter(|row| row.name == "review").count(), 1);
+    }
+
+    #[test]
+    fn a_goal_is_offered_only_where_it_opens_the_message_and_never_in_a_group_chat() {
+        let goal = skill("goal", "goal", "Work until it is met", SkillSource::System);
+        let has_goal = |before_cursor: &str| {
+            let menu = menu(before_cursor, &offered(std::slice::from_ref(&goal), false), Commands::default());
+            menu.is_some_and(|menu| menu.rows.iter().any(|row| row.name == "goal"))
+        };
+        assert!(has_goal("$go") && has_goal(" /goal"));
+        assert!(!has_goal("then $go"));
+        assert!(group_offered(&[("Scout".to_string(), vec![goal.clone()])]).is_empty());
+        let chips = |text: &str| chips(text, std::slice::from_ref(&goal), &Named::default(), Commands::default());
+        assert_eq!((chips("$goal all green").len(), chips("reach the $goal").len()), (1, 0));
     }
 
     #[test]

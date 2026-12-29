@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use motile_protocol::wire::{Bot, BotShape};
 use serde::Serialize;
 
+use crate::goals::GoalView;
+
 pub use face::{FaceDrawing, drawing};
 pub use pages::PageView;
 pub use routines::RoutineView;
@@ -62,6 +64,9 @@ pub struct BotView {
     /// How the agents it started are doing, theirs too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<crate::api::Children>,
+    /// Its goal as the line at the end of its transcript shows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal_shown: Option<GoalView>,
     /// Its `AGENTS.md` as this device last read it, which its settings open with at once while
     /// they read it again.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,6 +164,7 @@ fn view_at<Tz: chrono::TimeZone>(
         pages: bot.pages.iter().map(|page| pages::view(page, now, zone, hour12)).collect(),
         screen_text: None,
         children: None,
+        goal_shown: None,
         instructions: None,
         bot: Bot { routines: Vec::new(), pages: Vec::new(), ..bot.clone() },
     }
@@ -200,6 +206,7 @@ mod tests {
             last_run: None,
             interruption: None,
             dialogs: Vec::new(),
+            goal: None,
             latest: None,
             rev: 1,
             routines: Vec::new(),

@@ -12,6 +12,7 @@ use motile_core::api::{
 use motile_core::computer_use::{ComputerUseView, FullDiskAccessView, ScreenSetupView};
 use motile_core::connection::PathKind;
 use motile_core::git::Control;
+use motile_core::goals::GoalView;
 use motile_core::link::State;
 use motile_core::media_list::Listed;
 use motile_core::render::agents::AgentView;
@@ -21,9 +22,9 @@ use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, server_icon};
 use motile_protocol::screen::ScreenState;
 use motile_protocol::server_groups::GROUP_ICON;
 use motile_protocol::wire::{
-    Access, AccountSwitching, Agent, AgentAccount, AgentUpdate, Ask, ContinueSettings, GitStatus, Interruption,
-    ModelContext, ModelInfo, PullRequest, PullRequestSettings, Queued, RunSettings, Thread, WorktreeCleanup,
-    WriterPick, WriterPurpose,
+    Access, AccountSwitching, Agent, AgentAccount, AgentUpdate, Ask, ContinueSettings, GitStatus, GoalState,
+    Interruption, ModelContext, ModelInfo, PullRequest, PullRequestSettings, Queued, RunSettings, Thread,
+    WorktreeCleanup, WriterPick, WriterPurpose,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1059,6 +1060,8 @@ pub struct ThreadInfo {
     pub forks: bool,
     /// The thread it was forked from, while it has something new to merge back there.
     pub merges_into: Option<String>,
+    /// What its agent works towards, or how that ended until the user puts it away.
+    pub goal_shown: Option<GoalView>,
     /// When the bot or the group chat whose chat it is fell asleep, while it sleeps.
     pub asleep: Option<f64>,
 }
@@ -1095,6 +1098,7 @@ impl From<ThreadView> for ThreadInfo {
             out_of_reach: view.out_of_reach,
             forks: view.forks,
             merges_into: view.merges_into,
+            goal_shown: view.goal_shown,
             asleep: None,
         }
     }
@@ -1156,6 +1160,15 @@ impl ThreadInfo {
     /// It works, or an agent it started does.
     pub fn working(&self) -> bool {
         self.running || self.children.as_ref().is_some_and(|children| children.running > 0)
+    }
+
+    /// How long it has worked, after "Goal" while it works towards one.
+    pub fn worked_for(&self) -> String {
+        let elapsed = elapsed(self.updated_at);
+        match self.goal_shown.as_ref().is_some_and(|goal| goal.state == GoalState::Active) {
+            true => format!("Goal {elapsed}"),
+            false => elapsed,
+        }
     }
 
     /// Its agent ended its turn, and the agents it started work on.
@@ -2259,6 +2272,7 @@ pub(crate) mod tests {
             long: false,
             forks: false,
             merges_into: None,
+            goal_shown: None,
             pick: None,
         })
     }

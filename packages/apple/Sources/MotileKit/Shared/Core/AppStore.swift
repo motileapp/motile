@@ -1979,6 +1979,11 @@ final class AppStore {
         }
     }
 
+    /// Clears the thread's goal, which stops its agent while it works towards it, or puts away one that ended.
+    func clearGoal(of thread: ThreadInfo) {
+        update(thread, ["clear_goal": true]) { $0.goal = nil }
+    }
+
     /// Takes back the move that waits for the thread's turn to end.
     func keepHere(_ thread: ThreadInfo) {
         update(thread, ["keep_here": true]) { $0.moving = nil }

@@ -1254,6 +1254,8 @@ data class ThreadInfo(
     val mergesInto: String? = null,
     /** The system dialogs open on its server's screen that may hold up its agent's commands. */
     val dialogs: List<ScreenDialog> = emptyList(),
+    /** What its agent works towards, or how that ended until the user puts it away. */
+    val goal: ThreadGoal? = null,
     /** The id of the server group it was started from. */
     val serverGroup: String? = null,
 ) {
@@ -1278,6 +1280,12 @@ data class ThreadInfo(
 
     /** It works, or an agent it started does. */
     val working: Boolean get() = running || (children?.running ?: 0) > 0
+
+    /** How long it has worked, after "Goal" while it works towards one. */
+    fun workedFor(now: Double): String {
+        val elapsed = Time.elapsed(updatedAt, now)
+        return if (goal?.state == ThreadGoal.State.Active) "Goal $elapsed" else elapsed
+    }
 
     /** Its agent ended its turn, and the agents it started work on. */
     val waitsOnAgents: Boolean get() = !running && (children?.running ?: 0) > 0
@@ -1369,6 +1377,7 @@ data class ThreadInfo(
                 forks = json.bool("forks"),
                 mergesInto = json.optionalString("merges_into"),
                 dialogs = json.objects("dialogs").map(::ScreenDialog),
+                goal = json.obj("goal_shown")?.let(ThreadGoal::of),
                 serverGroup = json.optionalString("server_group"),
             )
         }
@@ -1490,6 +1499,30 @@ enum class Ask(val raw: String) {
 
     companion object {
         fun of(raw: String): Ask? = entries.firstOrNull { it.raw == raw }
+    }
+}
+
+/** The goal a thread's agent works towards, in the core's words. */
+data class ThreadGoal(
+    val state: State,
+    val title: String,
+    /** The goal on one line, or why it can't be met. */
+    val text: String,
+    /** All of the goal, and what the last check found. */
+    val detail: String,
+    val action: String,
+    val actionHelp: String,
+) {
+    enum class State(val raw: String) { Active("active"), Met("met"), Failed("failed") }
+
+    companion object {
+        fun of(json: JSON): ThreadGoal? {
+            val state = State.entries.find { it.raw == json.string("state") } ?: return null
+            return ThreadGoal(
+                state, title = json.string("title"), text = json.string("text"), detail = json.string("detail"),
+                action = json.string("action"), actionHelp = json.string("action_help"),
+            )
+        }
     }
 }
 

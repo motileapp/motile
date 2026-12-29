@@ -130,8 +130,37 @@ pub struct Thread {
     /// which may be what it waits on, until they close.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dialogs: Vec<Dialog>,
+    /// What the agent works towards by itself, until it is met or cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<Goal>,
     /// The transcript's revision; a client whose copy is older has catching up to do.
     pub rev: u64,
+}
+
+/// A goal Claude Code was given with `/goal`: it goes on, turn after turn, until a check finds it met.
+/// One that ended stays until the thread's next turn, or until the user puts it away.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Goal {
+    pub text: String,
+    pub state: GoalState,
+    /// What the last check found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalState {
+    Active,
+    Met,
+    /// A check found that it can't be met.
+    Failed,
+}
+
+impl Goal {
+    pub fn is_active(&self) -> bool {
+        self.state == GoalState::Active
+    }
 }
 
 /// A move of a thread to another server that isn't done.
@@ -379,6 +408,8 @@ pub struct Bot {
     pub interruption: Option<Interruption>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dialogs: Vec<Dialog>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<Goal>,
     /// The start of its latest reply, once it has said anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest: Option<BotMessage>,
@@ -449,6 +480,7 @@ impl Bot {
             server_group: None,
             terminals: Vec::new(),
             dialogs: self.dialogs.clone(),
+            goal: self.goal.clone(),
             rev: self.rev,
         }
     }
@@ -942,6 +974,7 @@ impl GroupChat {
             server_group: None,
             terminals: Vec::new(),
             dialogs: self.dialogs.clone(),
+            goal: None,
             rev: self.rev,
         }
     }
@@ -1792,6 +1825,9 @@ pub struct ThreadChange {
     /// Takes back the move that waits for the turn to end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_here: bool,
+    /// Clears the goal, which stops the agent while it works towards it, or puts away one that ended.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear_goal: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

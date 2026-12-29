@@ -1870,6 +1870,7 @@ mod tests {
             server_group: None,
             terminals: Vec::new(),
             dialogs: Vec::new(),
+            goal: None,
             rev: 0,
         };
         let stored = StoredThread {

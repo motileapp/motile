@@ -76,6 +76,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0057_item_media.sql"),
     include_str!("../migrations/0058_forks.sql"),
     include_str!("../migrations/0059_highlights.sql"),
+    include_str!("../migrations/0060_goals.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -354,9 +355,9 @@ impl Store {
                                   interruption, agent_account, parent_thread, parent_tool, reports, snoozed_until,
                                   woke_at, started_by, working_position, parent_side, worktree_setup_due, parent_server,
                                   started_on, moved_to, moved_from, bot_id, group_id, worktree_last_branch, server_group,
-                                  last_run, forked_from, merging)
+                                  last_run, forked_from, merging, goal)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43)
+                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  title_source = excluded.title_source,
@@ -386,7 +387,8 @@ impl Store {
                  snoozed_until = excluded.snoozed_until,
                  woke_at = excluded.woke_at,
                  moved_to = excluded.moved_to,
-                 merging = excluded.merging",
+                 merging = excluded.merging,
+                 goal = excluded.goal",
             params![
                 thread.id,
                 thread.title,
@@ -431,6 +433,7 @@ impl Store {
                 thread.last_run.as_ref().and_then(|run| serde_json::to_string(run).ok()),
                 thread.forked_from.as_ref().and_then(|forked| serde_json::to_string(forked).ok()),
                 thread.merging.as_ref().and_then(|merging| serde_json::to_string(merging).ok()),
+                thread.goal.as_ref().and_then(|goal| serde_json::to_string(goal).ok()),
             ],
         )?;
         Ok(())
@@ -1311,7 +1314,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 (SELECT COUNT(*) FROM items
                  WHERE thread_id = t.id AND json_extract(payload, '$.type') = 'user'
                      AND json_extract(payload, '$.parent') IS NULL),
-                t.server_group, t.last_run, t.forked_from, t.merging
+                t.server_group, t.last_run, t.forked_from, t.merging, t.goal
          FROM threads t
          {filter}
          {tail}"
@@ -1325,6 +1328,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
         let last_run: Option<String> = row.get(45)?;
         let forked_from: Option<String> = row.get(46)?;
         let merging: Option<String> = row.get(47)?;
+        let goal: Option<String> = row.get(48)?;
         let change: i64 = row.get(26)?;
         let parent: Option<String> = row.get(27)?;
         let at = |index| -> rusqlite::Result<Option<ThreadAt>> {
@@ -1375,6 +1379,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 server_group: row.get(44)?,
                 terminals: Vec::new(),
                 dialogs: Vec::new(),
+                goal: goal.and_then(|json| serde_json::from_str(&json).ok()),
                 rev: rev as u64,
             },
             session_id: row.get(9)?,

@@ -132,6 +132,9 @@ fn apply(change: &ThreadChange, made_at: f64, now: f64, thread: &mut Thread) {
     if let Some(dismissed) = &change.dismissed_dialog {
         thread.dialogs.retain(|dialog| dialog.id != *dismissed);
     }
+    if change.clear_goal {
+        thread.goal = None;
+    }
     if change.keep_here {
         thread.moving.take_if(|moving| !moving.under_way);
     }

@@ -851,7 +851,7 @@ pub fn thread_status(thread: &ThreadInfo, read_only: bool, cx: &App) -> AnyEleme
                         .tooltip(tooltip(help)),
                 )
             })
-            .child(label(elapsed(thread.updated_at), c.process, symbol("circle-dashed")))
+            .child(label(thread.worked_for(), c.process, symbol("circle-dashed")))
             .into_any_element();
     }
     if let Some(stage) = thread.git_stage {

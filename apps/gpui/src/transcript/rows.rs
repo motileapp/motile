@@ -9,17 +9,18 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use motile_core::goals::GoalView;
 use motile_core::render::agents::AgentState;
 use motile_core::render::rows::{
     AgentRow, Bubble, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, NoteTone, Row,
     RowKind, StateCount, Tool,
 };
-use motile_protocol::wire::{Ask, ToolStatus};
+use motile_protocol::wire::{Ask, GoalState, ToolStatus};
 
 use super::columns::{self, CellText};
 use super::find::{self, Marks};
 use super::kit::{GrowthFade, RowButton, Shimmer, Sideways, TailLine, dashed_divider, dashed_outline};
-use super::model::RowModel;
+use super::model::{AboveGoal, RowModel};
 use super::prose::{self, CodeBox, ParaStyle, ProseBlock, TableCell, TextPara};
 use super::sender::{BotAvatar, SenderAvatar, agent_of};
 use super::tool_parts::{PartContext, tool_part};
@@ -49,7 +50,8 @@ const FOLD_RULE_GAP: f32 = 4.;
 const META_HEIGHT: f32 = 28.;
 /// Between the buttons under a message, side by side, and its time.
 const META_GAP: f32 = 4.;
-pub const TURN_END_HEIGHT: f32 = META_HEIGHT + 10.;
+const TURN_END_ROOM: f32 = 10.;
+pub const TURN_END_HEIGHT: f32 = META_HEIGHT + TURN_END_ROOM;
 /// From a bubble's sides to what it shows.
 pub(crate) const BUBBLE_PADDING: f32 = 16.;
 /// From a bubble's top and bottom to a box it shows.
@@ -3306,6 +3308,89 @@ fn working_words_in(line: Div, activity: &crate::models::Activity, cx: &App) -> 
         .into_any_element()
 }
 
+/// What the thread's agent works towards, at the end of its transcript: a line like a tool call's,
+/// which opens onto the whole goal, with the button that clears it after it.
+pub fn goal_line(goal: &GoalView, open: bool, above: AboveGoal, ctx: &RowContext, cx: &App) -> AnyElement {
+    let c = colors(cx);
+    let (symbol, tint) = match goal.state {
+        GoalState::Active => ("target", c.foreground),
+        GoalState::Met => ("circle-check", c.success),
+        GoalState::Failed => ("triangle-alert", c.warning),
+    };
+    let chat = is_chat(ctx, cx);
+    let inset = if chat { BUBBLE_PADDING } else { 0. };
+    let line = TOOL_ROW_HEIGHT - 2.;
+    let bleed = (line - 16.) / 2.;
+    let words = font(theme::UI_FONT, FontWeight::NORMAL, false);
+    let title = format!("{}  ", goal.title);
+    let runs = vec![run(title.len(), words.clone(), tint), run(goal.text.len(), words, c.muted_foreground)];
+    let view = ctx.view.clone();
+    let header = div()
+        .id("goal-header")
+        .min_w_0()
+        .h(px(line))
+        .pl(px(bleed))
+        .pr(px(5.5 + bleed - 7.))
+        .rounded(px(Radius::SM))
+        .hover(|header| header.bg(c.background_accent_larger))
+        .flex()
+        .items_center()
+        .child(icons::symbol(symbol, IconSize::Md).text_color(tint))
+        .child(
+            div()
+                .ml(px(TOOL_ICON_GAP))
+                .min_w_0()
+                .pr(px(4.))
+                .text_size(TextSize::Sm)
+                .overflow_hidden()
+                .child(TailLine::new(format!("{title}{}", goal.text), runs)),
+        )
+        .child(
+            div().ml(px(2.)).w(px(IconSize::Xs.side())).flex_none().flex().justify_center().child(
+                icons::symbol(if open { "chevron-down" } else { "chevron-right" }, IconSize::Xs)
+                    .text_color(c.muted_stronger_foreground),
+            ),
+        )
+        .on_click(move |_, _, cx| {
+            let _ = view.update(cx, |view, cx| view.toggle_goal(cx));
+        });
+    let (store, thread_id) = (ctx.store.clone(), ctx.thread_id.clone().unwrap_or_default());
+    let clear = RowButton::new("goal-clear", goal.action, goal.action_help)
+        .hover(c.background_accent_larger)
+        .height(line)
+        .on_click(move |_, _, cx| {
+            store.update(cx, |store, cx| {
+                store.clear_goal(&thread_id);
+                cx.notify();
+            })
+        });
+    let detail = open.then(|| {
+        let whole = div()
+            .text_size(TextSize::Sm)
+            .line_height(px(19.))
+            .text_color(c.muted_foreground)
+            .child(goal.detail.clone());
+        detail_box(inset, whole, cx)
+    });
+    div()
+        .when(chat && above == AboveGoal::Bare, |goal| goal.pt(px(CHAT_SPEAKER_GAP)))
+        .when(above == AboveGoal::TurnLine, |goal| goal.mt(px(-TURN_END_ROOM)))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .h(px(TOOL_ROW_HEIGHT))
+                .ml(px(inset - bleed))
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(header)
+                .child(clear),
+        )
+        .children(detail)
+        .into_any_element()
+}
+
 /// Where the thread went on with another agent or account: a line across, broken by the model it
 /// left and the one it went on with.
 fn handoff_row(
@@ -3808,6 +3893,7 @@ mod tests {
                 pick: None,
                 forks: false,
                 merges_into: None,
+                goal_shown: None,
             };
             let store = cx.update(|cx| {
                 cx.new(|cx| {

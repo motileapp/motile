@@ -151,13 +151,16 @@ class GestureTests {
 
     private fun swipeLeft() = device.swipe(device.displayWidth * 9 / 10, swipeY, device.displayWidth / 10, swipeY, 20)
 
-    /** Types in the field that has the keyboard, as its keys would, again if it lost some while the keyboard came in. */
-    private fun type(text: String) {
+    /**
+     * Types in the field that has the keyboard, as its keys would, again if it lost some while the keyboard came in.
+     * The field then ends with what is [shown]: all of it but a skill's name, which is a chip.
+     */
+    private fun type(text: String, shown: String = text) {
         val field = By.clazz("android.widget.EditText").focused(true)
         assertTrue(waitForKeyboard(true))
         repeat(3) {
             device.executeShellCommand("input text ${text.replace(" ", "%s")}")
-            if (within(5_000) { device.findObject(field)?.text.equals(text, ignoreCase = true) }) return
+            if (within(5_000) { device.findObject(field)?.text?.endsWith(shown, ignoreCase = true) == true }) return
             device.findObject(field)?.clear()
         }
         fail("$text isn't typed")
@@ -645,6 +648,32 @@ class GestureTests {
             assertTrue(gone(By.desc("Stop"), 10_000))
         } finally {
             device.pressBack()
+            deleteThread("Look Over greet.py")
+        }
+    }
+
+    @Test
+    fun aTapOnTheGoalOpensAllOfItAndClearStopsTheAgent() {
+        val goal = By.descStartsWith("Pursuing goal")
+        val reason = By.textContains("test_greet still fails")
+        try {
+            openSidebar()
+            press(newThread)
+            assertTrue(gone(newThread))
+            press(By.clazz("android.widget.EditText"))
+            type("\$goal look over greet.py slowly until I stop you", shown = " look over greet.py slowly until I stop you")
+            press(By.desc("Send"))
+            assertTrue(shown(By.desc("Stop"), 5_000))
+            device.pressBack()
+            assertTrue(waitForKeyboard(false))
+            assertTrue(shown(By.desc(Pattern.compile("Pursuing goal.*test_greet still fails.*", Pattern.DOTALL)), 10_000))
+            assertFalse(device.hasObject(reason))
+            press(goal)
+            assertTrue(shown(reason))
+            press(By.text("Clear"))
+            assertTrue(gone(goal, 10_000))
+            assertTrue(gone(By.desc("Stop"), 10_000))
+        } finally {
             deleteThread("Look Over greet.py")
         }
     }

@@ -128,6 +128,7 @@ mod tests {
             out_of_reach: false,
             forks: false,
             merges_into: None,
+            goal_shown: None,
             asleep: None,
         }
     }

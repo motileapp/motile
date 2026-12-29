@@ -3617,6 +3617,9 @@ class AppStore(private val context: Context) {
         }
     }
 
+    /** Clears the thread's goal, which stops its agent while it works towards it, or puts away one that ended. */
+    fun clearGoal(thread: ThreadInfo) = update(thread, mapOf("clear_goal" to true)) { it.copy(goal = null) }
+
     /** Takes back the move that waits for the thread's turn to end. */
     fun keepHere(thread: ThreadInfo) = update(thread, mapOf("keep_here" to true)) { it.copy(moving = null) }
 

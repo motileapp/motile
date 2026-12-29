@@ -16,6 +16,7 @@ use rmcp::model::{CallToolRequestParams, CallToolResponse};
 use super::routines::Pending;
 use super::{Hub, Live, Slot, checked, checked_model, new_id};
 use crate::activity::Tally;
+use crate::agents::Prompt;
 use crate::agents::environment::Environment;
 use crate::bot_memory::{self, Author};
 use crate::bots::{self, BotBrief, BotRecord};
@@ -195,6 +196,7 @@ impl Hub {
             server_group: None,
             terminals: Vec::new(),
             dialogs: Vec::new(),
+            goal: None,
             rev: 0,
         };
         let stored = StoredThread {
@@ -234,7 +236,7 @@ impl Hub {
         self.lock_threads().insert(state.record.chat_id.clone(), slot);
         self.lock_bots().insert(id.clone(), state);
         self.follow_memory_folders(&[]);
-        self.start_turn(&mut live, bots::greeting_prompt(&name))?;
+        self.start_turn(&mut live, bots::greeting_prompt(&name).into())?;
         let bot = self.lock_bots().get(&id).map(|state| state.bot.clone());
         bot.context("The bot was deleted as it was made.")
     }
@@ -765,7 +767,7 @@ impl Hub {
             done: false,
         });
         live.tally = Some(Tally::new(TurnStarter::Server, None, now()));
-        if let Err(error) = self.start_turn(live, bots::SAVE_MEMORY_PROMPT.to_string()) {
+        if let Err(error) = self.start_turn(live, bots::SAVE_MEMORY_PROMPT.into()) {
             live.quiet = None;
             tracing::error!(thread_id = live.stored.thread.id, "couldn't have a bot save its memory: {error:#}");
         }
@@ -792,9 +794,14 @@ impl Live {
     /// The prompt of a turn of the bot that starts now, after what changed of its memory since its
     /// session last saw it, when the session `resumes`; and the turn, to hand to `begin_memory_turn`
     /// once the agent was given the prompt. Keeps what changed on disk meanwhile.
-    pub(super) fn memory_prompt(&mut self, store: &Store, prompt: &str, resumes: bool) -> (String, Option<MemoryTurn>) {
-        let Some(memory) = self.memory.clone() else { return (prompt.to_string(), None) };
-        let command = prompt.starts_with('/');
+    pub(super) fn memory_prompt(
+        &mut self,
+        store: &Store,
+        prompt: Prompt,
+        resumes: bool,
+    ) -> (Prompt, Option<MemoryTurn>) {
+        let Some(memory) = self.memory.clone() else { return (prompt, None) };
+        let command = prompt.stands_alone(self.stored.thread.agent);
         let thread_id = self.stored.thread.id.clone();
         let seen =
             store.session(&thread_id, &memory.continuation).ok().flatten().and_then(|session| session.memory_seen);
@@ -803,13 +810,13 @@ impl Live {
             Ok(prepared) => prepared,
             Err(error) => {
                 tracing::warn!(thread_id, "couldn't read a bot's memory: {error:#}");
-                return (prompt.to_string(), Some(MemoryTurn { offered: None }));
+                return (prompt, Some(MemoryTurn { offered: None }));
             }
         };
         let turn = MemoryTurn { offered: (!command).then_some(prepared.latest) };
         match prepared.note {
-            Some(note) => (format!("{note}\n\n{prompt}"), Some(turn)),
-            None => (prompt.to_string(), Some(turn)),
+            Some(note) => (prompt.after_note(&note), Some(turn)),
+            None => (prompt, Some(turn)),
         }
     }
 
@@ -822,9 +829,9 @@ impl Live {
 
     /// The prompt, with what changed of the memory, for a turn the agent is given now unless one
     /// still runs, whose end is told apart from this one's.
-    pub(super) fn give_memory(&mut self, store: &Store, prompt: &str) -> (String, Option<MemoryTurn>) {
+    pub(super) fn give_memory(&mut self, store: &Store, prompt: Prompt) -> (Prompt, Option<MemoryTurn>) {
         if self.memory_turn.is_some() {
-            return (prompt.to_string(), None);
+            return (prompt, None);
         }
         self.memory_prompt(store, prompt, true)
     }
@@ -930,6 +937,7 @@ fn bot_of(
         last_run: chat.last_run.clone(),
         interruption: chat.interruption,
         dialogs: chat.dialogs.clone(),
+        goal: chat.goal.clone(),
         latest,
         rev: chat.rev,
         routines: routines.iter().map(|record| record.routine.clone()).collect(),

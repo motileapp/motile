@@ -24,11 +24,20 @@ struct TranscriptRepresentable {
     /// The thread the transcript's queued messages and side chats are of, when it isn't the open one.
     private var besideThread: String? { sideChat?.threadID }
 
+    /// The goal of the thread whose transcript it is. One whose server is out of reach can't be cleared.
+    private var goal: ThreadGoal? {
+        guard !ofAgent, page == nil else { return nil }
+        let thread = sideChat.map { store.anyThread($0.threadID) } ?? store.selectedThread
+        return thread?.outOfReach == false ? thread?.goal : nil
+    }
+
     private func make(_ coordinator: Coordinator) -> TranscriptView {
         let view = TranscriptView()
         let (store, model, besideThread) = (store, model, besideThread)
         view.startedBy = ofThread ? store.parentThread?.id : nil
         view.contextFrom = sideChat.map { store.anyThread($0.parentID)?.title ?? "the thread" }
+        view.goal = goal
+        view.onClearGoal = { model.threadID.flatMap(store.anyThread).map(store.clearGoal(of:)) }
         view.inPanel = sideChat != nil || inPanel
         view.startsAtTop = page != nil
         view.chat = ofThread && store.selectedChat
@@ -178,6 +187,7 @@ struct TranscriptRepresentable {
     private func update(_ view: TranscriptView) {
         view.startedBy = ofThread ? store.parentThread?.id : nil
         view.contextFrom = sideChat.map { store.anyThread($0.parentID)?.title ?? "the thread" }
+        view.goal = goal
         view.inPanel = sideChat != nil || inPanel
         view.chat = ofThread && store.selectedChat
         view.facesColumn = facesColumn

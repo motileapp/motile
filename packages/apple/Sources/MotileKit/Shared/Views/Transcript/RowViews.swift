@@ -1543,16 +1543,16 @@ final class ToolRowView: RowView {
 
     /// The header reaches past the row's sides by as much room as its icon has above it, so
     /// that what it lights up stands out while the icon lines up with the text.
-    private static let line = rowHeight - 2
-    private static let bleed = (line - iconSide) / 2
-    private static let iconSize = IconSize.md
-    private static let iconSide = PlatformImage.symbolSide(iconSize)
+    static let line = rowHeight - 2
+    static let bleed = (line - iconSide) / 2
+    static let iconSize = IconSize.md
+    static let iconSide = PlatformImage.symbolSide(iconSize)
     /// Where the title starts, after the icon.
-    private static let titleX = iconSide + 8
-    private static let chevronSide = PlatformImage.symbolSide(.xs)
+    static let titleX = iconSide + 8
+    static let chevronSide = PlatformImage.symbolSide(.xs)
     private let header = FlippedView()
     private let highlight = SurfaceView()
-    private static let titleFont = PlatformFont.ui(.sm)
+    static let titleFont = PlatformFont.ui(.sm)
 
     private let icon = SymbolView(tint: Theme.mutedStrongerForeground)
     private let title = TextLabel(font: ToolRowView.titleFont, color: Theme.mutedStrongerForeground)
@@ -2174,7 +2174,8 @@ final class ChangesRowView: RowView {
 
 /// Closes a turn: ways to copy the reply, answer it and fork the thread after it, and when it ended.
 final class TurnEndRowView: RowView {
-    static let height = MessageMeta.height + 10
+    static let roomBelow: CGFloat = 10
+    static let height = MessageMeta.height + roomBelow
 
     private let meta = MessageMeta(trailing: false, tooltip: "Copy reply")
 

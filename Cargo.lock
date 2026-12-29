@@ -3211,6 +3211,7 @@ dependencies = [
  "jiff",
  "libc",
  "lru",
+ "memchr",
  "motile-core",
  "motile-openui",
  "motile-protocol",

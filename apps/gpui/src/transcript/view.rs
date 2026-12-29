@@ -13,6 +13,7 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::{Command, Lit};
+use motile_core::goals::GoalView;
 
 use motile_core::render::rows::{ChipMember, RowKind};
 use motile_protocol::wire::ToolStatus;
@@ -546,6 +547,18 @@ impl TranscriptView {
             self.leave(row_id, cx);
         }
         self.measure_again(row_id, cx);
+    }
+
+    /// The goal of the thread whose transcript it is. One whose server is out of reach can't be cleared.
+    fn shown_goal(&self, cx: &App) -> Option<GoalView> {
+        let thread_id = self.model.read(cx).thread_id.clone()?;
+        let thread = self.store.read(cx).threads.get(&thread_id).filter(|thread| !thread.out_of_reach)?;
+        thread.goal_shown.clone()
+    }
+
+    pub fn toggle_goal(&mut self, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, _| model.toggle_goal());
+        cx.notify();
     }
 
     /// Opens or closes a part of an open tool row, such as a long command.
@@ -1114,7 +1127,14 @@ impl Render for TranscriptView {
             true => None,
             false => self.store.read(cx).parent_thread().map(|thread| thread.id.clone()),
         };
-        self.model.update(cx, |model, _| model.set_started_by(started_by));
+        let goal = match self.agent {
+            true => None,
+            false => self.shown_goal(cx),
+        };
+        self.model.update(cx, |model, _| {
+            model.set_started_by(started_by);
+            model.set_goal(goal);
+        });
         self.show_bottom_inset(cx);
         self.show_find_cover(cx);
         let column = theme::CONTENT_WIDTH;
@@ -1129,6 +1149,11 @@ impl Render for TranscriptView {
         let pending = model.pending.clone();
         let activity = model.activity.clone();
         let started_by = model.started_by.clone();
+        let goal = model.goal.clone();
+        let goal_open = model.goal_open;
+        let above_goal = model.above_goal(
+            model.items.iter().rposition(|item| *item == Item::Goal).and_then(|at| model.items.get(at - 1)),
+        );
         let fresh = Rc::new(model.fresh_rows());
         let grown = Rc::new(model.grown_rows());
         let removed = self.store.read(cx).open_thread_removed();
@@ -1303,6 +1328,10 @@ impl Render for TranscriptView {
                 }
                 Item::StartedBy(end) => match &started_by {
                     Some(parent) => (rows::started_by(*end, parent, &ctx, cx), None),
+                    None => (div().into_any_element(), None),
+                },
+                Item::Goal => match &goal {
+                    Some(goal) => (rows::goal_line(goal, goal_open, above_goal, &ctx, cx), None),
                     None => (div().into_any_element(), None),
                 },
                 Item::Pending(index) => match pending.get(*index) {

@@ -24,6 +24,11 @@ reply made up on the spot instead:
   before each of the two and waits for the answer on stdin. Its reply ends with what it was told
   while it worked.
 - "which color": a turn that asks the user a question and goes on with the answer.
+- "/goal <text>": sets the session's goal and works towards it until a check finds it met: the first
+  finds a test that fails, which it fixes. "never" in the goal has the check find that it can't be met,
+  and "until I stop you" has every check find it not met, a step every FAKE_AGENT_CHILD_STEP seconds.
+  "/goal clear" clears it. Claude Code keeps a goal in its session's file, across `--resume` and
+  `--fork-session`, and so does this, in `CLAUDE_CONFIG_DIR` or the home folder a test gives it.
 - "/compact": compacts the conversation as Claude Code does, from 21,438 tokens to 2,856; Codex
   compacts when asked with `thread/compact/start`.
 - "ask a few questions": a turn that asks three questions at once, one with a recommended option and
@@ -226,6 +231,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import sqlite3
 import struct
 import subprocess
@@ -587,7 +593,9 @@ MADE_UP_SKILLS = [
 
 def claude_commands():
     builtin = [{"name": "compact", "description": "Free up context by summarizing the conversation so far",
-                "argumentHint": "", "builtin": True}]
+                "argumentHint": "", "builtin": True},
+               {"name": "goal", "description": "Set a goal that Claude keeps working towards until it is met",
+                "argumentHint": "[<condition> | clear]", "builtin": True}]
     project = [(name, description, "project") for name, description in described(os.path.join(".claude", "skills"))]
     skills = [{"name": name, "description": f"{description} ({source})", "argumentHint": ""}
               for name, description, source in project + MADE_UP_SKILLS]
@@ -819,11 +827,77 @@ def emit(event, pause=0.0):
         time.sleep(pause)
 
 
+GOAL = re.compile(r"/goal(?:\s+(.*))?", re.S)
+
+
+def goal_command(message):
+    """What follows `/goal` in a message that runs it, which its last block does."""
+    content = message["message"]["content"]
+    command = GOAL.fullmatch(content if isinstance(content, str) else content[-1].get("text", ""))
+    return (command.group(1) or "").strip() if command else None
+
+
+def goals_file(session):
+    """The session's file, where Claude Code notes its goals. None where that would be the user's own."""
+    folder = os.environ.get("CLAUDE_CONFIG_DIR") or (sessions_file and os.path.join(os.path.expanduser("~"), ".claude"))
+    if not folder or not session:
+        return None
+    return os.path.join(folder, "projects", re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()), f"{session}.jsonl")
+
+
+def note_goal(goal, met, **more):
+    path = goals_file(SESSION)
+    if not path:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    status = {"type": "goal_status", "met": met, "condition": goal, **more}
+    with open(path, "a") as f:
+        f.write(json.dumps({"type": "attachment", "attachment": status}, separators=(",", ":")) + "\n")
+
+
+def session_goal():
+    """The goal the session works towards."""
+    path = goals_file(SESSION)
+    if not path or not os.path.exists(path):
+        return None
+    with open(path) as f:
+        last = json.loads(f.read().splitlines()[-1])["attachment"]
+    return None if last["met"] or last.get("failed") else last["condition"]
+
+
+# The message that runs `/goal`, until its turn is over.
+goal_message = [None]
+
+
+def run_goal_command(message, asked):
+    """Sets the goal, clears it or says what it is, which Claude Code says itself before it repeats
+    the message."""
+    global SESSION
+    SESSION = SESSION or str(uuid.uuid4())
+    goal_message[0] = message
+    current = session_goal()
+    said = f"Goal set: {asked}"
+    if asked == "clear":
+        said = f"Goal cleared: {current}" if current else "No goal set"
+        if current:
+            note_goal(current, True, sentinel=True)
+    elif asked:
+        note_goal(asked, False, sentinel=True)
+    else:
+        said = f"Goal active: {current}" if current else "No goal set. Usage: `/goal <condition>`"
+    emit({"type": "system", "subtype": "init", "session_id": SESSION, "model": MODEL})
+    emit({"type": "assistant", "local_command_run": {"command": "goal", "args": asked},
+          "message": {"id": str(uuid.uuid4()), "model": "<synthetic>", "content": [{"type": "text", "text": said}]}})
+
+
 def take(message):
     """Repeats a prompt read from stdin, as `--replay-user-messages` does, and returns its text."""
     content = message["message"]["content"]
     record(content, prompts_file)
     started(message)
+    asked = goal_command(message)
+    if asked is not None:
+        run_goal_command(message, asked)
     emit(dict(message, isReplay=True))
     return text_of(content)
 
@@ -934,6 +1008,8 @@ if not APP_SERVER:
             error = f"No message found with message.uuid of: {at}"
             emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": [error]})
             sys.exit(1)
+        if resumed and goals_file(resumed) and os.path.exists(goals_file(resumed)):
+            shutil.copy(goals_file(resumed), goals_file(SESSION))
 MODEL = argument("--model") or "claude-opus-5-5"
 prompt = "" if APP_SERVER else read_prompt()
 
@@ -3714,6 +3790,47 @@ def compact():
           "permission_denials": [], "terminal_reason": "completed"})
 
 
+def work_towards_the_goal(asked):
+    """A turn that ends once a check finds the goal met, or that it can't be."""
+    turn = Turn(SESSION)
+    turn.text("I'll look at where it stands.")
+
+    def check(reason):
+        note_goal(asked, False, reason=reason)
+        said = f"Stop hook feedback:\n[{asked}]: {reason}"
+        emit({"type": "user", "uuid": str(uuid.uuid4()), "goal_not_met": True,
+              "message": {"role": "user", "content": [{"type": "text", "text": said}]}})
+
+    failing = "test_greet still fails, so the tests don't all pass yet."
+    while "until i stop you" in asked.lower():
+        check(failing)
+        turn.tool("Bash", {"command": "python -m pytest"}, "1 failed, 11 passed", seconds=CHILD_STEP)
+        turn.text("One test still fails.")
+    impossible = "never" in asked.lower()
+    if not impossible:
+        check(failing)
+        turn.tool("Bash", {"command": "python -m pytest"}, "12 passed in 0.31s")
+        turn.text("All twelve tests pass now.")
+    turn.done()
+    # Claude Code notes how the goal ended beside its answer, and says nothing of it.
+    time.sleep(0.2)
+    if impossible:
+        return note_goal(asked, False, failed=True, reason="Nothing the agent does can bring this about.")
+    note_goal(asked, True, reason="The last run says that all 12 tests pass.")
+
+
+def answer_goal_command():
+    """Works towards the goal just set. Of the others, all was said as the message was taken."""
+    message, goal_message[0] = goal_message[0], None
+    asked = goal_command(message)
+    if asked and asked != "clear":
+        return work_towards_the_goal(asked)
+    emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": 0, "result": "", "local_command": "goal",
+          "permission_denials": [], "terminal_reason": "completed"})
+    if message.get("uuid"):
+        emit({"type": "command_lifecycle", "command_uuid": message["uuid"], "state": "completed"})
+
+
 def answer(prompt):
     prompt_now[0] = prompt
     refusal, gateway_refusal[0] = gateway_refusal[0], None
@@ -3723,6 +3840,8 @@ def answer(prompt):
         return refused_signed_out()
     if prompt.strip() == "/compact":
         return compact()
+    if goal_message[0]:
+        return answer_goal_command()
     # Who wrote with ask_bot or message_agent comes as the message's context, which is no form's.
     prompt = prompt_now[0] = re.sub(r'\ncontext and form values = \{[^\n]*"your_reply"[^\n]*\}', "", prompt)
     said = message_of(prompt).lower()

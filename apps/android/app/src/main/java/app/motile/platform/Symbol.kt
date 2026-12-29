@@ -226,6 +226,7 @@ enum class Symbol(val character: String?) {
     Sun("\uE178"),
     SunMoon("\uE2B2"),
     Tablet("\uE17E"),
+    Target("\uE180"),
     Terminal("\uE181"),
     TextSearch("\uE5AD"),
     Ticket("\uE20F"),

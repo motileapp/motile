@@ -27,11 +27,11 @@ use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
     BotColor, BotFace, BotFile, BotShape, CONTINUE_PROMPT, Change, CheckStatus, ClientForm, ClientInfo, ClientKind,
     ComputerUse, ComputerUseState, ContextUsed, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind,
-    EveryServerSetting, FileKind, ForkPoint, GitAction, GitHubState, GitStage, GitStatus, GroupChat, Highlight,
-    HighlightAt, Interruption, Item, ItemKind, LimitWindow, LineComment, MemoryVersion, MergeMethod, Mergeable,
-    Message, MissedRuns, Moving, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference, Preferences,
-    Project, ProviderSignIn, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued,
-    ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunSettings, RunState,
+    EveryServerSetting, FileKind, ForkPoint, GitAction, GitHubState, GitStage, GitStatus, Goal, GoalState, GroupChat,
+    Highlight, HighlightAt, Interruption, Item, ItemKind, LimitWindow, LineComment, MemoryVersion, MergeMethod,
+    Mergeable, Message, MissedRuns, Moving, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference,
+    Preferences, Project, ProviderSignIn, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState,
+    Queued, ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunSettings, RunState,
     ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention, SkillSource, Thread, ThreadChange,
     Tokens, ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable,
     WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
@@ -850,6 +850,7 @@ async fn a_message_starts_the_skills_the_agent_lists_in_the_project() {
         claude.skills,
         [
             skill("compact", "Free up context by summarizing the conversation so far", SkillSource::System),
+            skill("goal", "Set a goal that Claude keeps working towards until it is met", SkillSource::System),
             skill("ship-it", "Commit and open a pull request", SkillSource::Project),
             skill("review", "Review the changes on this branch for bugs", SkillSource::Personal),
             skill("pdf", "Read, fill in and make PDF files", SkillSource::Plugin),
@@ -1063,6 +1064,103 @@ async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
         let transcript = turn(&connection, &thread_id, "Use an f-string in greet.py").await;
         assert_eq!(transcript.compactions(), [(before, next)], "{agent:?}: the next request says what it left");
     }
+}
+
+/// What Claude Code was given, prompt by prompt: the text of each block.
+fn recorded_blocks(harness: &Harness) -> Vec<Vec<String>> {
+    let recorded = std::fs::read_to_string(harness.dir.path().join("prompts.txt")).unwrap_or_default();
+    let prompts = recorded.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+    let texts = |prompt: serde_json::Value| match prompt {
+        serde_json::Value::String(text) => vec![text],
+        blocks => blocks.as_array().unwrap().iter().map(|block| block["text"].as_str().unwrap().to_string()).collect(),
+    };
+    prompts.map(texts).collect()
+}
+
+#[tokio::test]
+async fn a_goal_is_the_user_s_words_alone_and_shows_as_the_threads_until_the_message_after_it_is_met() {
+    let harness = Harness::with_sessions("fixtures/edit-and-run.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let goal = "every test passes, says model:codex/gpt-6-luna";
+    let thread_id = send(&connection, None, new_thread, &format!("$goal {goal}")).await;
+
+    let working = thread_where(&mut list, |thread| thread.goal.is_some()).await;
+    assert_eq!(working.goal, Some(Goal { text: goal.into(), state: GoalState::Active, reason: None }));
+    let checked =
+        thread_where(&mut list, |thread| thread.goal.as_ref().is_some_and(|goal| goal.reason.is_some())).await;
+    assert_eq!(checked.goal.unwrap().reason.unwrap(), "test_greet still fails, so the tests don't all pass yet.");
+    let met = thread_where(&mut list, |thread| thread.goal.as_ref().is_some_and(|goal| !goal.is_active())).await;
+    let reason = Some("The last run says that all 12 tests pass.".to_string());
+    assert_eq!(met.goal, Some(Goal { text: goal.into(), state: GoalState::Met, reason }));
+
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.texts(), ["I'll look at where it stands.", "All twelve tests pass now."]);
+    let given = recorded_blocks(&harness).pop().unwrap();
+    assert_eq!(given.last().unwrap(), &format!("/goal {goal}"));
+    assert!(given[..given.len() - 1].concat().contains("names a model"), "{given:?}");
+
+    turn(&connection, &thread_id, "Use an f-string in greet.py").await;
+    assert_eq!(thread_now(&connection, &thread_id).await.goal, None);
+    let blocks = recorded_blocks(&harness);
+    assert_eq!(blocks.len(), 2, "a goal that ended isn't cleared again: {blocks:?}");
+}
+
+#[tokio::test]
+async fn clearing_a_goal_stops_the_agent_and_clears_it_in_its_session_with_the_next_message() {
+    let harness = Harness::with_sessions("fixtures/edit-and-run.jsonl", &[("FAKE_AGENT_CHILD_STEP", "0.1")]).await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "$goal go on until I stop you").await;
+    thread_where(&mut list, |thread| thread.goal.as_ref().is_some_and(|goal| goal.reason.is_some())).await;
+
+    let clear = ThreadChange { clear_goal: true, ..Default::default() };
+    assert_eq!(update(&connection, &thread_id, clear.clone()).await, Message::Ok);
+    assert_eq!(thread_now(&connection, &thread_id).await.goal, None);
+    finished_transcript(&connection, &thread_id).await;
+
+    let transcript = turn(&connection, &thread_id, "Use an f-string in greet.py").await;
+    assert!(!transcript.texts().iter().any(|text| text.starts_with("Goal")), "{:?}", transcript.texts());
+    assert_eq!(transcript.user_texts().len(), 2);
+    let given: Vec<String> = recorded_blocks(&harness).into_iter().map(|blocks| blocks.join("\n")).collect();
+    assert_eq!(given[1], "/goal clear");
+    assert!(given[2].ends_with("Use an f-string in greet.py"), "{given:?}");
+    turn(&connection, &thread_id, "Use an f-string in greet.py").await;
+    assert_eq!(recorded_blocks(&harness).len(), 4, "it is cleared once");
+
+    turn(&connection, &thread_id, "$goal what never happens").await;
+    let failed = thread_where(&mut list, |thread| thread.goal.as_ref().is_some_and(|goal| !goal.is_active())).await;
+    assert_eq!(failed.goal.unwrap().state, GoalState::Failed);
+    assert_eq!(update(&connection, &thread_id, clear).await, Message::Ok);
+    assert_eq!(thread_now(&connection, &thread_id).await.goal, None);
+}
+
+#[tokio::test]
+async fn a_goal_outlives_a_stop_and_stays_the_threads_own_when_it_is_forked() {
+    let harness = Harness::with_sessions("fixtures/edit-and-run.jsonl", &[("FAKE_AGENT_CHILD_STEP", "0.1")]).await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "Use an f-string in greet.py").await;
+    finished_transcript(&connection, &thread_id).await;
+    send(&connection, Some(thread_id.clone()), None, "$goal go on until I stop you").await;
+    thread_where(&mut list, |thread| thread.goal.as_ref().is_some_and(|goal| goal.reason.is_some())).await;
+    assert_eq!(connection.request(&Request::Stop { thread_id: thread_id.clone() }).await.unwrap(), Message::Ok);
+    finished_transcript(&connection, &thread_id).await;
+    assert!(thread_now(&connection, &thread_id).await.goal.is_some_and(|goal| goal.is_active()));
+
+    let forked = fork(&connection, &thread_id, None).await;
+    let transcript = turn(&connection, &forked, "Use an f-string in greet.py").await;
+    assert!(!transcript.texts().iter().any(|text| text.starts_with("Goal cleared")), "{:?}", transcript.texts());
+    assert_eq!(thread_now(&connection, &forked).await.goal, None);
+    let given = recorded_blocks(&harness);
+    assert_eq!(given[given.len() - 2], ["/goal clear"]);
+    assert!(thread_now(&connection, &thread_id).await.goal.is_some_and(|goal| goal.is_active()));
 }
 
 #[tokio::test]
