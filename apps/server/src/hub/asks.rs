@@ -338,7 +338,7 @@ impl Hub {
     }
 
     /// The bot asks as itself, with its face; another agent as the agent of its thread.
-    async fn asker_actor(&self, caller: &Caller) -> Actor {
+    pub(super) async fn asker_actor(&self, caller: &Caller) -> Actor {
         let remote = caller.remote.as_ref().and_then(|(_, remote)| remote.bot.clone());
         let bot = remote.map(|bot| (bot.id, bot.name, bot.face));
         let bot = bot.or_else(|| self.caller_bot(caller).map(|bot| (bot.id, bot.name, bot.face)));

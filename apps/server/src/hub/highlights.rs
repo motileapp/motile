@@ -24,7 +24,7 @@ const CALL_WITHIN: Duration = Duration::from_secs(3);
 const LOOK_EVERY: Duration = Duration::from_millis(25);
 /// How many places an agent is told of when what it quotes is in several.
 const MOST_TOLD: usize = 8;
-const GONE: &str = "That thread is no longer on your server.";
+const GONE: &str = "That thread is no longer on its server.";
 /// The caller's own thread, as `list_highlights` takes it.
 const CURRENT: &str = "current";
 const PASSAGE_CHARS: usize = 2000;
@@ -112,18 +112,27 @@ impl Hub {
         live.remove_highlight(&self.store, item_id, id)
     }
 
-    /// Highlights a passage for the agent of the thread `caller`: of a message that is there, or of
-    /// one it goes on to write in its turn.
-    pub async fn highlight_for_user(&self, caller: &str, request: HighlightForUser) -> anyhow::Result<Value> {
-        let HighlightForUser { start, end, within, thread_id, item_id, nth } = request;
+    /// Highlights a passage for the caller: of a message that is there, or of one it goes on to
+    /// write in its turn. An agent of another server names a thread of this one.
+    pub async fn highlight_for_user(&self, caller: &Caller, request: HighlightForUser) -> anyhow::Result<Value> {
+        let HighlightForUser { start, end, within, thread_id, item_id, nth, .. } = request;
         let end = end.filter(|end| !end.trim().is_empty());
         if start.trim().is_empty() {
             bail!("Give the passage's first words in `start`.");
         }
         let thread_id = thread_id.filter(|id| !id.trim().is_empty());
-        let target = thread_id.map(|id| self.readable_thread(&Caller::local(caller), &id)).transpose()?;
-        let target = target.unwrap_or_else(|| caller.to_string());
         let passage = Passage { start, end, nth };
+        if caller.remote.is_some() {
+            if within == Some(Where::Upcoming) {
+                bail!("What you write next is in your own thread. Leave out `server` to highlight it.");
+            }
+            let thread_id = thread_id.context("Name the thread on that server in `thread_id`.")?;
+            let target = self.readable_thread(caller, &thread_id)?;
+            return self.highlight_sent(&target, item_id, passage, self.asker_actor(caller).await).await;
+        }
+        let target = thread_id.map(|id| self.readable_thread(caller, &id)).transpose()?;
+        let caller = caller.thread_id.as_str();
+        let target = target.unwrap_or_else(|| caller.to_string());
         self.wait_for_highlight_call(caller, &passage.start).await?;
         let mut live = self.live_or(caller, GONE).await?;
         let by = live.highlighter(&self.store)?;
@@ -141,15 +150,26 @@ impl Hub {
             }));
         }
         drop(live);
-        let mut live = self.live_or(&target, GONE).await?;
+        self.highlight_sent(&target, item_id, passage, by).await
+    }
+
+    /// Highlights a passage of a message that is in the thread.
+    async fn highlight_sent(
+        &self,
+        thread_id: &str,
+        item_id: Option<String>,
+        passage: Passage,
+        by: Actor,
+    ) -> anyhow::Result<Value> {
+        let mut live = self.live_or(thread_id, GONE).await?;
         live.flush(&self.store)?;
         let writing = live.writing.clone();
         drop(live);
         let _turn = self.thread_reads.acquire().await?;
-        let (store, thread) = (self.store.clone(), target.clone());
+        let (store, thread) = (self.store.clone(), thread_id.to_string());
         let found = tokio::task::spawn_blocking(move || find(&store, &thread, item_id, writing, &passage)).await??;
         let (item, highlight) = found.highlight(by);
-        let words = self.live_or(&target, GONE).await?.highlight_words(&self.store, &item, highlight)?;
+        let words = self.live_or(thread_id, GONE).await?.highlight_words(&self.store, &item, highlight)?;
         Ok(json!({ "status": "highlighted", "item_id": item.id, "passage": words }))
     }
 

@@ -10887,6 +10887,40 @@ async fn an_agent_starts_an_agent_on_a_linked_server_and_waits_for_its_reply() {
 }
 
 #[tokio::test]
+async fn an_agent_highlights_a_message_in_a_thread_of_a_linked_server() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let there = workshop.connect().await;
+    let new_thread = new_thread_in(&project_of(&workshop, &there).await, AgentAccess::Full);
+    let target = send(&there, None, new_thread, "The launch is on Friday, tell nobody").await;
+    finished_transcript(&there, &target).await;
+    let own = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Say hello").await;
+    finished_transcript(&connection, &own).await;
+
+    let asked = json!({"server": "workshop", "thread_id": target, "start": "The launch", "end": "Friday"});
+    let answer = highlight_with(&connection, &own, asked).await;
+    assert_eq!((&answer["status"], &answer["passage"]), (&json!("highlighted"), &json!("The launch is on Friday")));
+    let kept = highlights_of(&there, &target).await;
+    let [(item_id, highlight)] = &kept[..] else { panic!("one highlight is kept: {kept:?}") };
+    assert_eq!(json!(item_id), answer["item_id"]);
+    let Actor::Agent { thread_id: by, server, .. } = &highlight.by else { panic!("{:?}", highlight.by) };
+    assert_eq!((by, server), (&own, &Some(studio.key())), "it is the agent's of the other server");
+
+    let unnamed = json!({"server": "workshop", "start": "The launch"});
+    let answer = highlight_with(&connection, &own, unnamed).await;
+    assert!(answer["error"].as_str().unwrap().contains("thread_id"), "{answer}");
+    let upcoming = json!({"server": "workshop", "thread_id": target, "start": "The launch", "where": "upcoming"});
+    let answer = highlight_with(&connection, &own, upcoming).await;
+    assert!(answer["error"].as_str().unwrap().contains("your own thread"), "{answer}");
+
+    let bot = create_bot(&connection, "Juniper").await;
+    let asked = json!({"thread_id": target, "start": "tell nobody"});
+    studio.hub.forward_tool(&bot.chat_id, &workshop.key(), "highlight_for_user", asked).await.unwrap();
+    let kept = highlights_of(&there, &target).await;
+    let by_bot = |by: &Actor| matches!(by, Actor::Bot { bot_id, .. } if *bot_id == bot.id);
+    assert_eq!((kept.len(), kept.iter().filter(|(_, highlight)| by_bot(&highlight.by)).count()), (2, 1));
+}
+
+#[tokio::test]
 async fn what_an_agent_started_on_a_linked_server_does_reaches_its_parent_across_a_restart() {
     let (mut studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
     let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Say hello").await;
