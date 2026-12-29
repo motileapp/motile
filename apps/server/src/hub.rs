@@ -1063,10 +1063,6 @@ impl Hub {
             if let Err(error) = gateway::follow_usual_settings(agent, &folder, port, &self.environment) {
                 tracing::warn!("the Gateway account doesn't follow the usual settings: {error:#}");
             }
-            let own = folder.join(agent_accounts::usual_id(agent));
-            if let Err(error) = agent_accounts::share_skills(agent, &own, &self.environment) {
-                tracing::warn!("couldn't share the skills with the Gateway account: {error:#}");
-            }
         }
         let way = GatewayWay {
             tunnel,
@@ -4422,6 +4418,12 @@ impl Hub {
     /// and waits for those that aren't listed as they are now.
     async fn list_changed_skills_of(self: &Arc<Self>, project_id: &str, wanted: Option<&str>) -> anyhow::Result<()> {
         let path = self.skills_path(project_id).await?;
+        if let Some(way) = self.gateway.get() {
+            for agent in agent_accounts::GATEWAY_AGENTS {
+                let own = way.folder.join(agent_accounts::usual_id(agent));
+                agent_accounts::share_skills(agent, &own, &self.environment);
+            }
+        }
         let mut accounts = self.skill_accounts(project_id);
         self.watch_new_skill_folders(project_id, &accounts);
         accounts.retain(|account| wanted.is_none_or(|wanted| wanted == account.id));

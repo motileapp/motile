@@ -5,6 +5,7 @@
 //! Codex also have a Gateway account each, which the server makes and keeps as it is. Antigravity
 //! and OpenCode have none.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
@@ -22,9 +23,6 @@ const LOCAL: [&str; 3] = ["log", "memories", "tmp"];
 /// Made in the shared folder first, so that a new account shares them from the start.
 const SHARED: [&str; 9] =
     ["sessions", "archived_sessions", "sqlite", "shell_snapshots", "worktrees", "skills", "plugins", "cache", "logs"];
-
-/// What the CLI puts in its skills folder itself, which a link to the usual one may replace.
-const CLI_SKILLS: [&str; 1] = [".system"];
 
 /// What the Gateway accounts are called.
 pub const GATEWAY_NAME: &str = "Gateway";
@@ -358,23 +356,27 @@ pub fn prepare(account: &AgentAccount, base: &Environment) -> anyhow::Result<()>
     link_shared(&shared, &own)
 }
 
-/// Links the skills and commands of a Gateway account's folder, `own`, to the agent's usual
-/// folder, so that its threads offer the same ones, moving the ones it has of its own there.
-pub fn share_skills(agent: Agent, own: &Path, base: &Environment) -> anyhow::Result<()> {
+/// Offers the skills and commands of the agent's usual folder on a Gateway account too, whose folder
+/// is `own`, by a link to each one it has none of its own by that name for. The usual folder is one
+/// regular account's, so nothing is ever put there.
+pub fn share_skills(agent: Agent, own: &Path, base: &Environment) {
+    static SHARING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let names: &[&str] = match agent {
         Agent::Claude => &["skills", "commands"],
         Agent::Codex => &["skills"],
-        Agent::Antigravity | Agent::OpenCode => return Ok(()),
+        Agent::Antigravity | Agent::OpenCode => return,
     };
     let usual = usual_folder(agent, base);
     if usual == own {
-        return Ok(());
+        return;
     }
-    std::fs::create_dir_all(own)?;
+    let _sharing = SHARING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     for name in names {
-        link_usual(&usual.join(name), &own.join(name))?;
+        let (target, folder) = (usual.join(name), own.join(name));
+        if let Err(error) = link_skills(&target, &folder) {
+            warn_once(format!("{} isn't shared with the Gateway account: {error:#}", target.display()));
+        }
     }
-    Ok(())
 }
 
 /// The user's own settings, instructions and hooks in the agent's usual folder, which a Gateway
@@ -509,12 +511,19 @@ fn link_setting_folder(target: &Path, link: &Path) -> anyhow::Result<()> {
 
 /// Logs `message` once while the server runs, as what fails before each turn would fail again.
 pub fn warn_once(message: String) {
-    static WARNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let mut warned = WARNED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !warned.contains(&message) {
+    if is_new(&message) {
         tracing::warn!("{message}");
-        warned.push(message);
     }
+}
+
+fn is_new(message: &str) -> bool {
+    static LOGGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut logged = LOGGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if logged.iter().any(|before| before == message) {
+        return false;
+    }
+    logged.push(message.to_string());
+    true
 }
 
 /// Claude Code's settings without what signs it in or sends it elsewhere: any of its cloud
@@ -538,49 +547,52 @@ fn without_sign_in(settings: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(serde_json::to_vec_pretty(&settings)?)
 }
 
-fn link_usual(target: &Path, link: &Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(target)?;
-    match link.symlink_metadata() {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            if leads_to(link, target)? {
-                return Ok(());
-            }
-            crate::platform::remove_link(link)?;
+/// Links each skill in `target` from `folder`, unless there is one by its name there, and removes the
+/// links to those that are gone. A `folder` that is itself a link of the user's stays as it is.
+fn link_skills(target: &Path, folder: &Path) -> anyhow::Result<()> {
+    if folder.is_symlink() {
+        if !leads_to(folder, target)? {
+            return Ok(());
         }
-        Ok(metadata) if metadata.is_dir() => {
-            move_own_skills(link, target)?;
-            std::fs::remove_dir_all(link)?;
-        }
-        Ok(_) => bail!("{} isn't a folder, so it isn't linked to {}.", link.display(), target.display()),
-        Err(_) => {}
+        // Servers used to link the whole folder, which put a Gateway account's new skills in `target`.
+        crate::platform::remove_link(folder)?;
     }
-    crate::platform::link_folder(target, link)?;
+    std::fs::create_dir_all(folder)?;
+    for name in names_in(folder)? {
+        let (link, skill) = (folder.join(&name), target.join(&name));
+        if link.is_symlink() && leads_to(&link, &skill)? && skill.symlink_metadata().is_err() {
+            crate::platform::remove_link(&link)?;
+        }
+    }
+    if !target.is_dir() {
+        return Ok(());
+    }
+    for name in names_in(target)? {
+        let (link, skill) = (folder.join(&name), target.join(&name));
+        if link.symlink_metadata().is_err() {
+            if let Err(error) = crate::platform::place_link(&skill, &link) {
+                warn_once(format!("{} isn't shared with the Gateway account: {error}", skill.display()));
+            }
+            continue;
+        }
+        let is_shared = link.is_symlink() && leads_to(&link, &skill)?;
+        let kept = format!("the Gateway account has its own {}, not {}", link.display(), skill.display());
+        if !is_shared && is_new(&kept) {
+            tracing::info!("{kept}");
+        }
+    }
     Ok(())
+}
+
+/// What is in the folder but the hidden, as Codex's own skills in `.system`.
+fn names_in(folder: &Path) -> std::io::Result<Vec<OsString>> {
+    let names = std::fs::read_dir(folder)?.map(|entry| Ok(entry?.file_name()));
+    names.filter(|name| !name.as_ref().is_ok_and(|name| name.to_string_lossy().starts_with('.'))).collect()
 }
 
 /// Whether the link leads to `target`. Windows writes a junction's target as `\\?\C:\…`.
 fn leads_to(link: &Path, target: &Path) -> std::io::Result<bool> {
     Ok(dunce::simplified(&std::fs::read_link(link)?) == dunce::simplified(target))
-}
-
-/// Moves what `folder` has but what the CLI puts there itself into `target`, none of it while
-/// one of them is in `target` already.
-fn move_own_skills(folder: &Path, target: &Path) -> anyhow::Result<()> {
-    let mut own = Vec::new();
-    for entry in std::fs::read_dir(folder)? {
-        let name = entry?.file_name();
-        if !name.to_str().is_some_and(|name| CLI_SKILLS.contains(&name)) {
-            own.push(name);
-        }
-    }
-    if let Some(taken) = own.iter().find(|name| target.join(name).symlink_metadata().is_ok()) {
-        let (taken, folder) = (taken.to_string_lossy(), folder.display());
-        bail!("{taken} is in {folder} and in {} too, so {folder} isn't linked to it.", target.display());
-    }
-    for name in own {
-        std::fs::rename(folder.join(&name), target.join(&name))?;
-    }
-    Ok(())
 }
 
 fn link_shared(shared: &Path, own: &Path) -> anyhow::Result<()> {
@@ -875,35 +887,88 @@ mod tests {
         assert_eq!(link_of(&own.join("sessions")), shared.join("sessions"));
     }
 
+    fn write_skill(folder: &Path, name: &str, text: &str) {
+        std::fs::create_dir_all(folder.join(name)).unwrap();
+        std::fs::write(folder.join(name).join("SKILL.md"), text).unwrap();
+    }
+
+    fn read_skill(folder: &Path, name: &str) -> String {
+        std::fs::read_to_string(folder.join(name).join("SKILL.md")).unwrap()
+    }
+
+    fn sorted_names(folder: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(folder).unwrap();
+        let mut names: Vec<_> =
+            entries.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
     #[test]
-    fn a_gateway_account_offers_the_usual_folders_skills_and_moves_its_own_there() {
+    fn a_gateway_account_offers_the_usual_skills_beside_its_own_and_puts_none_in_a_regular_account() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().to_string_lossy().into_owned();
-        let (claude, codex) = (root.path().join("gateway/claude"), root.path().join("gateway/codex"));
-        std::fs::create_dir_all(codex.join("skills/.system")).unwrap();
+        let own = root.path().join("gateway/claude");
+        let (skills, usual) = (own.join("skills"), root.path().join(".claude/skills"));
+        let work = root.path().join(".claude-work/skills");
+        write_skill(&skills, "alike", "Alike");
+        write_skill(&usual, "alike", "Alike");
+        write_skill(&skills, "review", "The gateway's");
+        write_skill(&usual, "review", "The usual");
+        write_skill(&skills, "ship-it", "The gateway's");
+        write_skill(&usual, "deploy", "The usual");
+        write_skill(&work, "report", "Work");
+        std::fs::create_dir_all(root.path().join(".claude/commands")).unwrap();
+        std::fs::write(root.path().join(".claude/commands/plan.md"), "Plan").unwrap();
+
         for _ in 0..2 {
-            share_skills(Agent::Claude, &claude, &base(&home)).unwrap();
-            share_skills(Agent::Codex, &codex, &base(&home)).unwrap();
+            share_skills(Agent::Claude, &own, &base(&home));
+            assert_eq!(sorted_names(&skills), ["alike", "deploy", "review", "ship-it"]);
+            assert_eq!(read_skill(&skills, "review"), "The gateway's");
+            assert_eq!(link_of(&skills.join("deploy")), usual.join("deploy"));
+            assert_eq!(std::fs::read_to_string(own.join("commands/plan.md")).unwrap(), "Plan");
+            assert_eq!(sorted_names(&usual), ["alike", "deploy", "review"]);
+            assert_eq!(read_skill(&usual, "review"), "The usual");
+            assert_eq!(sorted_names(&work), ["report"]);
         }
-        let usual = |path: &str| root.path().join(path);
-        assert_eq!(link_of(&claude.join("skills")), usual(".claude/skills"));
-        assert_eq!(link_of(&claude.join("commands")), usual(".claude/commands"));
-        assert_eq!(link_of(&codex.join("skills")), usual(".codex/skills"));
 
-        let mine = root.path().join("gateway/mine");
-        std::fs::create_dir_all(mine.join("skills/review")).unwrap();
-        std::fs::write(mine.join("skills/review/SKILL.md"), "Review").unwrap();
-        share_skills(Agent::Claude, &mine, &base(&home)).unwrap();
-        assert_eq!(link_of(&mine.join("skills")), usual(".claude/skills"));
-        assert_eq!(std::fs::read_to_string(usual(".claude/skills/review/SKILL.md")).unwrap(), "Review");
+        std::fs::remove_dir_all(usual.join("deploy")).unwrap();
+        write_skill(&usual, "plan", "The usual");
+        share_skills(Agent::Claude, &own, &base(&home));
+        assert_eq!(sorted_names(&skills), ["alike", "plan", "review", "ship-it"]);
+    }
 
-        let clashing = root.path().join("gateway/clashing");
-        std::fs::create_dir_all(clashing.join("skills/review")).unwrap();
-        std::fs::create_dir_all(clashing.join("skills/ship-it")).unwrap();
-        let refused = share_skills(Agent::Claude, &clashing, &base(&home)).unwrap_err().to_string();
-        assert!(refused.contains("review is in"), "{refused}");
-        assert!(clashing.join("skills/review").is_dir() && clashing.join("skills/ship-it").is_dir());
-        assert!(!usual(".claude/skills/ship-it").exists(), "nothing moves while one clashes");
+    #[test]
+    fn a_gateway_folder_linked_whole_gets_a_folder_of_its_own() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_string_lossy().into_owned();
+        let own = root.path().join("gateway/codex");
+        let (skills, usual) = (own.join("skills"), root.path().join(".codex/skills"));
+        write_skill(&usual, "land", "Land");
+        write_skill(&usual, ".system", "Codex's");
+        std::fs::create_dir_all(&own).unwrap();
+        crate::platform::link_folder(&usual, &skills).unwrap();
+
+        share_skills(Agent::Codex, &own, &base(&home));
+        assert!(!skills.is_symlink());
+        assert_eq!(sorted_names(&skills), ["land"]);
+        write_skill(&skills, "new", "The gateway's");
+        assert_eq!(sorted_names(&usual), [".system", "land"]);
+        assert_eq!(read_skill(&usual, "land"), "Land");
+    }
+
+    #[test]
+    fn a_gateway_skills_folder_the_user_linked_elsewhere_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_string_lossy().into_owned();
+        let (own, elsewhere) = (root.path().join("gateway/claude"), root.path().join("dotfiles/skills"));
+        write_skill(&root.path().join(".claude/skills"), "deploy", "The usual");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        crate::platform::link_folder(&elsewhere, &own.join("skills")).unwrap();
+        share_skills(Agent::Claude, &own, &base(&home));
+        assert_eq!(link_of(&own.join("skills")), elsewhere);
+        assert!(sorted_names(&elsewhere).is_empty());
     }
 
     #[test]
