@@ -1177,7 +1177,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(copy.exists)
     }
 
-    func testAHoldOnTheUsersMessageOffersCopyThenQuoteAndHighlight() {
+    func testAHoldOnTheUsersMessageOffersCopyThenQuoteSideChatAndHighlight() {
         openSidebar()
         guard let thread = row("Screenshot of the Landing Page") else { return XCTFail("no row") }
         thread.tap()
@@ -1189,7 +1189,7 @@ final class GestureTests: XCTestCase {
         message.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 10)).press(forDuration: 0.8)
         XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 3))
         let shown = app.menuItems.allElementsBoundByIndex.filter(\.isHittable).sorted { $0.frame.minX < $1.frame.minX }
-        XCTAssertEqual(shown.prefix(3).map(\.label), ["Copy", "Quote", "Highlight"])
+        XCTAssertEqual(shown.prefix(4).map(\.label), ["Copy", "Quote", "Side Chat", "Highlight"])
     }
 
     /// A tap on words the agent highlighted brings up their menu, whose Remove Highlight takes the

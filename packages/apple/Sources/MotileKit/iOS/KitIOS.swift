@@ -674,9 +674,9 @@ final class RowTextView: UITextView, UITextViewDelegate {
         selectedTextRange = nil
     }
 
-    /// A selection's menu starts with Copy, then Quote where the message can be quoted, Highlight and
-    /// Side Chat where a side chat can start, then the rest of the system's. Highlighted words' starts
-    /// with Remove Highlight.
+    /// A selection's menu starts with Copy, then Quote where the message can be quoted, Side Chat
+    /// where a side chat can start and Highlight, then the rest of the system's. Highlighted words'
+    /// starts with Remove Highlight.
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let actions = actions(on: range) else { return nil }
         return UIMenu(children: actions + Self.withoutCopy(suggestedActions))
@@ -689,11 +689,11 @@ final class RowTextView: UITextView, UITextViewDelegate {
             UIAction(title: "Copy", image: .symbol(.copy, size: .lg)) { _ in Platform.copy(words) },
             quoteAction("Quote", symbol: .quote) { onQuote(words) },
         ]
+        if let onSideChat { actions.append(quoteAction("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
         if let onHighlight, let change = system.storage.highlightChange(of: range) {
             let action = quoteAction(change.title, symbol: change.symbol) { onHighlight(change) }
             if case .remove = change { actions.insert(action, at: 0) } else { actions.append(action) }
         }
-        if let onSideChat { actions.append(quoteAction("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
         return actions
     }
 
