@@ -9093,8 +9093,15 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
         side_chat_of: None,
         server_group: None,
     };
+    let skills = |folder: &str| harness.dir.path().join(folder).join("skills");
+    for skill in [skills(".claude").join("deploy"), skills("gateway/claude").join("ship-it")] {
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "Added while the server runs").unwrap();
+    }
     let thread_id = send(&connection, None, Some(new_thread), "Say hello").await;
     finished_transcript(&connection, &thread_id).await;
+    assert!(skills("gateway/claude").join("deploy/SKILL.md").is_file(), "the usual skills are offered");
+    assert!(!skills(".claude").join("ship-it").exists(), "a regular account is left as it is");
     let thread = loop {
         if let Message::ThreadUpsert { thread } = next(&mut list).await
             && thread.id == thread_id

@@ -114,13 +114,14 @@ pub fn token_variable(agent: Agent) -> &'static str {
 }
 
 /// Has the Gateway account of `agent`, whose folder is in `folder`, follow the user's own settings
-/// as they are now, and Codex call the gateway on `port`.
+/// and skills as they are now, and Codex call the gateway on `port`.
 pub fn follow_usual_settings(agent: Agent, folder: &Path, port: u16, environment: &Environment) -> anyhow::Result<()> {
     static FOLLOWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _following = FOLLOWING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let own = folder.join(agent_accounts::usual_id(agent));
     std::fs::create_dir_all(&own)?;
     agent_accounts::share_settings(agent, &own, environment);
+    agent_accounts::share_skills(agent, &own, environment);
     if agent == Agent::Codex {
         write_codex_config(&own, port, &agent_accounts::usual_folder(agent, environment))?;
     }
