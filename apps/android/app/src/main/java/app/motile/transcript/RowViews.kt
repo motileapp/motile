@@ -758,7 +758,7 @@ private class WordsAct(val key: Any, val title: String, val symbol: Symbol, val 
                 .takeIf { actions.startsSideChats }
             return when (change) {
                 is HighlightChange.Add -> listOfNotNull(
-                    quote, WordsAct(QuoteFirstMenu.highlightKey, change.title, change.symbol) { actions.highlight(words, start(), rowID) }, sideChat,
+                    quote, sideChat, WordsAct(QuoteFirstMenu.highlightKey, change.title, change.symbol) { actions.highlight(words, start(), rowID) },
                 )
                 is HighlightChange.Remove -> listOfNotNull(
                     WordsAct(QuoteFirstMenu.removeKey, change.title, change.symbol) { actions.removeHighlights(change.ids, rowID) }, quote, sideChat,
@@ -809,7 +809,7 @@ private fun Modifier.copiesWritten(selection: SelectionState, separator: String)
         }
 }
 
-/** Has a selection's toolbar and its menu start with Copy, Quote, Highlight and Side Chat, or with Remove Highlight, which the text's own items would otherwise come before. */
+/** Has a selection's toolbar and its menu start with Copy, Quote, Side Chat and Highlight, or with Remove Highlight, which the text's own items would otherwise come before. */
 @Composable
 private fun QuoteFirst(place: SelectionPlace, content: @Composable () -> Unit) {
     val toolbar = LocalTextContextMenuToolbarProvider.current
@@ -841,7 +841,7 @@ private class QuoteFirstMenu(private val platform: TextContextMenuProvider, priv
         val highlightKey = Any()
         val removeKey = Any()
         val copyKey = Any()
-        private val firstKeys = listOf(removeKey, copyKey, key, highlightKey, sideChatKey)
+        private val firstKeys = listOf(removeKey, copyKey, key, sideChatKey, highlightKey)
     }
 }
 
