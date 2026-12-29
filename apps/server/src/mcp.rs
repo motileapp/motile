@@ -334,8 +334,7 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<HighlightForUser>,
     ) -> CallToolResult {
-        let highlighted = async { self.hub()?.highlight_for_user(&caller(&parts)?, request).await };
-        answered(highlighted.await)
+        answered(self.call(&parts, "highlight_for_user", request.server.clone(), &request).await)
     }
 
     /// Lists what the user and the agents highlighted in your server's threads, the latest first:
@@ -1116,8 +1115,12 @@ pub struct SendToUser {
     pub message: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct HighlightForUser {
+    /// Another server of your account, by its name or key from list_servers, to highlight in a thread
+    /// there: give its `thread_id` too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The passage's first few words, exactly as written, or all of it when it is that short.
     pub start: String,
     /// Its last few words, exactly as written. Leave it out when `start` is all of it.
@@ -1171,7 +1174,7 @@ impl Highlighter {
     }
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Where {
     Sent,
