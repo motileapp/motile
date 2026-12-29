@@ -27,12 +27,12 @@ use motile_protocol::wire::{
     AccountSkills, AccountSwitching, ActionRecord, Activity, Actor, ActorKind, Agent, AgentAccount, AgentInfo,
     AgentLimits, AgentNotice, AgentUpdate, AllServers, Approval, Ask, BackupState, BranchInstructions, CONTINUE_PROMPT,
     ChangedFile, ContextUsed, ContinueSettings, CopiedThread, DiffScope, EveryServerSetting, FileKind, GitAction,
-    GitHubState, GitStage, GitStatus, HandoffEnd, Interruption, Item, ItemKind, Media, MediaAt, MergeMethod, Message,
-    ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL, PageAt, PointedFile, Preferences,
-    Project, ProviderSignIn, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate, Request, RunSettings,
-    RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, Skill, SkillMention, Subagent, Thread, ThreadChange,
-    ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, bot_of_project,
-    bot_project_id, keep_newer,
+    GitHubState, GitStage, GitStatus, Goal, GoalState, HandoffEnd, Interruption, Item, ItemKind, Media, MediaAt,
+    MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL, PageAt,
+    PointedFile, Preferences, Project, ProviderSignIn, PullRequest, PullRequestAction, QUESTION_TOOL, Queued,
+    QueuedUpdate, Request, RunSettings, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, Skill, SkillMention,
+    Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter,
+    TurnSummary, Worktree, bot_of_project, bot_project_id, keep_newer,
 };
 use motile_protocol::{error_text, now, select};
 use serde_json::Value;
@@ -47,8 +47,8 @@ use crate::agents::environment::Environment;
 use crate::agents::opencode::link::Cutter;
 use crate::agents::opencode::tools::McpServers;
 use crate::agents::{
-    self, AgentEvent, Background, Parser, Settings, ToolImage, Turn, claude, executable_name, models, opencode, skills,
-    window_of,
+    self, AgentEvent, Background, GoalChange, Parser, Prompt, Settings, ToolImage, Turn, claude, executable_name,
+    models, opencode, skills, window_of,
 };
 use crate::computer_use::{BotScreens, ComputerUse};
 use crate::files::{FileBytes, Readable};
@@ -172,6 +172,9 @@ const AGENTS_STOP_POLL: Duration = Duration::from_millis(25);
 /// How long Claude Code's process waits for the thread's next message once its turn has ended, so
 /// that the turn starts with its MCP servers connected.
 const RESTING_PROCESS_STAYS: Duration = Duration::from_secs(2 * 60);
+/// How often, and how many times, a session is looked at after a turn for whether its goal ended.
+const GOAL_LOOKED_FOR_EVERY: Duration = Duration::from_millis(100);
+const GOAL_LOOKS: u32 = 20;
 /// How long the clients are told what the agents do on other servers after it changes, so that
 /// their tool calls are told together.
 const LINK_USE_TOLD_AFTER: Duration = Duration::from_secs(1);
@@ -563,7 +566,7 @@ struct Live {
     /// The turn the agent's process was started for.
     turn: Option<StartedTurn>,
     /// The agent didn't find the session it was to resume: the turn starts again with this prompt.
-    retry: Option<String>,
+    retry: Option<Prompt>,
     /// The parent's session a new side chat's first turn goes on from, when the parent rested as it
     /// started. Without it, the side chat is told what the parent said.
     fork_from: Option<String>,
@@ -622,7 +625,7 @@ struct Live {
 
 struct StartedTurn {
     prompt_id: String,
-    prompt: String,
+    prompt: Prompt,
     message_seq: u64,
     retried: bool,
     accepted: bool,
@@ -2917,9 +2920,9 @@ impl Hub {
             }
             live.note_skills(&message.skills);
             let (sent, memory) = if idle {
-                live.give_memory(&self.store, &prompt(&self.store, &thread_id, &message))
+                live.give_memory(&self.store, prompt(&self.store, &thread_id, &message))
             } else {
-                (String::new(), None)
+                (Prompt::default(), None)
             };
             if !idle || !live.write_prompt(&sent, &message.id) {
                 live.queued.push(message);
@@ -3168,6 +3171,7 @@ impl Hub {
             server_group: new_thread.server_group.clone(),
             terminals,
             dialogs: Vec::new(),
+            goal: None,
             rev: 0,
         };
         if !self.projects.lock().await.iter().any(|kept| kept.id == thread.project_id) {
@@ -3634,6 +3638,9 @@ impl Hub {
         }
         let archives = change.archived.is_some();
         let changes_access = change.access.is_some();
+        if change.clear_goal {
+            self.stop_for_goal(thread_id, by.clone()).await;
+        }
         let (was_archived, archived) = self.update_one(thread_id, change, by).await?;
         if changes_access {
             self.approve_waiting(thread_id).await;
@@ -3788,6 +3795,9 @@ impl Hub {
         }
         if let Some(id) = change.dismissed_dialog {
             thread.dialogs.retain(|dialog| dialog.id != id);
+        }
+        if change.clear_goal {
+            thread.goal = None;
         }
         if change.keep_here && thread.moving.take_if(|moving| !moving.under_way).is_none() {
             bail!("The thread is moving already.");
@@ -6062,7 +6072,7 @@ impl Hub {
         self: Arc<Self>,
         thread_id: String,
         folder: String,
-        prompt: String,
+        prompt: Prompt,
         preparation: Preparation,
         reading_changes: Option<watch::Receiver<()>>,
     ) {
@@ -6070,7 +6080,7 @@ impl Hub {
             let _ = reading.changed().await;
         }
         let made = match preparation {
-            Preparation::MakeWorktree => self.make_worktree(&thread_id, &prompt).await,
+            Preparation::MakeWorktree => self.make_worktree(&thread_id, &prompt.whole()).await,
             Preparation::SetUpAgain => self.set_up_again(&thread_id, &folder).await,
             Preparation::Snapshot => Ok(()),
         };
@@ -6389,7 +6399,7 @@ impl Hub {
         }
     }
 
-    fn start_turn(self: &Arc<Self>, live: &mut Live, prompt: String) -> anyhow::Result<()> {
+    fn start_turn(self: &Arc<Self>, live: &mut Live, prompt: Prompt) -> anyhow::Result<()> {
         live.tally.get_or_insert_with(|| Tally::new(TurnStarter::Server, None, now()));
         if !Path::new(&live.stored.thread.cwd).is_dir() {
             live.let_go();
@@ -6426,7 +6436,7 @@ impl Hub {
     /// Starts the agent's process for a turn, in the session of the thread's continuation, told
     /// what the thread said that the session didn't see. `retried` when the session it was to
     /// resume wasn't there.
-    fn start_agent(self: &Arc<Self>, live: &mut Live, prompt: String, retried: bool) -> anyhow::Result<()> {
+    fn start_agent(self: &Arc<Self>, live: &mut Live, prompt: Prompt, retried: bool) -> anyhow::Result<()> {
         live.flush(&self.store)?;
         self.renew_model(live)?;
         live.memory = self.memory_of(live);
@@ -6435,7 +6445,7 @@ impl Hub {
         }
         if live.run.as_ref().is_some_and(|run| run.resting.is_some()) {
             let prompt_id = new_id();
-            let (sent, memory) = live.give_memory(&self.store, &prompt);
+            let (sent, memory) = live.give_memory(&self.store, prompt.clone());
             if live.write_prompt(&sent, &prompt_id) {
                 live.begin_memory_turn(memory);
                 let message_seq = live.last_message_seq.unwrap_or(live.stored.next_seq);
@@ -6487,7 +6497,7 @@ impl Hub {
                     Some(_) => None,
                     None => Some(self.store.items_since(&parent_id, 0)?),
                 };
-                let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt);
+                let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt.whole());
                 match handoff::side_chat(&parent_id, parent_items.as_deref(), budget) {
                     Ok(handoff) => Some(handoff),
                     Err(handoff::NoRoom) => return self.end_without_agent(live, Some(NO_ROOM_FOR_HANDOFF.to_string())),
@@ -6495,7 +6505,7 @@ impl Hub {
             }
             (None, range) if let Some(told) = &forked => {
                 let items = self.store.items_since(&thread.id, 0)?;
-                let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt);
+                let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt.whole());
                 match handoff::fork(&thread.id, told, range.map(|range| (range, &items[..])), message_seq, budget) {
                     Ok(handoff) => Some(handoff),
                     Err(handoff::NoRoom) => return self.end_without_agent(live, Some(NO_ROOM_FOR_HANDOFF.to_string())),
@@ -6503,12 +6513,12 @@ impl Hub {
             }
             (None, Some(range)) => {
                 let items = self.store.items_since(&thread.id, 0)?;
-                let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt);
+                let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt.whole());
                 let mut built = handoff::build(&thread.id, &items, range, message_seq, budget);
                 // A session too full to be told what it missed is left for a new one, told everything.
                 if built.is_err() && (session.session_id.take().is_some() || source.take().is_some()) {
                     session.fork = None;
-                    let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt);
+                    let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt.whole());
                     built = handoff::build(&thread.id, &items, Range::Full, message_seq, budget);
                 }
                 match built {
@@ -6521,8 +6531,10 @@ impl Hub {
         live.stored.session_id = session.session_id.clone();
         // A new session reads the bot's memory itself; one resumed is told what changed of it.
         let source = fork_from.map(|session_id| SessionFork { session_id, at: ForkAt::Latest }).or(source);
+        let goes_on_from = source.as_ref().map(|source| &source.session_id).or(live.stored.session_id.as_ref());
+        let goal = goal_in_session(&mut live.stored.thread, &continuation, goes_on_from.map(String::as_str));
         let resumes = source.is_some() || live.stored.session_id.is_some();
-        let (sent, memory) = live.memory_prompt(&self.store, &prompt, resumes);
+        let (sent, memory) = live.memory_prompt(&self.store, prompt.clone(), resumes);
         let thread = &live.stored.thread;
         let agent = thread.agent;
         let account = self.account_of(thread);
@@ -6575,11 +6587,19 @@ impl Hub {
         let prompt_id = new_id();
         // Codex is given what the thread said as messages of its own once its thread is there.
         let opening = match (agent, &handoff) {
-            (Agent::Claude, Some(handoff)) => handoff.inline(&sent),
+            (Agent::Claude, Some(handoff)) => sent.clone().after_words(&handoff.before_message()),
             _ => sent.clone(),
         };
+        let opening = match goal {
+            SessionGoal::Agrees => opening,
+            SessionGoal::Clears => {
+                let _ = input.send(claude::clear_goal_line());
+                opening
+            }
+            SessionGoal::Lacks(goal) => opening.with_goal(goal),
+        };
         let _ = input.send(agents::opening(agent, &opening, &live.skills, &prompt_id));
-        let parser = Parser::new(&turn, &thread.cwd, &sent, &prompt_id, spent_before, started);
+        let parser = Parser::new(&turn, &thread.cwd, &sent.whole(), &prompt_id, spent_before, started);
         live.turn = Some(StartedTurn { prompt_id, prompt, message_seq, retried, accepted: false });
         static RUNS: AtomicU64 = AtomicU64::new(0);
         let run_id = RUNS.fetch_add(1, Ordering::Relaxed);
@@ -6643,8 +6663,61 @@ impl Hub {
         handoff::budget(window, used, cost)
     }
 
+    /// Finds out whether the goal ended with the turn that did, which Claude Code only writes into its
+    /// session, and that soon after.
+    fn settle_goal(self: &Arc<Self>, live: &Live) {
+        let thread = &live.stored.thread;
+        let Some(session_id) = live.stored.session_id.clone() else { return };
+        let Some(goal) = thread.goal.clone().filter(Goal::is_active) else { return };
+        let (thread_id, cwd, folder) = (thread.id.clone(), thread.cwd.clone(), self.continuation(thread).folder);
+        let hub = self.clone();
+        tokio::spawn(async move {
+            for _ in 0..GOAL_LOOKS {
+                let (folder, cwd, session_id) = (folder.clone(), cwd.clone(), session_id.clone());
+                let read = move || claude::session_goal(Path::new(&folder), &cwd, &session_id);
+                let found = tokio::task::spawn_blocking(read).await.ok().flatten();
+                if let Some(ended) = found.filter(|found| found.text == goal.text && !found.is_active()) {
+                    return hub.end_goal(&thread_id, ended).await;
+                }
+                tokio::time::sleep(GOAL_LOOKED_FOR_EVERY).await;
+            }
+        });
+    }
+
+    async fn end_goal(&self, thread_id: &str, ended: Goal) {
+        let Some(mut live) = self.live(thread_id).await else { return };
+        let goal = &mut live.stored.thread.goal;
+        if !goal.as_ref().is_some_and(|goal| goal.is_active() && goal.text == ended.text) {
+            return;
+        }
+        *goal = Some(ended);
+        if let Err(error) = self.keep_goal(&live) {
+            tracing::warn!(thread_id, "couldn't keep how a goal ended: {error:#}");
+        }
+    }
+
+    fn keep_goal(&self, live: &Live) -> anyhow::Result<()> {
+        self.store.save_thread(&live.stored)?;
+        self.announce(&live.stored.thread);
+        Ok(())
+    }
+
+    /// Stops the agent while it works towards the thread's goal, so that it can be cleared.
+    async fn stop_for_goal(self: &Arc<Self>, thread_id: &str, by: Actor) {
+        let Some(mut live) = self.live(thread_id).await else { return };
+        if !live.stored.thread.goal.as_ref().is_some_and(Goal::is_active) {
+            return;
+        }
+        if !live.busy() {
+            return live.let_go();
+        }
+        drop(live);
+        self.stop_one(thread_id, by).await;
+    }
+
     fn announce_working(&self, live: &mut Live) -> anyhow::Result<()> {
         let thread = &mut live.stored.thread;
+        thread.goal.take_if(|goal| !goal.is_active());
         thread.last_run = Some(thread.run_settings());
         thread.running = true;
         thread.monitoring = false;
@@ -7033,6 +7106,7 @@ impl Hub {
                 AgentEvent::Completed { .. } | AgentEvent::Background(_) | AgentEvent::ApprovalWithdrawn { .. }
             )
         });
+        let turn_ended = events.iter().any(|event| matches!(event, AgentEvent::Completed { .. }));
         // Streamed text changes nothing the agent that started the thread sees, unless it starts a reply.
         let streams_only = live.stored.thread.started_from().is_some()
             && events.iter().all(|event| matches!(event, AgentEvent::TextDelta { .. } | AgentEvent::ToolOutput { .. }));
@@ -7045,6 +7119,9 @@ impl Hub {
             if let Some(tool_id) = ended {
                 self.after_command(live, &tool_id);
             }
+        }
+        if turn_ended {
+            self.settle_goal(live);
         }
         // Decided once everything the agent said with the turn's end is known.
         if settles && let Err(error) = self.rest(live) {
@@ -7200,6 +7277,18 @@ impl Hub {
                 self.change_session(&live.stored.thread, |session| session.context_used = after)?;
                 self.refresh_context(live)?;
             }
+            AgentEvent::Goal(change) => {
+                let goal = &mut live.stored.thread.goal;
+                match (change, goal.as_mut()) {
+                    (GoalChange::Set { text }, _) => {
+                        *goal = Some(Goal { text, state: GoalState::Active, reason: None })
+                    }
+                    (GoalChange::Unmet { reason }, Some(goal)) => goal.reason = Some(reason),
+                    (GoalChange::Unmet { .. }, None) => {}
+                    (GoalChange::Cleared, _) => *goal = None,
+                }
+                self.keep_goal(live)?;
+            }
             AgentEvent::Usage { spent, context_window, context_used } => {
                 let thread = &live.stored.thread;
                 let (cost, output) = store.save_usage(now(), thread, &spent)?;
@@ -7296,7 +7385,7 @@ impl Hub {
             AgentEvent::TooLate { id } => {
                 let Some(message) = live.given.iter().find(|given| given.id == id) else { return Ok(()) };
                 let prompt = prompt(store, &live.stored.thread.id, message);
-                let (prompt, memory) = live.give_memory(store, &prompt);
+                let (prompt, memory) = live.give_memory(store, prompt);
                 if live.write_prompt(&prompt, &id) && memory.is_some() {
                     live.begin_memory_turn(memory);
                 }
@@ -7580,9 +7669,9 @@ impl Hub {
         let Some(first) = given.first() else { return };
         live.tally = Some(Tally::new(starter_of(first), first.by.device_key(), now()));
         let thread_id = live.stored.thread.id.clone();
-        let prompts: Vec<String> = given.iter().map(|given| prompt(&self.store, &thread_id, given)).collect();
+        let prompts: Vec<Prompt> = given.iter().map(|given| prompt(&self.store, &thread_id, given)).collect();
         live.repeated = given.into_iter().map(|given| given.id).collect();
-        if let Err(error) = self.start_turn(live, prompts.join("\n\n")) {
+        if let Err(error) = self.start_turn(live, Prompt::joined(prompts)) {
             tracing::error!(thread_id, "couldn't start the next turn: {error:#}");
         }
     }
@@ -8091,8 +8180,8 @@ impl Live {
 
     /// Writes a prompt to the agent's process, with the thread's settings. `false` when it takes
     /// none.
-    fn write_prompt(&mut self, prompt: &str, id: &str) -> bool {
-        let prompt = &self.noted(prompt);
+    fn write_prompt(&mut self, prompt: &Prompt, id: &str) -> bool {
+        let prompt = &self.noted(prompt.clone());
         let thread = &self.stored.thread;
         let model = thread.model.as_deref().or(self.session_model.as_deref());
         let settings = Settings { model, effort: thread.effort.as_deref(), access: thread.access };
@@ -8109,7 +8198,7 @@ impl Live {
         self.note_skills(&self.queued[index].skills.clone());
         let queued = &self.queued[index];
         let (prompt, id) = (prompt(store, &self.stored.thread.id, queued), queued.id.clone());
-        let (prompt, memory) = self.give_memory(store, &prompt);
+        let (prompt, memory) = self.give_memory(store, prompt);
         if !self.write_prompt(&prompt, &id) {
             return Ok(false);
         }
@@ -8156,7 +8245,7 @@ impl Live {
         self.note_skills(&self.queued[index].skills.clone());
         let queued = &self.queued[index];
         let (prompt, id) = (prompt(store, &self.stored.thread.id, queued), queued.id.clone());
-        let prompt = self.noted(&prompt);
+        let prompt = self.noted(prompt);
         let thread = &self.stored.thread;
         let turn_id = self.run.as_ref().and_then(|run| run.turn_id.as_deref());
         let session_id = self.stored.session_id.as_deref();
@@ -8193,17 +8282,18 @@ impl Live {
     }
 
     /// The prompt, after what the process is to be told first of the computer use it got since it
-    /// started. A command, which only runs at the start, is left for the next prompt to follow.
-    fn noted(&mut self, prompt: &str) -> String {
-        let Some(run) = self.run.as_mut().filter(|run| !run.instructed && !prompt.starts_with('/')) else {
-            return prompt.to_string();
+    /// started. One that stands alone leaves it for the next prompt to follow.
+    fn noted(&mut self, prompt: Prompt) -> Prompt {
+        let stands_alone = prompt.stands_alone(self.stored.thread.agent);
+        let Some(run) = self.run.as_mut().filter(|run| !run.instructed && !stands_alone) else {
+            return prompt;
         };
         let Some(driver) = run.mcp.as_ref().and_then(|mcp| mcp.computer_use.as_ref()) else {
-            return prompt.to_string();
+            return prompt;
         };
         let note = crate::computer_use::note(driver);
         run.instructed = true;
-        format!("{note}\n\n{prompt}")
+        prompt.after_note(&note)
     }
 
     /// Lets the resting process go: its stdin closes and it exits. The next turn starts a new one.
@@ -9483,15 +9573,45 @@ fn activity_uses(
     })
 }
 
-fn prompt(store: &Store, thread_id: &str, message: &Queued) -> String {
+/// How the goal of the session a turn starts in stands to the thread's.
+enum SessionGoal {
+    Agrees,
+    /// It has one the thread doesn't: a fork or a side chat goes on from its thread's session, and one
+    /// that was cleared is still in it.
+    Clears,
+    /// It doesn't have the thread's, which goes on in a new session.
+    Lacks(String),
+}
+
+/// Compares the thread's goal with that of `session_id`. One that ended there without the server hearing
+/// of it ends in the thread, as does one of a thread that goes on with an agent that knows no goals.
+fn goal_in_session(thread: &mut Thread, continuation: &Continuation, session_id: Option<&str>) -> SessionGoal {
+    if thread.agent != Agent::Claude {
+        thread.goal = None;
+        return SessionGoal::Agrees;
+    }
+    let read = |session_id: &str| claude::session_goal(Path::new(&continuation.folder), &thread.cwd, session_id);
+    let found = session_id.and_then(read);
+    match (thread.goal.as_ref().filter(|goal| goal.is_active()), found) {
+        (Some(goal), Some(found)) if goal.text == found.text => {
+            thread.goal = Some(found);
+            SessionGoal::Agrees
+        }
+        (Some(goal), _) => SessionGoal::Lacks(goal.text.clone()),
+        (None, Some(found)) if found.is_active() => SessionGoal::Clears,
+        (None, _) => SessionGoal::Agrees,
+    }
+}
+
+fn prompt(store: &Store, thread_id: &str, message: &Queued) -> Prompt {
     if agents::compacts(&message.text, &message.attachments) {
-        return agents::COMPACT.to_string();
+        return agents::COMPACT.into();
     }
     let told = ui::told(&message.text, message.context.as_ref(), &message.programs);
     let told = with_attachments(&crate::thread_links::told(told, &message.side_chats), &message.attachments);
     match message.merged.as_ref().and_then(|merged| forks::merged_text(store, thread_id, merged)) {
-        Some(merged) => format!("{told}\n\n{merged}"),
-        None => told,
+        Some(merged) => Prompt::told(&message.text, format!("{told}\n\n{merged}")),
+        None => Prompt::told(&message.text, told),
     }
 }
 
@@ -9876,7 +9996,7 @@ mod tests {
         let store = Store::open(&folder.path().join("motile.db")).unwrap();
 
         assert_eq!(
-            prompt(&store, "t", &message),
+            prompt(&store, "t", &message).whole(),
             "Book it\ncontext and form values = [\"User clicked: Book it\",{\"people\":4}]\n\nAttached files:\n- /a"
         );
     }

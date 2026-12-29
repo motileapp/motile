@@ -1383,6 +1383,8 @@ struct ThreadInfo: Equatable, Identifiable {
     let mergesInto: String?
     /// The system dialogs open on its server's screen that may hold up its agent's commands.
     var dialogs: [ScreenDialog]
+    /// What its agent works towards, or how that ended until the user puts it away.
+    var goal: ThreadGoal?
 
     init(json: JSON) {
         id = json.string("id")
@@ -1436,6 +1438,7 @@ struct ThreadInfo: Equatable, Identifiable {
         forks = json.bool("forks")
         mergesInto = json.optionalString("merges_into")
         dialogs = json.objects("dialogs").map(ScreenDialog.init(json:))
+        goal = json.object("goal_shown").flatMap(ThreadGoal.init(json:))
     }
 
     var isArchived: Bool { archivedAt != nil }
@@ -1464,6 +1467,12 @@ struct ThreadInfo: Equatable, Identifiable {
 
     /// It works, or an agent it started does.
     var working: Bool { running || (children?.running ?? 0) > 0 }
+
+    /// How long it has worked, after "Goal" while it works towards one.
+    func workedFor(now: Double) -> String {
+        let elapsed = Time.elapsed(since: updatedAt, now: now)
+        return goal?.state == .active ? "Goal \(elapsed)" : elapsed
+    }
 
     /// Its agent ended its turn, and the agents it started work on.
     var waitsOnAgents: Bool { !running && (children?.running ?? 0) > 0 }
@@ -1647,6 +1656,32 @@ enum Ask: String {
         case .plan: "Waiting for you to review the plan"
         case .dialog: "Waiting on a dialog on the screen"
         }
+    }
+}
+
+/// The goal a thread's agent works towards, in the core's words.
+struct ThreadGoal: Equatable {
+    enum State: String {
+        case active, met, failed
+    }
+
+    let state: State
+    let title: String
+    /// The goal on one line, or why it can't be met.
+    let text: String
+    /// All of the goal, and what the last check found.
+    let detail: String
+    let action: String
+    let actionHelp: String
+
+    init?(json: JSON) {
+        guard let state = State(rawValue: json.string("state")) else { return nil }
+        self.state = state
+        title = json.string("title")
+        text = json.string("text")
+        detail = json.string("detail")
+        action = json.string("action")
+        actionHelp = json.string("action_help")
     }
 }
 

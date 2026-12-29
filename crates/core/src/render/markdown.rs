@@ -11,6 +11,7 @@ use pulldown_cmark::{
 use serde::{Deserialize, Serialize};
 
 use motile_protocol::media::Bracketed;
+use motile_protocol::model_mentions::Mention;
 use motile_protocol::thread_links;
 use motile_protocol::wire::PointedFile;
 
@@ -462,9 +463,28 @@ impl Builder<'_> {
         self.push_text(text, style);
     }
 
+    /// Pushes the event's text with the models it names, `model:<agent>/<model>`, as chips.
+    fn push_naming_models(&mut self, text: &str) {
+        if !self.links.is_empty() {
+            return self.push_linked(text, 0);
+        }
+        let mut seen = 0;
+        for mention in motile_protocol::model_mentions::mentions(text) {
+            self.push_linked_at(seen, &text[seen..mention.range.start], 0);
+            seen = mention.range.end;
+            self.push_model(text, &mention);
+        }
+        self.push_linked_at(seen, &text[seen..], 0);
+    }
+
     /// Pushes the event's text with the web addresses written out in it as links.
     fn push_linked(&mut self, text: &str, style: u32) {
-        self.sources.extend(self.written.sources(0, text, self.length));
+        self.push_linked_at(0, text, style);
+    }
+
+    /// `push_linked` for the part of the event's text that starts `at` it.
+    fn push_linked_at(&mut self, at: usize, text: &str, style: u32) {
+        self.sources.extend(self.written.sources(at, text, self.length));
         if !self.links.is_empty() {
             self.push_text(text, style);
             return;
@@ -649,7 +669,7 @@ impl Builder<'_> {
             Event::End(tag) => self.end(tag),
             Event::Text(text) => {
                 self.ensure_open();
-                self.push_linked(&text, 0);
+                self.push_naming_models(&text);
             }
             Event::Code(text) => {
                 self.ensure_open();
@@ -891,6 +911,19 @@ impl Builder<'_> {
         if opens { Target::Web } else { Target::Nowhere }
     }
 
+    /// A chip for a model: its symbol's room, then its name as its id says it.
+    fn push_model(&mut self, text: &str, mention: &Mention<'_>) {
+        let (start, label) = (self.length, motile_protocol::models::name(mention.model));
+        self.push_plain(&CHIP_ROOM.to_string());
+        self.push_text(&label, 0);
+        let len = self.length - start;
+        let written = self.written.sources(mention.range.start, &text[mention.range.clone()], start);
+        if let (Some(first), Some(last)) = (written.first(), written.last()) {
+            self.sources.push(Source { start, len, from: first.from, to: last.to, exact: false });
+        }
+        self.prose.chips.push(SkillChip { start, len, label, ..crate::model_mentions::chip(text, mention) });
+    }
+
     /// A chip for a file: its symbol's room, then its label.
     fn push_file(&mut self, file: ChipFile) {
         let start = self.length;
@@ -1051,6 +1084,31 @@ mod tests {
             })
             .collect();
         (prose.text.clone(), chips)
+    }
+
+    #[test]
+    fn a_model_a_reply_names_is_a_chip_with_its_name_and_in_code_or_a_link_it_is_text() {
+        let markdown = "Ask **model:codex/gpt-6.3-astra**, or see https://a.co. `model:codex/gpt-6` and \
+                        [model:codex/gpt-6](https://b.co) stay.";
+        let blocks = parse(markdown);
+        let prose = prose(&blocks, 0);
+        assert_eq!(
+            prose.text.trim_end(),
+            "Ask \u{a0}GPT-6.3-Astra, or see https://a.co. model:codex/gpt-6 and model:codex/gpt-6 stay."
+        );
+        let [chip] = &prose.chips[..] else { panic!("one chip") };
+        assert_eq!(utf16_slice(&prose.text, chip.start, chip.len), format!("{CHIP_ROOM}{}", chip.label));
+        assert_eq!(chip.model.as_ref().unwrap().written, "model:codex/gpt-6.3-astra");
+        let link = &prose.links[0];
+        assert_eq!(
+            utf16_slice(&prose.text, link.start, link.len),
+            "https://a.co",
+            "what follows a chip stays in place"
+        );
+
+        let sources = sources_in(markdown, &[], &[]);
+        let source = sources[0].iter().find(|source| source.start == chip.start && source.len == chip.len).unwrap();
+        assert_eq!(&markdown[source.from as usize..source.to as usize], "model:codex/gpt-6.3-astra");
     }
 
     #[test]

@@ -863,9 +863,9 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
 
     // A message pasted in another new project names its models at once, and its skill once it is heard.
     let docs_folder = folder.path().join("docs");
-    let skill = docs_folder.join(".claude/skills/goal");
+    let skill = docs_folder.join(".claude/skills/polish");
     std::fs::create_dir_all(&skill).unwrap();
-    std::fs::write(skill.join("SKILL.md"), "---\nname: goal\ndescription: Set the goal\n---\n").unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: polish\ndescription: Polish the words\n---\n").unwrap();
     let add = Request::AddProject { path: docs_folder.to_string_lossy().into_owned() };
     client.ask(Command::Request { server_id: server.id.clone(), request: add }).await.unwrap();
     client.until("the docs project is listed", |client| client.projects.len() == 3).await;
@@ -874,7 +874,7 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         server_id: server.id.clone(),
         project_id: project_id.to_string(),
         account: "claude".into(),
-        text: "your $goal is quality. You can use model:claude-code/claude-opus-5-6, \
+        text: "$polish it, but your $goal is quality. You can use model:claude-code/claude-opus-5-6, \
                model:claude-code/claude-fable-5-2 and model:codex/gpt-6.3-astra. Launch them"
             .into(),
         thread_id: None,
@@ -889,7 +889,7 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
     assert_eq!((chipped(&at_once), &at_once["waiting"]), (models.map(String::from).to_vec(), &Value::Bool(true)));
     let whole = client.ask(pasted(&docs_project, true)).await.unwrap();
     assert_eq!(chipped(&whole).len(), 4, "{whole}");
-    assert!(chipped(&whole).contains(&"goal".to_string()), "{whole}");
+    assert!(chipped(&whole).contains(&"polish".to_string()), "{whole}");
     let heard = client.ask(pasted(&docs_project, false)).await.unwrap();
     assert_eq!((chipped(&heard), heard["waiting"].as_bool().unwrap_or_default()), (chipped(&whole), false));
     let refused = client.ask(pasted("never-heard", true)).await.unwrap();

@@ -3,6 +3,16 @@
 
 use std::ops::Range;
 
+/// The command that sets Claude Code's goal. All that follows it is the goal, so it only counts as a
+/// message's first word.
+pub const GOAL: &str = "goal";
+
+/// Whether `text` starts with the command that sets a goal.
+pub fn opens_with_goal(text: &str) -> bool {
+    let name = text.trim_start().strip_prefix(['/', '$']).and_then(|rest| rest.split_whitespace().next());
+    name == Some(GOAL)
+}
+
 /// The `$name`s in `text`, each with its byte range, the `$` included. A name has a letter, and
 /// `$20` or `$1e6` is money, not a skill, but `$3dprint` is one.
 pub fn mentions(text: &str) -> Vec<(Range<usize>, &str)> {
@@ -17,7 +27,8 @@ pub fn mentions(text: &str) -> Vec<(Range<usize>, &str)> {
         let rest = &text[start + 1..];
         let length = rest.find(|character| !is_name_character(character)).unwrap_or(rest.len());
         let name = rest[..length].trim_end_matches([':', '-']);
-        if is_name(name) {
+        let misplaced_goal = name == GOAL && !text[..start].trim().is_empty();
+        if is_name(name) && !misplaced_goal {
             found.push((start..start + 1 + name.len(), name));
         }
     }
@@ -107,6 +118,16 @@ mod tests {
         assert_eq!(names("$ship-it now, then $review: and $plugin:docs."), ["ship-it", "review", "plugin:docs"]);
         assert_eq!(names("costs $20 or $1e6, a$b, $-, $"), Vec::<&str>::new());
         assert_eq!(mentions("go $ship-it")[0].0, 3..11);
+    }
+
+    #[test]
+    fn a_goal_is_only_set_by_a_message_s_first_word() {
+        assert_eq!(names(" $goal the tests pass, then $review"), ["goal", "review"]);
+        assert_eq!(names("reach the $goal with $review"), ["review"]);
+        let opens = ["$goal", "/goal all green", " \n$goal x"];
+        assert!(opens.iter().all(|text| opens_with_goal(text)));
+        let not = ["$goals", "/goal-post", "set /goal x", "goal", ""];
+        assert!(!not.iter().any(|text| opens_with_goal(text)));
     }
 
     fn members() -> Vec<(String, String)> {

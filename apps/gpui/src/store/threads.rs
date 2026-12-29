@@ -1223,6 +1223,16 @@ impl Store {
         }
     }
 
+    /// Clears the thread's goal, which stops its agent while it works towards it, or puts away one that ended.
+    pub fn clear_goal(&mut self, thread_id: &str) {
+        let Some(thread) = self.threads.get(thread_id).cloned() else { return };
+        let change = ThreadChange { clear_goal: true, ..Default::default() };
+        self.update_thread(&thread, change, |thread| {
+            thread.thread.goal = None;
+            thread.goal_shown = None;
+        });
+    }
+
     /// Archives threads or brings them back. A thread that is working or monitoring can't be
     /// archived.
     pub fn set_archived(&mut self, ids: &[String], archived: bool, from_sidebar: bool, cx: &mut Context<Self>) {
@@ -1571,6 +1581,7 @@ mod tests {
             out_of_reach: false,
             forks: false,
             merges_into: None,
+            goal_shown: None,
             long: false,
             pick: None,
         }

@@ -147,6 +147,7 @@ pub fn bot_chat(view: &BotView) -> ThreadInfo {
         out_of_reach: view.out_of_reach,
         forks: false,
         merges_into: None,
+        goal_shown: view.goal_shown.clone(),
         asleep: asleep.then(|| view.bot.asleep_at.unwrap_or(view.bot.updated_at)),
     }
 }
@@ -198,6 +199,7 @@ pub fn group_chat(view: &GroupView) -> ThreadInfo {
         out_of_reach: view.out_of_reach,
         forks: false,
         merges_into: None,
+        goal_shown: None,
         asleep: asleep.then(|| view.group.asleep_at.unwrap_or(view.group.updated_at)),
     }
 }
@@ -1038,6 +1040,7 @@ mod tests {
             last_run: None,
             interruption: None,
             dialogs: Vec::new(),
+            goal: None,
             latest: None,
             rev: 0,
             routines: Vec::new(),

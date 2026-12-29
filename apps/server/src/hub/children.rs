@@ -472,7 +472,7 @@ impl Hub {
         let by = self.agent_actor(caller).await;
         let mut live = self.live_or(&child_id, "The agent's thread is gone.").await?;
         live.append_queued(&self.store, plain_message(prompt.clone(), by))?;
-        self.start_turn(&mut live, prompt)?;
+        self.start_turn(&mut live, prompt.into())?;
         drop(live);
         if let Some(request) = request {
             self.lock_started().insert(request, child_id.clone());

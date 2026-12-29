@@ -1282,6 +1282,7 @@ fn stand_in(remote: &RemoteCaller, project: Option<Project>) -> Thread {
         server_group: None,
         terminals: Vec::new(),
         dialogs: Vec::new(),
+        goal: None,
         rev: 0,
     }
 }

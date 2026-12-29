@@ -232,6 +232,7 @@ enum Symbol: String {
     case sun = "\u{e178}"
     case sunMoon = "\u{e2b2}"
     case tablet = "\u{e17e}"
+    case target = "\u{e180}"
     case terminal = "\u{e181}"
     case textSearch = "\u{e5ad}"
     case ticket = "\u{e20f}"

@@ -1437,7 +1437,7 @@ private fun TurnEndRow(row: RowModel, end: TurnEndContent) {
     val actions = LocalTranscript.current
     val reply = if (actions.ofThread) ({ actions.reply(row.id) }) else null
     val fork = if (actions.forks) ({ actions.fork(row.itemID) }) else null
-    MessageMeta(end.stamp, trailing = false, help = "Copy reply", Modifier.padding(bottom = 10.dp), reply = reply, fork = fork) { actions.copyReply(row.id) }
+    MessageMeta(end.stamp, trailing = false, help = "Copy reply", Modifier.padding(bottom = MessageMeta.roomBelow), reply = reply, fork = fork) { actions.copyReply(row.id) }
 }
 
 /** Under a message or a reply: a button that copies it, one that answers it and one that forks the thread after it where they can be, and when it was sent, in that order from the side the message is on. */
@@ -1466,6 +1466,8 @@ fun MessageMeta(
 
 object MessageMeta {
     val height = ControlSize.Regular.height
+    /** Under the one that ends a turn. */
+    val roomBelow = 10.dp
     /** Between the buttons, side by side, and the time. */
     val gap = 4.dp
 }
@@ -1693,7 +1695,7 @@ fun WorkingWords(activity: Activity, modifier: Modifier = Modifier) {
 
 object WorkingLine {
     /** As tall as the row that ends a turn, which takes its place. */
-    val height = MessageMeta.height + 10.dp
+    val height = MessageMeta.height + MessageMeta.roomBelow
     val pad = 5.dp
 
     /**

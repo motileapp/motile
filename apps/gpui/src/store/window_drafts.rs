@@ -104,6 +104,7 @@ fn threads() -> Event {
         out_of_reach: false,
         forks: false,
         merges_into: None,
+        goal_shown: None,
         long: false,
         pick: None,
     };

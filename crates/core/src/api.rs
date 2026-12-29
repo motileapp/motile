@@ -21,6 +21,7 @@ use crate::connection::PathKind;
 use crate::find::FoundRow;
 use crate::gateway;
 use crate::git::Control;
+use crate::goals::GoalView;
 use crate::highlights::HighlightView;
 use crate::keybindings::{Rule, View as KeybindingsView};
 use crate::limits;
@@ -1971,6 +1972,9 @@ pub struct ThreadView {
     /// It goes to another server and isn't there yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moving_to: Option<MovingTo>,
+    /// Its goal as the line at the end of its transcript shows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal_shown: Option<GoalView>,
     /// It moved on to another server and is kept here to read: it has no composer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
@@ -2117,6 +2121,7 @@ mod tests {
                 children: None,
                 moved: None,
                 moving_to: None,
+                goal_shown: None,
                 read_only: false,
                 out_of_reach: false,
                 long: false,

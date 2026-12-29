@@ -624,7 +624,7 @@ fun ThreadStatus(thread: ThreadInfo, readOnly: Boolean = false) {
                 val working = if (agents == 1) "1 agent is working" else "$agents agents are working"
                 StatusLabel("$agents", palette.pending, Modifier.semantics { contentDescription = working }) { Icon(Symbol.Bot, statusSymbol) }
             }
-            StatusLabel(Time.elapsed(thread.updatedAt, everySecond()), palette.process) { Icon(Symbol.CircleDashed, statusSymbol) }
+            StatusLabel(thread.workedFor(everySecond()), palette.process) { Icon(Symbol.CircleDashed, statusSymbol) }
         }
         stage != null -> StatusLabel(stage.label, palette.process) { Spinner(statusSymbol) }
         thread.monitoring -> StatusLabel(Time.elapsed(thread.monitoringSince, everySecond()), palette.foreground) { Icon(Symbol.Eye, statusSymbol) }

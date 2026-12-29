@@ -1309,6 +1309,33 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 10))
     }
 
+    func testATapOnTheGoalOpensAllOfItAndClearStopsTheAgent() {
+        app.buttons["Threads"].tap()
+        XCTAssertTrue(shown(newThread))
+        newThread.tap()
+        let composer = app.textViews.firstMatch
+        XCTAssertTrue(shown(composer))
+        composer.tap()
+        composer.typeText("$goal ")
+        XCTAssertTrue(eventually { composer.value as? String == "\u{FFFC} " }, "the skill is a chip")
+        composer.typeText("look over greet.py slowly until I stop you")
+        app.buttons["Send"].tap()
+        addTeardownBlock { [self] in deleteThread("Look Over greet.py") }
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5))
+        composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -30)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        let goal = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Pursuing goal'")).firstMatch
+        XCTAssertTrue(goal.waitForExistence(timeout: 10))
+        let reason = app.textViews.matching(NSPredicate(format: "value CONTAINS 'test_greet still fails'")).firstMatch
+        XCTAssertTrue(eventually(timeout: 10) { goal.label.contains("test_greet still fails") })
+        XCTAssertFalse(reason.exists)
+        goal.tap()
+        XCTAssertTrue(shown(reason))
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(goal.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 10))
+    }
+
     /// The key bar over the screen's keyboard holds a modifier for the next key, then lets it go.
     func testTheScreensKeyBarHoldsAModifierForTheNextKey() {
         openBlankPanel()

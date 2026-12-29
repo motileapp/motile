@@ -33,6 +33,7 @@ import UserNotifications
 ///     groupchat <title>                 opens the group chat whose title has it
 ///     dialog                            opens the server's screen on the open thread's dialog
 ///     dismiss                           dismisses the dialogs open on the open thread's server's screen
+///     goal clear                        clears the open thread's goal, or puts away one that ended
 ///     click <x> <y>                     clicks the server's screen there, in parts of its width and height
 ///     note                              opens or closes the last line of the server's in the transcript
 ///     file <path>                       opens a file in the panel
@@ -255,6 +256,9 @@ enum DemoDriver {
         case "dismiss":
             guard let thread = store.selectedThread else { return }
             store.dismissDialogs(of: thread)
+        case "goal":
+            guard let thread = store.selectedThread else { return }
+            store.clearGoal(of: thread)
         case "click":
             // A click on the screen at parts of its width and height: "click 0.6 0.56".
             let place = rest.split(separator: " ").compactMap { Double($0) }

@@ -68,9 +68,14 @@ pub struct Handoff {
 impl Handoff {
     /// The prompt that tells it before the user's message.
     pub fn inline(&self, message: &str) -> String {
+        format!("{}{message}", self.before_message())
+    }
+
+    /// What tells it, up to where the user's message starts.
+    pub fn before_message(&self) -> String {
         let mut parts = vec![self.header.clone()];
         parts.extend(self.items.iter().map(HistoricalItem::rendered));
-        parts.push(format!("User message:\n{message}"));
+        parts.push("User message:\n".to_string());
         parts.join("\n\n")
     }
 

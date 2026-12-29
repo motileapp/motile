@@ -135,6 +135,7 @@ mod tests {
             last_run: None,
             interruption: None,
             dialogs: Vec::new(),
+            goal: None,
             latest: None,
             rev: 1,
             routines: Vec::new(),

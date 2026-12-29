@@ -168,6 +168,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `agents/`: running Claude Code, Codex, Antigravity (`agy acp`) and OpenCode, and parsing what they
   say. Google allows Antigravity only unmodified and signed in with its own `agy login`, so it
   runs on the server's own accounts and never through the gateway, and its usage limits aren't read.
+  `agents/prompt.rs` is what a turn gives the agent: the user's words, and what the server says before
+  and after them. A command such as `/goal` runs only from a block of its own with the user's words alone,
+  so nothing of the server's becomes part of a goal.
   `agents/opencode/`: an account's threads share one `opencode serve` (`server.rs`); a thread's
   `link.rs` stands in for the process other agents have.
   It runs on the server's own accounts too, each signed in to its providers from the clients. A
@@ -261,6 +264,7 @@ for tests. `api.rs` is the JSON the client and the core exchange.
   `project_search.rs` makes Go to File's and Search Project Contents' answers ready to show.
 - `voice.rs`: the voice settings and the dictations, on this device or a server; `voice/polish.rs`
   the dictionaries and the fillers every engine's text goes through.
+- `goals.rs`: the goal a thread's agent works towards, as the line at the end of its transcript shows it.
 - `highlights.rs`: the words of messages the user highlighted, or an agent with `highlight_for_user`:
   where the rows show them, what a selection in a row is of the message, and a thread's, for the panel's
   Highlights tab, a page at a time.
@@ -573,6 +577,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "never answer" | Finishes its reply and never answers the prompt, as `agy` sometimes does, which ends the turn once it was quiet for ten seconds (Antigravity) |
 | "too late" | Sent while it works, is refused once the turn ends, as a steer that comes as the turn ends is (Codex, Antigravity) |
 | "which color" | Asks the user a question |
+| "$goal <text>" | Sets the goal and works towards it: a check finds a test that fails, which it fixes, and the next finds the goal met. With "never" in the goal the check finds that it can't be met, and with "until I stop you" it goes on, a step every `FAKE_AGENT_CHILD_STEP` seconds (Claude Code) |
 | "$compact", "/compact" | Compacts its context in a turn of its own, as Claude Code and Codex do |
 | "ask a few questions" | Asks three questions at once, one with a recommended option and one that takes several (Claude Code) |
 | "plan the hello" | Presents a plan to approve |

@@ -2,8 +2,10 @@
 //! threads' runtime as a row of `threads` that names its group, and is never listed as a thread.
 //! Each member answers in a turn of its own, in a session of its own.
 
+use motile_protocol::skills::opens_with_goal;
 use rusqlite::{Connection, params};
 
+use crate::agents::Prompt;
 use crate::store::Store;
 
 /// How many times one member may hand over to another by @mentioning it, for one message of the
@@ -55,11 +57,14 @@ pub fn note(title: &str, name: &str, others: &[Seat]) -> String {
 }
 
 /// What a member is told as its turn starts: who it answers, and what they said.
-pub fn turn_prompt(name: &str, from: &str, text: &str) -> String {
-    format!(
-        "It is your turn in the group chat, {name}. {from} wrote:\n\n{text}\n\nAnswer the group if you have \
-         something to add; otherwise call nothing_new."
-    )
+pub fn turn_prompt(name: &str, from: &str, text: &str, told: String) -> Prompt {
+    let before = format!("It is your turn in the group chat, {name}. {from} wrote:\n\n");
+    let after = "\n\nAnswer the group if you have something to add; otherwise call nothing_new.";
+    // A member runs the skills it is sent, but no command of its agent's own.
+    if text.trim_start().starts_with('/') || opens_with_goal(text) {
+        return Prompt::default().after_words(&format!("{before}{told}{after}"));
+    }
+    Prompt::told(text, format!("{told}{after}")).after_words(&before)
 }
 
 /// The group chats `filter` picks with their members, each with the change that last logged it.
@@ -198,7 +203,7 @@ mod tests {
         assert!(note.contains("as @Ledger,"));
         assert!(note.contains("nothing_new"));
         assert_eq!(
-            turn_prompt("Scout", "The user", "How are the deploys?"),
+            turn_prompt("Scout", "The user", "How are the deploys?", "How are the deploys?".to_string()).whole(),
             "It is your turn in the group chat, Scout. The user wrote:\n\nHow are the deploys?\n\nAnswer the group \
              if you have something to add; otherwise call nothing_new."
         );

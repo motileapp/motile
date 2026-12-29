@@ -360,6 +360,7 @@ impl Hub {
         stored.thread.title = source.title.clone();
         stored.title_source = TitleSource::Generated;
         stored.thread.last_run = source.last_run.clone();
+        stored.thread.goal = source.goal.clone();
         stored.thread.moved_from = Some(ThreadAt { server: from.to_string(), thread_id: source.id.clone() });
         stored.thread.forked_from = source.forked_from.as_ref().map(|forked| forks::moved_fork(forked, from));
         let base = project.branch.clone().unwrap_or_default();

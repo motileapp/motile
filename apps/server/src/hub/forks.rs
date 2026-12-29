@@ -399,6 +399,7 @@ fn fork_of(
         merging: None,
         terminals: Vec::new(),
         dialogs: Vec::new(),
+        goal: None,
         ..from.clone()
     };
     StoredThread {

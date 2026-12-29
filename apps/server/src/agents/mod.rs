@@ -12,6 +12,7 @@ pub mod environment;
 pub mod installs;
 pub mod models;
 pub mod opencode;
+mod prompt;
 pub mod skills;
 pub mod updates;
 
@@ -25,6 +26,8 @@ use serde_json::Value;
 use crate::forks::ForkAt;
 use crate::handoff::Handoff;
 use crate::mcp::McpAccess;
+
+pub use prompt::Prompt;
 
 const SHOWING_MEDIA: &str = "You can show the user an image or a video by embedding it in your reply as a \
      Markdown image with the absolute path of the file, like ![what it shows](/path/to/file.png). Give a \
@@ -281,6 +284,7 @@ pub enum AgentEvent {
         before: Option<u64>,
         after: Option<u64>,
     },
+    Goal(GoalChange),
     /// What the agent has running in the background, whenever that changes.
     Background(Background),
     /// Another turn started in the same process: for a prompt it was given, or by itself for
@@ -319,6 +323,20 @@ pub enum AgentEvent {
     Failed {
         message: String,
     },
+}
+
+/// What became of the goal Claude Code works towards. It doesn't say that one ended, which is read from
+/// its session.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GoalChange {
+    Set {
+        text: String,
+    },
+    /// A check found that it isn't met yet, so the agent goes on.
+    Unmet {
+        reason: String,
+    },
+    Cleared,
 }
 
 /// When the agent may work again: once the last of the limits that stopped it resets. `None`
@@ -432,7 +450,7 @@ pub fn compacts(text: &str, attachments: &[String]) -> bool {
 
 /// The first line a new process is given. Claude Code takes the prompt at once; the others are
 /// given it by their parsers, once the session is there.
-pub fn opening(agent: Agent, prompt: &str, skills: &[SkillMention], id: &str) -> String {
+pub fn opening(agent: Agent, prompt: &Prompt, skills: &[SkillMention], id: &str) -> String {
     match agent {
         Agent::Claude => claude::input(prompt, skills, id),
         Agent::Codex => codex::opening(),
@@ -447,16 +465,16 @@ pub fn opening(agent: Agent, prompt: &str, skills: &[SkillMention], id: &str) ->
 pub fn input(
     agent: Agent,
     session_id: Option<&str>,
-    prompt: &str,
+    prompt: &Prompt,
     skills: &[SkillMention],
     id: &str,
     settings: Settings,
 ) -> Option<String> {
     match agent {
         Agent::Claude => Some(claude::input(prompt, skills, id)),
-        Agent::Codex => Some(codex::input(session_id?, prompt, id, settings)),
-        Agent::Antigravity => Some(antigravity::input(session_id?, prompt, id, settings)),
-        Agent::OpenCode => Some(opencode::input(prompt, skills, id, settings)),
+        Agent::Codex => Some(codex::input(session_id?, &prompt.whole(), id, settings)),
+        Agent::Antigravity => Some(antigravity::input(session_id?, &prompt.whole(), id, settings)),
+        Agent::OpenCode => Some(opencode::input(&prompt.whole(), skills, id, settings)),
     }
 }
 
@@ -466,15 +484,15 @@ pub fn steer(
     agent: Agent,
     session_id: Option<&str>,
     turn_id: Option<&str>,
-    prompt: &str,
+    prompt: &Prompt,
     skills: &[SkillMention],
     id: &str,
 ) -> Option<String> {
     match agent {
         Agent::Claude => Some(claude::steer(prompt, skills, id)),
-        Agent::Codex => Some(codex::steer(session_id?, turn_id?, prompt, id)),
-        Agent::Antigravity => Some(antigravity::steer(session_id?, prompt, id)),
-        Agent::OpenCode => session_id.map(|_| opencode::steer(prompt, skills, id)),
+        Agent::Codex => Some(codex::steer(session_id?, turn_id?, &prompt.whole(), id)),
+        Agent::Antigravity => Some(antigravity::steer(session_id?, &prompt.whole(), id)),
+        Agent::OpenCode => session_id.map(|_| opencode::steer(&prompt.whole(), skills, id)),
     }
 }
 

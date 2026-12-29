@@ -1327,7 +1327,7 @@ struct ThreadStatus: View {
                     .tooltip(agents == 1 ? "1 agent is working" : "\(agents) agents are working")
                 }
                 TimelineView(.periodic(from: Time.nextSecond, by: 1)) { context in
-                    label(Time.elapsed(since: thread.updatedAt, now: context.date.timeIntervalSince1970), Color.themeProcess) {
+                    label(thread.workedFor(now: context.date.timeIntervalSince1970), Color.themeProcess) {
                         symbol(.circleDashed)
                     }
                 }

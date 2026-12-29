@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 use motile_core::api::{Event, FindFrom, Lit, ScrollAt};
+use motile_core::goals::GoalView;
 use motile_core::render::agents::AgentState;
 use motile_core::render::markdown::{ParaKind, utf16_len};
 use motile_core::render::rows::{After, HandoffLabel, MessageAvatar, Row, RowKind, SkillChip, searched_text};
@@ -278,8 +279,20 @@ pub enum Item {
     /// The way back to the thread whose agent started this one, above the first row or, with
     /// `true`, under the last.
     StartedBy(bool),
+    /// What the thread's agent works towards, under the last row and the working line.
+    Goal,
     /// The room under the last row for what floats over the transcript's end.
     Bottom,
+}
+
+/// What the goal's line comes under, which says how far below it stands.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum AboveGoal {
+    /// The working line or a turn's end, which keep room under them.
+    TurnLine,
+    Roomy,
+    /// What keeps no room under it, as a chat's bubble.
+    Bare,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -291,6 +304,8 @@ enum Key {
     Working(bool, Option<bool>),
     Pending(usize),
     StartedBy(bool),
+    /// All of the goal while the line is open, and what is above it: its height follows both.
+    Goal(Option<String>, AboveGoal),
     /// Whether the last row keeps a speaker's gap under it, which the room under it takes in.
     Bottom(bool),
 }
@@ -327,6 +342,8 @@ pub struct Transcript {
     pub earlier: bool,
     /// The thread whose agent started this one.
     pub started_by: Option<String>,
+    pub goal: Option<GoalView>,
+    pub goal_open: bool,
     /// The thread has caught up with its server. What it had before that is simply there when
     /// the thread opens; only what arrives after it streams in.
     pub live: bool,
@@ -387,6 +404,8 @@ impl Transcript {
             activity: Activity::default(),
             earlier: false,
             started_by: None,
+            goal: None,
+            goal_open: false,
             live: false,
             keeps_rows: false,
             awaits_rows: false,
@@ -539,6 +558,10 @@ impl Transcript {
         if working == Some(self.rows.len() + self.pending.len()) {
             items.push(Item::Working);
             keys.push(Key::Working(false, None));
+        }
+        if let Some(goal) = &self.goal {
+            keys.push(Key::Goal(self.goal_open.then(|| goal.detail.clone()), self.above_goal(items.last())));
+            items.push(Item::Goal);
         }
         if self.started_by.is_some() {
             items.push(Item::StartedBy(true));
@@ -1029,6 +1052,33 @@ impl Transcript {
         self.sync(&HashSet::new());
     }
 
+    /// Shows what the thread's agent works towards, closed when it is another goal.
+    pub fn set_goal(&mut self, goal: Option<GoalView>) {
+        if self.keeps_rows || self.goal == goal {
+            return;
+        }
+        let detail = |goal: &Option<GoalView>| goal.as_ref().map(|goal| goal.detail.clone());
+        self.goal_open &= detail(&self.goal) == detail(&goal);
+        self.goal = goal;
+        self.sync(&HashSet::new());
+    }
+
+    pub fn toggle_goal(&mut self) {
+        self.goal_open = !self.goal_open;
+        self.sync(&HashSet::new());
+    }
+
+    pub fn above_goal(&self, item: Option<&Item>) -> AboveGoal {
+        if matches!(item, Some(Item::Working)) {
+            return AboveGoal::TurnLine;
+        }
+        match item.and_then(|item| self.model_of(item)) {
+            Some(model) if matches!(model.row.kind, RowKind::TurnEnd { .. }) => AboveGoal::TurnLine,
+            Some(model) if !self.shows_working() && !super::rows::keeps_room_below(&model.row) => AboveGoal::Bare,
+            _ => AboveGoal::Roomy,
+        }
+    }
+
     pub fn row_index(&self, row_id: &str) -> Option<usize> {
         self.rows.iter().position(|model| model.row.id == row_id)
     }
@@ -1041,7 +1091,7 @@ impl Transcript {
             Item::Pending(index) => {
                 return self.pending.get(*index).filter(|row| row.is_user()).map(|row| row.row.id.clone());
             }
-            Item::Working | Item::Top | Item::Bottom | Item::StartedBy(_) => return None,
+            Item::Working | Item::Goal | Item::Top | Item::Bottom | Item::StartedBy(_) => return None,
         };
         let under = self.rows.get(index)?;
         if under.is_user() || matches!(under.row.kind, RowKind::Fold { .. }) {
@@ -1062,6 +1112,8 @@ impl Transcript {
 #[cfg(test)]
 mod tests {
     use core::prelude::v1::test;
+
+    use motile_protocol::wire::{Goal, GoalState};
 
     use super::*;
 
@@ -1114,6 +1166,27 @@ mod tests {
         transcript.set_activity(Activity { running: true, started_at: Some(1.), ..Activity::default() });
         transcript.set_pending(message(false));
         assert_eq!(transcript.items[1..4], [Item::Pending(0), Item::Pending(1), Item::Working]);
+    }
+
+    #[test]
+    fn the_goal_goes_under_the_working_line_and_closes_when_it_is_another() {
+        let goal = |text: &str| {
+            let goal = Goal { text: text.into(), state: GoalState::Active, reason: None };
+            Some(motile_core::goals::view(&goal, &Default::default(), true))
+        };
+        let mut transcript = Transcript::new();
+        transcript.set_activity(Activity { running: true, started_at: Some(1.), ..Activity::default() });
+        transcript.set_pending(message(false));
+        transcript.set_goal(goal("every test passes"));
+        assert_eq!(transcript.items[1..], [Item::Pending(0), Item::Working, Item::Goal, Item::Bottom]);
+        assert_eq!(transcript.above_goal(Some(&Item::Working)), AboveGoal::TurnLine);
+
+        transcript.toggle_goal();
+        assert!(transcript.goal_open);
+        transcript.set_goal(goal("the build is green"));
+        assert!(!transcript.goal_open, "another goal");
+        transcript.set_goal(None);
+        assert_eq!(transcript.items[1..], [Item::Pending(0), Item::Working, Item::Bottom]);
     }
 
     #[test]

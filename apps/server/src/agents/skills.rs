@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use motile_protocol::skills::mentions;
 use motile_protocol::wire::{Agent, Skill, SkillMention, SkillSource};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::ask;
 use super::environment::Environment;
@@ -198,33 +198,12 @@ pub fn mentioned(text: &str, skills: &[Skill]) -> Vec<SkillMention> {
     found
 }
 
-/// What Claude Code is given for `prompt`: the last skill it names starts the last part, as the
-/// command Claude Code runs with the rest as its arguments, and the ones before are named as
-/// commands for the model to run.
-pub fn claude_content(prompt: &str, skills: &[SkillMention]) -> Value {
-    let named: Vec<_> =
-        mentions(prompt).into_iter().filter(|(_, name)| skills.iter().any(|skill| skill.name == *name)).collect();
-    let Some((last, _)) = named.last() else { return json!(prompt) };
-    let mut before = prompt[..last.start].to_string();
-    for (range, _) in named.iter().rev().skip(1) {
-        before.replace_range(range.start..range.start + 1, "/");
-    }
-    let command = format!("/{}", &prompt[last.start + 1..]);
-    let before = before.trim();
-    let blocks = [before, command.trim()].into_iter().filter(|text| !text.is_empty());
-    Value::Array(blocks.map(|text| json!({"type": "text", "text": text})).collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn skill(name: &str) -> Skill {
         Skill { name: name.into(), label: name.into(), description: String::new(), source: SkillSource::Project }
-    }
-
-    fn mention(name: &str) -> SkillMention {
-        SkillMention { name: name.into(), label: name.into() }
     }
 
     #[test]
@@ -255,22 +234,6 @@ mod tests {
         let skills = [skill("ship-it"), skill("review")];
         let found = mentioned("$review then $ship-it, not $HOME, and $review again", &skills);
         assert_eq!(found.iter().map(|mention| mention.name.as_str()).collect::<Vec<_>>(), ["review", "ship-it"]);
-    }
-
-    #[test]
-    fn claude_code_runs_the_last_skill_with_the_rest_and_is_told_of_the_others() {
-        let skills = [mention("review"), mention("ship-it")];
-        assert_eq!(
-            claude_content("first $review this, then $ship-it all of it", &skills),
-            json!([{"type": "text", "text": "first /review this, then"}, {"type": "text", "text": "/ship-it all of it"}])
-        );
-        assert_eq!(claude_content("$ship-it", &skills), json!([{"type": "text", "text": "/ship-it"}]));
-        assert_eq!(claude_content("costs $HOME", &skills), json!("costs $HOME"));
-        let printing = [mention("3dprint")];
-        assert_eq!(
-            claude_content("$3dprint a mount", &printing),
-            json!([{"type": "text", "text": "/3dprint a mount"}])
-        );
     }
 
     #[test]

@@ -217,6 +217,26 @@ final class TranscriptView: FlippedView, RowOwner {
     }
     private var shownStartedBy: String?
 
+    /// What the thread's agent works towards, which a line under the last row shows.
+    var goal: ThreadGoal? {
+        didSet {
+            guard !keepsRows, goal != shownGoal else { return }
+            showGoal()
+            updateVisible()
+        }
+    }
+    private var shownGoal: ThreadGoal?
+    private var goalOpen = false
+    private var goalHeight: CGFloat = 0
+    var onClearGoal: (() -> Void)?
+
+    private func showGoal() {
+        if goal?.detail != shownGoal?.detail { goalOpen = false }
+        shownGoal = goal
+        goalLine.isHidden = goal == nil
+        goal.map(goalLine.show)
+    }
+
     /// The title of the thread a side chat asks about, which a line above the first row names.
     var contextFrom: String? {
         didSet {
@@ -254,6 +274,7 @@ final class TranscriptView: FlippedView, RowOwner {
     private let scroller = TranscriptScroller()
     private var document: FlippedView { scroller.document }
     private let working = WorkingView()
+    private let goalLine = GoalLineView()
     private let lineageTop = LineageView()
     private let lineageEnd = LineageView()
     private let contextTop = ContextFromView()
@@ -398,6 +419,17 @@ final class TranscriptView: FlippedView, RowOwner {
         scroller.fadeMask = fadeMask
         document.addSubview(working)
         working.isHidden = true
+        document.addSubview(goalLine)
+        goalLine.isHidden = true
+        goalLine.onClear = { [weak self] in self?.onClearGoal?() }
+        goalLine.onSelect = { [weak self] in
+            self?.hideSelectionBar()
+            self?.views.values.forEach { $0.clearSelection() }
+        }
+        goalLine.onToggle = { [weak self] in
+            self?.goalOpen.toggle()
+            self?.updateVisible()
+        }
         for lineage in [lineageTop, lineageEnd] {
             lineage.isHidden = true
             lineage.action = { [weak self] in
@@ -533,11 +565,24 @@ final class TranscriptView: FlippedView, RowOwner {
         // A waiting message stands a speaker's gap under the line's words, as under a fold.
         return max(0, workingTop + working.baseline + ProseRowView.speakerGap - (queued.underLine ? 0 : queued.above))
     }
+    /// How far below the rows and the working line the goal's stands: in the room the working line
+    /// or a turn's end keeps under it, and in a chat a speaker's gap below a bubble.
+    private var goalTop: CGFloat {
+        guard !endsInTurnLine else { return -TurnEndRowView.roomBelow }
+        guard chat, !showsWorking, let last = rows.last, !last.keepsRoomBelow else { return 0 }
+        return ProseRowView.speakerGap
+    }
+    private var endsInTurnLine: Bool {
+        guard !showsWorking else { return workingIndex == rows.count }
+        guard case .turnEnd = rows.last?.kind else { return false }
+        return true
+    }
+    private var goalRoom: CGFloat { shownGoal == nil ? 0 : goalTop + goalHeight }
     /// The speaker's gap the last row keeps under its words, which the room under the rows takes in.
-    private var lastGap: CGFloat { !showsWorking && endLineage == 0 && rows.last?.gapBelow == true ? ProseRowView.speakerGap : 0 }
+    private var lastGap: CGFloat { !showsWorking && shownGoal == nil && endLineage == 0 && rows.last?.gapBelow == true ? ProseRowView.speakerGap : 0 }
 
     private var contentHeight: CGFloat {
-        topPadding + (offsets.last ?? 0) + workingRoom + endLineage + shownBottomInset - lastGap
+        topPadding + (offsets.last ?? 0) + workingRoom + goalRoom + endLineage + shownBottomInset - lastGap
     }
 
     private func layoutFade() {
@@ -746,7 +791,7 @@ final class TranscriptView: FlippedView, RowOwner {
         lightingRow?.forgetLighting()
         lightingRow = nil
         for id in Array(views.keys) { recycle(id) }
-        if sameThread { keepExpanded() } else { expanded.removeAll() }
+        if sameThread { keepExpanded() } else { (expanded, goalOpen) = ([], false) }
         rows = new
         pendingCount = 0
         heights = new.map(height(of:))
@@ -780,6 +825,7 @@ final class TranscriptView: FlippedView, RowOwner {
     private func showKept() {
         keepsRows = false
         shownStartedBy = startedBy
+        showGoal()
         shownBottomInset = bottomInset
         jumpButton.frame.origin.y = jumpButtonY
         layoutFade()
@@ -1176,6 +1222,9 @@ final class TranscriptView: FlippedView, RowOwner {
         // The rows under the working line stand lower by its height.
         let firstLowered = workingIndex
         let workingRoom = self.workingRoom
+        if shownGoal != nil {
+            goalHeight = goalLine.layout(width: width, inset: chat ? ChatBubble.padding : 0, open: goalOpen)
+        }
 
         var laidOut = Set<String>()
         // Measuring changes heights, which moves the viewport, which changes what is visible.
@@ -1225,12 +1274,14 @@ final class TranscriptView: FlippedView, RowOwner {
         working.besideName = workingBesideName.map { MemberRowView.besideName($0.member) }
         working.frame = CGRect(x: x, y: topPadding + workingY + workingTop - workingCloser, width: width, height: Self.workingHeight)
         working.isHidden = !showsWorking
+        let rowsEnd = topPadding + (offsets.last ?? 0) + workingRoom
+        goalLine.frame = CGRect(x: x, y: rowsEnd + goalTop, width: width, height: goalHeight)
         // The lines across reach over the faces' room, as the rows that span it do.
         lineageTop.frame = CGRect(x: x - facesColumn, y: topPadding - topLineage, width: width + facesColumn, height: LineageView.height)
         lineageTop.isHidden = topLineage == 0 || shownStartedBy == nil
         contextTop.frame = lineageTop.frame
         contextTop.isHidden = topLineage == 0 || contextFrom == nil
-        lineageEnd.frame = CGRect(x: x - facesColumn, y: topPadding + (offsets.last ?? 0) + workingRoom, width: width + facesColumn, height: LineageView.height)
+        lineageEnd.frame = CGRect(x: x - facesColumn, y: rowsEnd + goalRoom, width: width + facesColumn, height: LineageView.height)
         // The one at the end only shows while the one at the top is out of sight; its room stays,
         // so that nothing moves when it does.
         let topInSight = topLineage > 0 && lineageTop.frame.maxY > scroller.offsetY + topInset
@@ -1753,6 +1804,7 @@ final class TranscriptView: FlippedView, RowOwner {
 
     func rowWillSelect(_ view: RowView) {
         hideSelectionBar()
+        goalLine.clearSelection()
         for other in views.values where other !== view { other.clearSelection() }
     }
 

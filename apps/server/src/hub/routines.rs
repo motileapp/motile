@@ -252,7 +252,7 @@ impl Hub {
         live.tally = Some(Tally::new(TurnStarter::Server, None, now()));
         let started = live
             .save(&self.store, item)
-            .and_then(|_| self.start_turn(live, routines::run_prompt(&routine, returned.as_deref())));
+            .and_then(|_| self.start_turn(live, routines::run_prompt(&routine, returned.as_deref()).into()));
         if let Err(error) = started {
             tracing::error!(routine_id = routine.id, "couldn't run a routine: {error:#}");
             if let Err(error) = live.close_routine_run(&self.store, RunOutcome::Failed) {

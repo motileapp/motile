@@ -36,6 +36,7 @@ iroh.workspace = true
 jiff = "1"
 libc.workspace = true
 lru = "0.18"
+memchr = "2"
 notify = "9"
 nucleo-matcher = "0.3"
 object_store = { version = "0.14", default-features = false, features = ["aws-base", "reqwest", "ring", "tokio"] }

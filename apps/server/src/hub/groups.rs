@@ -116,6 +116,7 @@ impl Hub {
             turn_ended_at: None,
             interruption: None,
             dialogs: Vec::new(),
+            goal: None,
             rev: 0,
             ..first
         };
@@ -501,7 +502,7 @@ impl Hub {
         live.save(&self.store, item)?;
         self.set_going(group_id, true, Some(bot.id.clone()));
         let told = crate::thread_links::told_in_group(answer.text.clone());
-        self.start_turn(live, groups::turn_prompt(&bot.name, &answer.from, &told))
+        self.start_turn(live, groups::turn_prompt(&bot.name, &answer.from, &answer.text, told))
     }
 
     /// Ends the round of the members' turns, as a turn that had no agent ends.
