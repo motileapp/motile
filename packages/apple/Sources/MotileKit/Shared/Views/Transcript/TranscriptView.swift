@@ -425,13 +425,15 @@ final class TranscriptView: FlippedView, RowOwner {
         topArrow?.superview?.addSubview(topSpinner)
         #if os(macOS)
         selectionBar.isHidden = true
+        FloatingViews.add(selectionBar)
         addSubview(selectionBar)
         #endif
 
         if Platform.hoverReveals {
             onHover = { [weak self] point in
-                self?.pointerAt = point
-                self?.updateMetaRow()
+                guard let self else { return }
+                self.pointerAt = point.flatMap { self.isOnFloating($0) ? nil : $0 }
+                self.updateMetaRow()
             }
         }
         scroller.onScroll = { [weak self] in self?.scrolled() }
@@ -1371,6 +1373,16 @@ final class TranscriptView: FlippedView, RowOwner {
         if let id { views[id]?.showsMeta = true }
     }
 
+    /// Whether what floats over the rows is at the point.
+    private func isOnFloating(_ point: CGPoint) -> Bool {
+        #if os(macOS)
+        let floating = [jumpButton, topButton, selectionBar] as [PlatformView]
+        #else
+        let floating = [jumpButton, topButton] as [PlatformView]
+        #endif
+        return floating.contains { !$0.isHidden && $0.frame.contains(point) }
+    }
+
     private func metaRow(at y: CGFloat) -> String? {
         guard !rows.isEmpty, y >= 0, y < offsets[rows.count] else { return nil }
         let under = index(at: y)
@@ -1406,7 +1418,7 @@ final class TranscriptView: FlippedView, RowOwner {
             self?.jumpHovered = point != nil
         }
         button.drop = (.md, .shadow)
-        FloatingButtons.add(button)
+        FloatingViews.add(button)
         let arrow = SymbolView(symbol, size: ControlSize.regular.symbol, tint: Theme.foreground)
         let arrowSide = ControlSize.regular.symbolSide
         let arrowParent = button

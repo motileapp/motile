@@ -188,7 +188,8 @@ final class Reorder {
 
     private func pressed(at point: CGPoint, _ event: NSEvent) {
         guard !putAway, dragged == nil, press == nil, !event.modifierFlags.contains(.control), let anchor else { return }
-        guard anchor.visibleRect.contains(point), !DropdownBackdrop.covers(anchor, at: event) else { return }
+        // The anchor lies behind the stack, so what is under the pointer can't say whether the stack is.
+        guard anchor.visibleRect.contains(point), !DropdownBackdrop.isShown(in: anchor.window), !ViewerCover.isShown(in: anchor.window) else { return }
         guard let id = stack.ids.first(where: { frames[$0]?.contains(point) == true }) else { return }
         let hold = Timer(timeInterval: Self.hold, repeats: false) { [weak self] _ in
             guard let self, let press else { return }

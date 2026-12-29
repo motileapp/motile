@@ -207,8 +207,9 @@ final class CodeView: NSView {
     /// Lights the heading under the pointer, and its button, where the pointer is now.
     fileprivate func pointerMoved() {
         guard let window else { return }
-        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        let lit = bounds.contains(point) ? heading(at: point) : nil
+        let location = window.mouseLocationOutsideOfEventStream
+        let point = convert(location, from: nil)
+        let lit = bounds.contains(point) && isOnTop(at: location) ? heading(at: point) : nil
         guard lit != sheet.lit else { return }
         sheet.lit = lit
         canvas.needsDisplay = true
