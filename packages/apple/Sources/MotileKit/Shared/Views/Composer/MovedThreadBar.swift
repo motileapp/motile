@@ -23,11 +23,12 @@ struct MovedThreadBar: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(.arrowRightLeft, size: .sm)
-                Text(moved.label)
+                Text("Moved to")
+                ServerNameChip(name: moved.server, icon: store.server(moved.serverID)?.icon ?? .server, color: .themeProcess)
             }
             .font(.ui(.sm, weight: .medium))
             .lineLimit(1)
-            .foregroundStyle(Color.themePrimary)
+            .foregroundStyle(Color.themeProcess)
             Text("Open it on \(moved.server) to keep going.")
                 .font(.ui(.sm))
                 .foregroundStyle(Color.themeMutedForeground)

@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.MovedThread
+import app.motile.core.ServerIcon
 import app.motile.platform.Symbol
 import app.motile.theme.IconSize
 import app.motile.theme.LocalSurface
@@ -40,15 +41,15 @@ fun MovedThreadBar(moved: MovedThread, modifier: Modifier = Modifier) {
         ) {
             Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Symbol.Server, IconSize.Sm, color = palette.foreground)
-                    Text("Moved to", weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
-                    NameChip(moved.server, palette.primary)
+                    Icon(Symbol.ArrowRightLeft, IconSize.Sm, color = palette.process)
+                    Text("Moved to", weight = FontWeight.Medium, color = palette.process, maxLines = 1)
+                    ServerNameChip(moved.server, store.server(moved.serverID)?.icon ?: ServerIcon.Server, palette.process)
                 }
                 Text("Open it on ${moved.server} to keep going.", color = palette.mutedForeground)
             }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
                 ActionButton(
-                    "Open", Symbol.ArrowUpRight, help = "Open the thread on ${moved.server}", variant = ButtonVariant.Primary, round = true,
+                    "Open on ${moved.server}", help = "Open the thread where it went on", variant = ButtonVariant.Primary, round = true,
                     margin = ComposerView.margin(leading = 4.dp, trailing = ComposerView.edge),
                 ) { store.openThreadOn(moved.serverID, moved.threadID) }
             }

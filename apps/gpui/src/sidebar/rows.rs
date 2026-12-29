@@ -818,7 +818,7 @@ pub fn thread_status(thread: &ThreadInfo, read_only: bool, cx: &App) -> AnyEleme
             .into_any_element();
     }
     if let Some(moved) = thread.moved.as_ref().filter(|moved| moved.to) {
-        return label("Moved".into(), c.muted_stronger_foreground, symbol("arrow-right-left"))
+        return label("Moved".into(), c.process, symbol("arrow-right-left"))
             .id(SharedString::from(format!("moved-{}", thread.id)))
             .tooltip(tooltip(moved.label.clone()))
             .into_any_element();

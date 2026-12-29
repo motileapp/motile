@@ -607,7 +607,7 @@ fun ThreadStatus(thread: ThreadInfo, readOnly: Boolean = false) {
             StatusLabel(asking.word, palette.warning, described) { Icon(asking.symbol, statusSymbol) }
         }
         thread.moving?.underWay == true -> StatusLabel("Moving", palette.process) { Spinner(statusSymbol) }
-        thread.moved?.to == true -> StatusLabel("Moved", palette.mutedStrongerForeground, Modifier.semantics { contentDescription = thread.moved.label }) {
+        thread.moved?.to == true -> StatusLabel("Moved", palette.process, Modifier.semantics { contentDescription = thread.moved.label }) {
             Icon(Symbol.ArrowRightLeft, statusSymbol)
         }
         thread.waitsOnAgents -> Row(
