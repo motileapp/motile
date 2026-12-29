@@ -486,7 +486,10 @@ fun StartingRow(listed: ListedDraft, modifier: Modifier = Modifier, jump: String
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ProjectIcon(store.project(listed.draft.projectID), size = iconSize(text = TextSize.Sm))
-            Text(listed.preview, Modifier.weight(1f).padding(start = 7.dp, end = 6.dp), size = TextSize.Sm, maxLines = 1, color = rowText())
+            Text(
+                listed.preview, Modifier.weight(1f).padding(start = 7.dp, end = 6.dp),
+                size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1, color = rowText(),
+            )
             CompositionLocalProvider(LocalForeground provides Theme.colors.mutedForeground) {
                 if (jump != null) return@CompositionLocalProvider KeyCaps(listOf(jump))
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -498,7 +501,7 @@ fun StartingRow(listed: ListedDraft, modifier: Modifier = Modifier, jump: String
     }
 }
 
-/** A thread that is working, snoozed or archived: one quiet line, with its pull request and its live status, how soon it wakes or when it was archived. */
+/** A thread on a shelf, on one line. A working one looks as an active one does, only smaller; a snoozed or archived one is quiet. */
 @Composable
 fun SlimThreadRow(
     thread: ThreadInfo,
@@ -513,6 +516,7 @@ fun SlimThreadRow(
     open: (Selection) -> Unit,
 ) {
     val store = LocalStore.current
+    val working = thread.section == ThreadSection.Working
     val palette = Theme.colors
     val hover = remember { MutableInteractionSource() }
     val hovering by hover.collectIsHoveredAsState()
@@ -533,13 +537,16 @@ fun SlimThreadRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ProjectIcon(project, size = iconSize(text = TextSize.Sm))
-            Text(thread.title, Modifier.weight(1f).padding(start = 7.dp, end = 6.dp), size = TextSize.Sm, maxLines = 1, color = rowText())
+            Text(
+                thread.title, Modifier.weight(1f).padding(start = 7.dp, end = 6.dp),
+                size = TextSize.Sm, weight = if (working) FontWeight.Medium else FontWeight.Normal, maxLines = 1, color = rowText(),
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                project?.pullRequest(thread)?.let { ThreadPullRequestLabel(thread, it, colored = false, open = open) }
+                project?.pullRequest(thread)?.let { ThreadPullRequestLabel(thread, it, colored = working, open = open) }
                 val until = thread.snoozedUntil
                 when {
                     jump != null -> CompositionLocalProvider(LocalForeground provides palette.mutedForeground) { KeyCaps(listOf(jump)) }
-                    thread.section == ThreadSection.Working || thread.deleting -> ThreadStatus(thread, store.onRemovedServer(thread))
+                    working || thread.deleting -> ThreadStatus(thread, store.onRemovedServer(thread))
                     thread.section == ThreadSection.Snoozed && until != null -> StatusLabel(
                         Time.left(until, AgoClock.now), palette.mutedStrongerForeground, Modifier.alpha(if (hovering) 0f else 1f),
                     ) { Icon(Symbol.AlarmClock, statusSymbol) }
@@ -550,7 +557,7 @@ fun SlimThreadRow(
                 }
             }
         }
-        if (hovering && jump == null && !store.onRemovedServer(thread) && thread.section != ThreadSection.Working && !thread.deleting) {
+        if (hovering && jump == null && !store.onRemovedServer(thread) && !working && !thread.deleting) {
             OnRowSurface(Modifier.align(Alignment.CenterEnd).padding(end = sidebarRowInset + ControlSize.insetMargin)) {
                 if (thread.section == ThreadSection.Snoozed) {
                     ActionButton(icon = Symbol.AlarmClockOff, help = "Wake", size = ControlSize.Inset) { store.wake(listOf(thread.id)) }

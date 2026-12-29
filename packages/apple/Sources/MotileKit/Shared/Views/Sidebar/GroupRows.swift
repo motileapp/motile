@@ -94,6 +94,7 @@ struct SlimGroupRow: View, Equatable {
             GroupFaces(faces: group.faces, size: .md)
             HStack(spacing: 0) {
                 Text(group.title)
+                    .fontWeight(group.isAsleep ? .regular : .medium)
                     .rowText()
                     .layoutPriority(1)
                 if let speaking = group.speakingName, !group.isAsleep {

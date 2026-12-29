@@ -1118,8 +1118,8 @@ struct SlimJumpHint: View {
     }
 }
 
-/// A thread that is archived or snoozed: one quiet line, with its pull request and when it was
-/// archived or how soon it wakes. It is redrawn only when what it shows changes.
+/// A thread on a shelf, on one line. A working one looks as an active one does, only smaller; a
+/// snoozed or archived one is quiet. It is redrawn only when what it shows changes.
 struct SlimThreadRow: View, Equatable {
     @Environment(AppStore.self) private var store
     let thread: ThreadInfo
@@ -1139,21 +1139,22 @@ struct SlimThreadRow: View, Equatable {
     }
 
     private var pullRequest: PullRequest? { project?.pullRequest(of: thread) }
+    private var working: Bool { thread.section == .working }
 
     var body: some View {
         HStack(spacing: 7) {
             ProjectIcon(project: project, size: .md)
             Text(thread.title)
-                .font(.ui(.sm))
+                .font(.ui(.sm, weight: working ? .medium : .regular))
                 .lineLimit(1)
                 .rowText()
             Spacer(minLength: 6)
             if let pullRequest {
-                ThreadPullRequestLabel(thread: thread, pullRequest: pullRequest, colored: false, open: open)
+                ThreadPullRequestLabel(thread: thread, pullRequest: pullRequest, colored: working, open: open)
             }
             if let jump {
                 SlimJumpHint(keys: jump)
-            } else if thread.section == .working || thread.deleting {
+            } else if working || thread.deleting {
                 ThreadStatus(thread: thread, readOnly: store.onRemovedServer(thread))
             } else {
                 trailing
@@ -1162,7 +1163,7 @@ struct SlimThreadRow: View, Equatable {
         .padding(.horizontal, Self.sidePadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .overlay(alignment: .trailing) {
-            if jump == nil && !store.onRemovedServer(thread) && thread.section != .working && !thread.deleting {
+            if jump == nil && !store.onRemovedServer(thread) && !working && !thread.deleting {
                 OnRowSurface {
                     if thread.section == .snoozed {
                         ActionButton(icon: .alarmClockOff, help: "Wake", size: .inset) { store.wake([thread.id]) }
@@ -1390,7 +1391,7 @@ struct StartingRow: View {
         HStack(spacing: 7) {
             ProjectIcon(project: store.project(listed.draft.projectID), size: .md)
             Text(listed.preview)
-                .font(.ui(.sm))
+                .font(.ui(.sm, weight: .medium))
                 .lineLimit(1)
                 .rowText()
             Spacer(minLength: 6)

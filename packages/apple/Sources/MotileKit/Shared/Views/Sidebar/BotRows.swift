@@ -100,6 +100,7 @@ struct SlimBotRow: View, Equatable {
             BotFace(bot: bot, size: .md, moving: true)
             HStack(spacing: 0) {
                 Text(bot.name)
+                    .fontWeight(bot.isAsleep ? .regular : .medium)
                     .rowText()
                     .layoutPriority(1)
                 if let working = bot.working, !bot.isAsleep {
