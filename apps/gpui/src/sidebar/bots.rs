@@ -421,6 +421,7 @@ impl Sidebar {
                     .child(
                         div()
                             .min_w_0()
+                            .when(chat.asleep.is_none(), |name| name.font_weight(FontWeight::MEDIUM))
                             .text_color(if selected || hovering { c.foreground } else { c.muted_foreground })
                             .truncate()
                             .child(look.name.clone()),

@@ -159,7 +159,10 @@ private fun SlimChatRow(
         Row(contentModifier.fillMaxWidth().padding(rowMargin).padding(horizontal = sidebarRowPadding), verticalAlignment = Alignment.CenterVertically) {
             face()
             Row(Modifier.weight(1f).padding(start = 7.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(card.title, Modifier.weight(1f, fill = false), size = TextSize.Sm, maxLines = 1, color = rowText())
+                Text(
+                    card.title, Modifier.weight(1f, fill = false),
+                    size = TextSize.Sm, weight = if (asleep) FontWeight.Normal else FontWeight.Medium, maxLines = 1, color = rowText(),
+                )
                 detail?.let { Text(" · $it", size = TextSize.Sm, maxLines = 1, color = palette.mutedStrongerForeground) }
             }
             if (jump != null) {

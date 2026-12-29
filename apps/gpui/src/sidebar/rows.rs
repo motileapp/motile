@@ -475,7 +475,7 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// A thread that is working, snoozed or archived: one quiet line. `movable` rows are picked up
+    /// A thread that is working, snoozed or archived, on one line. `movable` rows are picked up
     /// by a press the list follows; the others take a click.
     pub(super) fn slim_row(
         &self,
@@ -528,8 +528,9 @@ impl Sidebar {
     }
 
     /// A slim row's line: its project, its title, its pull request and what it does, how soon it
-    /// wakes or when it was archived. Under the pointer a snoozed or archived one's time gives way
-    /// to the button that brings it back, which lies on the row's light.
+    /// wakes or when it was archived. A working one looks as an active one does, only smaller. Under
+    /// the pointer a snoozed or archived one's time gives way to the button that brings it back,
+    /// which lies on the row's light.
     pub(super) fn slim_row_content(
         &self,
         thread: &ThreadInfo,
@@ -543,6 +544,7 @@ impl Sidebar {
         let project = store.project(Some(&thread.project_id)).cloned();
         let pull_request = project.as_ref().and_then(|project| project.pull_request(thread));
         let removed = store.on_removed_server(thread);
+        let working = thread.section == Section::Working;
         let layer = row_layer(selected).unwrap_or(crate::theme::Layer::Row);
         let back = self.bring_back_button(thread, layer).filter(|_| !thread.deleting && jump.is_none());
         let trailing = match (jump, thread.section, thread.snoozed_until) {
@@ -572,13 +574,14 @@ impl Sidebar {
                 div()
                     .min_w_0()
                     .text_size(TextSize::Sm)
+                    .when(working, |title| title.font_weight(FontWeight::MEDIUM))
                     .text_color(if selected || hovering { c.foreground } else { c.muted_foreground })
                     .truncate()
                     .child(thread.title.clone()),
             )
             .child(div().flex_1().min_w(px(6.)))
             .when_some(pull_request, |line, pull_request| {
-                line.child(self.pull_request_label(&thread.id, &pull_request, false))
+                line.child(self.pull_request_label(&thread.id, &pull_request, working))
             })
             .child(
                 div()
@@ -606,7 +609,7 @@ impl Sidebar {
     }
 
     /// A draft whose first message is on its way, on the working shelf until its thread takes its
-    /// row: one quiet line, like the thread's.
+    /// row: one line, like the thread's.
     pub(super) fn starting_row(
         &self,
         listed: &ListedDraft,
@@ -644,6 +647,7 @@ impl Sidebar {
                         div()
                             .min_w_0()
                             .text_size(TextSize::Sm)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(if selected || hovering { c.foreground } else { c.muted_foreground })
                             .truncate()
                             .child(listed.preview.clone()),

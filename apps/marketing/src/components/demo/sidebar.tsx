@@ -258,6 +258,7 @@ export function Sidebar({
                   key={thread.id}
                   thread={thread}
                   lit={thread.id === selectedId}
+                  working
                   onSelect={() => {
                     onPoint(null)
                     setRevealed(null)
@@ -647,16 +648,18 @@ function Chevron({ open }: { open: boolean }) {
   )
 }
 
-/** A thread in one of those parts: one quiet line, with what it is up to at its end, lit under the pointer. */
+/** A thread in one of those parts, on one line. A working one looks as an active one does, only smaller; the others are quiet. */
 function SlimRow({
   thread,
   lit,
+  working = false,
   onSelect,
   onPoint,
   children,
 }: {
   thread: Thread | ShelvedThread
   lit: boolean
+  working?: boolean
   onSelect?: () => void
   onPoint: (thread: Thread | ShelvedThread | null, row?: HTMLElement) => void
   children: ReactNode
@@ -678,6 +681,7 @@ function SlimRow({
       <span
         className={cn(
           "truncate text-(length:--type-sm) group-hover:text-foreground",
+          working && "font-medium",
           lit ? "text-foreground" : "text-muted-foreground"
         )}
       >
@@ -685,7 +689,7 @@ function SlimRow({
       </span>
       <span className="ml-auto flex shrink-0 items-center gap-1.5 text-(length:--type-xs) text-muted-stronger-foreground">
         {thread.pullRequest && (
-          <PullRequest number={thread.pullRequest.number} quiet />
+          <PullRequest number={thread.pullRequest.number} quiet={!working} />
         )}
         {children}
       </span>
