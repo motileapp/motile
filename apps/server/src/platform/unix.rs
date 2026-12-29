@@ -203,7 +203,13 @@ pub fn make_executable(path: &Path) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }
 
-/// Keeps the machine from sleeping while it lives; the system lets go of it if the server dies.
+#[cfg(target_os = "macos")]
+const AWAKE_NAME: &str = "Motile keeps its server awake";
+#[cfg(target_os = "macos")]
+const EARLIER_AWAKE_NAME: &str = "An agent is working in Motile";
+
+/// Keeps the machine from sleeping while it lives; the system lets go of it if the server dies, but
+/// not if it `exec`s.
 pub struct Awake {
     #[cfg(target_os = "macos")]
     assertion: u32,
@@ -223,7 +229,7 @@ pub fn keep_awake() -> Option<Awake> {
     }
     const ASSERTION_LEVEL_ON: u32 = 255;
     let kind = CFString::from_static_str("PreventUserIdleSystemSleep");
-    let name = CFString::from_static_str("An agent is working in Motile");
+    let name = CFString::from_static_str(AWAKE_NAME);
     let mut assertion = 0;
     let created = unsafe { IOPMAssertionCreateWithName(&*kind, ASSERTION_LEVEL_ON, &*name, &mut assertion) };
     (created == 0).then_some(Awake { assertion })
@@ -240,6 +246,44 @@ impl Drop for Awake {
     }
 }
 
+/// Lets go of what a version before this one left when it updated: it `exec`ed while it kept the
+/// machine awake, and the system goes by the process, which stayed the same.
+#[cfg(target_os = "macos")]
+pub fn release_left_awake() {
+    for assertion in left_awake() {
+        drop(Awake { assertion });
+    }
+}
+
+/// The assertions this process has to keep the machine awake.
+#[cfg(target_os = "macos")]
+fn left_awake() -> Vec<u32> {
+    use std::ptr::NonNull;
+
+    use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
+
+    type Assertion = CFDictionary<CFString, CFType>;
+    type ByProcess = CFDictionary<CFNumber, CFArray<Assertion>>;
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOPMCopyAssertionsByProcess(assertions: *mut *mut ByProcess) -> i32;
+    }
+    let mut assertions = std::ptr::null_mut();
+    if unsafe { IOPMCopyAssertionsByProcess(&mut assertions) } != 0 {
+        return Vec::new();
+    }
+    let Some(assertions) = NonNull::new(assertions) else { return Vec::new() };
+    let assertions = unsafe { CFRetained::from_raw(assertions) };
+    let Some(ours) = assertions.get(&CFNumber::new_i64(std::process::id().into())) else { return Vec::new() };
+    ours.iter()
+        .filter_map(|assertion| {
+            let name = assertion.get(&CFString::from_static_str("AssertName"))?.downcast::<CFString>().ok()?;
+            let id = assertion.get(&CFString::from_static_str("AssertionId"))?.downcast::<CFNumber>().ok()?;
+            [AWAKE_NAME, EARLIER_AWAKE_NAME].contains(&name.to_string().as_str()).then(|| id.as_i64())??.try_into().ok()
+        })
+        .collect()
+}
+
 /// logind's sleep lock, held by `systemd-inhibit` for as long as it runs. Nothing where logind
 /// doesn't run.
 #[cfg(not(target_os = "macos"))]
@@ -248,7 +292,7 @@ pub fn keep_awake() -> Option<Awake> {
         return None;
     }
     let inhibitor = super::std_command("systemd-inhibit")
-        .args(["--what=sleep", "--who=Motile", "--why=An agent is working", "--mode=block", "sleep", "infinity"])
+        .args(["--what=sleep", "--who=Motile", "--why=The server stays awake", "--mode=block", "sleep", "infinity"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -333,5 +377,15 @@ mod tests {
             crate::platform::stop_group(group.process_id(), crate::platform::Stop::Kill);
             assert_eq!(closed.expect("the child holds the pipe open").unwrap(), 0);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_an_exec_left_of_keeping_awake_is_let_go() {
+        std::mem::forget(super::keep_awake().unwrap());
+        std::mem::forget(super::keep_awake().unwrap());
+        assert_eq!(super::left_awake().len(), 2);
+        super::release_left_awake();
+        assert!(super::left_awake().is_empty());
     }
 }

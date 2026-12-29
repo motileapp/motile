@@ -130,6 +130,12 @@ impl Access {
         self.current.read().await.clone()
     }
 
+    /// Whether the account has this server as always on, as far as this one knows.
+    pub async fn is_always_on(&self) -> bool {
+        let Some(own) = self.own_key() else { return false };
+        self.current.read().await.get(&own).is_some_and(|named| !named.sometimes_off)
+    }
+
     /// Whether the device is one of the account's servers, asking the auth server again, at most
     /// every few seconds, when it isn't as far as this one knows.
     pub async fn allows_server(&self, public_key: &str) -> bool {
@@ -387,6 +393,22 @@ mod tests {
         std::fs::write(&file, r#"{"clients":["client-a"],"gateway":"gateway-key"}"#).unwrap();
         assert_eq!(read_listed(&file).gateway.as_deref(), Some("gateway-key"));
         assert_eq!(read_listed(&folder.path().join("missing.json")), Listed::default());
+    }
+
+    #[tokio::test]
+    async fn a_server_is_always_on_unless_its_account_has_it_as_sometimes_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let cache = folder.path().join("account-keys.json");
+        for (listed, always_on) in [(Some(false), true), (Some(true), false), (None, false)] {
+            let key = DeviceKey::generate();
+            let named = |sometimes_off| Named { name: "studio".into(), platform: "macos".into(), sometimes_off };
+            let servers = listed.map(|sometimes_off| (key.public(), named(sometimes_off))).into_iter().collect();
+            std::fs::write(&cache, serde_json::to_string(&Listed { servers, ..Listed::default() }).unwrap()).unwrap();
+            let auth_url = "http://127.0.0.1:1".into();
+            let access = Access::new(vec![], Some(AccountSource { auth_url, key, cache: cache.clone(), name: None }));
+            assert_eq!(access.is_always_on().await, always_on, "{listed:?}");
+        }
+        assert!(!Access::new(vec![], None).is_always_on().await);
     }
 
     #[tokio::test]

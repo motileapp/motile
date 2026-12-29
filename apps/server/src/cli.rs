@@ -294,15 +294,16 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     };
     // Once the clients can connect, so the agents a restart cut off and other servers' dial_now
     // don't race ahead of the accept loop.
-    hub.serve_links(Links::new(key.public(), endpoint.clone(), access));
+    hub.serve_links(Links::new(key.public(), endpoint.clone(), access.clone()));
     hub.keep_routines_running();
     hub.continue_interrupted();
     lifetime::watch_session();
     lifetime::opt_out_of_throttling();
-    lifetime::keep_awake_while_working(hub.clone());
     update::cleared_after_start(data_dir.path());
     tokio::select! {
         _ = server.run(endpoint.clone()) => {}
+        // Dropped here before a restart, whose `exec` would leave the machine kept awake.
+        _ = lifetime::keep_awake(hub.clone(), access.clone()) => {}
         _ = tokio::signal::ctrl_c() => {
             hub.close(false).await;
             clients.close_all(false);
