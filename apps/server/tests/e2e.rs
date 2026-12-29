@@ -903,8 +903,8 @@ async fn listed_skills_are_offered_at_once_while_a_skill_just_added_is_listed_be
     std::fs::write(&held, "claude").unwrap();
     assert!(!claude_skills(connection.request(&request).await.unwrap()).contains(&"deploy".to_string()));
 
-    // A message that names it waits for it, so that it runs.
-    std::fs::remove_file(held).unwrap();
+    // A message that names it waits for it, so that it runs. Windows refuses to delete a file being read.
+    std::fs::write(held, "nobody").unwrap();
     let thread_id = send(&connection, None, Some(new_thread), "$deploy the app").await;
     let transcript = finished_transcript(&connection, &thread_id).await;
     assert_eq!(transcript.texts().last().unwrap(), &"I followed the `deploy` skill for: the app.");
@@ -928,7 +928,7 @@ async fn an_account_s_skills_never_listed_dont_wait_for_another_account_s() {
     let answered = listed(connection.request(&request).await.unwrap());
     assert!(answered.contains(&"claude".to_string()) && !answered.contains(&"codex".to_string()), "{answered:?}");
 
-    std::fs::remove_file(held).unwrap();
+    std::fs::write(held, "nobody").unwrap();
     let request = Request::Skills { project_id, account: None };
     assert_eq!(listed(connection.request(&request).await.unwrap()), ["claude", "codex", "opencode"]);
 }

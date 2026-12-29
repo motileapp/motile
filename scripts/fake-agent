@@ -760,13 +760,15 @@ def use_codex_reset():
 
 
 def hold_skills(agent):
-    """Waits to list the skills while the file FAKE_AGENT_SKILLS_HELD_FILE names the agent."""
+    """Waits to list the skills while the file FAKE_AGENT_SKILLS_HELD_FILE names the agent. An empty
+    file is one being rewritten."""
     held = os.environ.get("FAKE_AGENT_SKILLS_HELD_FILE")
     while held:
         try:
             with open(held) as file:
-                if agent not in file.read().split():
-                    return
+                names = file.read().split()
+            if names and agent not in names:
+                return
         except OSError:
             return
         time.sleep(0.02)
