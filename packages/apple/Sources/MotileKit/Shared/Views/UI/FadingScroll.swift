@@ -132,6 +132,18 @@ extension View {
     /// fade is at its strongest once `ramp` is hidden, the whole `length` unless given.
     func fadesHiddenEdges(_ axis: Axis = .vertical, length: CGFloat = EdgeFade.length, ramp: CGFloat? = nil, onCard: Bool = false) -> some View {
         modifier(FadesHiddenEdges(axis: axis, length: length, ramp: ramp ?? length, onCard: onCard))
+            .barTintHidden(axis == .horizontal)
+    }
+
+    /// Keeps a scroll view that touches a system bar from drawing the bar's tint, which would be
+    /// masked with it. What scrolls sideways never goes under the bar, so it needs none.
+    @ViewBuilder
+    func barTintHidden(_ hidden: Bool = true) -> some View {
+        if #available(iOS 26, macOS 26, *) {
+            scrollEdgeEffectHidden(hidden)
+        } else {
+            self
+        }
     }
 
     /// Fades a scroll view's content out under the window's top bar, as the transcript does.

@@ -395,6 +395,7 @@ struct PanelTabStrip: View {
                 .padding(.trailing, edge - PanelTabChip.margin)
                 .frame(maxHeight: .infinity)
             }
+            .barTintHidden()
             .scrollDisabled(reorder.dragged != nil)
             .onChange(of: tabs.active, initial: true) {
                 guard let active = tabs.active else { return }
