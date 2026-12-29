@@ -48,12 +48,12 @@ final class DropdownBackdrop: NSView, PressCover {
     private weak var returns: NSResponder?
     private var handedBack = false
 
-    /// Whether an open dropdown or what it lies on, the media viewer, or a floating button is over
-    /// the view where the pointer is.
+    /// Whether something else lies over the view where the pointer is: what SwiftUI draws over it, as
+    /// a dropdown, a modal or the composer, or what floats over the AppKit views it lies among.
     static func covers(_ view: NSView, at event: NSEvent) -> Bool {
-        let window = view.window
-        let over = isShown(in: window) || ViewerCover.isShown(in: window) || FloatingButtons.near(event, in: window)
-        return over && !view.isUnderPointer(event)
+        guard let hit = view.window?.contentView?.hitTest(event.locationInWindow) else { return false }
+        guard !hit.isDescendant(of: view) else { return false }
+        return !hit.isDescendant(of: view.outermost) || FloatingViews.holds(hit) || ViewerCover.isShown(in: view.window)
     }
 
     /// Whether a dropdown is open over the window.
@@ -175,38 +175,44 @@ struct ViewerCoverView: NSViewRepresentable {
     func updateNSView(_ cover: ViewerCover, context: Context) {}
 }
 
-/// The buttons that float over what scrolls under them, as the ways to a list's top and bottom:
-/// what lies under one is not lit while the pointer is on it.
-enum FloatingButtons {
-    private static let buttons = NSHashTable<NSView>.weakObjects()
+/// The AppKit views that float over the ones they lie among, as the transcript's selection bar and
+/// its ways to the top and the bottom: what lies under one is not lit while the pointer is on it.
+enum FloatingViews {
+    private static let views = NSHashTable<NSView>.weakObjects()
 
-    static func add(_ button: NSView) {
-        buttons.add(button)
+    static func add(_ view: NSView) {
+        views.add(view)
     }
 
-    /// Whether the pointer is within one's frame. What is really under it is for the window to say.
-    static func near(_ event: NSEvent, in window: NSWindow?) -> Bool {
-        guard let window else { return false }
-        return buttons.allObjects.contains { button in
-            guard button.window === window, !button.isHiddenOrHasHiddenAncestor else { return false }
-            return button.bounds.contains(button.convert(event.locationInWindow, from: nil))
+    static func holds(_ hit: NSView) -> Bool {
+        views.allObjects.contains { hit.isDescendant(of: $0) }
+    }
+}
+
+/// The tooltip of a view that something lies over, which AppKit would show through it: the view has
+/// it back once the pointer is on the view itself.
+struct CoveredTip {
+    private var tip: String?
+
+    mutating func follow(_ view: NSView, covered: Bool) {
+        if covered {
+            guard let shown = view.toolTip else { return }
+            tip = shown
+            view.toolTip = nil
+        } else {
+            guard let held = tip else { return }
+            tip = nil
+            if view.toolTip == nil { view.toolTip = held }
         }
     }
 }
 
-/// Marks the SwiftUI button it lies behind as floating.
-struct FloatingButtonMark: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let mark = PassingView()
-        FloatingButtons.add(mark)
-        return mark
+private extension NSView {
+    /// The outermost of our AppKit views the view lies in, as the transcript or a list, or itself.
+    /// Views inside it may lie over one another and still light together, as a row with its buttons.
+    var outermost: NSView {
+        sequence(first: self, next: \.superview).reduce(self) { $1 is FlippedView || $1 is NSTableView ? $1 : $0 }
     }
-
-    func updateNSView(_ mark: NSView, context: Context) {}
-}
-
-private final class PassingView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// What a menu open inside a dropdown lies on, over the rest of the dropdown: a press on it only
@@ -246,9 +252,9 @@ struct PressCatcherView: NSViewRepresentable {
     }
 }
 
-/// SwiftUI that AppKit hosts on its own, as a list's row: under an open dropdown or a floating
-/// button the pointer leaves it, so that nothing in it is lit, and comes back with its first move
-/// once off it. AppKit says nothing then, as to it the pointer never left.
+/// SwiftUI that AppKit hosts on its own, as a list's row: where something lies over it the pointer
+/// leaves it, so that nothing in it is lit, and comes back with its first move once off that.
+/// AppKit says nothing then, as to it the pointer never left.
 final class UncoveredHostingView<Content: View>: NSHostingView<Content> {
     /// Whether SwiftUI thinks the pointer is outside while it is over the view, under something.
     private var covered = false

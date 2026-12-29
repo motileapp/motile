@@ -95,6 +95,7 @@ class FlippedView: NSView, CursorOwner {
     /// Takes the click that brings its window forward, for what is harmless to do by accident.
     var takesFirstClick = false
     private var tracking: NSTrackingArea?
+    private var coveredTip = CoveredTip()
     private var dragging = false
 
     override var isFlipped: Bool { true }
@@ -202,9 +203,11 @@ class FlippedView: NSView, CursorOwner {
         hover(event)
     }
 
-    /// Under an open dropdown the view is not lit, as under a menu.
+    /// Under what lies over it the view is not lit, as under a menu.
     private func hover(_ event: NSEvent) {
-        onHover?(DropdownBackdrop.covers(self, at: event) ? nil : convert(event.locationInWindow, from: nil))
+        let covered = DropdownBackdrop.covers(self, at: event)
+        coveredTip.follow(self, covered: covered)
+        onHover?(covered ? nil : convert(event.locationInWindow, from: nil))
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -478,6 +481,7 @@ final class IconButton: NSButton {
     private var tracking: NSTrackingArea?
     private var hovering = false { didSet { light() } }
     private var pressing = false { didSet { light() } }
+    private var coveredTip = CoveredTip()
 
     convenience init(symbol: Symbol, title: String = "", symbolSize: IconSize? = nil, tooltip: String, action: @escaping () -> Void) {
         self.init(frame: .zero)
@@ -527,6 +531,7 @@ final class IconButton: NSButton {
 
     private func hover(_ event: NSEvent) {
         let hovering = !DropdownBackdrop.covers(self, at: event)
+        coveredTip.follow(self, covered: !hovering)
         guard hovering != self.hovering else { return }
         self.hovering = hovering
     }
@@ -558,7 +563,12 @@ final class IconButton: NSButton {
 extension NSView {
     /// Whether the view, and not something that lies over it, is under the pointer.
     func isUnderPointer(_ event: NSEvent) -> Bool {
-        window?.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: self) ?? false
+        isOnTop(at: event.locationInWindow)
+    }
+
+    /// Whether the view is the one on top at the point of its window.
+    func isOnTop(at location: CGPoint) -> Bool {
+        window?.contentView?.hitTest(location)?.isDescendant(of: self) ?? false
     }
 
     /// Has every view inside that follows the pointer say again where it is, after what it shows
@@ -842,7 +852,7 @@ final class RowTextView: PointerTextView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        light(at: convert(event.locationInWindow, from: nil))
+        light(at: DropdownBackdrop.covers(self, at: event) ? nil : convert(event.locationInWindow, from: nil))
     }
 
     override func mouseExited(with event: NSEvent) {

@@ -60,12 +60,11 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
 
     // MARK: The pointer
 
-    /// Whether the canvas takes the event at `point`: it is shown there, and no modal, dropdown or
-    /// control of its own lies over it.
+    /// Whether the canvas takes the event at `point`: it is shown there, and nothing lies over it.
     private func takes(at point: CGPoint) -> Bool {
         guard let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor, visibleRect.contains(point) else { return false }
         guard Modals.noneShown, !DropdownBackdrop.isShown(in: window) else { return false }
-        return !(model?.control(at: point) ?? false)
+        return isOnTop(at: convert(point, to: nil)) && !(model?.control(at: point) ?? false)
     }
 
     /// Hands the event to the model; says whether it was the canvas's, which keeps it from the views.
