@@ -111,7 +111,7 @@ final class GoalLineView: FlippedView {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3
         return NSAttributedString(
-            string: goal.detail, attributes: [.font: ToolRowView.titleFont, .foregroundColor: Theme.mutedForeground, .paragraphStyle: style])
+            string: goal.detail, attributes: [.font: PlatformFont.ui(.sm), .foregroundColor: Theme.mutedForeground, .paragraphStyle: style])
     }
 }
 

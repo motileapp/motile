@@ -41,6 +41,8 @@ const PROSE_ABOVE: f32 = 3.;
 pub const TOOL_ROW_HEIGHT: f32 = 28.;
 /// Between a tool row's icon and its title.
 const TOOL_ICON_GAP: f32 = 8.;
+const TOOL_TEXT: TextSize = TextSize::Md;
+const WORKING_TEXT: TextSize = TextSize::Md;
 /// What a tool row keeps from a paragraph above it, so that the two are a paragraph apart.
 pub const AFTER_PROSE: f32 = 8.;
 /// The room between a fold's words or its work and the rule under them, and between the rule and the row after.
@@ -2402,10 +2404,10 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         } else {
             c.muted_foreground
         };
-        runs.push(run(line.target.len(), crate::fonts::inline_code(TextSize::Sm, false), target_color));
+        runs.push(run(line.target.len(), font(theme::mono_font(), FontWeight::NORMAL, false), target_color));
         text.push_str(&line.target);
     }
-    let title = div().min_w_0().pr(px(4.)).text_size(TextSize::Sm).overflow_hidden();
+    let title = div().min_w_0().pr(px(4.)).text_size(TOOL_TEXT).overflow_hidden();
     let title: AnyElement = if line.running {
         title
             .child(Shimmer::new(SharedString::from(format!("{row_id}-shine")), text, runs, c.foreground))
@@ -3200,7 +3202,7 @@ pub fn started_by(end: bool, parent: &str, ctx: &RowContext, cx: &App) -> AnyEle
 fn tool_baseline(cx: &App) -> f32 {
     let system = cx.text_system();
     let id = system.resolve_font(&font(theme::UI_FONT, FontWeight::NORMAL, false));
-    let size = px(TextSize::Sm.points());
+    let size = px(TOOL_TEXT.points());
     let ascent = f32::from(system.ascent(id, size));
     let descent = f32::from(system.descent(id, size)).abs();
     (TOOL_ROW_HEIGHT - 2. - ascent - descent) / 2. + ascent
@@ -3211,7 +3213,7 @@ fn tool_baseline(cx: &App) -> f32 {
 fn chat_fold_top(under_line: bool, cx: &App) -> f32 {
     let system = cx.text_system();
     let id = system.resolve_font(&font(theme::UI_FONT, FontWeight::NORMAL, false));
-    let cap = f32::from(system.cap_height(id, px(TextSize::Sm.points())));
+    let cap = f32::from(system.cap_height(id, px(TOOL_TEXT.points())));
     let gap = if under_line { 0. } else { CHAT_SPEAKER_GAP };
     (gap - tool_baseline(cx) + cap).ceil().max(0.)
 }
@@ -3267,7 +3269,7 @@ pub(super) fn chat_working_beside_name_over_queued(under: Option<&Row>, queued: 
 fn working_words(cx: &App) -> (f32, f32) {
     let system = cx.text_system();
     let id = system.resolve_font(&digits_font(FontWeight::NORMAL));
-    let size = px(TextSize::Sm.points());
+    let size = px(WORKING_TEXT.points());
     let ascent = f32::from(system.ascent(id, size));
     let descent = f32::from(system.descent(id, size)).abs();
     let cap = f32::from(system.cap_height(id, size));
@@ -3276,12 +3278,13 @@ fn working_words(cx: &App) -> (f32, f32) {
 
 /// Shown under the transcript while the agent is at work or waits for an approval.
 pub fn working_line(activity: &crate::models::Activity, cx: &App) -> AnyElement {
-    working_words_in(div().h(px(TURN_END_HEIGHT)).pt(px(WORKING_PAD)).line_height(px(WORKING_LINE)), activity, cx)
+    let line = div().h(px(TURN_END_HEIGHT)).pt(px(WORKING_PAD)).line_height(px(WORKING_LINE));
+    working_words_in(line.text_size(WORKING_TEXT), activity, cx)
 }
 
 /// The working line beside the name of the member at work, on the name's line.
 pub fn working_beside_name(activity: &crate::models::Activity, cx: &App) -> AnyElement {
-    working_words_in(div().flex_none().line_height(px(NAME_LINE)), activity, cx)
+    working_words_in(div().flex_none().line_height(px(NAME_LINE)).text_size(NAME_SIZE), activity, cx)
 }
 
 fn working_words_in(line: Div, activity: &crate::models::Activity, cx: &App) -> AnyElement {
@@ -3309,8 +3312,7 @@ fn working_words_in(line: Div, activity: &crate::models::Activity, cx: &App) -> 
         }
     };
     let digits = digits_font(FontWeight::NORMAL);
-    line.text_size(TextSize::Sm)
-        .text_color(c.muted_stronger_foreground)
+    line.text_color(c.muted_stronger_foreground)
         .font(digits.clone())
         .child(if waiting {
             div().child(words).into_any_element()
@@ -3354,7 +3356,7 @@ pub fn goal_line(goal: &GoalView, open: bool, above: AboveGoal, ctx: &RowContext
                 .ml(px(TOOL_ICON_GAP))
                 .min_w_0()
                 .pr(px(4.))
-                .text_size(TextSize::Sm)
+                .text_size(TOOL_TEXT)
                 .overflow_hidden()
                 .child(TailLine::new(format!("{title}{}", goal.text), runs)),
         )

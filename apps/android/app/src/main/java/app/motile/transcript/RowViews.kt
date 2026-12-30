@@ -1015,7 +1015,7 @@ private fun ToolRow(row: RowModel) {
     }
     val line = ToolRow.height - 2.dp
     val bleed = (line - 16.dp) / 2
-    val symbolSize = iconSize(text = TextSize.Sm)
+    val symbolSize = iconSize(text = ToolRow.textSize)
     /** What the row opens starts where its title does. */
     val detailStart = inset + symbolSide(symbolSize) + ToolRow.iconGap
     // A chat's fold stands its words as far below its answer's bubble as the working line's are, and right under a line
@@ -1056,7 +1056,7 @@ private fun ToolRow(row: RowModel) {
                         Spacer(Modifier.width(ToolRow.iconGap))
                     }
                     ShimmerText(
-                        title, Theme.ui(TextSize.Sm), palette.mutedStrongerForeground, palette.foreground, running,
+                        title, Theme.ui(ToolRow.textSize), palette.mutedStrongerForeground, palette.foreground, running,
                         Modifier.weight(1f, fill = false),
                     )
                     if (hasDetail) {
@@ -1111,13 +1111,15 @@ private fun FoldRule(modifier: Modifier = Modifier) {
 
 object ToolRow {
     val height = 36.dp
+    val textSize = TextSize.Md
     val iconGap = 8.dp
     /** The room between a fold's words or its work and the rule under them, and between the rule and the row after. */
     val ruleGap = 4.dp
 
     /** How tall the capitals of its words are. */
     fun capHeight(density: Density): Float = with(density) {
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = TextSize.Sm.fontSize.toPx() }
+        val words = ToolRow.textSize.fontSize.toPx()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = words }
         -android.graphics.Rect().also { paint.getTextBounds("H", 0, 1, it) }.top.toFloat()
     }
 }
@@ -1157,7 +1159,7 @@ private fun toolTitle(words: String, target: String, failed: Boolean, running: B
         running -> palette.mutedStrongerForeground
         else -> palette.mutedForeground
     }
-    withStyle(SpanStyle(fontFamily = Theme.mono, fontSize = Theme.inlineCodeFont.fontSize, color = targetColor)) { append(target) }
+    withStyle(SpanStyle(fontFamily = Theme.mono, color = targetColor)) { append(target) }
 }
 
 /**
@@ -1677,7 +1679,7 @@ fun WorkingLine(activity: Activity, modifier: Modifier = Modifier) {
 
 /** What the working line says, shining while the agent works. */
 @Composable
-fun WorkingWords(activity: Activity, modifier: Modifier = Modifier) {
+fun WorkingWords(activity: Activity, modifier: Modifier = Modifier, size: TextSize = WorkingLine.textSize) {
     val palette = LocalPalette.current
     val asking = activity.approvals.firstOrNull()?.ask
     val now = ticking(asking == null)
@@ -1689,7 +1691,7 @@ fun WorkingWords(activity: Activity, modifier: Modifier = Modifier) {
         }
     }
     ShimmerText(
-        AnnotatedString(words), Theme.uiDigits(TextSize.Sm), palette.mutedStrongerForeground, palette.emphasizedForeground, asking == null, modifier,
+        AnnotatedString(words), Theme.uiDigits(size), palette.mutedStrongerForeground, palette.emphasizedForeground, asking == null, modifier,
     )
 }
 
@@ -1697,6 +1699,7 @@ object WorkingLine {
     /** As tall as the row that ends a turn, which takes its place. */
     val height = MessageMeta.height + MessageMeta.roomBelow
     val pad = 5.dp
+    val textSize = TextSize.Md
 
     /**
      * How far below a chat's last bubble the line stands, which puts its words as far below it as the next speaker's bubble
@@ -1706,7 +1709,8 @@ object WorkingLine {
      */
     fun chatTop(underRoom: Boolean, underBubble: Boolean, queuedAbove: Dp?): Modifier = Modifier.layout { measurable, constraints ->
         val placeable = measurable.measure(constraints)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = TextSize.Sm.fontSize.toPx() }
+        val words = WorkingLine.textSize.fontSize.toPx()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = words }
         val cap = android.graphics.Rect().also { paint.getTextBounds("H", 0, 1, it) }
         val baseline = pad.toPx() - paint.fontMetricsInt.ascent
         val speakerGap = ChatBubble.speakerGap.dp.toPx()

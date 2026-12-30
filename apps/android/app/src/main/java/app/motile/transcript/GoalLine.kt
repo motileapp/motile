@@ -51,7 +51,7 @@ fun GoalLine(goal: ThreadGoal, open: Boolean, inset: Dp, modifier: Modifier = Mo
     }
     val line = ToolRow.height - 2.dp
     val bleed = (line - 16.dp) / 2
-    val symbolSize = iconSize(text = TextSize.Sm)
+    val symbolSize = iconSize(text = ToolRow.textSize)
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.height(ToolRow.height).padding(start = inset).offset(x = -bleed), verticalAlignment = Alignment.CenterVertically) {
             HighlightButton(
@@ -62,7 +62,7 @@ fun GoalLine(goal: ThreadGoal, open: Boolean, inset: Dp, modifier: Modifier = Mo
             ) {
                 Row(Modifier.padding(horizontal = bleed).height(line), verticalAlignment = Alignment.CenterVertically) {
                     Icon(symbol, symbolSize, color = tint)
-                    Text(words, Modifier.weight(1f, fill = false).padding(start = ToolRow.iconGap), size = TextSize.Sm, color = palette.mutedForeground, maxLines = 1)
+                    Text(words, Modifier.weight(1f, fill = false).padding(start = ToolRow.iconGap), size = ToolRow.textSize, color = palette.mutedForeground, maxLines = 1)
                     Icon(if (open) Symbol.ChevronDown else Symbol.ChevronRight, IconSize.Xs, Modifier.padding(start = 2.dp), color = palette.mutedStrongerForeground)
                 }
             }

@@ -1558,7 +1558,8 @@ final class ToolRowView: RowView {
     static let chevronSide = PlatformImage.symbolSide(.xs)
     private let header = FlippedView()
     private let highlight = SurfaceView()
-    static let titleFont = PlatformFont.ui(.sm)
+    static let titleFont = Theme.proseFont
+    private static let targetFont = PlatformFont.uiMono(.md)
 
     private let icon = SymbolView(tint: Theme.mutedStrongerForeground)
     private let title = TextLabel(font: ToolRowView.titleFont, color: Theme.mutedStrongerForeground)
@@ -1714,7 +1715,7 @@ final class ToolRowView: RowView {
             attributes: [.font: Self.titleFont, .foregroundColor: Theme.mutedStrongerForeground]
         )
         let targetColor = failed ? Theme.destructive : running ? Theme.mutedStrongerForeground : Theme.mutedForeground
-        text.append(NSAttributedString(string: target, attributes: [.font: Theme.inlineCodeFont, .foregroundColor: targetColor]))
+        text.append(NSAttributedString(string: target, attributes: [.font: Self.targetFont, .foregroundColor: targetColor]))
         show(text)
     }
 
@@ -3337,10 +3338,12 @@ final class MessageMeta: FlippedView {
 /// Shown under the transcript while the agent is at work or waits for an approval.
 final class WorkingView: FlippedView {
     /// Digits of one width, so the line doesn't change size with every second.
-    private static let font = PlatformFont.uiDigits(.sm)
+    private static let lineFont = PlatformFont.uiDigits(.md)
+    private static let besideNameFont = PlatformFont.uiDigits(.sm)
+    private var font: PlatformFont { besideName == nil ? Self.lineFont : Self.besideNameFont }
 
-    private let text = TextLabel(font: WorkingView.font, color: Theme.mutedStrongerForeground)
-    private let shine = ShimmerLabel.make(WorkingView.font)
+    private let text = TextLabel(font: WorkingView.lineFont, color: Theme.mutedStrongerForeground)
+    private let shine = ShimmerLabel.make(WorkingView.lineFont)
     private var timer: Timer?
     private var activity = Activity()
 
@@ -3358,9 +3361,15 @@ final class WorkingView: FlippedView {
         didSet { placeText() }
     }
 
-    /// Where its words start instead, beside the name of the member at work.
+    /// Where its words start instead, beside the name of the member at work, whose size they take.
     var besideName: CGFloat? {
-        didSet { placeText() }
+        didSet {
+            if (besideName == nil) != (oldValue == nil) {
+                text.font = font
+                shine.font = font
+            }
+            placeText()
+        }
     }
 
     override var frame: CGRect {
@@ -3369,7 +3378,7 @@ final class WorkingView: FlippedView {
 
     /// Where its words' baseline and capitals are, from its top.
     var baseline: CGFloat { text.frame.minY + text.baselineFromTop }
-    var capTop: CGFloat { baseline - Self.font.capHeight }
+    var capTop: CGFloat { baseline - font.capHeight }
 
     private func placeText() {
         let wordsIn = (text.natural.width - text.attributed.size().width) / 2
