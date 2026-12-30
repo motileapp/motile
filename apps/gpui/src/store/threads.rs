@@ -1235,7 +1235,7 @@ impl Store {
 
     /// Archives threads or brings them back. A thread that is working or monitoring can't be
     /// archived.
-    pub fn set_archived(&mut self, ids: &[String], archived: bool, from_sidebar: bool, cx: &mut Context<Self>) {
+    pub fn set_archived(&mut self, ids: &[String], archived: bool, cx: &mut Context<Self>) {
         let changed: Vec<ThreadInfo> = ids
             .iter()
             .filter_map(|id| self.threads.get(id))
@@ -1250,7 +1250,8 @@ impl Store {
         if changed.is_empty() {
             return;
         }
-        if archived && from_sidebar {
+        let was_open = changed.iter().any(|thread| self.selection == Selection::Thread(thread.id.clone()));
+        if archived {
             self.leave(&changed, cx);
         }
         let now = now();
@@ -1268,7 +1269,7 @@ impl Store {
         let text =
             if changed.len() == 1 { "Archived".to_string() } else { format!("Archived {} threads", changed.len()) };
         let thread_ids = changed.iter().map(|thread| thread.id.clone()).collect();
-        self.show_undo(UndoNotice { kind: UndoKind::Archive, thread_ids, text }, UNDO_FOR, cx);
+        self.show_undo(UndoNotice { kind: UndoKind::Archive { was_open }, thread_ids, text }, UNDO_FOR, cx);
     }
 
     /// Snoozes threads until `until`, out of the sidebar's way until then.
@@ -1373,7 +1374,8 @@ impl Store {
             && self.server(Some(&thread.server_id)).is_some_and(Server::snoozes)
     }
 
-    /// Leaves the open thread when it is put away, for the next one the sidebar lists.
+    /// Leaves the open thread when it is put away, for the next bot, active or working thread the
+    /// sidebar lists.
     pub(super) fn leave(&mut self, threads: &[ThreadInfo], cx: &mut Context<Self>) {
         let Selection::Thread(open) = self.selection.clone() else { return };
         if !threads.iter().any(|thread| thread.id == open) {
@@ -1395,7 +1397,7 @@ impl Store {
         }
         let Some(thread) = self.changeable_thread() else { return };
         let (id, archived) = (thread.id.clone(), thread.is_archived());
-        self.set_archived(&[id], !archived, false, cx);
+        self.set_archived(&[id], !archived, cx);
     }
 
     pub(super) fn show_undo(&mut self, notice: UndoNotice, time: Duration, cx: &mut Context<Self>) {
@@ -1408,7 +1410,13 @@ impl Store {
     pub fn perform_undo(&mut self, cx: &mut Context<Self>) {
         let Some(notice) = self.clear_undo() else { return };
         match notice.kind {
-            UndoKind::Archive => self.set_archived(&notice.thread_ids, false, false, cx),
+            UndoKind::Archive { was_open } => {
+                self.set_archived(&notice.thread_ids, false, cx);
+                let reopened = notice.thread_ids.first().filter(|id| was_open && self.threads.contains_key(*id));
+                if let Some(id) = reopened {
+                    self.select(Selection::Thread(id.clone()), cx);
+                }
+            }
             UndoKind::Snooze => self.wake(&notice.thread_ids),
             UndoKind::Rest => {
                 for chat_id in &notice.thread_ids {
@@ -1673,6 +1681,18 @@ mod tests {
         assert_eq!(steps(&mut clients, "thread.previous", 1), ["a"]);
         open(&mut clients, "c");
         assert_eq!(steps(&mut clients, "thread.jump.2", 1), ["d"]);
+    }
+
+    #[test]
+    fn archiving_goes_down_to_the_working_threads_and_no_further() {
+        let (active, working) = (Section::Active, Section::Working);
+        let (snoozed, archived) = (Section::Snoozed, Section::Archived);
+        let mut clients = listing(&[("a", active), ("b", active), ("c", working), ("d", snoozed), ("e", archived)]);
+        assert_eq!(steps(&mut clients, "thread.done", 2), ["b", "c"]);
+        assert_eq!(steps(&mut clients, "thread.undo", 1), ["b"]);
+        let mut clients = listing(&[("a", active), ("d", snoozed), ("e", archived)]);
+        steps(&mut clients, "thread.done", 1);
+        assert!(clients.each(|store, _| matches!(store.selection, Selection::Draft(_)))[0]);
     }
 
     #[test]

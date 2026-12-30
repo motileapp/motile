@@ -140,14 +140,14 @@ pub fn thread_menu(store: &Entity<Store>, prompts: &Entity<ThreadPrompts>, threa
     let menu = if archived {
         Menu::new().item("Unarchive", move |_, cx| {
             handle.update(cx, |store, cx| {
-                store.set_archived(std::slice::from_ref(&id), false, false, cx);
+                store.set_archived(std::slice::from_ref(&id), false, cx);
                 cx.notify();
             })
         })
     } else {
         Menu::new().item_if(!unfinished, "Archive", move |_, cx| {
             handle.update(cx, |store, cx| {
-                store.set_archived(std::slice::from_ref(&id), true, true, cx);
+                store.set_archived(std::slice::from_ref(&id), true, cx);
                 cx.notify();
             })
         })

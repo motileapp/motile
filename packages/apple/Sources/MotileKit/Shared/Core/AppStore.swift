@@ -201,7 +201,7 @@ struct MediaStorage: Equatable {
 
 struct UndoNotice: Equatable {
     enum Kind: Equatable {
-        case archive
+        case archive(wasOpen: Bool)
         case snooze
         /// Bots or group chats put to rest, by their chats.
         case rest
@@ -4519,12 +4519,13 @@ final class AppStore {
 
     /// Archives threads or brings them back. A thread that is working or monitoring can't be
     /// archived.
-    func setArchived(_ ids: [String], archived: Bool, fromSidebar: Bool = false) {
+    func setArchived(_ ids: [String], archived: Bool) {
         let changed = ids.compactMap { anyThread($0) }.filter {
             botIDsByChat[$0.id] == nil && $0.isArchived != archived && !(archived && $0.unfinished) && !onRemovedServer($0)
         }
         guard !changed.isEmpty else { return }
-        if archived, fromSidebar { leave(changed) }
+        let wasOpen = changed.contains { selection == .thread($0.id) }
+        if archived { leave(changed) }
         let now = Date().timeIntervalSince1970
         for thread in changed {
             update(thread, ["done": archived]) {
@@ -4534,7 +4535,7 @@ final class AppStore {
             }
         }
         guard archived else { return endUndo() }
-        showUndo(UndoNotice(kind: .archive, threadIDs: changed.map(\.id), text: changed.count == 1 ? "Archived" : "Archived \(changed.count) threads"))
+        showUndo(UndoNotice(kind: .archive(wasOpen: wasOpen), threadIDs: changed.map(\.id), text: changed.count == 1 ? "Archived" : "Archived \(changed.count) threads"))
     }
 
     /// Snoozes threads until a choice a menu offered, timed from now.
@@ -4575,12 +4576,11 @@ final class AppStore {
         botIDsByChat[thread.id] == nil && !onRemovedServer(thread) && !thread.deleting && server(thread.serverID)?.snoozes == true
     }
 
-    /// Leaves the open thread when it is put away, for the next one the sidebar lists.
+    /// Leaves the open thread when it is put away, for the next bot, active or working thread the sidebar
+    /// lists.
     func leave(_ threads: [ThreadInfo]) {
         guard case .thread(let open) = selection, threads.contains(where: { $0.id == open }) else { return }
-        // A thread left opens a thread beside it, not a bot's or a group's chat.
-        let fromChat = isChat(open)
-        let listed = (listedBots + listedActive + listedWorking).filter { fromChat || !isChat($0.id) }
+        let listed = listedBots + listedActive + listedWorking
         let position = listed.firstIndex { $0.id == open } ?? 0
         let remaining = listed.filter { thread in !threads.contains { $0.id == thread.id } }
         let next = remaining.isEmpty ? nil : remaining[min(position, remaining.count - 1)]
@@ -4736,7 +4736,9 @@ final class AppStore {
         undo = nil
         saveDeletionOffer()
         switch notice.kind {
-        case .archive: setArchived(notice.threadIDs, archived: false)
+        case .archive(let wasOpen):
+            setArchived(notice.threadIDs, archived: false)
+            if wasOpen, let id = notice.threadIDs.first, anyThread(id) != nil { select(.thread(id)) }
         case .snooze: wake(notice.threadIDs)
         case .rest:
             for id in notice.threadIDs {

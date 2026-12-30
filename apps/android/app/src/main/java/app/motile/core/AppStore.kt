@@ -168,7 +168,7 @@ data class MediaStorage(val used: Long, val limit: Long)
 
 data class UndoNotice(val kind: Kind, val threadIDs: List<String>, val text: String) {
     sealed interface Kind {
-        data object Archive : Kind
+        data class Archive(val wasOpen: Boolean) : Kind
         data object Snooze : Kind
         /** Bots or group chats put to rest, by their chats. */
         data object Rest : Kind
@@ -4388,11 +4388,12 @@ class AppStore(private val context: Context) {
     }
 
     /** Archives threads or brings them back. A thread that is working or monitoring can't be archived. */
-    fun setArchived(ids: List<String>, archived: Boolean, fromSidebar: Boolean = false) {
+    fun setArchived(ids: List<String>, archived: Boolean) {
         val changed = ids.mapNotNull { anyThread(it) }
             .filter { !isChat(it.id) && it.isArchived != archived && !(archived && it.unfinished) && !onRemovedServer(it) }
         if (changed.isEmpty()) return
-        if (archived && fromSidebar) leave(changed)
+        val wasOpen = changed.any { selection == Selection.Thread(it.id) }
+        if (archived) leave(changed)
         val now = Time.now()
         for (thread in changed) {
             update(thread, mapOf("done" to archived)) {
@@ -4402,7 +4403,7 @@ class AppStore(private val context: Context) {
         }
         if (!archived) return endUndo()
         val text = if (changed.size == 1) "Archived" else "Archived ${changed.size} threads"
-        showUndo(UndoNotice(UndoNotice.Kind.Archive, changed.map { it.id }, text))
+        showUndo(UndoNotice(UndoNotice.Kind.Archive(wasOpen), changed.map { it.id }, text))
     }
 
     /** Snoozes threads until `until`, out of the sidebar's way until then. */
@@ -4433,13 +4434,11 @@ class AppStore(private val context: Context) {
 
     fun snoozes(thread: ThreadInfo): Boolean = !isChat(thread.id) && !onRemovedServer(thread) && !thread.deleting && server(thread.serverID)?.snoozes == true
 
-    /** Leaves the open thread when it is put away, for the next one the sidebar lists. */
+    /** Leaves the open thread when it is put away, for the next bot, active or working thread the sidebar lists. */
     internal fun leave(threads: List<ThreadInfo>) {
         val open = (selection as? Selection.Thread)?.id ?: return
         if (threads.none { it.id == open }) return
-        // A thread left opens a thread beside it, not a bot's or a group's chat.
-        val fromChat = isChat(open)
-        val listed = (listedBots + listedActive + listedWorking).filter { fromChat || !isChat(it.id) }
+        val listed = listedBots + listedActive + listedWorking
         val position = listed.indexOfFirst { it.id == open }.coerceAtLeast(0)
         val remaining = listed.filter { thread -> threads.none { it.id == thread.id } }
         val next = if (remaining.isEmpty()) null else remaining[minOf(position, remaining.size - 1)]
@@ -4563,7 +4562,7 @@ class AppStore(private val context: Context) {
         undo = null
         saveDeletionOffer()
         when (val kind = notice.kind) {
-            UndoNotice.Kind.Archive, UndoNotice.Kind.Snooze, UndoNotice.Kind.Rest -> Unit
+            is UndoNotice.Kind.Archive, UndoNotice.Kind.Snooze, UndoNotice.Kind.Rest -> Unit
             is UndoNotice.Kind.Discard -> forget(kind.draft)
             is UndoNotice.Kind.Delete, is UndoNotice.Kind.DeleteBot, is UndoNotice.Kind.DeleteGroup -> sendDeletions()
         }
@@ -4574,7 +4573,11 @@ class AppStore(private val context: Context) {
         undo = null
         saveDeletionOffer()
         when (val kind = notice.kind) {
-            UndoNotice.Kind.Archive -> setArchived(notice.threadIDs, false)
+            is UndoNotice.Kind.Archive -> {
+                setArchived(notice.threadIDs, false)
+                val id = notice.threadIDs.firstOrNull()
+                if (kind.wasOpen && id != null && anyThread(id) != null) select(Selection.Thread(id))
+            }
             UndoNotice.Kind.Snooze -> wake(notice.threadIDs)
             UndoNotice.Kind.Rest -> notice.threadIDs.forEach { id ->
                 botOfChat(id)?.let { wake(it, keepPlace = true) } ?: groupOfChat(id)?.let { wake(it, keepPlace = true) }
