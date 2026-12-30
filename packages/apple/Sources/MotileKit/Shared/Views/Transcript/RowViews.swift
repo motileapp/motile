@@ -1558,14 +1558,15 @@ final class ToolRowView: RowView {
     static let chevronSide = PlatformImage.symbolSide(.xs)
     private let header = FlippedView()
     private let highlight = SurfaceView()
-    static let titleFont = PlatformFont.ui(.sm)
+    static let titleFont = Theme.proseFont
+    private static let targetFont = PlatformFont.uiMono(.md)
 
     private let icon = SymbolView(tint: Theme.mutedStrongerForeground)
     private let title = TextLabel(font: ToolRowView.titleFont, color: Theme.mutedStrongerForeground)
     private let shine = ShimmerLabel.make(ToolRowView.titleFont)
     private let chevron = SymbolView(tint: Theme.mutedStrongerForeground)
     /// How long a call that still runs has been running.
-    private let elapsed = TextLabel(font: .uiDigits(.xs), color: Theme.mutedStrongerForeground)
+    private let elapsed = TextLabel(font: .uiDigits(.md), color: Theme.mutedStrongerForeground)
     private var startedAt: Double?
     private var timer: Timer?
     private let detailSurface = SurfaceView()
@@ -1714,7 +1715,7 @@ final class ToolRowView: RowView {
             attributes: [.font: Self.titleFont, .foregroundColor: Theme.mutedStrongerForeground]
         )
         let targetColor = failed ? Theme.destructive : running ? Theme.mutedStrongerForeground : Theme.mutedForeground
-        text.append(NSAttributedString(string: target, attributes: [.font: Theme.inlineCodeFont, .foregroundColor: targetColor]))
+        text.append(NSAttributedString(string: target, attributes: [.font: Self.targetFont, .foregroundColor: targetColor]))
         show(text)
     }
 
@@ -1760,7 +1761,7 @@ final class ToolRowView: RowView {
         let width = width - inset
         let bleed = Self.bleed
         let middle = { (height: CGFloat) in (1 + (Self.line - height) / 2).rounded() }
-        let timeWidth: CGFloat = startedAt == nil ? 0 : scaled(58)
+        let timeWidth: CGFloat = startedAt == nil ? 0 : scaled(66)
         let titleWidth = min(title.naturalWidth + 4, width - 60 - timeWidth)
         // A fold heads its turn, so its words start where the icons of the turn's work do.
         title.frame = CGRect(x: folds ? bleed : bleed + Self.titleX, y: middle(scaled(18)), width: titleWidth, height: scaled(18))
@@ -1777,7 +1778,7 @@ final class ToolRowView: RowView {
         chevron.show(open ?? expanded ? .chevronDown : .chevronRight, size: .xs)
         chevron.frame = CGRect(x: title.frame.maxX + 2, y: middle(Self.chevronSide), width: Self.chevronSide, height: Self.chevronSide)
         let elapsedX = hasDetail ? chevron.frame.maxX + 6 : title.frame.maxX + 2
-        elapsed.frame = CGRect(x: elapsedX, y: middle(scaled(16)), width: 0, height: scaled(16))
+        elapsed.frame = CGRect(x: elapsedX, y: middle(scaled(18)), width: 0, height: scaled(18))
         fitHeader()
 
         detailSurface.isHidden = !expanded
@@ -3337,7 +3338,7 @@ final class MessageMeta: FlippedView {
 /// Shown under the transcript while the agent is at work or waits for an approval.
 final class WorkingView: FlippedView {
     /// Digits of one width, so the line doesn't change size with every second.
-    private static let font = PlatformFont.uiDigits(.sm)
+    private static let font = PlatformFont.uiDigits(.md)
 
     private let text = TextLabel(font: WorkingView.font, color: Theme.mutedStrongerForeground)
     private let shine = ShimmerLabel.make(WorkingView.font)

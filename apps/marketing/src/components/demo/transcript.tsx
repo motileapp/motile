@@ -89,12 +89,12 @@ export function Transcript({
         )
       })}
       {thread.status.kind === "working" && (
-        <Shimmer className="mt-2 self-start text-(length:--type-sm) tabular-nums">
+        <Shimmer className="mt-2 self-start text-(length:--type-md) tabular-nums">
           Working for {elapsed(thread.status.since)}
         </Shimmer>
       )}
       {thread.status.kind === "approval" && (
-        <p className="mt-2 text-(length:--type-sm) text-muted-stronger-foreground">
+        <p className="mt-2 text-(length:--type-md) text-muted-stronger-foreground">
           Waiting for your approval
         </p>
       )}
@@ -151,19 +151,19 @@ function Row({
     case "tool": {
       const Icon = TOOL_ICONS[item.tool]
       return (
-        <div className="-mx-2 flex h-7 items-center gap-2 rounded-md px-2 text-(length:--type-sm) text-muted-stronger-foreground">
+        <div className="-mx-2 flex h-7 items-center gap-2 rounded-md px-2 text-(length:--type-md) text-muted-stronger-foreground">
           <Icon className="size-3.5 shrink-0" />
           {item.running ? (
             <Shimmer className="truncate">
               {item.verb}{" "}
-              <span className="font-mono text-(length:--type-xs)">
+              <span className="font-mono">
                 {item.target}
               </span>
             </Shimmer>
           ) : (
             <span className="truncate">
               {item.verb}{" "}
-              <span className="font-mono text-(length:--type-xs) text-muted-foreground">
+              <span className="font-mono text-muted-foreground">
                 {item.target}
               </span>
             </span>
@@ -245,7 +245,7 @@ function FoldRow({
       <button
         type="button"
         onClick={onToggle}
-        className="-mx-2 flex h-7 items-center gap-2 self-start rounded-md px-2 text-(length:--type-sm) text-muted-stronger-foreground hover:bg-background-accent-larger"
+        className="-mx-2 flex h-7 items-center gap-2 self-start rounded-md px-2 text-(length:--type-md) text-muted-stronger-foreground hover:bg-background-accent-larger"
       >
         {worked}
         <Chevron className="-ml-1 size-3 shrink-0" />

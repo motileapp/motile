@@ -1228,6 +1228,8 @@ final class TranscriptView: FlippedView, RowOwner {
         let x = columnX
         // The rows under the working line stand lower by its height.
         let firstLowered = workingIndex
+        working.chat = chat
+        working.besideName = workingBesideName.map { MemberRowView.besideName($0.member) }
         let workingRoom = self.workingRoom
         if shownGoal != nil {
             goalHeight = goalLine.layout(width: width, inset: chat ? ChatBubble.padding : 0, open: goalOpen)
@@ -1277,8 +1279,6 @@ final class TranscriptView: FlippedView, RowOwner {
         retireLeaving()
 
         let workingY = firstLowered < offsets.count ? offsets[firstLowered] : 0
-        working.chat = chat
-        working.besideName = workingBesideName.map { MemberRowView.besideName($0.member) }
         working.frame = CGRect(x: x, y: topPadding + workingY + workingTop - workingCloser, width: width, height: Self.workingHeight)
         working.isHidden = !showsWorking
         let rowsEnd = topPadding + (offsets.last ?? 0) + workingRoom
