@@ -38,13 +38,14 @@ const BRANCH_PROMPT: &str = "Name the git branch for the work the message below 
 Return JSON with key branch.";
 
 /// How the writer names a branch until the user says otherwise.
-pub const BRANCH_INSTRUCTIONS: &str = "Name the branch after the work, in 2 to 5 lowercase words joined by hyphens. Start it with the type of work and a slash, and end it with a hyphen and 4 random lowercase hex characters. Like this:
+pub const BRANCH_INSTRUCTIONS: &str = "Name the branch after the work, in 2 to 5 lowercase words joined by hyphens. Start it with the type of work and a slash. Like this:
 
-fix/login-redirect-ae9d
-feat/gitlab-repos-bd4f";
+fix/login-redirect
+feat/gitlab-repos";
 
 const MAX_MESSAGE_CHARS: usize = 8000;
 const MAX_BRANCH_CHARS: usize = 80;
+const BRANCH_SUFFIX_CHARS: usize = 4;
 
 /// What the thread the work was done in is about, to say why the change was made.
 #[derive(Default)]
@@ -169,6 +170,11 @@ pub fn branch_name(suggested: &str) -> Option<String> {
     let kept: String = kept.chars().take(MAX_BRANCH_CHARS).collect();
     let name = kept.trim_matches(|character| "-/.".contains(character)).replace("..", ".").replace("//", "/");
     (!name.is_empty()).then_some(name)
+}
+
+pub fn with_random_suffix(branch: &str) -> String {
+    let random = uuid::Uuid::new_v4().simple().to_string();
+    format!("{branch}-{}", &random[..BRANCH_SUFFIX_CHARS])
 }
 
 #[cfg(test)]

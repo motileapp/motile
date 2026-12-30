@@ -3325,6 +3325,16 @@ class AppStore(private val context: Context) {
         core.send("set_branch_instructions", buildMap { put("server_id", server.id); instructions?.let { put("instructions", it) } }) { alert(it) }
     }
 
+    /** Has the server name its branches its own way again. */
+    fun resetBranchNames(server: Server) {
+        core.send("reset_branch_names", mapOf("server_id" to server.id)) { alert(it) }
+    }
+
+    /** Has the server end the names of the branches it makes with random characters. */
+    fun setRandomBranchSuffix(enabled: Boolean, server: Server) {
+        core.send("set_random_branch_suffix", mapOf("server_id" to server.id, "enabled" to enabled)) { alert(it) }
+    }
+
     /** Sets the shell script that runs in every new worktree of the project, or takes it away. */
     fun setSetup(project: Project, script: String) {
         val change = buildMap<String, Any?> {

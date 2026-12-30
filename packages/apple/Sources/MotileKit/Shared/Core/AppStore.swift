@@ -3531,6 +3531,20 @@ final class AppStore {
         }
     }
 
+    /// Has the server name its branches its own way again.
+    func resetBranchNames(on server: Server) {
+        core.send("reset_branch_names", ["server_id": server.id]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
+    /// Has the server end the names of the branches it makes with random characters.
+    func setRandomBranchSuffix(_ enabled: Bool, on server: Server) {
+        core.send("set_random_branch_suffix", ["server_id": server.id, "enabled": enabled]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
     /// Sets the shell script that runs in every new worktree of the project, or takes it away.
     func setSetup(of project: Project, to script: String) {
         var change: JSON = ["type": "set_project_setup", "project_id": project.id]

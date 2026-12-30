@@ -54,6 +54,7 @@ import app.motile.core.autoArchiveChoices
 import app.motile.core.autoArchiveDescription
 import app.motile.core.autoArchiveLabel
 import app.motile.core.pullDefaultBranchCaption
+import app.motile.core.randomBranchSuffixCaption
 import app.motile.onboarding.ConnectServerView
 import app.motile.platform.Platform
 import app.motile.platform.scaled
@@ -386,8 +387,7 @@ private fun SettingsGroups.textGeneration(store: AppStore, navigator: SettingsNa
         for (server in naming) row {
             SettingsLink({ navigator.push(SettingsRoute.BranchNames(server.id)) }) {
                 RowText(if (naming.size > 1) server.name else "Branch Names", Modifier.weight(1f), maxLines = 1)
-                val custom = server.branchInstructions != server.defaultBranchInstructions
-                RowText(if (custom) "Custom" else "Default", color = LocalPalette.current.mutedForeground)
+                RowText(if (server.namesBranchesByDefault) "Default" else "Custom", color = LocalPalette.current.mutedForeground)
             }
         }
     }
@@ -773,12 +773,16 @@ internal fun BranchNamesPage(serverID: String) {
             group(footer = "How the writer on ${server.name} is told to name the branches it makes.") {
                 row { SettingsTextEditor("How to name a branch", text, { text = it }) }
             }
+            val suffixed = server.randomBranchSuffix
+            if (suffixed != null) group(footer = randomBranchSuffixCaption) {
+                row { SettingsToggle("Random suffix", suffixed) { store.setRandomBranchSuffix(it, server) } }
+            }
             group {
                 row {
-                    val unchanged = server.branchInstructions == server.defaultBranchInstructions && text == server.branchInstructions
+                    val unchanged = server.namesBranchesByDefault && text == server.branchInstructions
                     SettingsButton("Reset to Default", enabled = !unchanged) {
                         text = server.defaultBranchInstructions
-                        store.setBranchInstructions(null, server)
+                        store.resetBranchNames(server)
                     }
                 }
             }

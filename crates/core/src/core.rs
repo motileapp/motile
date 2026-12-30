@@ -328,6 +328,10 @@ enum Input {
         server_id: String,
         instructions: Option<String>,
     },
+    RandomBranchSuffixSet {
+        server_id: String,
+        enabled: bool,
+    },
     MediaFetched {
         id: String,
         result: Result<String, String>,
@@ -1835,6 +1839,11 @@ impl Core {
                 naming.text = instructions.unwrap_or_else(|| naming.default.clone());
                 let info = info.clone();
                 self.cache.set_server_info(&server_id, &info);
+                self.emit_servers();
+            }
+            Input::RandomBranchSuffixSet { server_id, enabled } => {
+                let Some(info) = self.server_mut(&server_id).and_then(|server| server.info.as_mut()) else { return };
+                info.branch_instructions.random_suffix = Some(enabled);
                 self.emit_servers();
             }
             Input::IconFetched { server_id } => {
@@ -7701,6 +7710,43 @@ impl Core {
                     let set = link.request(&request).await;
                     if set.is_ok() {
                         let _ = inputs.send(Input::BranchInstructionsSet { server_id, instructions });
+                    }
+                    reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
+                });
+            }
+            Command::ResetBranchNames { server_id } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let info = self.server_mut(&server_id).and_then(|server| server.info.as_ref());
+                let suffix_off = info.is_some_and(|info| info.branch_instructions.random_suffix == Some(false));
+                let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
+                tokio::spawn(async move {
+                    let mut set = link.request(&Request::SetBranchInstructions { instructions: None }).await;
+                    if set.is_ok() {
+                        let reset = Input::BranchInstructionsSet { server_id: server_id.clone(), instructions: None };
+                        let _ = inputs.send(reset);
+                    }
+                    if set.is_ok() && suffix_off {
+                        set = link.request(&Request::SetRandomBranchSuffix { enabled: true }).await;
+                        if set.is_ok() {
+                            let _ = inputs.send(Input::RandomBranchSuffixSet { server_id, enabled: true });
+                        }
+                    }
+                    reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
+                });
+            }
+            Command::SetRandomBranchSuffix { server_id, enabled } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
+                tokio::spawn(async move {
+                    let set = link.request(&Request::SetRandomBranchSuffix { enabled }).await;
+                    if set.is_ok() {
+                        let _ = inputs.send(Input::RandomBranchSuffixSet { server_id, enabled });
                     }
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
                 });

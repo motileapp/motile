@@ -2632,6 +2632,10 @@ pub enum Request {
     SetBranchInstructions {
         instructions: Option<String>,
     },
+    /// Has this server end the name of each branch it makes with random characters.
+    SetRandomBranchSuffix {
+        enabled: bool,
+    },
     /// The shell script that runs in every new worktree of the project before the agent starts
     /// there, to install what the work needs. `None` runs nothing.
     SetProjectSetup {
@@ -5337,6 +5341,9 @@ pub struct BranchInstructions {
     pub text: String,
     /// What `text` is until the user changes it.
     pub default: String,
+    /// Whether the server ends the names with random characters. None from a server too old to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub random_suffix: Option<bool>,
 }
 
 /// What a thread's agent is doing right now.
