@@ -357,8 +357,8 @@ class TextLabel: NSTextField {
 
 /// A bright copy of a label, laid over it and seen only through a soft band that sweeps across.
 final class ShimmerLabel: TextLabel {
-    private static let bandWidth: CGFloat = 72
-    private static let period: CFTimeInterval = 2.2
+    static let bandWidth: CGFloat = 72
+    static let period: CFTimeInterval = 2.2
 
     private let band = CAGradientLayer()
 

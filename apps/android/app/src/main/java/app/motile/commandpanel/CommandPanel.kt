@@ -316,6 +316,7 @@ private fun Field(state: PanelState, field: FocusRequester, modifier: Modifier) 
         state::type,
         modifier,
         icon = if (asks) Symbol.Sparkles else Symbol.Search,
+        iconColor = if (asks) LocalPalette.current.mutedForeground else null,
         variant = InputVariant.Capsule,
         size = ControlSize.Large,
         clearable = true,
@@ -333,10 +334,10 @@ private val noticeHeight = 36.dp
 
 /** The question asked last and how it went, on a line over what was found for it. */
 @Composable
-private fun Question(state: PanelState, asked: String) {
+private fun Question(shown: ShownPage, asked: String) {
     val how = when {
-        state.asking -> "Answering"
-        state.answer?.phase == PanelAnswer.Phase.Failed -> "Couldn't answer"
+        shown.asking -> "Answering"
+        shown.answer?.phase == PanelAnswer.Phase.Failed -> "Couldn't answer"
         else -> "Answered"
     }
     val palette = LocalPalette.current
@@ -353,16 +354,16 @@ private fun Question(state: PanelState, asked: String) {
 }
 
 /**
- * What is being done for the answer and for how long, or why there is none. It is where and as large
+ * How long the answer takes, or why there is none. It is where and as large
  * as the title of the first section, which takes its place without moving anything.
  */
 @Composable
-private fun Progress(state: PanelState) {
+private fun Progress(shown: ShownPage, askedAt: Double) {
     val palette = LocalPalette.current
-    val answer = state.answer
+    val answer = shown.answer
     val line = Modifier.padding(horizontal = PanelRow.sideMargin + 10.dp).padding(top = 10.dp)
-    if (state.waitsForRows) {
-        val words = "${answer?.status ?: "Thinking"} for ${Time.elapsed(state.askedAt, ticking(true))}"
+    if (shown.waitsForRows) {
+        val words = "Thinking for ${Time.elapsed(askedAt, ticking(true))}"
         return ShimmerText(AnnotatedString(words), Theme.uiDigits(TextSize.Xs, FontWeight.Medium), palette.mutedStrongerForeground, palette.emphasizedForeground, true, line.padding(bottom = 4.dp))
     }
     if (answer?.phase != PanelAnswer.Phase.Failed) return
@@ -372,7 +373,8 @@ private fun Progress(state: PanelState) {
 @Composable
 private fun Results(state: PanelState, page: PanelPage, onDrag: () -> Unit) {
     val palette = LocalPalette.current
-    val sections = state.sections(page)
+    val shown = state.shown(page)
+    val sections = shown.sections
     val items = sections.flatMap { it.items }
     val refused = state.notice(page)
     val list = rememberLazyListState()
@@ -380,13 +382,13 @@ private fun Results(state: PanelState, page: PanelPage, onDrag: () -> Unit) {
         list.interactionSource.interactions.collect { if (it is DragInteraction.Start) onDrag() }
     }
     val asks = page is PanelPage.Ask
-    val answer = state.answer.takeIf { asks }
+    val answer = shown.answer.takeIf { asks }
     LaunchedEffect(state.asked) { if (asks) list.scrollToItem(0) }
     LaunchedEffect(state.highlighted) {
         val position = (listPosition(sections, state.highlighted) ?: return@LaunchedEffect) + if (asks) 1 else 0
         val visible = list.layoutInfo.visibleItemsInfo
-        val shown = visible.any { it.index == position && it.offset >= 0 && it.offset + it.size <= list.layoutInfo.viewportEndOffset }
-        if (!shown) list.animateScrollToItem(position)
+        val inSight = visible.any { it.index == position && it.offset >= 0 && it.offset + it.size <= list.layoutInfo.viewportEndOffset }
+        if (!inSight) list.animateScrollToItem(position)
     }
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
         val empty = state.emptyText(page)
@@ -399,9 +401,9 @@ private fun Results(state: PanelState, page: PanelPage, onDrag: () -> Unit) {
             // Never without a height, or the list starts under it and stays there as it fills.
             item("question") {
                 Column(Modifier.fillMaxWidth().heightIn(min = 1.dp)) {
-                    state.asked?.let { asked ->
-                        Question(state, asked)
-                        Progress(state)
+                    shown.asked?.let { asked ->
+                        Question(shown, asked)
+                        Progress(shown, state.askedAt)
                     }
                 }
             }

@@ -210,14 +210,21 @@ enum Platform {
         let frame = view.convert(view.bounds, to: nil)
         let center = CGPoint(x: frame.midX, y: content.bounds.height - frame.midY)
         #else
-        KeyboardResponder.found = nil
-        UIApplication.shared.sendAction(#selector(UIResponder.motileReportFirstResponder), to: nil, from: nil, for: nil)
-        guard let view = KeyboardResponder.found as? UIView, let window = view.window else { return false }
+        guard let view = firstResponder as? UIView, let window = view.window else { return false }
         let frame = view.convert(view.bounds, to: window)
         let center = CGPoint(x: frame.midX, y: frame.midY)
         #endif
         return rect.contains(center)
     }
+
+    #if os(iOS)
+    static var firstResponder: UIResponder? {
+        KeyboardResponder.found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.motileReportFirstResponder), to: nil, from: nil, for: nil)
+        guard let found = KeyboardResponder.found, found.isFirstResponder else { return nil }
+        return found
+    }
+    #endif
 
     /// The context that is being drawn into.
     static var drawing: CGContext? {

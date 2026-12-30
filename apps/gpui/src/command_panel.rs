@@ -96,6 +96,7 @@ type Action = Rc<dyn Fn(&mut CommandPanel, &mut Window, &mut Context<CommandPane
 static SESSIONS: AtomicU64 = AtomicU64::new(0);
 
 enum ItemIcon {
+    None,
     Symbol(&'static str),
     /// A logo, drawn in the colour of the symbols.
     GitHub,
@@ -260,8 +261,8 @@ enum Entry {
     Notice(String),
     /// The question asked last.
     Question(String),
-    /// What is being done for the answer, and for how long.
-    Progress(String),
+    /// How long the answer takes.
+    Progress,
     /// Why there is no answer.
     Failed(String),
     /// What the answer leaves out.
@@ -283,6 +284,8 @@ pub struct CommandPanel {
     /// page was arrived at, which is another page's.
     ranking: Option<Rc<PanelRanking>>,
     earlier_ranking: Option<Rc<PanelRanking>>,
+    /// What the core had ranked for each page under the last one when the next was opened.
+    rankings_under: Vec<Option<Rc<PanelRanking>>>,
     /// What was last sent to be ranked.
     ranked_signature: u64,
     /// The files whose paths fit what is typed, and the lines that have it. Missing while they are
@@ -353,6 +356,7 @@ impl CommandPanel {
             session: SESSIONS.fetch_add(1, Ordering::Relaxed) + 1,
             ranking: None,
             earlier_ranking: None,
+            rankings_under: Vec::new(),
             ranked_signature: 0,
             paths: None,
             contents: None,
@@ -910,11 +914,10 @@ impl CommandPanel {
     /// A row that asks AI, under a search that found nothing or reads like a question.
     fn ask_section(&self, found: &[Section], cx: &App) -> Option<Section> {
         let typed = self.typed(cx);
-        let ranking = self.ranking.as_ref().filter(|ranking| ranking.query == self.query_text(cx))?;
-        if typed.is_empty() || typed.starts_with('>') {
+        if self.ranking.is_none() || typed.is_empty() || typed.starts_with('>') {
             return None;
         }
-        let empty = !ranking.searching && found.iter().all(|section| section.items.is_empty());
+        let empty = found.iter().all(|section| section.items.is_empty());
         if !empty && typed.split_whitespace().count() < 3 {
             return None;
         }
@@ -925,15 +928,14 @@ impl CommandPanel {
             ItemIcon::Symbol("sparkles"),
             |this, window, cx| this.open_ask(window, cx),
         );
-        let title = if empty { "Nothing Found" } else { "Ask" };
-        Some(Section { title: title.into(), items: vec![ask.keeps_open()], file: None })
+        Some(Section { title: "Ask".into(), items: vec![ask.keeps_open()], file: None })
     }
 
     fn ask_sections(&self, cx: &App) -> Vec<Section> {
         let section = |title: &str, items: Vec<Item>| Section { title: title.to_string(), items, file: None };
         let Some(asked) = self.asked.clone() else {
             let example = |question: &'static str| {
-                Item::new(question, question, "", ItemIcon::Symbol("sparkles"), move |this, window, cx| {
+                Item::new(question, question, "", ItemIcon::None, move |this, window, cx| {
                     this.ask(question.to_string(), window, cx)
                 })
                 .keeps_open()
@@ -1668,6 +1670,7 @@ impl CommandPanel {
 
     /// Opens the page that names a new bot.
     fn name_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.rankings_under.push(self.ranking.clone());
         self.pages.push(PanelPage::Commands);
         self.naming_bot = true;
         self.arrive(None, window, cx);
@@ -2010,6 +2013,7 @@ impl CommandPanel {
     // Acting
 
     fn open(&mut self, page: PanelPage, window: &mut Window, cx: &mut Context<Self>) {
+        self.rankings_under.push(self.ranking.clone());
         self.pages.push(page);
         self.arrive(None, window, cx);
     }
@@ -2020,7 +2024,13 @@ impl CommandPanel {
         }
         self.naming_bot = false;
         let left = self.pages.pop();
+        let ranking = self.rankings_under.pop().flatten();
         self.arrive(left, window, cx);
+        if self.ranks() && ranking.as_ref().is_some_and(|ranking| ranking.query == self.query_text(cx)) {
+            self.ranking = ranking;
+            self.refresh(cx);
+            self.start_over(cx);
+        }
     }
 
     /// Moves between the repositories and what GitHub still needs as the server's answer changes.
@@ -2404,8 +2414,7 @@ impl CommandPanel {
             }
             PanelPage::Contents => self.browse_error.clone().unwrap_or("No results found.".into()),
             _ if self.ranks() && self.ranking.is_none() => String::new(),
-            PanelPage::Commands if self.query_text(cx).trim_start().starts_with('>') => "No matching commands.".into(),
-            PanelPage::Commands if !self.naming_bot => "No matching commands, projects or threads.".into(),
+            PanelPage::Commands if !self.naming_bot => "No matching commands.".into(),
             _ => "Nothing found".into(),
         }
     }
@@ -2557,7 +2566,7 @@ impl CommandPanel {
         entries.extend(self.asked.clone().filter(|_| self.asks()).map(Entry::Question));
         let answer = self.answered_with().filter(|_| self.asks());
         if self.waits_for_rows() {
-            entries.push(Entry::Progress(answer.map_or("Thinking".into(), |answer| answer.status.clone())));
+            entries.push(Entry::Progress);
         }
         if let Some(failed) = answer.filter(|answer| answer.phase == Phase::Failed) {
             entries.push(Entry::Failed(failed.note.clone().unwrap_or("That didn't work.".into())));
@@ -2586,12 +2595,10 @@ impl CommandPanel {
                 Entry::Title(section) => sections[*section].title.hash(&mut hasher),
                 Entry::Heading(section) => sections[*section].file.as_ref().map(|file| &file.path).hash(&mut hasher),
                 Entry::Empty(text, height) => (text, height.to_bits()).hash(&mut hasher),
-                Entry::Notice(text)
-                | Entry::Failed(text)
-                | Entry::Note(text)
-                | Entry::Question(text)
-                | Entry::Progress(text) => text.hash(&mut hasher),
-                Entry::Gap | Entry::End => {}
+                Entry::Notice(text) | Entry::Failed(text) | Entry::Note(text) | Entry::Question(text) => {
+                    text.hash(&mut hasher)
+                }
+                Entry::Progress | Entry::Gap | Entry::End => {}
             }
         }
         let signature = hasher.finish();
@@ -2644,8 +2651,8 @@ impl CommandPanel {
                 .into_any_element(),
             Entry::Question(question) => self.question(question, cx),
             // Where and as large as the title of the first section, which takes its place.
-            Entry::Progress(status) => {
-                let words = format!("{status} for {}", elapsed(self.asked_at));
+            Entry::Progress => {
+                let words = format!("Thinking for {}", elapsed(self.asked_at));
                 let digits = digits_font(FontWeight::MEDIUM);
                 let runs = vec![TextRun {
                     len: words.len(),
@@ -2738,10 +2745,11 @@ impl CommandPanel {
             .into_any_element()
     }
 
-    fn icon(&self, icon: &ItemIcon, size: IconSize, color: Hsla, lit: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn icon(&self, icon: &ItemIcon, size: IconSize, lit: bool, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         match icon {
-            ItemIcon::Symbol(name) => icons::symbol(name, size).text_color(color).into_any_element(),
+            ItemIcon::None => div().into_any_element(),
+            ItemIcon::Symbol(name) => icons::symbol(name, size).text_color(c.muted_foreground).into_any_element(),
             ItemIcon::GitHub => logos::github_mark(size, cx).text_color(c.muted_foreground).into_any_element(),
             ItemIcon::Project(project) => logos::project_icon(project.as_ref().as_ref(), size, cx),
             ItemIcon::Face(drawing, color) => bot_face(drawing, face_color(color, cx), size.side()).into_any_element(),
@@ -2769,10 +2777,7 @@ impl CommandPanel {
         let placeholder = item.placeholder_lines > 0;
         let icon: AnyElement = match placeholder {
             true => div().size(px(ROW_ICON.side())).rounded(px(Radius::XS)).bg(placeholder_fill).into_any_element(),
-            false => {
-                let color = if item.passage_of.is_some() { c.foreground } else { c.muted_foreground };
-                self.icon(&item.icon, ROW_ICON, color, lit, cx)
-            }
+            false => self.icon(&item.icon, ROW_ICON, lit, cx),
         };
         let source = item.passage_of.as_ref();
         let source = source.map(|(icon, words)| {
@@ -2781,7 +2786,7 @@ impl CommandPanel {
                 .items_center()
                 .gap(px(DOT_GAP))
                 .min_w_0()
-                .child(self.icon(icon, IconSize::Xs, c.muted_foreground, lit, cx))
+                .child(self.icon(icon, IconSize::Xs, lit, cx))
                 .child(detail_parts(words, c).min_w_0())
         });
         let paths = self.page() == PanelPage::Files;
@@ -2836,7 +2841,7 @@ impl CommandPanel {
                     .rounded(px(ROW_RADIUS))
                     .when(lit, |row| row.bg(row_light))
                     .when(item.off, |row| row.opacity(c.opacity(Opacity::Disabled)))
-                    .when(item.code.is_none(), |row| {
+                    .when(item.code.is_none() && !matches!(item.icon, ItemIcon::None), |row| {
                         row.child(
                             div()
                                 .size(px(ROW_ICON.side()))
@@ -3038,7 +3043,11 @@ fn marked(text: &str, before: &str, parts: &[Part], muted: Option<Hsla>, c: &Col
     let mut shown = before.to_string();
     let mut runs = Vec::new();
     if !before.is_empty() {
-        let style = HighlightStyle { font_weight: Some(FontWeight::MEDIUM), ..Default::default() };
+        let style = HighlightStyle {
+            color: Some(c.muted_foreground),
+            font_weight: Some(FontWeight::MEDIUM),
+            ..Default::default()
+        };
         runs.push((0..shown.len(), style));
     }
     for part in parts {
@@ -3498,7 +3507,6 @@ mod tests {
         let answer = Answer {
             question: question.into(),
             phase,
-            status: String::new(),
             sections: ranked(session, ids).expect("a ranking").sections.clone(),
             first_acts: false,
             note: None,

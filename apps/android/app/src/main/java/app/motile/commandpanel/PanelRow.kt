@@ -23,7 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -105,7 +104,9 @@ internal fun PanelRow(item: PanelItem, lit: Boolean, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = if (wraps) Alignment.Top else Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(symbolSide(PanelRow.iconSize)), contentAlignment = Alignment.Center) { RowIcon(item) }
+            item.icon?.let { icon ->
+                Box(Modifier.size(symbolSide(PanelRow.iconSize)), contentAlignment = Alignment.Center) { RowIcon(icon, item.placeholderLines > 0) }
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (wraps) 4.dp else 2.dp)) {
                 val source = item.passageOf
                 when {
@@ -135,7 +136,7 @@ private fun foundText(found: FoundDetail): AnnotatedString {
     val palette = LocalPalette.current
     return remember(found, palette) {
         buildAnnotatedString {
-            withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(found.lead) }
+            withStyle(SpanStyle(color = palette.mutedForeground, fontWeight = FontWeight.Medium)) { append(found.lead) }
             append(matchedText(found.parts, SpanStyle(color = palette.foreground, fontWeight = FontWeight.SemiBold)))
         }
     }
@@ -158,7 +159,7 @@ private fun Found(found: FoundDetail, wraps: Boolean) {
 private fun PassageWords(item: PanelItem, source: PassageSource) {
     item.found?.let { Text(foundText(it), size = TextSize.Md, maxLines = PanelRow.foundLines) }
     Row(horizontalArrangement = Arrangement.spacedBy(PanelRow.dotGap), verticalAlignment = Alignment.CenterVertically) {
-        SourceIcon(source.icon, IconSize.Xs)
+        source.icon?.let { SourceIcon(it, IconSize.Xs) }
         DetailParts(source.words)
     }
 }
@@ -241,18 +242,17 @@ private fun Trailing(item: PanelItem) {
 }
 
 @Composable
-private fun RowIcon(item: PanelItem) {
-    val palette = LocalPalette.current
-    if (item.placeholderLines > 0) {
-        return Box(Modifier.size(symbolSide(PanelRow.iconSize)).background(palette.mutedStrongestPlusForeground, RoundedCornerShape(Radius.xs)))
+private fun RowIcon(icon: PanelIcon, placeholder: Boolean) {
+    if (placeholder) {
+        return Box(Modifier.size(symbolSide(PanelRow.iconSize)).background(LocalPalette.current.mutedStrongestPlusForeground, RoundedCornerShape(Radius.xs)))
     }
-    SourceIcon(item.icon, PanelRow.iconSize, if (item.passageOf != null) palette.foreground else palette.mutedForeground)
+    SourceIcon(icon, PanelRow.iconSize)
 }
 
 @Composable
-private fun SourceIcon(icon: PanelIcon, size: IconSize, color: Color = LocalPalette.current.mutedForeground) {
+private fun SourceIcon(icon: PanelIcon, size: IconSize) {
     when (icon) {
-        is PanelIcon.Glyph -> Icon(icon.symbol, size, color = color)
+        is PanelIcon.Glyph -> Icon(icon.symbol, size, color = LocalPalette.current.mutedForeground)
         is PanelIcon.Project -> ProjectIcon(icon.project, size = size)
         is PanelIcon.Image -> ProjectImageIcon(icon.image, icon.project, size = size)
         is PanelIcon.Bot -> BotFace(icon.bot, size)

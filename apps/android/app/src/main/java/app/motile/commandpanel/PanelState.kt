@@ -71,6 +71,10 @@ import app.motile.panel.PanelTab
  */
 internal class PanelState(start: PanelPage, private val store: AppStore, private val scope: CoroutineScope, val inStack: Boolean) {
     val pages = mutableStateListOf(start)
+    /** What each page under the last one showed when the next was pushed over it. */
+    private val under = mutableListOf<ShownPage>()
+    /** The page left last, which still shows as it slides away. */
+    private var gone: Pair<PanelPage, ShownPage>? = null
     var query by mutableStateOf("")
         private set
     var highlighted by mutableIntStateOf(0)
@@ -142,19 +146,33 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     fun open(page: PanelPage) {
         forward = true
+        under.add(now(this.page))
         pages.add(page)
         arrive()
     }
 
+    /** Goes back to the page before, which shows what it did when it was left. */
     fun back() {
         if (pages.size <= 1) return
         forward = false
-        arrive(from = pages.removeAt(pages.lastIndex))
+        gone = page to now(page)
+        val left = pages.removeAt(pages.lastIndex)
+        arrive(from = left, to = under.removeAt(under.lastIndex))
+    }
+
+    private fun now(page: PanelPage) = ShownPage(query, ranking, asked, answer, sections(page))
+
+    /** What the page shows, or showed when it went under another or was left. */
+    fun shown(page: PanelPage): ShownPage {
+        if (page == this.page) return now(page)
+        under.getOrNull(pages.dropLast(1).lastIndexOf(page))?.let { return it }
+        return gone?.takeIf { it.first == page }?.second ?: now(page)
     }
 
     /** Starts over on the page the store opened the panel on. */
     fun restart(page: PanelPage) {
         forward = true
+        under.clear()
         pages.clear()
         pages.add(page)
         arrive()
@@ -177,7 +195,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     }
 
     /** Starts the page anew. Back `from` Ask AI, the search it was opened with is there again. */
-    fun arrive(from: PanelPage? = null) {
+    fun arrive(from: PanelPage? = null, to: ShownPage? = null) {
         stopAsking()
         if (!inStack) store.goToPanelPage(page)
         store.panelNotice = null
@@ -187,7 +205,6 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         images = null
         paths = null
         contents = null
-        ranking = null
         browseError = null
         asked = null
         answer = null
@@ -199,6 +216,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             else -> Unit
         }
         query = start
+        ranking = to?.takeIf { it.query == start }?.ranking
         highlighted = startIndex
         browse()
         rank()
@@ -350,9 +368,6 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     val asking: Boolean get() = asked != null && answer?.running != false
 
-    /** Nothing is found for the question yet. */
-    val waitsForRows: Boolean get() = asking && answer?.sections.isNullOrEmpty()
-
     /** Asks what is typed on a page of its own, or shows what can be asked. */
     fun openAsk() = open(PanelPage.Ask(if (typed.startsWith(">")) "" else typed))
 
@@ -391,18 +406,17 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     /** A row that asks AI, under a search that found nothing or reads like a question. */
     private fun askSection(found: List<PanelSection>): PanelSection? {
-        val ranking = ranking ?: return null
-        if (typed.isEmpty() || typed.startsWith(">") || ranking.query != query) return null
-        val empty = found.all { it.items.isEmpty() } && !ranking.searching
+        if (ranking == null || typed.isEmpty() || typed.startsWith(">")) return null
+        val empty = found.all { it.items.isEmpty() }
         if (!empty && typed.split(Regex("\\s+")).size < 3) return null
         val item = PanelItem("ask-typed", "Ask AI", "“$typed”", PanelIcon.Glyph(Symbol.Sparkles), keepsOpen = true) { openAsk() }
-        return PanelSection(if (empty) "Nothing Found" else "Ask", listOf(item))
+        return PanelSection("Ask", listOf(item))
     }
 
     private val askSections: List<PanelSection>
         get() {
             val asked = asked ?: return listOf(PanelSection("Try Asking", examples.map { example ->
-                PanelItem(example, example, "", PanelIcon.Glyph(Symbol.Sparkles), keepsOpen = true) { ask(example) }.apply { oneLine = true }
+                PanelItem(example, example, "", icon = null, keepsOpen = true) { ask(example) }.apply { oneLine = true }
             }))
             val found = answer?.let { rankedSections(it.sections, PanelPage.Commands, wraps = true) }?.filter { it.items.isNotEmpty() } ?: emptyList()
             if (asking) return found
@@ -473,8 +487,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         is PanelPage.GitHub -> store.repoErrors[page.serverID] ?: "No repository found"
         PanelPage.Commands, PanelPage.Threads -> when {
             ranking == null -> null
-            query.trimStart().startsWith(">") -> "No matching commands."
-            page == PanelPage.Commands -> "No matching commands, projects or threads."
+            page == PanelPage.Commands -> "No matching commands."
             else -> "Nothing found"
         }
         PanelPage.Files -> when {

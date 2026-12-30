@@ -476,28 +476,38 @@ struct CenteredBesideEnd: Layout {
     }
 }
 
-/// Muted text with a band of light sweeping across it, for work under way.
+/// Muted text with a band of light sweeping across it, for work under way, as `ShimmerLabel` is in the transcript.
 struct ShimmerText: View {
+    private static let stops = [
+        (0, 0), (0.15, Opacity.shimmerBandEdge.fixed), (0.35, Opacity.shimmerBandMiddle.fixed), (0.5, 1),
+        (0.65, Opacity.shimmerBandMiddle.fixed), (0.85, Opacity.shimmerBandEdge.fixed), (1, 0),
+    ].map { Gradient.Stop(color: .black.opacity($0.1), location: $0.0) }
+
     let text: String
     var font = Font.ui(.sm)
+    var color = Color.themeMutedForeground
+    var bright = Color.themeForeground
 
     var body: some View {
         let label = Text(text).font(font).monospacedDigit().lineLimit(1)
         label
-            .foregroundStyle(Color.themeMutedForeground)
+            .foregroundStyle(color)
             .overlay {
-                TimelineView(.animation) { context in
-                    let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                    label
-                        .foregroundStyle(Color.themeForeground)
-                        .mask {
-                            GeometryReader { proxy in
-                                let band = proxy.size.width * 0.6
-                                LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: band)
-                                    .offset(x: -band + (proxy.size.width + band) * phase)
+                if !Platform.reducesMotion {
+                    TimelineView(.animation) { _ in
+                        let phase = CACurrentMediaTime().truncatingRemainder(dividingBy: ShimmerLabel.period) / ShimmerLabel.period
+                        label
+                            .foregroundStyle(bright)
+                            .mask {
+                                GeometryReader { proxy in
+                                    let band = ShimmerLabel.bandWidth
+                                    LinearGradient(stops: Self.stops, startPoint: .leading, endPoint: .trailing)
+                                        .frame(width: band)
+                                        .offset(x: -band + (proxy.size.width + band) * phase)
+                                }
                             }
-                        }
+                    }
+                    .accessibilityHidden(true)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)

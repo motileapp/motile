@@ -34,9 +34,6 @@ pub enum Phase {
 pub struct Answer {
     pub question: String,
     pub phase: Phase,
-    /// What is being done, while something is.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub status: String,
     pub sections: Vec<Section>,
     /// The first row does something at once, as stopping the agent, so Return must not run it unchosen.
     pub first_acts: bool,

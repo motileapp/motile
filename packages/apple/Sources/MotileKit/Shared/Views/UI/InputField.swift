@@ -20,6 +20,7 @@ struct InputField: View {
     private let placeholder: String
     @Binding private var text: String
     private let icon: Symbol?
+    private let iconColor: Color?
     private let size: ControlSize
     private let clearable: Bool
     private let monospaced: Bool
@@ -30,12 +31,13 @@ struct InputField: View {
     @FocusState private var ownFocus: Bool
 
     init(
-        _ placeholder: String, text: Binding<String>, icon: Symbol? = nil, variant: InputVariant = .filled, size: ControlSize = .regular,
-        clearable: Bool = false, monospaced: Bool = false, secure: Bool = false, numeric: Bool = false, focus: FocusState<Bool>.Binding? = nil
+        _ placeholder: String, text: Binding<String>, icon: Symbol? = nil, iconColor: Color? = nil, variant: InputVariant = .filled,
+        size: ControlSize = .regular, clearable: Bool = false, monospaced: Bool = false, secure: Bool = false, numeric: Bool = false, focus: FocusState<Bool>.Binding? = nil
     ) {
         self.placeholder = placeholder
         _text = text
         self.icon = icon
+        self.iconColor = iconColor
         self.variant = variant
         self.size = size
         self.clearable = clearable
@@ -55,7 +57,7 @@ struct InputField: View {
         HStack(spacing: size.gap) {
             if let icon {
                 Image(icon, size: size.smallSymbol)
-                    .foregroundStyle(bare ? Color.themeForeground : Color.themeMutedStrongerForeground)
+                    .foregroundStyle(iconColor ?? (bare ? Color.themeForeground : Color.themeMutedStrongerForeground))
                     .allowsHitTesting(false)
             }
             field

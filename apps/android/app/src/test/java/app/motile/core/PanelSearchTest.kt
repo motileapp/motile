@@ -47,7 +47,7 @@ class PanelSearchTest {
     fun anAnswerKeepsHowFarItIsAndTheLinksOfWhatItFound() {
         val message = mapOf("speaker" to "agent", "passage" to "highlight", "parts" to listOf(part("the token", true)), "quote" to "[the token](motile://quote/s/t1/i9)", "at" to 12.5)
         val event = mapOf(
-            "type" to "panel_answer", "session" to 7, "question" to "where is the token?", "phase" to "searching", "status" to "Searching studio",
+            "type" to "panel_answer", "session" to 7, "question" to "where is the token?", "phase" to "searching",
             "first_acts" to true,
             "sections" to listOf(mapOf("title" to "Highlights", "rows" to listOf(mapOf("kind" to "thread", "id" to "t1", "message" to message)))),
         )

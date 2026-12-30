@@ -511,6 +511,8 @@ final class AppStore {
         didSet { indexProjects() }
     }
     private(set) var projectsByID: [String: Project] = [:]
+    /// The projects of the account's servers and their "No project"s, by the key their copies share.
+    private var projectsByKey: [String: [Project]] = [:]
     /// The threads the sidebar lists, by id.
     private(set) var threads: [String: ThreadInfo] = [:]
     /// The threads agents started, kept apart: they change many times a second while their agents
@@ -1571,6 +1573,7 @@ final class AppStore {
     }
 
     private func indexProjects() {
+        projectsByKey = Dictionary(grouping: projects + noProjects, by: \.key)
         projectsByID = Dictionary((projects + noProjects + removedProjects).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -1755,7 +1758,7 @@ final class AppStore {
 
     /// The project on each of the account's servers that has it, in the servers' order.
     func copies(of key: String) -> [Project] {
-        let all = (projects + noProjects).filter { $0.key == key }
+        guard let all = projectsByKey[key] else { return [] }
         return servers.compactMap { server in all.first { $0.serverID == server.id } }
     }
 

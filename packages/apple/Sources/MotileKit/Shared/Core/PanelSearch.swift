@@ -87,8 +87,6 @@ struct PanelAnswer: Equatable {
     let session: Int
     let question: String
     let phase: Phase
-    /// What is being done, while something is.
-    let status: String
     let sections: [PanelRanking.Section]
     /// The first row does something at once, so it isn't chosen by itself.
     let firstActs: Bool
@@ -101,7 +99,6 @@ struct PanelAnswer: Equatable {
         session = json.int("session")
         question = json.string("question")
         phase = Phase(rawValue: json.string("phase")) ?? .done
-        status = json.string("status")
         sections = PanelRanking.sections(json)
         firstActs = json.bool("first_acts")
         note = json.optionalString("note")

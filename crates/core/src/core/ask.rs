@@ -72,7 +72,7 @@ impl Core {
             before: before.before.filter(|_| before.session == session),
             ..Ask::default()
         };
-        self.answer(&question, Phase::Reading, "Thinking");
+        self.answer(&question, Phase::Reading);
         let readers = self.readers();
         if readers.is_empty() {
             let connected = self.servers.iter().any(|server| server.status.state == State::Connected);
@@ -180,11 +180,7 @@ impl Core {
         if lookers.is_empty() {
             return self.ask_done();
         }
-        let status = match lookers.iter().map(|(_, _, origins)| origins.len() + 1).sum::<usize>() {
-            1 => "Searching".to_string(),
-            servers => format!("Searching {servers} servers"),
-        };
-        self.answer(&question, Phase::Searching, &status);
+        self.answer(&question, Phase::Searching);
         let lookup = ask::lookup(&self.ask.plan, &self.named_projects(), self.ask.open.as_deref());
         let (inputs, serial) = (self.inputs.clone(), self.ask.serial);
         let running = tokio::spawn(async move {
@@ -269,31 +265,30 @@ impl Core {
         }
         let answer = self.ask.answer.clone();
         if let Some(answer) = answer {
-            self.answer(&answer.question, Phase::Searching, &answer.status);
+            self.answer(&answer.question, Phase::Searching);
         }
     }
 
     fn ask_done(&mut self) {
         self.ask.running = None;
         let question = self.ask.answer.as_ref().map(|answer| answer.question.clone()).unwrap_or_default();
-        self.answer(&question, Phase::Done, "");
+        self.answer(&question, Phase::Done);
     }
 
     fn ask_failed(&mut self, why: String) {
         self.ask.running = None;
         let Some(answer) = &mut self.ask.answer else { return };
-        (answer.phase, answer.status) = (Phase::Failed, String::new());
+        answer.phase = Phase::Failed;
         answer.note = Some(if why.is_empty() { "That didn't work.".into() } else { why });
         self.emit_answer();
     }
 
-    fn answer(&mut self, question: &str, phase: Phase, status: &str) {
+    fn answer(&mut self, question: &str, phase: Phase) {
         let chats = if self.ask.found.is_empty() { Vec::new() } else { self.chats(&self.known()) };
         let sections = ask::sections(&self.ask.plan, &self.ask.items, &self.ask.found, &chats);
         self.ask.answer = Some(Answer {
             question: question.to_string(),
             phase,
-            status: status.to_string(),
             first_acts: ask::first_acts(&sections),
             sections,
             note: self.ask.missed.note().filter(|_| phase == Phase::Done),

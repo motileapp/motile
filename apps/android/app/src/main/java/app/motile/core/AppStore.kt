@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -458,6 +459,8 @@ class AppStore(private val context: Context) {
     /** The project of each of the account's servers that threads start in without one. */
     var noProjects by mutableStateOf(emptyList<Project>())
         private set
+    /** The projects of the account's servers and their "No project"s, by the key their copies share. */
+    private val projectsByKey by derivedStateOf { (projects + noProjects).groupBy { it.key } }
     /** The projects of the removed servers, which their threads are listed under. */
     var removedProjects by mutableStateOf(emptyList<Project>())
         private set
@@ -1662,7 +1665,7 @@ class AppStore(private val context: Context) {
 
     /** The project on each of the account's servers that has it, in the servers' order. */
     fun copies(key: String): List<Project> {
-        val all = (projects + noProjects).filter { it.key == key }
+        val all = projectsByKey[key] ?: return emptyList()
         return servers.mapNotNull { server -> all.firstOrNull { it.serverID == server.id } }
     }
 

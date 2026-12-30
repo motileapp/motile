@@ -4,11 +4,7 @@ import android.Manifest
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -39,14 +35,10 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -54,10 +46,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
@@ -83,6 +73,7 @@ import app.motile.theme.Opacity
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.theme.value
+import app.motile.transcript.ShimmerText
 import app.motile.ui.ActionButton
 import app.motile.ui.ButtonVariant
 import app.motile.ui.Icon
@@ -433,9 +424,9 @@ private val AFTER_CROSS = 1.dp
 @Composable
 private fun WorkUnderWay(modifier: Modifier, cleaning: Boolean, skip: () -> Unit) {
     Box(modifier, contentAlignment = Alignment.Center) {
-        if (!cleaning) return@Box ShimmerText("Transcribing")
+        if (!cleaning) return@Box WorkText("Transcribing")
         CenteredBesideEnd(
-            words = { ShimmerText("Cleaning up") },
+            words = { WorkText("Cleaning up") },
             button = { ActionButton("Skip", help = "Insert what was written out, without the cleanup", variant = ButtonVariant.Ghost, size = ControlSize.Small, onClick = skip) },
         )
     }
@@ -481,27 +472,8 @@ private fun Elapsed(since: Long, running: Boolean) {
 
 /** Muted text with a band of light sweeping across it, for work under way. */
 @Composable
-fun ShimmerText(text: String) {
-    val colors = Theme.colors
-    val phase by rememberInfiniteTransition(label = "shimmer").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "shimmer",
-    )
-    Box {
-        Text(text, size = TextSize.Sm, color = colors.mutedForeground, maxLines = 1)
-        Text(
-            text,
-            Modifier
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    val band = size.width * 0.6f
-                    val from = -band + (size.width + band) * phase
-                    val light = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black, Color.Transparent), startX = from, endX = from + band)
-                    drawRect(light, blendMode = BlendMode.DstIn)
-                },
-            size = TextSize.Sm, color = colors.foreground, maxLines = 1,
-        )
-    }
+private fun WorkText(text: String) {
+    ShimmerText(AnnotatedString(text), Theme.ui(TextSize.Sm), Theme.colors.mutedForeground, Theme.colors.foreground, sweeps = true)
 }
 
 /**

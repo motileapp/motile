@@ -64,8 +64,6 @@ data class PanelAnswer(
     val session: Long,
     val question: String,
     val phase: Phase,
-    /** What is being done, while something is. */
-    val status: String,
     val sections: List<PanelRanking.Section>,
     /** The first row does something at once, so it isn't chosen by itself. */
     val firstActs: Boolean,
@@ -82,7 +80,6 @@ data class PanelAnswer(
         json.long("session"),
         json.string("question"),
         json.string("phase").let { raw -> Phase.entries.firstOrNull { it.raw == raw } ?: Phase.Done },
-        json.string("status"),
         PanelRanking.sections(json),
         json.bool("first_acts"),
         json.optionalString("note"),

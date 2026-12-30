@@ -6,9 +6,19 @@ import app.motile.core.BotInfo
 import app.motile.core.FoundContents
 import app.motile.core.GroupInfo
 import app.motile.core.MessageMatch
+import app.motile.core.PanelAnswer
+import app.motile.core.PanelRanking
 import app.motile.core.ProjectImage
 
 internal class PanelSection(val title: String, val items: List<PanelItem>)
+
+/** What a page shows: what is typed, what the core ranked, the question asked and the rows. */
+internal class ShownPage(
+    val query: String, val ranking: PanelRanking?, val asked: String?, val answer: PanelAnswer?, val sections: List<PanelSection>,
+) {
+    val asking: Boolean get() = asked != null && answer?.running != false
+    val waitsForRows: Boolean get() = asking && answer?.sections.isNullOrEmpty()
+}
 
 /** What a row shows before its text. */
 internal sealed interface PanelIcon {
@@ -24,7 +34,7 @@ internal sealed interface PanelIcon {
 internal class FoundDetail(val lead: String, val parts: List<MessageMatch.Part>, val cutInMiddle: Boolean = false)
 
 /** Where a message, a quote or a highlight is: the icon and the names of its project and its chat. */
-internal class PassageSource(val icon: PanelIcon, val words: List<String>)
+internal class PassageSource(val icon: PanelIcon?, val words: List<String>)
 
 /** A row of what a search through the files' contents found: a file's heading, or one of its lines. */
 internal sealed interface ContentRow {
@@ -36,7 +46,7 @@ internal class PanelItem(
     val id: String,
     val title: String,
     val detail: String,
-    val icon: PanelIcon,
+    val icon: PanelIcon?,
     /** It leads to another page of the panel. */
     val keepsOpen: Boolean = false,
     val action: () -> Unit,
