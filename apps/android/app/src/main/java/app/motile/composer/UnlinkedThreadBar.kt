@@ -18,9 +18,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.Server
+import app.motile.core.ServerIcon
 import app.motile.core.SettingsSection
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
+import app.motile.platform.scaled
 import app.motile.theme.IconSize
 import app.motile.theme.LocalSurface
 import app.motile.theme.Opacity
@@ -53,7 +55,7 @@ fun UnlinkedThreadBar(server: Server, modifier: Modifier = Modifier) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Symbol.Unlink, IconSize.Sm, color = palette.warning)
                     Text("Read-only:", weight = FontWeight.Medium, color = palette.warning, maxLines = 1)
-                    ServerNameChip(server.shortName, palette.warning)
+                    ServerNameChip(server.shortName, server.icon, palette.warning)
                     Text("is unlinked", Modifier.weight(1f, fill = false), weight = FontWeight.Medium, color = palette.warning, maxLines = 1)
                 }
                 Text("This thread is read-only. You can continue it on another server, or delete the server in settings.", color = palette.mutedForeground)
@@ -71,16 +73,19 @@ fun UnlinkedThreadBar(server: Server, modifier: Modifier = Modifier) {
     }
 }
 
-/** A server's name, set apart as a skill is in a message: on a wash of the title's colour, inside an edge. */
+/** A server's icon and name, set apart as a skill is in a message: on a wash of the title's colour, inside an edge. */
 @Composable
-internal fun ServerNameChip(name: String, color: Color) {
+internal fun ServerNameChip(name: String, icon: ServerIcon, color: Color) {
     val shape = RoundedCornerShape(SkillChip.radius)
-    Text(
-        name,
+    Row(
         Modifier
             .background(color.wash(), shape)
             .border(1.dp, color.at(Opacity.ColorTintChart), shape)
-            .padding(horizontal = (5 * Platform.scale).dp, vertical = 1.dp),
-        weight = FontWeight.Medium, color = color, maxLines = 1,
-    )
+            .padding(start = scaled(3f).dp, end = (5 * Platform.scale).dp, top = 1.dp, bottom = 1.dp),
+        horizontalArrangement = Arrangement.spacedBy((4 * Platform.scale).dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon.symbol, IconSize.Xs, color = color)
+        Text(name, weight = FontWeight.Medium, color = color, maxLines = 1)
+    }
 }
