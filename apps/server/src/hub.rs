@@ -145,6 +145,7 @@ const AGENT_ACCOUNTS: &str = "agent_accounts";
 /// The models the agents' accounts last listed, served until they are asked again.
 const MODELS: &str = "models";
 const BRANCH_INSTRUCTIONS: &str = "branch_instructions";
+const RANDOM_BRANCH_SUFFIX: &str = "random_branch_suffix";
 const CONTINUE_AFTER_LIMITS: &str = "continue_after_limits";
 const CONTINUE_AFTER_RESTARTS: &str = "continue_after_restarts";
 const PICK_ACCOUNT_FOR_NEW_THREADS: &str = "pick_account_for_new_threads";
@@ -281,6 +282,7 @@ pub struct Hub {
     writers: std::sync::Mutex<[(WriterPurpose, KeptPick); 2]>,
     /// How the user wants branches named.
     branch_instructions: std::sync::Mutex<Option<String>>,
+    random_branch_suffix: AtomicBool,
     pull_request_settings: std::sync::Mutex<PullRequestSettings>,
     /// Wakes the task that cleans up the worktrees of archived threads whose pull requests merged.
     merged_cleanups: tokio::sync::Notify,
@@ -881,6 +883,9 @@ impl Hub {
                 (purpose, kept)
             })),
             branch_instructions: std::sync::Mutex::new(store.setting(BRANCH_INSTRUCTIONS)),
+            random_branch_suffix: AtomicBool::new(
+                store.setting(RANDOM_BRANCH_SUFFIX).is_none_or(|value| value == "true"),
+            ),
             pull_request_settings: std::sync::Mutex::new(PullRequestSettings {
                 done_on_merge: store.setting(DONE_ON_MERGE).is_some_and(|value| value == "true"),
                 clean_merged_worktrees: match store.setting(REMOVE_MERGED_WORKTREES).as_deref() {
@@ -3348,7 +3353,25 @@ impl Hub {
     fn branch_instructions(&self) -> BranchInstructions {
         let picked = self.branch_instructions.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
         let default = drafts::BRANCH_INSTRUCTIONS.to_string();
-        BranchInstructions { text: picked.unwrap_or_else(|| default.clone()), default }
+        let random_suffix = Some(self.random_branch_suffix.load(Ordering::Relaxed));
+        BranchInstructions { text: picked.unwrap_or_else(|| default.clone()), default, random_suffix }
+    }
+
+    pub fn set_random_branch_suffix(&self, enabled: bool) -> anyhow::Result<()> {
+        self.store.set_setting(RANDOM_BRANCH_SUFFIX, Some(if enabled { "true" } else { "false" }))?;
+        self.random_branch_suffix.store(enabled, Ordering::Relaxed);
+        self.announce_server();
+        Ok(())
+    }
+
+    /// `name` as a branch the server makes gets it: with the random suffix unless that is off, and
+    /// not taken yet.
+    async fn new_branch_name(&self, repository: &str, name: &str) -> String {
+        let name = match self.random_branch_suffix.load(Ordering::Relaxed) {
+            true => drafts::with_random_suffix(name),
+            false => name.to_string(),
+        };
+        git::free_branch_name(repository, &self.environment, &name).await
     }
 
     pub fn set_branch_instructions(&self, instructions: Option<String>) -> anyhow::Result<()> {
@@ -5930,7 +5953,7 @@ impl Hub {
     async fn branch_off(&self, path: &str, suggested: Option<String>) -> anyhow::Result<()> {
         self.refuse_while_working(path).await?;
         let name = suggested.unwrap_or_else(|| "feature".to_string());
-        let name = git::free_branch_name(path, &self.environment, &name).await;
+        let name = self.new_branch_name(path, &name).await;
         git::switch(path, &self.environment, &name, true).await
     }
 
@@ -6286,7 +6309,7 @@ impl Hub {
             return;
         }
         let Ok(repository) = self.project_path(&project_id).await else { return };
-        let name = git::free_branch_name(&repository, &self.environment, &name).await;
+        let name = self.new_branch_name(&repository, &name).await;
         if let Err(error) = git::rename_branch(&repository, &self.environment, &worktree.branch, &name).await {
             return tracing::warn!(thread_id, "couldn't rename a branch: {error:#}");
         }

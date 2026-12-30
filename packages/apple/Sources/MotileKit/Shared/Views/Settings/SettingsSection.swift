@@ -63,6 +63,8 @@ func autoArchiveLabel(_ days: Int) -> String {
 /// What the log is, said beside the way to it.
 let logDescription = "What Motile did on this \(Platform.device), such as connecting to your servers. It helps look into a problem."
 
+let randomBranchSuffixCaption = "Adds 4 characters."
+
 /// What automatically pulling does, said under its switch.
 let pullDefaultBranchCaption = "Keeps each project's folder current while it is on its default branch with no changes or commits of its own."
 
@@ -129,7 +131,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "pull", title: "Automatically Pull", section: .pullRequests, keywords: "default branch main merge sync fetch fast-forward"),
         SettingsEntry(id: "text-model", title: "Model", section: .textGeneration, keywords: "titles branch names commit messages pull requests writer effort reasoning"),
         SettingsEntry(id: "dictation-model", title: "Dictation Cleanup", section: .textGeneration, keywords: "voice dictate clean up model effort reasoning"),
-        SettingsEntry(id: "branch-names", title: "Branch Names", section: .textGeneration, keywords: "instructions prefix naming"),
+        SettingsEntry(id: "branch-names", title: "Branch Names", section: .textGeneration, keywords: "instructions prefix naming random suffix"),
         SettingsEntry(id: "integration-linear", title: "Linear", section: .integrations, keywords: "issues tracker tab connect"),
         SettingsEntry(id: "integration-ricrac", title: "Ricrac", section: .integrations, keywords: "issues tracker tab connect"),
         SettingsEntry(id: "shortcuts", title: "Keybindings", section: .keyboard, keywords: "keys keyboard shortcuts hotkeys commands record keybindings.json"),

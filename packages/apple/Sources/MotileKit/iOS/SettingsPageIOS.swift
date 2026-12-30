@@ -646,7 +646,7 @@ struct SettingsPage: View {
                             BranchNamesPage(serverID: server.id).glassBackButton()
                         } label: {
                             LabeledContent {
-                                Text(server.branchInstructions == server.defaultBranchInstructions ? "Default" : "Custom")
+                                Text(server.namesBranchesByDefault ? "Default" : "Custom")
                             } label: {
                                 if naming.count > 1 {
                                     Text(server.name)
@@ -1191,12 +1191,20 @@ private struct BranchNamesPage: View {
                     Text("How the writer on \(server.name) is told to name the branches it makes.")
                         .foregroundStyle(Color.themeMutedForeground)
                 }
+                if let suffixed = server.randomBranchSuffix {
+                    Section {
+                        Toggle("Random suffix", isOn: Binding { suffixed } set: { store.setRandomBranchSuffix($0, on: server) })
+                    } footer: {
+                        Text(randomBranchSuffixCaption)
+                            .foregroundStyle(Color.themeMutedForeground)
+                    }
+                }
                 Section {
                     Button("Reset to Default") {
                         text = server.defaultBranchInstructions
-                        store.setBranchInstructions(nil, on: server)
+                        store.resetBranchNames(on: server)
                     }
-                    .disabled(server.branchInstructions == server.defaultBranchInstructions && text == server.branchInstructions)
+                    .disabled(server.namesBranchesByDefault && text == server.branchInstructions)
                 }
             }
         }

@@ -805,6 +805,15 @@ pub enum Command {
         #[serde(default)]
         instructions: Option<String>,
     },
+    /// Puts the server's own instructions for naming its branches back, and the random suffix on.
+    ResetBranchNames {
+        server_id: String,
+    },
+    /// Has the server end the name of each branch it makes with random characters.
+    SetRandomBranchSuffix {
+        server_id: String,
+        enabled: bool,
+    },
     /// Makes the image at `path` on the server the project's icon. Without `path` the project
     /// goes back to the icon found in its folder.
     SetProjectIcon {

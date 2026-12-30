@@ -287,6 +287,8 @@ data class Server(
     /** How the writer there is told to name branches, and what that is until it is changed. */
     val branchInstructions: String,
     val defaultBranchInstructions: String,
+    /** It ends the names of the branches it makes with random characters; null from a server too old to. */
+    val randomBranchSuffix: Boolean? = null,
     /** The agents installed on the server, with their versions. */
     val agents: Map<Agent, String>,
     /** Every agent the server knows, installed or not, with its newest release and its update. */
@@ -406,6 +408,9 @@ data class Server(
     /** Whether it picks the account for new threads and switches accounts at usage limits itself. */
     val keepsAccountSwitching: Boolean get() = protocolVersion >= 61
 
+    /** Whether its branches are named the server's own way: by its instructions, with the random suffix. */
+    val namesBranchesByDefault: Boolean get() = branchInstructions == defaultBranchInstructions && randomBranchSuffix != false
+
     /** Whether the server can keep its projects' folders pulled on their default branch. */
     val pullsDefaultBranch: Boolean get() = protocolVersion >= 25
 
@@ -523,6 +528,7 @@ data class Server(
                 switchesAccountsAtLimits = info?.obj("account_switching")?.bool("at_limits") ?: false,
                 branchInstructions = naming?.string("text") ?: "",
                 defaultBranchInstructions = naming?.string("default") ?: "",
+                randomBranchSuffix = naming?.optionalBool("random_suffix"),
                 agents = releases.mapNotNull { release -> release.version?.let { release.agent to it } }.toMap(),
                 agentReleases = releases,
                 // A server from before accounts runs only Claude Code and Codex.
