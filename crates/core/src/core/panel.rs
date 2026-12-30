@@ -125,7 +125,7 @@ impl Core {
     }
 
     /// The threads, bots and group chats, as they are searched.
-    fn chats(&self, known: &Known) -> Vec<Chat> {
+    pub(super) fn chats(&self, known: &Known) -> Vec<Chat> {
         let several = self.servers.iter().filter(|server| !server.removed).count() > 1;
         let mut chats = Vec::new();
         for server in &self.servers {

@@ -411,10 +411,10 @@ private struct TerminalKeyBar: View {
     private var keyRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ActionButton("esc", size: .regular) { keys.send(.code("Escape")) }
-                ActionButton("tab", size: .regular) { keys.send(.code("Tab")) }
-                ActionButton("ctrl", size: .regular, selected: keys.control) { keys.control.toggle() }
-                ActionButton("alt", size: .regular, selected: keys.alt) { keys.alt.toggle() }
+                ActionButton("Esc", size: .regular) { keys.send(.code("Escape")) }
+                ActionButton("Tab", size: .regular) { keys.send(.code("Tab")) }
+                ActionButton("Ctrl", size: .regular, selected: keys.control) { keys.control.toggle() }
+                ActionButton("Alt", size: .regular, selected: keys.alt) { keys.alt.toggle() }
                 arrow(.arrowLeft, "Left", "ArrowLeft")
                 arrow(.arrowUp, "Up", "ArrowUp")
                 arrow(.arrowDown, "Down", "ArrowDown")

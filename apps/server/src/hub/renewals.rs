@@ -126,7 +126,7 @@ impl Hub {
     fn renew_writers(&self) {
         let models = self.models();
         let mut renewed = false;
-        for purpose in [WriterPurpose::Text, WriterPurpose::Dictation] {
+        for purpose in WriterPurpose::ALL {
             let pick = self.kept_writer_pick(purpose);
             let listed = models.iter().filter(|model| pick.can_be_of(model.agent));
             let Some(renewal) = pick.model.as_ref().and_then(|id| Renewal::of(id, listed)) else { continue };

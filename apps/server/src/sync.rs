@@ -19,6 +19,7 @@ use crate::activity::{
     client_values, engaged_record, engaged_values, placeholders, turn_record, turn_values,
 };
 
+use crate::ask::index::{self, Source};
 use crate::bot_memory::KEPT as KEPT_MEMORY;
 use crate::bots::bots_where;
 use crate::groups::groups_where;
@@ -786,16 +787,20 @@ impl Store {
                 "INSERT INTO copied_items (origin, thread_id, id, seq, change, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (origin, thread_id, id) DO UPDATE SET
                      seq = excluded.seq, change = excluded.change, payload = excluded.payload
-                 WHERE excluded.change > copied_items.change",
+                 WHERE excluded.change > copied_items.change
+                 RETURNING rowid",
             )?;
-            write.execute(params![
+            let values = params![
                 origin,
                 logged.thread_id,
                 logged.item.id,
                 logged.item.seq as i64,
                 logged.change as i64,
                 serde_json::to_string(&logged.item)?
-            ])?;
+            ];
+            if let Some(row) = write.query_row(values, |row| row.get(0)).optional()? {
+                index::keep(&transaction, Source::Copied, row, origin, &logged.thread_id, &logged.item)?;
+            }
         }
         for logged in set.chats.iter().filter(|logged| alive("thread", &logged.value.thread.id, logged.change)) {
             upsert_copy(&transaction, "copied_chats", origin, &logged.value.thread.id, logged.change, &logged.value)?;

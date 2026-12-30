@@ -100,6 +100,7 @@ pub struct Server {
     /// What its writers run: titles, commit messages and pull requests, and dictations' cleanup.
     pub text_writer: WriterPick,
     pub dictation_writer: WriterPick,
+    pub ask_writer: WriterPick,
     /// It takes an effort for its writers and a writer for dictations.
     pub picks_writers: bool,
     /// How the writer there is told to name branches, and what that is until it is changed.
@@ -224,6 +225,11 @@ impl From<ServerView> for Server {
                     Some(writers) => writers.text.clone(),
                     None => WriterPick { model: info.text_model.clone(), effort: None },
                 })
+                .unwrap_or_default(),
+            ask_writer: info
+                .as_ref()
+                .and_then(|info| info.writers.as_ref())
+                .map(|writers| writers.ask.clone())
                 .unwrap_or_default(),
             dictation_writer: info
                 .as_ref()
@@ -675,6 +681,11 @@ impl Server {
         }
     }
 
+    /// Whether it answers what is asked in the command panel.
+    pub fn answers_panel(&self) -> bool {
+        self.protocol_version >= motile_protocol::ASK_PROTOCOL
+    }
+
     /// Whether the server keeps where the user moves its threads in the sidebar.
     pub fn moves_threads(&self) -> bool {
         self.protocol_version >= 21
@@ -724,6 +735,7 @@ impl Server {
         match purpose {
             WriterPurpose::Text => &self.text_writer,
             WriterPurpose::Dictation => &self.dictation_writer,
+            WriterPurpose::Ask => &self.ask_writer,
         }
     }
 

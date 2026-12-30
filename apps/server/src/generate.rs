@@ -22,6 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 const CLAUDE_SONNET: &str = "sonnet";
 /// The effort Codex writes at unless one is picked.
 const CODEX_EFFORT: &str = "low";
+const QUICK_EFFORT: &str = "low";
 
 /// Who writes: an agent's CLI under one of its accounts, with the model and effort the user
 /// picked or automatic ones.
@@ -63,6 +64,17 @@ impl Writer {
     pub fn automatic(account: &AgentAccount, models: &[ModelInfo], environment: Environment) -> Self {
         let (model, effort) = automatic_model(models, account);
         Self { automatic: true, ..Self::picked(account, model, effort, environment) }
+    }
+
+    /// The same writer at its model's low effort, unless the user picked: for an answer that is waited for.
+    pub fn quicker(mut self, models: &[ModelInfo]) -> Self {
+        let runs = models.iter().find(|model| {
+            model.agent == self.agent && model.account == self.agent_account && Some(&model.id) == self.model.as_ref()
+        });
+        if self.automatic && runs.is_some_and(|model| model.efforts.iter().any(|effort| effort == QUICK_EFFORT)) {
+            self.effort = Some(QUICK_EFFORT.into());
+        }
+        self
     }
 
     /// The same writer on the model its agent runs when it is given none.
@@ -238,7 +250,9 @@ async fn run(mut command: Command, environment: &Environment, cwd: &Path, prompt
     let output = tokio::time::timeout(TIMEOUT, output).await??;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("exited with {}: {}", output.status, stderr.trim().chars().take(400).collect::<String>());
+        let said: String = stderr.trim().chars().take(400).collect();
+        anyhow::ensure!(!said.is_empty(), "The model that answers stopped with {}.", output.status);
+        anyhow::bail!(said);
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }

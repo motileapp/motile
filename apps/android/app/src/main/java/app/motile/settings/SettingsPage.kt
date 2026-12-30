@@ -377,6 +377,7 @@ private fun SettingsGroups.textGeneration(store: AppStore, navigator: SettingsNa
     }
     writers("text-model", WriterPurpose.Text, servers, store, navigator)
     writers("dictation-model", WriterPurpose.Dictation, servers.filter { it.picksWriters }, store, navigator)
+    writers("ask-model", WriterPurpose.Ask, servers.filter { it.answersPanel }, store, navigator)
     val naming = servers.filter { it.protocolVersion >= 6 }
     if (naming.isEmpty()) return
     group(

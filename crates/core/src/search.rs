@@ -34,6 +34,22 @@ pub struct MatchView {
     /// The group chat whose chat it is, shown with its members' faces and opened as the group chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
+    /// The link that opens the message with the words lit that Ask AI found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+    /// What it is, when the user looked for it rather than for its chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passage: Option<Passage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Passage {
+    Message,
+    Quote,
+    Highlight,
 }
 
 /// A piece of an excerpt, `matched` where it is what was searched for.
@@ -82,6 +98,9 @@ pub fn view(found: &Found, query: &str) -> MatchView {
         item_id: found.thread.item_id.clone(),
         bot_id: found.thread.bot_id.clone(),
         group_id: found.thread.group_id.clone(),
+        quote: None,
+        passage: None,
+        at: None,
     }
 }
 

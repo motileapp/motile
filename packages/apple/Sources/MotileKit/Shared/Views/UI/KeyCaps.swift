@@ -18,6 +18,7 @@ struct KeyCaps: View {
             ForEach(shown.indices, id: \.self) { index in
                 Text(shown[index])
                     .font(.ui(.xs, weight: .medium, design: .monospaced))
+                    .fixedSize()
                     .padding(.horizontal, 6)
                     .frame(minWidth: 22, minHeight: Self.height)
                     .background(Color(platform: Theme.accentTint), in: RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))

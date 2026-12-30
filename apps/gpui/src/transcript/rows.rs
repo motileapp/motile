@@ -194,7 +194,7 @@ pub fn font(family: &str, weight: FontWeight, italic: bool) -> Font {
 }
 
 /// The app's typeface with digits of one width, so a line doesn't change size with every second.
-fn digits_font(weight: FontWeight) -> Font {
+pub fn digits_font(weight: FontWeight) -> Font {
     Font { features: FontFeatures(Arc::new(vec![("tnum".into(), 1)])), ..font(theme::UI_FONT, weight, false) }
 }
 

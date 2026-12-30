@@ -68,6 +68,7 @@ pub const FEATURES: &[Feature] = &[
     feature("queue.cancel", "Queued messages removed", Group::Threads),
     feature("approval", "Approvals answered", Group::Threads),
     feature("search", "Searches", Group::Threads),
+    feature("ask", "Questions asked in the command panel", Group::Threads),
     feature("file.upload", "Files attached", Group::Threads),
     feature("git.commit", "Commits", Group::Git),
     feature("git.push", "Pushes", Group::Git),
@@ -221,6 +222,7 @@ pub fn uses(request: &Request) -> Vec<Use> {
         Request::SendQueued { thread_id, .. } => one(Use::of("queue.send_now").thread(Some(thread_id))),
         Request::CancelQueued { thread_id, .. } => one(Use::of("queue.cancel").thread(Some(thread_id))),
         Request::SearchThreads { .. } => one(Use::of("search")),
+        Request::PlanAsk { .. } => one(Use::of("ask")),
         Request::Upload { .. } => one(Use::of("file.upload")),
         Request::UiTool { thread_id, tool, .. } => {
             one(Use::of("program.tool").variant(tool.as_str()).thread(Some(thread_id)))

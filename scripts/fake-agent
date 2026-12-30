@@ -191,7 +191,8 @@ records them as it records a changed setting. Codex takes what a thread said bef
 
 Asked for a thread title (`--json-schema` for Claude Code, `--output-last-message` for Codex) it
 answers with FAKE_AGENT_TITLE, and asked the same way for a commit message, a pull request's text
-or a branch's name it writes one. "lose the model that writes" has it refuse to
+or a branch's name it writes one. Asked a question of the command panel's, it says what to look for from
+the question's words, after FAKE_AGENT_ASK_DELAY seconds for "slowly", and fails for "fail to answer". "lose the model that writes" has it refuse to
 with any model it is told to. Antigravity, which is asked for one in a prompt, asks to run a command first and
 writes only once that is refused. FAKE_AGENT_ARGUMENTS_FILE records how it was called, one JSON array
 per call (for Codex, once it is asked for a thread), and what it was told while it ran, one JSON object each: the settings Claude Code was
@@ -1020,7 +1021,72 @@ prompt = "" if APP_SERVER else read_prompt()
 delay = float(os.environ.get("FAKE_AGENT_DELAY", "0.02"))
 
 
+# Words of a question that say nothing of what it is about.
+ASKED_WITH = set("""a about again agent all an and any app are ask asked at by can change did do does fail find for from
+get had highlight highlighted highlights how i in is it last latest me menu message messages model my of on one open or
+quote quotes said say setting settings show slowly talk that the there these this thread threads to today told was we were what when where which who why with
+write written yesterday you""".split())
+
+
+def ask_plan(prompt):
+    """What a writer makes of a question asked in the command panel."""
+    question = prompt.split("<question>")[-1].split("</question>")[0].strip().lower()
+    if "slowly" in question:
+        time.sleep(float(os.environ.get("FAKE_AGENT_ASK_DELAY", "6")))
+    if "fail to answer" in question:
+        print("The model is overloaded. Try again in a few minutes.", file=sys.stderr)
+        sys.exit(1)
+
+    def listed(title):
+        return prompt.split(f"\n\n{title}:\n")[-1].split("\n\n")[0].split("\n") if f"\n\n{title}:\n" in prompt else []
+
+    def named(names):
+        return [name for name in names if re.search(rf"\b{re.escape(name.lower())}\b", question)]
+
+    projects, servers = named(listed("Projects, bots and group chats")), named(listed("Servers"))
+    spoken = {word for name in projects + servers for word in re.findall(r"\w+", name.lower())}
+    words = [word for word in re.findall(r"\w+", question) if word not in ASKED_WITH and word not in spoken]
+    about_app = re.search(r"\b(menu|setting|settings|where do i|how do i|turn on|turn off)\b", question)
+    rows = [row.split(" | ") for row in prompt.split("what it is:\n")[-1].split("\n\n")[0].split("\n") if " | " in row]
+    scored = []
+    for row in rows if about_app else []:
+        text = " ".join(row[1:]).lower()
+        score = sum((3 if word in row[1].lower() else 1) for word in words if word in text)
+        score += 1 if score and "setting" in question and row[-1].startswith("Settings") else 0
+        scored.append((-score, len(scored), row[0]))
+    chosen = [id for score, _, id in sorted(scored)[:3] if score < 0]
+    today = re.search(r"Today is \w+, (\d{4}-\d\d-\d\d)", prompt)
+    day = datetime.date.fromisoformat(today.group(1)) if today else datetime.date.today()
+    since = until = ""
+    if "yesterday" in question:
+        since = until = str(day - datetime.timedelta(days=1))
+    elif "today" in question:
+        since = until = str(day)
+    elif "this week" in question:
+        since, until = str(day - datetime.timedelta(days=7)), str(day)
+    look_in = "threads"
+    if "highlight" in question:
+        look_in = "highlights"
+    elif re.search(r"\b(what did .* say|quotes?)\b", question):
+        look_in = "quotes"
+    elif re.search(r"\bmessages?\b", question):
+        look_in = "messages"
+    of_agent = re.search(r"\b(the agent|claude|codex) (say|said|answered)\b", question)
+    return {
+        "rows": chosen,
+        "look_in": "app" if about_app else look_in,
+        "ideas": [] if about_app else [[word] for word in words if word not in ("week", "days")][:3],
+        "said_by": "agent" if of_agent else "user" if re.search(r"\b(i (asked|said|wrote|told)|my messages?)\b", question) else "any",
+        "highlighted_by": "user" if re.search(r"\bi highlight", question) else "any",
+        "from_day": since, "to_day": until, "projects": projects, "servers": servers,
+        "this_thread": bool(re.search(r"\b(here|this thread)\b", question)),
+        "order": "newest" if re.search(r"\b(latest|last|newest)\b", question) else "best",
+    }
+
+
 def title_answer(prompt):
+    if prompt.startswith("The user asks something in the command panel"):
+        return ask_plan(prompt)
     if prompt.startswith("Write the git commit message"):
         subject = "Add the rate limiter" if "limiter" in prompt else "Greet with an f-string"
         return {"subject": subject + ".", "body": "", "branch": "Greet F-String"}

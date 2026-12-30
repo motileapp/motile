@@ -651,6 +651,19 @@ impl Server {
                         .await?;
                 found.map(|matches| Message::ThreadMatches { matches }).map_err(Into::into)
             }
+            Request::PlanAsk { question } => tokio::select! {
+                plan = hub.plan_ask(&question) => plan.map(|plan| Message::AskPlanned { plan }),
+                // The user closed the panel or asked something else.
+                _ = send.stopped() => return Ok(()),
+            },
+            Request::LookUp { lookup, limit, origins } => {
+                let hub = hub.clone();
+                tokio::task::spawn_blocking(move || {
+                    let found = hub.store().look_up(&lookup, limit, &origins)?;
+                    Ok(Message::LookedUp { found, reading: hub.store().message_index_fills()? })
+                })
+                .await?
+            }
             Request::Watermarks => {
                 let (hub, deleted, bucket) = (hub.clone(), self.access.deleted().await, self.backup.origins());
                 tokio::task::spawn_blocking(move || {

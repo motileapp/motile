@@ -595,6 +595,19 @@ pub enum Command {
         #[serde(default)]
         current: Option<String>,
     },
+    /// Asks AI the `question` in the command panel, in place of the one before, whose answer it may
+    /// go on from within a session. `items` are what the panel offers. `panel_answer` events tell how
+    /// far it is; there is no reply.
+    AskPanel {
+        session: u64,
+        question: String,
+        #[serde(default)]
+        items: Vec<crate::palette::Item>,
+        #[serde(default)]
+        current: Option<String>,
+    },
+    /// Stops answering the question asked last. There is no reply.
+    StopAsking,
     /// The user picked the row `id` after typing `query`: it ranks first for that search a while.
     PanelPicked {
         query: String,
@@ -1394,6 +1407,12 @@ pub enum Event {
         query: String,
         sections: Vec<crate::palette::Section>,
         searching: bool,
+    },
+    /// The answer to the question asked last in the command panel, as far as it has come.
+    PanelAnswer {
+        session: u64,
+        #[serde(flatten)]
+        answer: crate::ask::Answer,
     },
     /// The keyboard shortcuts, at start and whenever they change.
     Keybindings {

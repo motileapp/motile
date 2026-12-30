@@ -1498,6 +1498,10 @@ impl SettingsPage {
         if !dictating.is_empty() {
             groups.push(self.writer_group(WriterPurpose::Dictation, &dictating, cx));
         }
+        let asking: Vec<&Server> = servers.iter().filter(|server| server.answers_panel()).collect();
+        if !asking.is_empty() {
+            groups.push(self.writer_group(WriterPurpose::Ask, &asking, cx));
+        }
         let naming: Vec<&Server> = servers.iter().filter(|server| names_branches(server)).collect();
         if naming.is_empty() {
             return groups;
@@ -1536,6 +1540,7 @@ impl SettingsPage {
             WriterPurpose::Dictation => {
                 ("dictation-model", "Dictation Cleanup", "The model that cleans up what you dictate")
             }
+            WriterPurpose::Ask => ("ask-model", "Ask AI", "The model that reads what you ask in the command panel"),
         };
         group(id, title, Some(caption), true, rows, cx)
     }
@@ -1909,6 +1914,7 @@ fn writer_menus(store: &Entity<Store>, purpose: WriterPurpose, server: &Server, 
     let (model_id, effort_id) = match purpose {
         WriterPurpose::Text => ("text-model", "text-effort"),
         WriterPurpose::Dictation => ("dictation-model", "dictation-effort"),
+        WriterPurpose::Ask => ("ask-model", "ask-effort"),
     };
     let pick = server.writer(purpose).clone();
     let set = {

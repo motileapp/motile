@@ -441,6 +441,7 @@ impl Store {
         if !self.account.signed_in || self.servers.is_empty() {
             return;
         }
+        self.stop_answering();
         self.panel = Some(page.clone());
         self.panel_shown = Some(page);
         self.panel_opened += 1;
@@ -460,10 +461,19 @@ impl Store {
         }
     }
 
+    /// Nobody waits any more for what Ask AI finds.
+    fn stop_answering(&mut self) {
+        self.panel_answer = None;
+        if matches!(self.panel_shown, Some(PanelPage::Ask(_))) {
+            self.send(Command::StopAsking);
+        }
+    }
+
     pub fn close_panel(&mut self) {
         if self.panel.take().is_none() {
             return;
         }
+        self.stop_answering();
         self.panel_shown = None;
         self.panel_ranking = None;
         self.panel_notice = None;

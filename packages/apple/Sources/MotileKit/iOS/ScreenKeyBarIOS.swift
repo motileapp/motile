@@ -42,11 +42,11 @@ struct ScreenKeyBar: View {
     private var keyRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ActionButton("esc", size: .regular) { key("Escape") }
-                ActionButton("tab", size: .regular) { key("Tab") }
-                ActionButton("ctrl", size: .regular, selected: held.control) { held.control.toggle() }
-                ActionButton(held.mac ? "opt" : "alt", size: .regular, selected: held.alt) { held.alt.toggle() }
-                ActionButton(held.mac ? "cmd" : "super", size: .regular, selected: held.meta) { held.meta.toggle() }
+                ActionButton("Esc", size: .regular) { key("Escape") }
+                ActionButton("Tab", size: .regular) { key("Tab") }
+                ActionButton("Ctrl", size: .regular, selected: held.control) { held.control.toggle() }
+                ActionButton(held.mac ? "Opt" : "Alt", size: .regular, selected: held.alt) { held.alt.toggle() }
+                ActionButton(held.mac ? "Cmd" : "Super", size: .regular, selected: held.meta) { held.meta.toggle() }
                 arrow(.arrowLeft, "Left", "ArrowLeft")
                 arrow(.arrowUp, "Up", "ArrowUp")
                 arrow(.arrowDown, "Down", "ArrowDown")

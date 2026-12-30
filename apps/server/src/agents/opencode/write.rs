@@ -11,7 +11,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::server::{Server, refusal};
+use super::server::{Lease, Server, refusal};
 use super::{MESSAGE, model_id, model_ref, usage};
 use crate::agents::ModelUsage;
 use crate::agents::environment::Environment;
@@ -42,10 +42,25 @@ pub async fn text(
         session["model"] = model;
     }
     let created = server.post("/api/session", &session).await?;
-    let session = created["data"]["id"].as_str().context("OpenCode started no session.")?.to_string();
-    let answered = tokio::time::timeout(ANSWERS_WITHIN, answer(&server, &session, prompt)).await;
-    let _ = server.ask(Method::DELETE, &format!("/api/session/{session}"), None).await;
+    let id = created["data"]["id"].as_str().context("OpenCode started no session.")?.to_string();
+    let session = Session { server, id };
+    let answered = tokio::time::timeout(ANSWERS_WITHIN, answer(&session.server, &session.id, prompt)).await;
     answered.context("OpenCode took too long to answer.")?
+}
+
+/// A session deleted once what it was for is over, however that ended.
+struct Session {
+    server: Lease,
+    id: String,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let (server, path) = (self.server.clone_server(), format!("/api/session/{}", self.id));
+        tokio::spawn(async move {
+            let _ = server.ask(Method::DELETE, &path, None).await;
+        });
+    }
 }
 
 /// Every tool asks, and is refused: the free models take no request without the tools that read and

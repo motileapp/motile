@@ -272,7 +272,8 @@ struct ControlLabel: View {
     var height: CGFloat?
     /// A symbol after a dot behind the words, as the reasoning effort after the model.
     var detail: Symbol?
-    /// A picture right after `detail`, as how full the context is after the effort.
+    /// A picture right after `detail`, as how full the context is after the effort, or after the words
+    /// without one, as the key that presses the button.
     var detailMark: AnyView?
     /// Words after another dot, as the server after the effort.
     var place: String?
@@ -410,6 +411,8 @@ struct ControlLabel: View {
                         Image(detail, size: size.smallSymbol)
                             .foregroundStyle(Color.themeMutedStrongerForeground)
                         if let detailMark { detailMark.padding(.leading, scaled(Self.detailMarkGap)) }
+                    } else if let detailMark {
+                        detailMark.padding(.leading, size.gap)
                     }
                     if let place {
                         Text(verbatim: " · ").foregroundStyle(Color.themeMutedStrongestForeground)
@@ -1231,5 +1234,13 @@ struct ProxiedLine: View {
         } else {
             Text(dotted: words)
         }
+    }
+}
+
+/// The square the button that stops shows.
+struct StopMark: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 2.5)
+            .frame(width: 11, height: 11)
     }
 }

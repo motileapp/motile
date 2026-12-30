@@ -530,6 +530,19 @@ struct SettingsPage: View {
                     }
                 }
             }
+            let asking = servers.filter(\.answersPanel)
+            if !asking.isEmpty {
+                SettingsGroup("ask-model", WriterPurpose.ask.title, caption: WriterPurpose.ask.caption) {
+                    ForEach(asking) { server in
+                        SettingsRow {
+                            serverName(server)
+                        } trailing: {
+                            writerMenus(.ask, on: server)
+                        }
+                        if server.id != asking.last?.id { ThemeDivider() }
+                    }
+                }
+            }
             let naming = servers.filter { $0.protocolVersion >= 6 }
             if !naming.isEmpty {
                 SettingsGroup("branch-names", "Branch Names", caption: "How the writer is told to name the branches it makes") {

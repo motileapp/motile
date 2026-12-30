@@ -851,7 +851,6 @@ fn key_cap(key: &str, apple: bool) -> String {
         ("tab", true) => "⇥",
         ("backspace", true) => "⌫",
         ("delete", true) => "⌦",
-        ("escape", true) => "esc",
         ("arrowup", _) => "↑",
         ("arrowdown", _) => "↓",
         ("arrowleft", _) => "←",
@@ -861,7 +860,7 @@ fn key_cap(key: &str, apple: bool) -> String {
         ("home", true) => "↖",
         ("end", true) => "↘",
         ("space", _) => "Space",
-        ("escape", false) => "Esc",
+        ("escape", _) => "Esc",
         ("pageup", false) => "PgUp",
         ("pagedown", false) => "PgDn",
         _ => {

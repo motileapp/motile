@@ -1,5 +1,6 @@
 package app.motile.commandpanel
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -10,6 +11,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,8 +43,13 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -49,10 +57,15 @@ import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
 import app.motile.LocalCloseSheet
 import app.motile.LocalStore
+import app.motile.composer.StopMark
 import app.motile.core.PanelPage
+import app.motile.core.PanelAnswer
 import app.motile.core.PanelRanking
+import app.motile.core.Time
 import app.motile.layout.handlePanelShortcut
 import app.motile.theme.IconSize
+import app.motile.theme.Opacity
+import app.motile.theme.opacity
 import app.motile.ui.ActionButton
 import app.motile.ui.Disabled
 import app.motile.ui.EmptyNote
@@ -69,7 +82,12 @@ import app.motile.sidebar.SnoozeDatePage
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.TextSize
+import app.motile.theme.Theme
+import app.motile.transcript.ShimmerText
+import app.motile.transcript.ticking
 import app.motile.ui.GlassButton
+import app.motile.ui.GlassGroup
+import app.motile.ui.Icon
 import app.motile.ui.InputField
 import app.motile.ui.InputVariant
 import app.motile.ui.SheetBar
@@ -96,23 +114,36 @@ fun CommandPanel(start: PanelPage, inStack: Boolean = false, onLeave: (() -> Uni
     val field = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    // A keyboard with keys goes on steering what is found from the field.
+    val keepsKeys = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
+    state.dismissKeyboard = {
+        if (!keepsKeys) focus.clearFocus()
+        keyboard?.hide()
+    }
 
     LaunchedEffect(start) {
         if (!inStack && start != state.page) state.restart(start)
     }
     LaunchedEffect(Unit) {
         if (inStack) store.readGitHubOfServers()
-        if (state.lists(state.page) || state.ranks(state.page)) state.arrive()
+        if (state.lists(state.page) || state.ranks(state.page) || state.page is PanelPage.Ask) state.arrive()
     }
     DisposableEffect(state) {
         val ranked: (PanelRanking) -> Unit = state::ranked
+        val answered: (PanelAnswer) -> Unit = state::answered
         store.panelRanked = ranked
-        onDispose { if (store.panelRanked === ranked) store.panelRanked = null }
+        store.panelAnswered = answered
+        onDispose {
+            state.stopAsking()
+            if (store.panelRanked === ranked) store.panelRanked = null
+            if (store.panelAnswered === answered) store.panelAnswered = null
+        }
     }
     LaunchedEffect(Unit) { snapshotFlow { store.github }.drop(1).collect { state.followGitHub() } }
     LaunchedEffect(Unit) { snapshotFlow { store.projectsAdded }.drop(1).collect { state.close() } }
     LaunchedEffect(page) {
         withFrameNanos {}
+        if (page is PanelPage.Ask && !page.takesKeyboard) return@LaunchedEffect state.dismissKeyboard()
         if (!page.takesKeyboard || !state.canType(page)) return@LaunchedEffect focus.clearFocus()
         field.requestFocus()
         keyboard?.show()
@@ -148,6 +179,7 @@ fun CommandPanel(start: PanelPage, inStack: Boolean = false, onLeave: (() -> Uni
                     Key.DirectionDown -> state.steer(1)
                     Key.DirectionUp -> state.steer(-1)
                     Key.Tab -> return@onPreviewKeyEvent state.complete()
+                    Key.Escape -> if (state.asking) state.stopAsking() else return@onPreviewKeyEvent false
                     Key.Backspace -> if (state.query.isEmpty() && state.pages.size > 1) state.back() else return@onPreviewKeyEvent false
                     else -> return@onPreviewKeyEvent false
                 }
@@ -217,18 +249,41 @@ private fun ContentStatusLine(status: ContentStatus) {
 @Composable
 private fun SearchField(state: PanelState, field: FocusRequester) {
     val page = state.page
-    Row(
+    GlassGroup(
+        8.dp,
         Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.keyboard.union(WindowInsets.navigationBars))
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .height(GlassButton.side)
-            .glassButton(CircleShape)
-            .padding(start = 8.dp, end = if (page == PanelPage.Contents) 6.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Disabled(!state.canType(page)) { Field(state, field, Modifier.weight(1f).fillMaxHeight()) }
-        if (page == PanelPage.Contents) ContentToggles(state)
+        Row(
+            Modifier
+                .weight(1f)
+                .height(GlassButton.side)
+                .glassButton(CircleShape)
+                .padding(start = 8.dp, end = if (page == PanelPage.Contents) 6.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Disabled(!state.canType(page)) { Field(state, field, Modifier.weight(1f).fillMaxHeight()) }
+            if (page == PanelPage.Contents) ContentToggles(state)
+        }
+        AskButton(state)
+    }
+}
+
+/** Asks AI what is typed, sends the question or stops the one that runs. */
+@Composable
+private fun AskButton(state: PanelState) {
+    when {
+        state.ranks(state.page) -> GlassButton(Symbol.Sparkles, "Ask AI", onClick = state::openAsk)
+        state.page !is PanelPage.Ask -> Unit
+        state.asking && state.typed.isEmpty() -> GlassButton("Stop", onClick = state::stopAsking) { StopMark() }
+        else -> {
+            val asks = state.typed.isNotEmpty()
+            GlassButton("Ask", onClick = { state.ask(state.typed) }, enabled = asks, primary = asks) {
+                Icon(Symbol.ArrowUp, IconSize.Lg, Modifier.opacity(Opacity.Disabled, on = !asks))
+            }
+        }
     }
 }
 
@@ -254,26 +309,65 @@ private fun ContentToggles(state: PanelState) {
 @Composable
 private fun Field(state: PanelState, field: FocusRequester, modifier: Modifier) {
     val page = state.page
+    val asks = page is PanelPage.Ask
     InputField(
         state.prompt(page),
         state.query,
         state::type,
         modifier,
-        icon = Symbol.Search,
+        icon = if (asks) Symbol.Sparkles else Symbol.Search,
         variant = InputVariant.Capsule,
         size = ControlSize.Large,
         clearable = true,
         focusRequester = field,
         keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.None,
-            autoCorrectEnabled = false,
-            imeAction = if (page.isTyped) ImeAction.Go else ImeAction.Search,
+            capitalization = if (asks) KeyboardCapitalization.Sentences else KeyboardCapitalization.None,
+            autoCorrectEnabled = asks,
+            imeAction = if (asks) ImeAction.Send else if (page.isTyped) ImeAction.Go else ImeAction.Search,
         ),
-        onSubmit = state::runHighlighted,
+        onSubmit = state::submit,
     )
 }
 
 private val noticeHeight = 36.dp
+
+/** The question asked last and how it went, on a line over what was found for it. */
+@Composable
+private fun Question(state: PanelState, asked: String) {
+    val how = when {
+        state.asking -> "Answering"
+        state.answer?.phase == PanelAnswer.Phase.Failed -> "Couldn't answer"
+        else -> "Answered"
+    }
+    val palette = LocalPalette.current
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = palette.mutedStrongerForeground)) { append("$how: ") }
+            append(asked)
+        },
+        Modifier.padding(horizontal = PanelRow.sideMargin + 10.dp).padding(top = 14.dp, bottom = 6.dp),
+        size = TextSize.Sm,
+        color = palette.mutedForeground,
+        maxLines = 1,
+    )
+}
+
+/**
+ * What is being done for the answer and for how long, or why there is none. It is where and as large
+ * as the title of the first section, which takes its place without moving anything.
+ */
+@Composable
+private fun Progress(state: PanelState) {
+    val palette = LocalPalette.current
+    val answer = state.answer
+    val line = Modifier.padding(horizontal = PanelRow.sideMargin + 10.dp).padding(top = 10.dp)
+    if (state.waitsForRows) {
+        val words = "${answer?.status ?: "Thinking"} for ${Time.elapsed(state.askedAt, ticking(true))}"
+        return ShimmerText(AnnotatedString(words), Theme.uiDigits(TextSize.Xs, FontWeight.Medium), palette.mutedStrongerForeground, palette.emphasizedForeground, true, line.padding(bottom = 4.dp))
+    }
+    if (answer?.phase != PanelAnswer.Phase.Failed) return
+    Text(answer.note ?: "That didn't work.", line, size = TextSize.Xs, weight = FontWeight.Medium, color = palette.destructive)
+}
 
 @Composable
 private fun Results(state: PanelState, page: PanelPage, onDrag: () -> Unit) {
@@ -285,8 +379,11 @@ private fun Results(state: PanelState, page: PanelPage, onDrag: () -> Unit) {
     LaunchedEffect(list) {
         list.interactionSource.interactions.collect { if (it is DragInteraction.Start) onDrag() }
     }
+    val asks = page is PanelPage.Ask
+    val answer = state.answer.takeIf { asks }
+    LaunchedEffect(state.asked) { if (asks) list.scrollToItem(0) }
     LaunchedEffect(state.highlighted) {
-        val position = listPosition(sections, state.highlighted) ?: return@LaunchedEffect
+        val position = (listPosition(sections, state.highlighted) ?: return@LaunchedEffect) + if (asks) 1 else 0
         val visible = list.layoutInfo.visibleItemsInfo
         val shown = visible.any { it.index == position && it.offset >= 0 && it.offset + it.size <= list.layoutInfo.viewportEndOffset }
         if (!shown) list.animateScrollToItem(position)
@@ -298,8 +395,20 @@ private fun Results(state: PanelState, page: PanelPage, onDrag: () -> Unit) {
                 EmptyNote(empty)
             }
         }
+        if (asks) {
+            // Never without a height, or the list starts under it and stays there as it fills.
+            item("question") {
+                Column(Modifier.fillMaxWidth().heightIn(min = 1.dp)) {
+                    state.asked?.let { asked ->
+                        Question(state, asked)
+                        Progress(state)
+                    }
+                }
+            }
+        }
         for (section in sections) {
             item("section-${section.title}") {
+                if (section.title.isEmpty()) return@item Spacer(Modifier.height(PanelRow.sideMargin))
                 Text(
                     section.title,
                     Modifier.padding(start = PanelRow.sideMargin + 10.dp, end = PanelRow.sideMargin + 10.dp, top = 10.dp, bottom = 4.dp),
@@ -308,8 +417,14 @@ private fun Results(state: PanelState, page: PanelPage, onDrag: () -> Unit) {
                     color = palette.mutedStrongerForeground,
                 )
             }
-            items(section.items, key = { "${section.title}/${it.id}" }) { item ->
+            items(section.items, key = { "${section.title}/${it.key}" }) { item ->
                 PanelRow(item, lit = state.steered && item.selectable && item.index == state.highlighted) { state.run(item) }
+            }
+        }
+        val note = answer?.takeIf { it.phase == PanelAnswer.Phase.Done }?.note
+        if (note != null) {
+            item("note") {
+                Text(note, Modifier.padding(horizontal = PanelRow.sideMargin + 10.dp).padding(top = 10.dp), size = TextSize.Xs, color = palette.mutedForeground)
             }
         }
         if (refused != null) {

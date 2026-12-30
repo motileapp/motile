@@ -64,7 +64,7 @@ enum Agent: String, CaseIterable {
 
 /// What a server's writer writes.
 enum WriterPurpose: String {
-    case text, dictation
+    case text, dictation, ask
 }
 
 /// The model and effort a server's writer runs, each automatic when nil.
@@ -523,6 +523,7 @@ struct Server: Equatable, Identifiable {
     /// What its writers run: titles, commit messages and pull requests, and dictations' cleanup.
     let textWriter: WriterPick
     let dictationWriter: WriterPick
+    let askWriter: WriterPick
     /// It takes an effort for its writers and a writer for dictations.
     let picksWriters: Bool
     /// What the server does with pull requests by itself.
@@ -633,6 +634,7 @@ struct Server: Equatable, Identifiable {
         picksWriters = writers != nil
         textWriter = writers?.object("text").map(WriterPick.init(json:)) ?? WriterPick(model: info?.optionalString("text_model"), effort: nil)
         dictationWriter = writers?.object("dictation").map(WriterPick.init(json:)) ?? WriterPick(model: nil, effort: nil)
+        askWriter = writers?.object("ask").map(WriterPick.init(json:)) ?? WriterPick(model: nil, effort: nil)
         let settings = info?.object("pull_request_settings")
         doneOnMerge = settings?.bool("done_on_merge") ?? false
         cleanMergedWorktrees = WorktreeCleanup(rawValue: settings?.string("clean_merged_worktrees") ?? "") ?? .off
@@ -690,6 +692,9 @@ struct Server: Equatable, Identifiable {
 
     /// Whether the server keeps where the user moves its threads in the sidebar.
     var movesThreads: Bool { protocolVersion >= 21 }
+
+    /// Whether it answers what is asked in the command panel.
+    var answersPanel: Bool { protocolVersion >= 70 }
 
     /// Whether its threads can have side chats.
     var sideChats: Bool { protocolVersion >= 44 }
@@ -2906,11 +2911,23 @@ struct MessageMatch: Equatable {
     let parts: [Part]
     /// The message, which the thread opens at.
     let itemID: String?
+    /// The link that opens the thread at the words, and when they were said or highlighted, when AI found it.
+    let quote: String?
+    let passage: Passage?
+    let at: Double?
+
+    /// What it is, when the user looked for it rather than for its chat.
+    enum Passage: String {
+        case message, quote, highlight
+    }
 
     init(json: JSON) {
         byUser = json.string("speaker") == "user"
         parts = json.objects("parts").map { Part(text: $0.string("text"), matched: $0.bool("matched")) }
         itemID = json["item_id"] as? String
+        quote = json.optionalString("quote")
+        passage = json.optionalString("passage").flatMap(Passage.init(rawValue:))
+        at = (json["at"] as? NSNumber)?.doubleValue
     }
 }
 

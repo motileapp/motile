@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +23,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
@@ -68,6 +71,8 @@ internal object PanelRow {
     val titleHeight = scaled(17f).dp
     val detailHeight = scaled(15f).dp
     val dotGap = 6.dp
+    /** How many lines what was found takes, at most, in a row that wraps it. */
+    const val foundLines = 3
     /** Its icon, beside a title and a detail under it. */
     val iconSize = IconSize.Lg
     /** A file's heading and its lines, in what a search through the files' contents found. */
@@ -84,22 +89,30 @@ internal fun PanelRow(item: PanelItem, lit: Boolean, onClick: () -> Unit) {
         null -> Unit
     }
     val placeholder = item.placeholderLines > 0
+    val wraps = item.wraps && item.found != null
+    val height = if (wraps) Modifier.heightIn(min = PanelRow.height) else Modifier.height(if (item.oneLine) PanelRow.oneLineHeight else PanelRow.height)
     HighlightButton(
         onClick,
-        Modifier.fillMaxWidth().height(if (item.oneLine) PanelRow.oneLineHeight else PanelRow.height).then(if (placeholder) Modifier.pulsing() else Modifier),
+        Modifier.fillMaxWidth().then(height).then(if (placeholder) Modifier.pulsing() else Modifier),
         enabled = item.selectable,
         radius = PanelRow.radius,
         lit = lit,
         inset = PaddingValues(horizontal = PanelRow.sideMargin),
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = PanelRow.sideMargin + 10.dp).opacity(Opacity.Disabled, on = item.off),
+            (if (wraps) Modifier.fillMaxWidth().padding(vertical = 10.dp) else Modifier.fillMaxSize())
+                .padding(horizontal = PanelRow.sideMargin + 10.dp).opacity(Opacity.Disabled, on = item.off),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = if (wraps) Alignment.Top else Alignment.CenterVertically,
         ) {
             Box(Modifier.size(symbolSide(PanelRow.iconSize)), contentAlignment = Alignment.Center) { RowIcon(item) }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (placeholder) PlaceholderLines(item) else Words(item)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (wraps) 4.dp else 2.dp)) {
+                val source = item.passageOf
+                when {
+                    placeholder -> PlaceholderLines(item)
+                    source != null -> PassageWords(item, source)
+                    else -> Words(item)
+                }
             }
             if (item.busy || item.note != null || item.keys != null) {
                 Spacer(Modifier.width(8.dp))
@@ -118,19 +131,35 @@ private fun Title(item: PanelItem, modifier: Modifier = Modifier) {
 
 /** Words before what the search found, then its parts with what fits set off. */
 @Composable
-private fun Found(found: FoundDetail) {
+private fun foundText(found: FoundDetail): AnnotatedString {
     val palette = LocalPalette.current
-    val text = remember(found, palette) {
+    return remember(found, palette) {
         buildAnnotatedString {
             withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(found.lead) }
             append(matchedText(found.parts, SpanStyle(color = palette.foreground, fontWeight = FontWeight.SemiBold)))
         }
     }
+}
+
+@Composable
+private fun Found(found: FoundDetail, wraps: Boolean) {
+    val palette = LocalPalette.current
+    if (wraps) return Text(foundText(found), size = TextSize.Sm, color = palette.mutedForeground, maxLines = PanelRow.foundLines)
     Box(Modifier.height(PanelRow.detailHeight), contentAlignment = Alignment.CenterStart) {
         Text(
-            text, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1,
+            foundText(found), size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1,
             overflow = if (found.cutInMiddle) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** The words, then where they are. */
+@Composable
+private fun PassageWords(item: PanelItem, source: PassageSource) {
+    item.found?.let { Text(foundText(it), size = TextSize.Md, maxLines = PanelRow.foundLines) }
+    Row(horizontalArrangement = Arrangement.spacedBy(PanelRow.dotGap), verticalAlignment = Alignment.CenterVertically) {
+        SourceIcon(source.icon, IconSize.Xs)
+        DetailParts(source.words)
     }
 }
 
@@ -150,7 +179,7 @@ private fun Words(item: PanelItem) {
     Box(Modifier.height(PanelRow.titleHeight), contentAlignment = Alignment.CenterStart) { Title(item) }
     val found = item.found
     when {
-        found != null -> Found(found)
+        found != null -> Found(found, item.wraps)
         item.detailParts.isNotEmpty() -> DetailParts(item.detailParts)
         item.detail.isNotEmpty() -> Box(Modifier.height(PanelRow.detailHeight), contentAlignment = Alignment.CenterStart) {
             Text(item.detail, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -214,16 +243,20 @@ private fun Trailing(item: PanelItem) {
 @Composable
 private fun RowIcon(item: PanelItem) {
     val palette = LocalPalette.current
-    when (val icon = item.icon) {
-        is PanelIcon.Glyph -> if (item.placeholderLines > 0) {
-            Box(Modifier.size(symbolSide(PanelRow.iconSize)).background(LocalPalette.current.mutedStrongestPlusForeground, RoundedCornerShape(Radius.xs)))
-        } else {
-            Icon(icon.symbol, PanelRow.iconSize, color = palette.mutedForeground)
-        }
-        is PanelIcon.Project -> ProjectIcon(icon.project, size = PanelRow.iconSize)
-        is PanelIcon.Image -> ProjectImageIcon(icon.image, icon.project, size = PanelRow.iconSize)
-        is PanelIcon.Bot -> BotFace(icon.bot, PanelRow.iconSize)
-        is PanelIcon.Group -> GroupFaces(icon.group.faces, PanelRow.iconSize)
+    if (item.placeholderLines > 0) {
+        return Box(Modifier.size(symbolSide(PanelRow.iconSize)).background(palette.mutedStrongestPlusForeground, RoundedCornerShape(Radius.xs)))
+    }
+    SourceIcon(item.icon, PanelRow.iconSize, if (item.passageOf != null) palette.foreground else palette.mutedForeground)
+}
+
+@Composable
+private fun SourceIcon(icon: PanelIcon, size: IconSize, color: Color = LocalPalette.current.mutedForeground) {
+    when (icon) {
+        is PanelIcon.Glyph -> Icon(icon.symbol, size, color = color)
+        is PanelIcon.Project -> ProjectIcon(icon.project, size = size)
+        is PanelIcon.Image -> ProjectImageIcon(icon.image, icon.project, size = size)
+        is PanelIcon.Bot -> BotFace(icon.bot, size)
+        is PanelIcon.Group -> GroupFaces(icon.group.faces, size)
     }
 }
 

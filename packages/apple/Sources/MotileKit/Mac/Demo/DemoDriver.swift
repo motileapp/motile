@@ -503,6 +503,9 @@ private final class Demo {
         store.openPanel(.commands)
         await wait(0.6)
         await shoot("09-panel-commands")
+        store.openPanel(.ask("Where did I ask about greet.py?"))
+        await expect("Ask AI answers") { store.panelAnswer?.phase == .done && store.panelAnswer?.sections.isEmpty == false }
+        await shoot("09-panel-ask")
         store.openPanel(.threads)
         await wait(0.6)
         await shoot("09-panel-threads")

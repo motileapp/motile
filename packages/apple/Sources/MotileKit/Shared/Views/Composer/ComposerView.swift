@@ -474,7 +474,7 @@ struct ComposerSendButtons: View {
             if running, dictating == nil {
                 let waits = connecting && !sends
                 ActionButton(
-                    "", picture: AnyView(RoundedRectangle(cornerRadius: 2.5).frame(width: 11, height: 11)),
+                    "", picture: AnyView(StopMark()),
                     help: store.shortcuts.help("Stop", "thread.stop"), variant: waits ? .waiting : .danger, round: true,
                     signals: waits, glass: true, margin: ComposerView.margin(leading: ComposerView.sendGap, trailing: sends ? ComposerView.sendGap : ComposerView.edge)
                 ) {

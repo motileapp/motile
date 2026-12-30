@@ -14,6 +14,7 @@ use motile_core::link::{Link, LinkEvent, State};
 use motile_core::outbox::{Outbox, Outgoing};
 use motile_core::sync::{self as relay, Origin};
 use motile_protocol::alerts::AlertKind;
+use motile_protocol::ask::{AskRow, LookIn, Lookup, Plan, Question};
 use motile_protocol::auth_api::ServerLink;
 use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount, GatewayReply, GatewayRequest, WsMessage};
@@ -8548,6 +8549,58 @@ async fn a_removed_servers_threads_reach_a_new_server_from_a_copy_and_are_search
     assert!(buckets.is_empty());
     assert_eq!(copies[0].origin, a.server_key.public());
     assert!(copies[0].buckets.iter().any(|bucket| bucket.tokens.output > 0), "{copies:?}");
+}
+
+#[tokio::test]
+async fn a_question_finds_messages_and_highlights_on_the_server_and_in_its_copies() {
+    let a = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let b = a.another("fixtures/read-and-bash.jsonl").await;
+    let on_a = a.connect().await;
+    let thread_id = send(&on_a, None, a.new_thread(&on_a, Agent::Claude).await, "Find the brass needle").await;
+    let transcript = finished_transcript(&on_a, &thread_id).await;
+    let asked = transcript.items.iter().find(|item| matches!(item.kind, ItemKind::User { .. })).unwrap();
+    let highlight = Request::AddHighlight {
+        thread_id: thread_id.clone(),
+        item_id: asked.id.clone(),
+        highlight_id: "lit".into(),
+        start: 9,
+        end: 21,
+        replaces: Vec::new(),
+    };
+    assert_eq!(on_a.request(&highlight).await.unwrap(), Message::Ok);
+    relay::round(peers(&[&a, &b]).await, named(&[&a, &b]), false, |_| {}).await;
+
+    let on_b = b.connect().await;
+    let question =
+        |text: &str| Question { text: text.into(), today: "Wednesday, 2026-12-30".into(), ..Question::default() };
+    let look_in = |look_in, plan: &Plan| Lookup { look_in, ideas: plan.ideas.clone(), ..Lookup::default() };
+    for (text, place, words) in [
+        ("Where did I ask about the needle?", LookIn::Threads, "Find the brass needle"),
+        ("What did I say about the needle?", LookIn::Quotes, "Find the brass needle"),
+        ("What did I highlight about the needle?", LookIn::Highlights, "brass needle"),
+    ] {
+        let answer = on_b.request(&Request::PlanAsk { question: question(text) }).await.unwrap();
+        let Message::AskPlanned { plan } = answer else { panic!("{answer:?}") };
+        assert_eq!((plan.look_in, &plan.ideas), (place, &vec![vec!["needle".to_string()]]));
+        for (connection, origins, origin) in
+            [(&on_a, Vec::new(), None), (&on_b, vec![a.server_key.public()], Some(a.server_key.public()))]
+        {
+            let lookup = look_in(plan.look_in, &plan);
+            let answer = connection.request(&Request::LookUp { lookup, limit: 5, origins }).await.unwrap();
+            let Message::LookedUp { found, .. } = answer else { panic!("{answer:?}") };
+            let found: Vec<_> = found.iter().map(|one| (&one.thread_id, &one.item_id, one.words.as_str())).collect();
+            assert_eq!(found, [(&thread_id, &asked.id, words)], "{origin:?}");
+        }
+    }
+
+    let answer = on_b.request(&Request::PlanAsk { question: question("Fail to answer") }).await.unwrap();
+    assert!(matches!(answer, Message::Error { .. }), "{answer:?}");
+    let row = |id: &str, title: &str| AskRow { id: id.into(), title: title.into(), detail: "Settings".into() };
+    let rows = vec![row("fonts", "Fonts"), row("text", "Text Generation")];
+    let asked = Question { rows, ..question("Where do I change text generation?") };
+    let answer = on_b.request(&Request::PlanAsk { question: asked }).await.unwrap();
+    let Message::AskPlanned { plan } = answer else { panic!("{answer:?}") };
+    assert_eq!((plan.look_in, plan.rows), (LookIn::App, vec!["text".to_string()]));
 }
 
 #[tokio::test]

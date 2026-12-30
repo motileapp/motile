@@ -638,6 +638,11 @@ struct SettingsPage: View {
                 writers(.dictation, on: dictating)
                     .settingsTarget("dictation-model")
             }
+            let asking = servers.filter(\.answersPanel)
+            if !asking.isEmpty {
+                writers(.ask, on: asking)
+                    .settingsTarget("ask-model")
+            }
             let naming = servers.filter { $0.protocolVersion >= 6 }
             if !naming.isEmpty {
                 Section {

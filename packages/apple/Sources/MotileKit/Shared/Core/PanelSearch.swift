@@ -68,9 +68,43 @@ struct PanelRanking: Equatable {
         session = json.int("session")
         query = json.string("query")
         searching = json.bool("searching")
-        sections = json.objects("sections").map { section in
+        sections = Self.sections(json)
+    }
+
+    static func sections(_ json: JSON) -> [Section] {
+        json.objects("sections").map { section in
             Section(title: section.string("title"), rows: section.objects("rows").map(Row.init(json:)))
         }
+    }
+}
+
+/// The answer to a question asked in the command panel, as far as it has come.
+struct PanelAnswer: Equatable {
+    enum Phase: String {
+        case reading, searching, done, failed
+    }
+
+    let session: Int
+    let question: String
+    let phase: Phase
+    /// What is being done, while something is.
+    let status: String
+    let sections: [PanelRanking.Section]
+    /// The first row does something at once, so it isn't chosen by itself.
+    let firstActs: Bool
+    /// What wasn't searched, or why it failed.
+    let note: String?
+
+    var running: Bool { phase == .reading || phase == .searching }
+
+    init(json: JSON) {
+        session = json.int("session")
+        question = json.string("question")
+        phase = Phase(rawValue: json.string("phase")) ?? .done
+        status = json.string("status")
+        sections = PanelRanking.sections(json)
+        firstActs = json.bool("first_acts")
+        note = json.optionalString("note")
     }
 }
 
@@ -187,6 +221,23 @@ extension AppStore {
     /// The row `id` was chosen after `query` was typed, so it comes first for it a while.
     func panelPicked(query: String, id: String) {
         core.send("panel_picked", ["query": query, "id": id])
+    }
+
+    /// Asks AI a question about the threads and the app: `panel_answer` events answer.
+    func askPanel(session: Int, question: String, offers: [PanelOffer]) {
+        var fields: JSON = ["session": session, "question": question, "items": offers.map(\.json)]
+        if let current = selectedBot?.chatID ?? selectedGroup?.chatID ?? selectedThread?.id { fields["current"] = current }
+        core.send("ask_panel", fields)
+    }
+
+    func stopAsking() {
+        core.send("stop_asking", [:])
+    }
+
+    /// Opens a new thread with the question in its composer, for an agent to look into.
+    func startNewThread(asking question: String) {
+        startNewThread()
+        setText(question, for: draftKey)
     }
 
     /// The folder Go to File and Search Project Contents look through: the open thread's, the

@@ -66,7 +66,7 @@ enum class Agent(val raw: String) {
 
 /** What a server's writer writes. */
 enum class WriterPurpose(val raw: String) {
-    Text("text"), Dictation("dictation")
+    Text("text"), Dictation("dictation"), Ask("ask")
 }
 
 /** The model and effort a server's writer runs, each automatic when null. */
@@ -268,6 +268,7 @@ data class Server(
     /** What its writers run: titles, commit messages and pull requests, and dictations' cleanup. */
     val textWriter: WriterPick,
     val dictationWriter: WriterPick,
+    val askWriter: WriterPick,
     /** It takes an effort for its writers and a writer for dictations. */
     val picksWriters: Boolean,
     val doneOnMerge: Boolean,
@@ -394,6 +395,9 @@ data class Server(
     /** Whether the server keeps where the user moves its threads in the sidebar. */
     val movesThreads: Boolean get() = protocolVersion >= 21
 
+    /** Whether it answers what is asked in the command panel. */
+    val answersPanel: Boolean get() = protocolVersion >= 70
+
     /** Whether its threads can be snoozed. */
     val snoozes: Boolean get() = protocolVersion >= 38
 
@@ -510,6 +514,7 @@ data class Server(
                 models = (info?.objects("models") ?: emptyList()).map { ModelInfo(it, json.obj("short_model_names")) },
                 textWriter = writers?.obj("text")?.let(::WriterPick) ?: WriterPick(info?.optionalString("text_model")),
                 dictationWriter = writers?.obj("dictation")?.let(::WriterPick) ?: WriterPick(),
+                askWriter = writers?.obj("ask")?.let(::WriterPick) ?: WriterPick(),
                 picksWriters = writers != null,
                 doneOnMerge = settings?.bool("done_on_merge") ?: false,
                 cleanMergedWorktrees = WorktreeCleanup.of(settings?.optionalString("clean_merged_worktrees")),
@@ -2633,13 +2638,23 @@ data class MessageMatch(
     val parts: List<Part>,
     /** The message, which the thread opens at. */
     val itemID: String? = null,
+    /** The link that opens the thread at the words, and when they were said or highlighted, when AI found it. */
+    val quote: String? = null,
+    val passage: Passage? = null,
+    val at: Double? = null,
 ) {
+    /** What it is, when the user looked for it rather than for its chat. */
+    enum class Passage { Message, Quote, Highlight }
+
     data class Part(val text: String, val matched: Boolean)
 
     constructor(json: JSON) : this(
         byUser = json.string("speaker") == "user",
         parts = json.objects("parts").map { Part(it.string("text"), it.bool("matched")) },
         itemID = json.optionalString("item_id"),
+        quote = json.optionalString("quote"),
+        passage = json.optionalString("passage")?.let { name -> Passage.entries.find { it.name.equals(name, ignoreCase = true) } },
+        at = json.optionalDouble("at"),
     )
 }
 

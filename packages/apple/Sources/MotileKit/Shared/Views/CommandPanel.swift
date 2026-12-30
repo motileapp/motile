@@ -4,7 +4,7 @@ import SwiftUI
 /// project's icon, open a file, search the files, snooze threads or run a command, all from the keyboard. ⌘N and
 /// the new-thread button open it on the projects when there is more than one, ⌘K on the commands,
 /// ⌘P on the open thread's files and ⌘⇧F on their contents. The core ranks what the commands and
-/// Go To offer.
+/// Go To offer. Tab, or the button beside the search, asks AI what is typed there.
 struct CommandPanel: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -35,9 +35,14 @@ struct CommandPanel: View {
     @State private var session = 0
     /// What the core ranked last for what is typed, shown until it ranks again.
     @State private var ranked: PanelRanking?
+    /// The question asked last on Ask AI, and what came for it so far.
+    @State private var asked: String?
+    @State private var answer: PanelAnswer?
+    @State private var askedAt = 0.0
     @State private var copied = false
     #if os(macOS)
     @FocusState private var searching: Bool
+    #else
     #endif
 
     init(start: PanelPage, inStack: Bool = false) {
@@ -57,12 +62,14 @@ struct CommandPanel: View {
             }
             .onChange(of: options) { browse() }
             .onChange(of: store.panelRankings) { take(store.panelRanking) }
+            .onChange(of: store.panelAnswers) { take(store.panelAnswer) }
+            .onDisappear { stopAsking() }
             .onChange(of: store.github) { followGitHub() }
             .onChange(of: store.projectsAdded) { close() }
             .onAppear {
                 if inStack, leavePushedPanel == nil { store.readGitHubOfServers() }
                 session = AppStore.newPanelSession()
-                guard lists(page) || ranks(page) else { return }
+                guard lists(page) || ranks(page) || asks(page) else { return }
                 arrive()
             }
     }
@@ -124,6 +131,10 @@ struct CommandPanel: View {
         .onKeyPress(.downArrow) { steer(1) }
         .onKeyPress(.upArrow) { steer(-1) }
         .onKeyPress(.tab) {
+            guard !ranks(page) else {
+                openAsk()
+                return .handled
+            }
             guard case .folder = page, let item = sections(page).flatMap(\.items).first(where: { $0.index == highlighted.index }), item.keepsOpen else {
                 return .ignored
             }
@@ -144,8 +155,9 @@ struct CommandPanel: View {
             Array(pages.dropFirst())
         } set: { path in
             guard path.count < pages.count - 1 else { return }
+            let left = page
             pages = [pages[0]] + path
-            arrive()
+            arrive(from: left)
         }
     }
 
@@ -162,9 +174,9 @@ struct CommandPanel: View {
             .background(Color.themeBackground.ignoresSafeArea())
             .navigationTitle(title(page))
             .navigationBarTitleDisplayMode(.inline)
-            .bottomSearch(text: $query, prompt: prompt(page), focusesOnAppear: page.isTyped, submit: runHighlighted)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+            .bottomSearch(text: typing, prompt: prompt(page), focusesOnAppear: page.isTyped, button: searchButton(page), asks: asks(page), submit: submit)
+            .textInputAutocapitalization(asks(page) ? .sentences : .never)
+            .autocorrectionDisabled(!asks(page))
             .toolbar {
                 if let id = page.githubID {
                     GlassToolbarItem(placement: .topBarTrailing) { refreshButton(id) }
@@ -191,6 +203,7 @@ struct CommandPanel: View {
     private func title(_ page: PanelPage) -> String {
         switch page {
         case .commands: "Commands"
+        case .ask: "Ask AI"
         case .projects: "New Thread"
         case .draftProject: "Project"
         case .threads: "Go To"
@@ -209,6 +222,19 @@ struct CommandPanel: View {
         }
     }
 
+    /// Asks AI what is typed, sends the question or stops the one that runs.
+    private func searchButton(_ page: PanelPage) -> BottomSearchButton? {
+        if ranks(page) { return BottomSearchButton(symbol: .sparkles, label: "Ask AI", action: openAsk) }
+        guard asks(page) else { return nil }
+        guard !asking || !typed.isEmpty else { return BottomSearchButton(symbol: nil, label: "Stop", action: stopAsking) }
+        return BottomSearchButton(symbol: .arrowUp, label: "Ask", primary: true, disabled: typed.isEmpty) { ask(typed) }
+    }
+
+    private func submit() {
+        guard steered || !asks(page) || !typed.isEmpty else { return }
+        asksTyped ? ask(typed) : runHighlighted()
+    }
+
     private func steer(_ step: Int) -> KeyPress.Result {
         let count = sections(page).flatMap(\.items).filter(\.selectable).count
         highlighted.key(steered ? min(max(highlighted.index + step, 0), max(0, count - 1)) : startIndex(page))
@@ -220,29 +246,51 @@ struct CommandPanel: View {
     // MARK: Parts
 
     #if os(macOS)
+    /// How far the header's buttons stand from its top, bottom and right edges.
+    private static let headerMargin = PanelRow.edge + (PlatformImage.symbolSide(PanelRow.iconSize) - ControlSize.regular.height) / 2
+    /// The icon and what is typed stand slightly left of the rows' icons and titles.
+    private static let headerLeading = headerMargin - 2
+    private static let headerGap = PanelRow.titleEdge - headerMargin - ControlSize.regular.height
+
     private var header: some View {
         HStack(spacing: 10) {
-            if pages.count > 1 {
-                ActionButton(icon: .arrowLeft, help: "Back") { back() }
-            } else {
-                Image(.search, size: .lg)
-                    .foregroundStyle(Color.themeMutedStrongerForeground)
-                    .frame(width: ControlSize.regular.height, height: ControlSize.regular.height)
+            HStack(spacing: Self.headerGap) {
+                if pages.count > 1 {
+                    ActionButton(icon: .arrowLeft, help: "Back", symbolSize: PanelRow.iconSize) { back() }
+                } else {
+                    Image(.search, size: PanelRow.iconSize)
+                        .foregroundStyle(Color.themeMutedStrongerForeground)
+                        .frame(width: ControlSize.regular.height, height: ControlSize.regular.height)
+                }
+                LineField(text: typing, font: .ui(.lg))
+                    .placeholder(prompt(page), shown: query.isEmpty)
+                    .font(.ui(.lg))
+                    .focused($searching)
+                    .disabled(searchesFiles(page) && store.fileSearchTarget == nil)
             }
-            LineField(text: $query, font: .ui(.lg))
-                .placeholder(prompt(page), shown: query.isEmpty)
-                .font(.ui(.lg))
-                .focused($searching)
-                .disabled(searchesFiles(page) && store.fileSearchTarget == nil)
             if let id = page.githubID {
                 refreshRepos(id)
+            }
+            if ranks(page) {
+                ActionButton("Ask AI", icon: .sparkles, detailMark: AnyView(KeyCaps(["Tab"])), help: "Find threads, messages and settings in your own words", variant: .ghost, padding: PanelRow.edge - Self.headerMargin) { openAsk() }
+            }
+            if asks(page) {
+                if asking, typed.isEmpty {
+                    ActionButton(
+                        "", picture: AnyView(StopMark()), help: "Stop (Esc)", round: true
+                    ) { stopAsking() }
+                    .accessibilityLabel("Stop")
+                } else {
+                    ActionButton(icon: .arrowUp, help: "Ask (↩)", variant: .primary, symbolSize: .md, round: true) { ask(typed) }
+                        .disabled(typed.isEmpty)
+                }
             }
             if page == .contents {
                 HStack(spacing: 2) { optionToggles }
             }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 52)
+        .padding([.vertical, .trailing], Self.headerMargin)
+        .padding(.leading, Self.headerLeading)
     }
 
     /// Lists the repositories again, to find one made since. Pending while the server lists them.
@@ -260,7 +308,8 @@ struct CommandPanel: View {
 
     private func prompt(_ page: PanelPage) -> String {
         switch page {
-        case .commands: "Search chats, projects and commands"
+        case .commands: Platform.name == "ios" ? "Search chats and commands" : "Search chats, projects and commands"
+        case .ask: Platform.name == "ios" ? "Ask about threads or settings" : "Ask about your threads, highlights or settings"
         case .projects: "Start a thread in"
         case .draftProject: "Search projects"
         case .threads: "Go to a chat or thread"
@@ -300,28 +349,37 @@ struct CommandPanel: View {
         return ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if rows == 0 {
+                    if asks(page), let asked {
+                        question(asked)
+                        progress
+                    }
+                    if rows == 0, !asks(page) {
                         EmptyNote(emptyText(page))
                             #if os(macOS)
                             .frame(height: height - (refused == nil ? 0 : Self.noticeHeight))
                             #endif
                     }
                     ForEach(sections) { section in
-                        Text(section.title)
-                            .font(.ui(.xs, weight: .medium))
-                            .foregroundStyle(Color.themeMutedStrongerForeground)
-                            .padding(.horizontal, PanelRow.sideMargin + 10)
-                            .padding(.top, 10)
-                            .padding(.bottom, 4)
+                        if section.title.isEmpty {
+                            Color.clear.frame(height: PanelRow.sideMargin)
+                        } else {
+                            Text(section.title)
+                                .font(.ui(.xs, weight: .medium))
+                                .foregroundStyle(Color.themeMutedStrongerForeground)
+                                .padding(.horizontal, PanelRow.edge)
+                                .padding(.top, 10)
+                                .padding(.bottom, 4)
+                        }
                         ForEach(section.items) { item in
                             if case .fileHeader = item.look {
                                 PanelRow(item: item)
                             } else {
                                 PanelRow(item: item)
                                     .button(.highlight(
-                                        radius: PanelRow.radius, lit: steered && item.selectable && item.index == highlighted.index, inset: PanelRow.margin
+                                        radius: PanelRow.radius, lit: steered && item.selectable && item.index == highlighted.index, inset: PanelRow.margin,
+                                        hovered: steered ? false : nil
                                     )) { run(item) }
-                                    .onHover { if $0, item.index >= 0 { highlighted.point(item.index) } }
+                                    .onContinuousHover { if case .active = $0, item.index >= 0 { highlighted.move(item.index) } }
                             }
                         }
                     }
@@ -332,12 +390,20 @@ struct CommandPanel: View {
                             .padding(.vertical, 12)
                     }
                     #endif
+                    if asks(page), let answer, answer.phase == .done, let note = answer.note {
+                        Text(note)
+                            .font(.ui(.xs))
+                            .foregroundStyle(Color.themeMutedForeground)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, PanelRow.edge)
+                            .padding(.top, 10)
+                    }
                     if let refused {
                         Text(refused)
                             .font(.ui(.xs))
                             .foregroundStyle(Color.themeDestructive)
                             .lineLimit(2)
-                            .padding(.horizontal, PanelRow.sideMargin + 10)
+                            .padding(.horizontal, PanelRow.edge)
                             .frame(height: Self.noticeHeight, alignment: .leading)
                     }
                 }
@@ -366,6 +432,7 @@ struct CommandPanel: View {
     private func height(_ page: PanelPage, _ sections: [PanelSection], notice: String?) -> CGFloat {
         switch page {
         case .github, .folder, .icon, .files, .contents: return 420
+        case .ask where asked != nil: return 420
         default:
             let notice = notice == nil ? 0 : Self.noticeHeight
             let rows = sections.flatMap(\.items).map(PanelRow.height).reduce(0, +)
@@ -396,6 +463,40 @@ struct CommandPanel: View {
         }
     }
 
+    /// The question asked last and how it went, on a line over what was found for it.
+    private func question(_ asked: String) -> some View {
+        let state = asking ? "Answering" : answer?.phase == .failed ? "Couldn't answer" : "Answered"
+        let label = Text("\(state): ").foregroundStyle(Color.themeMutedStrongerForeground)
+        return Text("\(label)\(asked)")
+            .font(.ui(.sm))
+            .foregroundStyle(Color.themeMutedForeground)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, PanelRow.edge)
+            .padding(.top, 14)
+            .padding(.bottom, 6)
+    }
+
+    /// What is being done for the answer and for how long, or why there is none. It is where and as
+    /// large as the title of the first section, which takes its place without moving anything.
+    @ViewBuilder private var progress: some View {
+        if waitsForRows {
+            TimelineView(.periodic(from: Time.nextSecond, by: 1)) { context in
+                ShimmerText(text: "\(answer?.status ?? "Thinking") for \(Time.elapsed(since: askedAt, now: context.date.timeIntervalSince1970))", font: .ui(.xs, weight: .medium))
+            }
+            .padding(.horizontal, PanelRow.edge)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+        } else if let answer, answer.phase == .failed {
+            Text(answer.note ?? "That didn't work.")
+                .font(.ui(.xs, weight: .medium))
+                .foregroundStyle(Color.themeDestructive)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, PanelRow.edge)
+                .padding(.top, 10)
+        }
+    }
+
     /// What Search Project Contents found, or that it searches: how many matches in how many files.
     private var contentsStatus: (text: String, failed: Bool, waits: Bool)? {
         guard page == .contents, store.fileSearchTarget != nil, !query.isEmpty, browseError == nil else { return nil }
@@ -418,16 +519,18 @@ struct CommandPanel: View {
     #if os(macOS)
     private var hints: some View {
         HStack(spacing: 14) {
-            hint(["↑", "↓"], "Navigate")
+            if !waitsForRows { hint(["↑", "↓"], "Navigate") }
             switch page {
+            case .ask where waitsForRows: EmptyView()
             case .folder:
                 hint(["↩"], "Open")
                 hint(["⌘", "↩"], "Add")
             case .files, .contents: hint(["↩"], "Open")
+            case .ask: hint(["↩"], asksTyped || asked == nil ? "Ask" : answer?.sections.isEmpty ?? true ? "Select" : "Open")
             default: hint(["↩"], "Select")
             }
             if case .github = page { hint(["⌘", "R"], "Refresh") }
-            hint(["esc"], pages.count > 1 ? "Back" : "Close")
+            hint(["Esc"], asking ? "Stop" : pages.count > 1 ? "Back" : "Close")
             Spacer()
             if let status = contentsStatus {
                 statusLine(status)
@@ -435,7 +538,7 @@ struct CommandPanel: View {
                 statusLine(("Searching messages", false, true))
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, PanelRow.edge)
         .frame(height: 40)
     }
 
@@ -470,7 +573,11 @@ struct CommandPanel: View {
             ]
         case .threads, .commands:
             narrows = false
-            sections = ranked.map { rankedSections($0, offered: offered(page)) } ?? unranked(page)
+            sections = ranked.map { rankedSections($0.sections, offered: offered(page)) } ?? unranked(page)
+            sections += askSection(after: sections)
+        case .ask:
+            narrows = false
+            sections = askSections
         case .files:
             sections = [PanelSection(title: folderTitle, items: fileItems)]
             narrows = false
@@ -569,9 +676,10 @@ struct CommandPanel: View {
 
     /// The highlight starts on the first project, past "No project".
     private func startIndex(_ page: PanelPage) -> Int {
+        if asks(page), !typed.isEmpty || answer?.firstActs ?? false { return -1 }
         let items = sections(page).flatMap(\.items)
         if page == .appearance, let current = items.first(where: { $0.note != nil }) { return current.index }
-        return items.first { $0.selectable && !$0.oneLine }?.index ?? 0
+        return items.first { $0.selectable && (asks(page) || !$0.oneLine) }?.index ?? 0
     }
 
     /// When what is written may mean, then the calendar.
@@ -876,13 +984,14 @@ struct CommandPanel: View {
     }
 
     /// The core's sections, each row the item it names or the chat, with what fits set off.
-    private func rankedSections(_ ranking: PanelRanking, offered: [Offered]) -> [PanelSection] {
+    private func rankedSections(_ ranked: [PanelRanking.Section], offered: [Offered], wraps: Bool = false) -> [PanelSection] {
         let items = Dictionary(offered.map { ($0.offer.id, $0.item) }, uniquingKeysWith: { first, _ in first })
-        return ranking.sections.compactMap { section in
+        return ranked.compactMap { section in
             let rows = section.rows.compactMap { row -> PanelItem? in
                 guard var item = row.kind == .item ? items[row.id] : chatItem(row) else { return nil }
-                item.id = "\(section.title)/\(row.kind.rawValue)/\(row.id)"
+                item.id = "\(section.title)/\(row.kind.rawValue)/\(row.id)/\(row.message?.quote ?? "")"
                 item.pickID = row.id
+                item.wraps = wraps
                 item.titleParts = row.title
                 if !row.detail.isEmpty { item.detailFound = row.detail }
                 if let hint = row.hint { item.detailFound = [FoundPart(text: "\(hint.label) · ")] + hint.parts }
@@ -906,6 +1015,23 @@ struct CommandPanel: View {
         let searched = query.trimmingCharacters(in: .whitespacesAndNewlines)
         item.detailFound = [FoundPart(text: message.byUser ? "You: " : "Agent: ")] + message.parts.map { FoundPart(text: $0.text, matched: $0.matched) }
         item.message = true
+        if let passage = message.passage {
+            if passage == .highlight { item.detailFound?.removeFirst() }
+            let thread = row.kind == .thread ? store.anyThread(row.id) : nil
+            let project = thread.map { store.project($0.projectID)?.name ?? CoreBridge.pathName($0.cwd) }
+            item.passageOf = PanelItem.Source(icon: item.icon, words: [project, item.title].compactMap { $0 })
+            item.icon =
+                switch passage {
+                case .message: .symbol(.messageSquareText)
+                case .quote: .symbol(.quote)
+                case .highlight: .symbol(.highlighter)
+                }
+        }
+        if let at = message.at { item.note = Time.ago(at).capitalizedFirst }
+        if let quote = message.quote.flatMap(QuoteLink.init(written:)) {
+            item.action = { store.openQuote(quote) }
+            return item
+        }
         item.action = {
             store.reveal(chatID)
             store.lightFound(searched, itemID: message.itemID)
@@ -915,7 +1041,7 @@ struct CommandPanel: View {
 
     /// What the page offers the core to rank, each with the row it is.
     private func offered(_ page: PanelPage) -> [Offered] {
-        guard page == .commands else { return [] }
+        guard page == .commands || asks(page) else { return [] }
         let commands: [(String, [PanelItem])] =
             Platform.name == "macos"
             ? [("This Bot", botCommands), ("This Group", groupCommands), ("This Thread", threadCommands), ("Commands", self.commands)]
@@ -933,7 +1059,10 @@ struct CommandPanel: View {
 
     /// The choices of other pages, offered to a search from the commands.
     private var suggestions: [PanelItem] {
-        let appearances = Appearance.allCases.map { option in
+        let ask = PanelItem(id: "ask-ai", title: "Ask AI", detail: "Find threads, messages and settings in your own words", icon: .symbol(.sparkles), keepsOpen: true) {
+            open(.ask(""))
+        }
+        let appearances = [ask] + Appearance.allCases.map { option in
             PanelItem(id: "suggest-appearance-\(option.rawValue)", title: "Appearance: \(option.label)", detail: "", icon: .symbol(option.symbol)) {
                 Appearance.choose(option)
             }
@@ -950,13 +1079,108 @@ struct CommandPanel: View {
     /// The groups of the settings, each opened lit as the settings' search opens it.
     private var settingsItems: [Offered] {
         SettingsEntry.all.filter { $0.shown && SettingsSection.shown.contains($0.section) }.map { entry in
-            let item = PanelItem(id: "setting-\(entry.id)", title: entry.title, detail: entry.section.title, icon: .symbol(entry.section.symbol)) {
+            let item = PanelItem(id: "setting-\(entry.id)", title: entry.title, detail: entry.detail, icon: .symbol(entry.section.symbol)) {
                 store.openSettingsFound(entry)
             }
             var offered = Offered(.setting, "Settings", item)
             offered.offer.keywords = entry.keywords.split(separator: " ").map(String.init) + [entry.section.title]
             return offered
         }
+    }
+
+    // MARK: Asking AI
+
+    private func asks(_ page: PanelPage) -> Bool {
+        guard case .ask = page else { return false }
+        return true
+    }
+
+    private var typed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The field's text. Another question takes the highlight off the last one's answers as it is typed,
+    /// so that a Return right behind it asks.
+    private var typing: Binding<String> {
+        Binding(get: { query }, set: { text in
+            if asks(page), text != query, !text.isEmpty { highlighted.key(-1) }
+            query = text
+        })
+    }
+
+    private var asking: Bool { asked != nil && answer?.running ?? true }
+
+    /// Nothing is found yet, so there is no row to move to or open.
+    private var waitsForRows: Bool { asks(page) && asking && answer?.sections.isEmpty ?? true }
+
+    /// Return asks what is typed, as the keys chose no row since.
+    private var asksTyped: Bool { asks(page) && !typed.isEmpty && (highlighted.shown ?? -1) < 0 }
+
+    /// Asks what is typed on a page of its own, or shows what can be asked.
+    private func openAsk() {
+        open(.ask(typed.hasPrefix(">") ? "" : typed))
+    }
+
+    private func ask(_ question: String) {
+        guard !question.isEmpty else { return }
+        query = ""
+        (asked, answer) = (question, nil)
+        askedAt = Date().timeIntervalSince1970
+        highlighted.key(startIndex(page))
+        #if os(iOS)
+        Platform.endEditing()
+        #endif
+        store.askPanel(session: session, question: question, offers: offered(.commands).filter { $0.item.id != "ask-ai" }.map(\.offer))
+    }
+
+    /// Stops the question that runs, which goes back in the field unless another is typed.
+    private func stopAsking() {
+        guard asking, let asked else { return }
+        store.stopAsking()
+        if typed.isEmpty { query = asked }
+        (self.asked, answer) = (nil, nil)
+        highlighted.key(startIndex(page))
+    }
+
+    /// Shows what came for the question. The row the keys moved to stays chosen where it goes.
+    private func take(_ came: PanelAnswer?) {
+        guard asks(page), let came, came.session == session, came.question == asked else { return }
+        let place = { (item: (PanelItem) -> Bool) in sections(page).flatMap(\.items).first(where: item) }
+        let moved = highlighted.shown.map { $0 > startIndex(page) } ?? false
+        let chosen = moved ? place { $0.index == highlighted.index }?.id : nil
+        answer = came
+        guard highlighted.shown != nil else { return }
+        highlighted.key(chosen.flatMap { id in place { $0.id == id }?.index } ?? startIndex(page))
+    }
+
+    /// A row that asks AI, under a search that found nothing or reads like a question.
+    private func askSection(after found: [PanelSection]) -> [PanelSection] {
+        guard !typed.isEmpty, !typed.hasPrefix(">"), let ranked, ranked.query == query else { return [] }
+        let empty = found.isEmpty && !ranked.searching
+        guard empty || typed.split(whereSeparator: \.isWhitespace).count > 2 else { return [] }
+        let item = PanelItem(id: "ask-typed", title: "Ask AI", detail: "“\(typed)”", icon: .symbol(.sparkles), keepsOpen: true) { openAsk() }
+        return [PanelSection(title: empty ? "Nothing Found" : "Ask", items: [item])]
+    }
+
+    private static let examples = [
+        "Where did I ask about the login bug?", "What did I highlight this week?", "Threads I worked on yesterday", "Where do I change how titles are written?",
+    ]
+
+    private var askSections: [PanelSection] {
+        guard let asked else {
+            let examples = Self.examples.map { example in
+                PanelItem(id: example, title: example, detail: "", icon: .symbol(.sparkles), keepsOpen: true) { ask(example) }
+            }
+            return [PanelSection(title: "Try Asking", items: examples)]
+        }
+        let found = answer.map { rankedSections($0.sections, offered: offered(.commands), wraps: true) } ?? []
+        guard !asking else { return found }
+        let thread = PanelItem(id: "ask-thread", title: "Ask in a New Thread", detail: "Opens with your question, ready to send", icon: .symbol(.squarePen)) {
+            store.startNewThread(asking: asked)
+        }
+        guard answer?.phase != .failed else {
+            let again = PanelItem(id: "ask-again", title: "Try Again", detail: "", icon: .symbol(.rotateCw), keepsOpen: true) { ask(asked) }
+            return [PanelSection(title: "", items: [again, thread])]
+        }
+        return found + [PanelSection(title: found.isEmpty ? "Nothing Found" : "Not What You Meant?", items: [thread])]
     }
 
     // MARK: The thread's files
@@ -1278,8 +1502,7 @@ struct CommandPanel: View {
 
     private func back() {
         guard pages.count > 1 else { return }
-        pages.removeLast()
-        arrive()
+        arrive(from: pages.removeLast())
     }
 
     /// Moves between the repositories and what GitHub still needs as the server's answer changes.
@@ -1292,7 +1515,9 @@ struct CommandPanel: View {
         arrive()
     }
 
-    private func arrive() {
+    /// Starts the page anew. Back `from` Ask AI, the search it was opened with is there again.
+    private func arrive(from left: PanelPage? = nil) {
+        stopAsking()
         if !inStack { store.panelShows = page }
         ranked = nil
         highlighted.key(startIndex(page))
@@ -1304,8 +1529,11 @@ struct CommandPanel: View {
         contents = nil
         options = ContentOptions()
         browseError = nil
+        (asked, answer) = (nil, nil)
         query = ""
+        if case .ask(let question) = left { query = question }
         switch page {
+        case .ask(let question): ask(question)
         case .folder: query = "~/"
         case .icon, .files: browse()
         case .github(let id): store.loadRepos(id)
@@ -1397,12 +1625,16 @@ struct CommandPanel: View {
         let items = sections(page).flatMap(\.items)
         let command = event.modifierFlags.contains(.command)
         switch event.keyCode {
+        case 53 where asking:
+            stopAsking()
         case 53:
             pages.count > 1 ? back() : close()
         case 125:
             highlighted.key(min(highlighted.index + 1, max(0, items.filter(\.selectable).count - 1)))
         case 126:
             highlighted.key(max(highlighted.index - 1, 0))
+        case 36 where asksTyped, 76 where asksTyped:
+            ask(typed)
         case 36, 76:
             guard let item = items.first(where: { $0.index == highlighted.index }) else { return true }
             guard command, let alternate = item.alternate else {
@@ -1417,7 +1649,11 @@ struct CommandPanel: View {
             guard case .github(let id) = page else { return false }
             store.loadRepos(id, fresh: true)
         case 48 where event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty:
-            guard case .folder = page else { return false }
+            guard !ranks(page) else {
+                openAsk()
+                return true
+            }
+            guard case .folder = page else { return asks(page) }
             guard let item = items.first(where: { $0.index == highlighted.index }), item.keepsOpen else { return true }
             run(item)
         default:
@@ -1449,6 +1685,7 @@ private extension PanelPage {
     /// It asks for something to be typed rather than searched.
     var isTyped: Bool {
         switch self {
+        case .ask(let question): question.isEmpty
         case .newProject, .folder, .newBot, .files, .contents, .snooze: true
         default: false
         }
@@ -1489,6 +1726,11 @@ private struct PanelItem: Identifiable {
         case group(GroupInfo)
     }
 
+    struct Source {
+        let icon: Icon
+        let words: [String]
+    }
+
     var id: String
     let title: String
     let detail: String
@@ -1499,12 +1741,16 @@ private struct PanelItem: Identifiable {
     var detailFound: [FoundPart]?
     /// Its detail is the message it was found by.
     var message = false
+    /// What was found takes a few lines rather than one.
+    var wraps = false
+    /// Where the message, the quote or the highlight it shows is, under its words.
+    var passageOf: Source?
     var look = Look.row
     /// The id the core ranked it by.
     var pickID: String?
     /// The detail follows the title on its line.
     var oneLine = false
-    let icon: Icon
+    var icon: Icon
     /// The digit that runs it with ⌘.
     var shortcut: Int?
     /// The keys of the command it runs, as the shortcuts have them.
@@ -1560,21 +1806,30 @@ private struct PanelRow: View {
     static let lineHeight: CGFloat = scaled(26)
     private static let lineNumberWidth: CGFloat = scaled(40)
     static let sideMargin: CGFloat = 8
+    private static let inset: CGFloat = 10
+    private static let iconGap: CGFloat = 12
+    /// Where what a row shows starts and ends, and where its title starts.
+    static let edge = sideMargin + inset
+    static let titleEdge = edge + PlatformImage.symbolSide(iconSize) + iconGap
     static let radius = Radius.md
     static let margin = EdgeInsets(top: 0, leading: sideMargin, bottom: 0, trailing: sideMargin)
     private static let titleHeight: CGFloat = scaled(17)
     private static let detailHeight: CGFloat = scaled(15)
     private static let dotGap: CGFloat = 6
+    private static let foundLines = 3
     /// Its icon, beside a title and a detail under it.
-    private static let iconSize = IconSize.lg
+    static let iconSize = IconSize.lg
 
     let item: PanelItem
     @State private var faded = false
 
+    private var wraps: Bool { item.wraps && item.detailFound != nil }
+
     var body: some View {
         content
-            .padding(.horizontal, 10)
-            .frame(height: Self.height(item))
+            .padding(.horizontal, Self.inset)
+            .padding(.vertical, wraps ? 10 : 0)
+            .frame(height: wraps ? nil : Self.height(item))
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(.disabled, when: item.off)
             .padding(.horizontal, Self.sideMargin)
@@ -1632,11 +1887,13 @@ private struct PanelRow: View {
     }
 
     private var row: some View {
-        HStack(spacing: 12) {
-            icon
+        HStack(alignment: wraps ? .top : .center, spacing: Self.iconGap) {
+            icon(item.icon, size: Self.iconSize)
                 .frame(width: PlatformImage.symbolSide(Self.iconSize), height: PlatformImage.symbolSide(Self.iconSize))
-            VStack(alignment: .leading, spacing: 2) {
-                if item.placeholderLines > 0 {
+            VStack(alignment: .leading, spacing: wraps ? 4 : 2) {
+                if let source = item.passageOf {
+                    passage(of: source)
+                } else if item.placeholderLines > 0 {
                     placeholderLines
                 } else if item.oneLine {
                     HStack(spacing: Self.dotGap) {
@@ -1656,7 +1913,13 @@ private struct PanelRow: View {
                         .font(.ui(.md))
                         .lineLimit(1)
                         .frame(height: Self.titleHeight)
-                    if let found = item.detailFound {
+                    if wraps, let found = item.detailFound {
+                        Text(Self.setOff(found, size: .sm))
+                            .font(.ui(.sm))
+                            .foregroundStyle(Color.themeMutedForeground)
+                            .lineLimit(Self.foundLines)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let found = item.detailFound {
                         Text(Self.setOff(found, size: .xs))
                             .font(.ui(.xs))
                             .foregroundStyle(Color.themeMutedForeground)
@@ -1677,6 +1940,19 @@ private struct PanelRow: View {
             }
             Spacer(minLength: 8)
             trailing
+        }
+    }
+
+    /// The words, then where they are.
+    @ViewBuilder private func passage(of source: PanelItem.Source) -> some View {
+        Text(Self.setOff(item.detailFound ?? [], size: .md))
+            .font(.ui(.md))
+            .foregroundStyle(Color.themeForeground)
+            .lineLimit(Self.foundLines)
+            .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: Self.dotGap) {
+            icon(source.icon, size: .xs)
+            dotted(source.words)
         }
     }
 
@@ -1708,9 +1984,11 @@ private struct PanelRow: View {
         }
     }
 
-    private var detailParts: some View {
+    private var detailParts: some View { dotted(item.detailParts) }
+
+    private func dotted(_ parts: [String]) -> some View {
         HStack(spacing: Self.dotGap) {
-            ForEach(Array(item.detailParts.enumerated()), id: \.offset) { position, part in
+            ForEach(Array(parts.enumerated()), id: \.offset) { position, part in
                 if position > 0 {
                     Text("·")
                         .foregroundStyle(Color.themeMutedStrongerForeground)
@@ -1763,23 +2041,23 @@ private struct PanelRow: View {
         }
     }
 
-    @ViewBuilder private var icon: some View {
-        switch item.icon {
+    @ViewBuilder private func icon(_ icon: PanelItem.Icon, size: IconSize) -> some View {
+        switch icon {
         case .symbol where item.placeholderLines > 0:
             RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                 .fill(Color.themeMutedStrongestPlusForeground)
-                .frame(width: PlatformImage.symbolSide(Self.iconSize), height: PlatformImage.symbolSide(Self.iconSize))
+                .frame(width: PlatformImage.symbolSide(size), height: PlatformImage.symbolSide(size))
         case .symbol(let name):
-            Image(name, size: Self.iconSize)
-                .foregroundStyle(Color.themeMutedForeground)
+            Image(name, size: size)
+                .foregroundStyle(item.passageOf == nil ? Color.themeMutedForeground : Color.themeForeground)
         case .project(let project):
-            ProjectIcon(project: project, size: Self.iconSize)
+            ProjectIcon(project: project, size: size)
         case .image(let image, let project):
-            ProjectImageIcon(image: image, project: project, size: Self.iconSize)
+            ProjectImageIcon(image: image, project: project, size: size)
         case .bot(let bot):
-            BotFace(bot: bot, size: Self.iconSize)
+            BotFace(bot: bot, size: size)
         case .group(let group):
-            GroupFaces(faces: group.faces, size: Self.iconSize)
+            GroupFaces(faces: group.faces, size: size)
         }
     }
 }

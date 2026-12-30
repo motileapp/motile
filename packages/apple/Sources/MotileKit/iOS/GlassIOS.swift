@@ -109,13 +109,24 @@ extension View {
 
     /// A search field at the bottom of the page on the client's glass, as the sidebar's, in place
     /// of the system's, which can't be tinted. `submit` is what return does in it.
-    /// `focusAsked` gives the field the keys when it turns true, and turns back.
+    /// `focusAsked` gives the field the keys when it turns true, and turns back. `button` stands
+    /// beside the field. A field that `asks` takes a question rather than a search.
     func bottomSearch(
         text: Binding<String>, prompt: String, focusesOnAppear: Bool = false, focusAsked: Binding<Bool> = .constant(false),
-        submit: @escaping () -> Void = {}
+        button: BottomSearchButton? = nil, asks: Bool = false, submit: @escaping () -> Void = {}
     ) -> some View {
-        modifier(BottomSearch(text: text, prompt: prompt, focusesOnAppear: focusesOnAppear, focusAsked: focusAsked, submit: submit))
+        modifier(BottomSearch(text: text, prompt: prompt, focusesOnAppear: focusesOnAppear, focusAsked: focusAsked, button: button, asks: asks, submit: submit))
     }
+}
+
+/// A round button beside the search field at the bottom of a page.
+struct BottomSearchButton {
+    /// The square that stops without one.
+    let symbol: Symbol?
+    let label: String
+    var primary = false
+    var disabled = false
+    let action: () -> Void
 }
 
 private struct BottomSearch: ViewModifier {
@@ -123,20 +134,26 @@ private struct BottomSearch: ViewModifier {
     let prompt: String
     let focusesOnAppear: Bool
     @Binding var focusAsked: Bool
+    let button: BottomSearchButton?
+    let asks: Bool
     let submit: () -> Void
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .bottom) {
-                SearchField(text: $text, prompt: prompt, capsule: true, focus: $focused)
-                    .onReturn(submit)
-                    .submitLabel(.search)
-                    .padding(.leading, 6)
-                    .frame(height: GlassButtonStyle.side)
-                    .glassButton(in: Capsule())
-                    .padding(.horizontal, sidebarEdge)
-                    .padding(.vertical, 8)
+                HStack(spacing: 8) {
+                    SearchField(text: $text, prompt: prompt, capsule: true, icon: asks ? .sparkles : .search, focus: $focused)
+                        .onReturn(submit)
+                        .submitLabel(asks ? .send : .search)
+                        .padding(.leading, 6)
+                        .frame(height: GlassButtonStyle.side)
+                        .glassButton(in: Capsule())
+                    if let button { round(button) }
+                }
+                .glassGroup(spacing: 8)
+                .padding(.horizontal, sidebarEdge)
+                .padding(.vertical, 8)
             }
             .task {
                 guard focusesOnAppear else { return }
@@ -147,6 +164,24 @@ private struct BottomSearch: ViewModifier {
                 focusAsked = false
                 focused = true
             }
+    }
+
+    private func round(_ button: BottomSearchButton) -> some View {
+        let primary = button.primary && !button.disabled
+        return Button {
+            focused = false
+            button.action()
+        } label: {
+            Group {
+                if let symbol = button.symbol { Image(symbol, size: .lg) } else { StopMark() }
+            }
+            .foregroundStyle(primary ? Color.themePrimaryForeground : Color.themeForeground)
+            .opacity(.disabled, when: button.disabled)
+        }
+        .buttonStyle(.glassSymbol)
+        .glassButton(in: Circle(), primary: primary)
+        .disabled(button.disabled)
+        .accessibilityLabel(button.label)
     }
 }
 

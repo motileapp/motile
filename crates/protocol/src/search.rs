@@ -27,6 +27,9 @@ const NEAR_SPAN: usize = 60;
 /// How much of a message comes before what was found in its excerpt, at most.
 const EXCERPT_LEAD: usize = 24;
 pub const EXCERPT_LENGTH: usize = 240;
+/// The same of a passage, which is a few lines and starts with its sentence where that is near.
+const PASSAGE_LEAD: usize = 80;
+const PASSAGE_LENGTH: usize = 360;
 
 const QUOTES: &[char] = &['"', '\'', '`', '“', '”', '‘', '’'];
 
@@ -142,6 +145,44 @@ pub fn ranges(text: &str, query: &str) -> Vec<Range<usize>> {
             from = index + token.len();
         }
     }
+    merged(found)
+}
+
+/// Where any of the searches is in `text` as words, as `ranges` finds each, with their short words where
+/// they are whole ones: "3d" in "a 3D scene".
+pub fn ranges_of(text: &str, searches: &[String]) -> Vec<Range<usize>> {
+    let folded = fold(text);
+    let bytes: Vec<usize> = text.char_indices().map(|(at, _)| at).chain([text.len()]).collect();
+    let whole = |start: usize, end: usize| {
+        (start == 0 || !folded[start - 1].is_alphanumeric())
+            && folded.get(end).is_none_or(|next| !next.is_alphanumeric())
+    };
+    let mut found = Vec::new();
+    for search in searches {
+        let words: Vec<Vec<char>> = tokens(search).words.iter().map(|word| fold(word)).collect();
+        let mut places = Vec::new();
+        for word in &words {
+            let mut from = 0;
+            let before = places.len();
+            while let Some(start) = position(&folded, word, from) {
+                let end = start + word.len();
+                let fits = if word.len() < TOKEN_MIN { whole(start, end) } else { starts_word_at(&folded, start) };
+                if fits {
+                    places.push(bytes[start]..bytes[end]);
+                }
+                from = end;
+            }
+            if places.len() == before {
+                places.clear();
+                break;
+            }
+        }
+        found.extend(places);
+    }
+    merged(found)
+}
+
+fn merged(mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
     found.sort_by_key(|range| range.start);
     let mut merged: Vec<Range<usize>> = Vec::new();
     for range in found {
@@ -187,21 +228,59 @@ impl Folded {
 pub fn excerpt(text: &str, offset: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     let at = text.get(..offset).map_or(0, |before| before.chars().count());
-    let mut start = at.saturating_sub(EXCERPT_LEAD);
-    if start > 0
-        && let Some(space) = chars[start..at].iter().position(|character| character.is_whitespace())
-    {
-        start += space + 1;
+    cut(&chars, word_start(&chars, at, EXCERPT_LEAD), EXCERPT_LENGTH)
+}
+
+/// A few lines of a message around what was found at `offset`, on one line.
+pub fn passage(text: &str, offset: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let at = text.get(..offset).map_or(0, |before| before.chars().count());
+    let near = at.saturating_sub(PASSAGE_LEAD);
+    let starts = |place: &usize| {
+        let ended = |ends: &str| *place > 0 && ends.contains(chars[*place - 1]);
+        *place == 0 || ended("\n") || ended(" ") && *place > 1 && ".?!".contains(chars[*place - 2])
+    };
+    let start = (near..=at).find(starts).unwrap_or_else(|| word_start(&chars, at, PASSAGE_LEAD));
+    cut(&chars, start, PASSAGE_LENGTH)
+}
+
+/// The first word at most `lead` characters before `at`.
+fn word_start(chars: &[char], at: usize, lead: usize) -> usize {
+    let start = at.saturating_sub(lead);
+    if start == 0 {
+        return 0;
     }
-    let raw_end = chars.len().min(start + EXCERPT_LENGTH * 2);
+    let space = chars[start..at].iter().position(|character| character.is_whitespace());
+    space.map_or(start, |space| start + space + 1)
+}
+
+/// `length` characters from `start`, without Markdown's marks and line breaks.
+fn cut(chars: &[char], start: usize, length: usize) -> String {
+    let raw_end = chars.len().min(start + length * 2);
     let raw: String = chars[start..raw_end].iter().collect();
-    let unmarked = raw.replace("**", "").replace('`', "");
+    let lines: Vec<String> = raw.lines().filter(|line| !is_table_rule(line)).map(table_cells).collect();
+    let unmarked = lines.join(" ").replace("**", "").replace('`', "");
     let shown: Vec<char> = unmarked.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
-    let end = shown.len().min(EXCERPT_LENGTH - 2);
+    let end = shown.len().min(length - 2);
     let cut = end < shown.len() || raw_end < chars.len();
     let lead = if start > 0 { "…" } else { "" };
     let tail = if cut { "…" } else { "" };
     format!("{lead}{}{tail}", shown[..end].iter().collect::<String>().trim_end())
+}
+
+/// The line under a table's headings: "|---|:-:|".
+fn is_table_rule(line: &str) -> bool {
+    line.contains('|') && line.contains("--") && line.trim().chars().all(|mark| "|-: ".contains(mark))
+}
+
+/// A table's row as its cells, "Change · Why"; any other line as it is.
+fn table_cells(line: &str) -> String {
+    let row = line.trim();
+    if !row.starts_with('|') && !row.ends_with('|') {
+        return line.to_string();
+    }
+    let cells: Vec<&str> = row.split('|').map(str::trim).filter(|cell| !cell.is_empty()).collect();
+    cells.join(" · ")
 }
 
 /// The message as it reads: a Markdown link as its text, which is all a thread shows of it.
@@ -289,7 +368,7 @@ fn is_symbol(character: char) -> bool {
 }
 
 /// Chinese and Japanese have no spaces: each ideograph or kana starts a word.
-fn is_cjk(character: char) -> bool {
+pub fn is_cjk(character: char) -> bool {
     matches!(character as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)
 }
 
@@ -483,6 +562,27 @@ mod tests {
         assert_eq!(found("two drafts, fts", "fts"), ["fts"]);
         assert_eq!(found("the deploy", "the deploy"), ["the", "deploy"]);
         assert!(found("deploy", "go").is_empty());
+    }
+
+    #[test]
+    fn any_of_several_searches_is_set_off_where_all_its_words_are() {
+        let text = "Create a 3D scene of the routers, not 3dx";
+        let searches = ["3d".to_string(), "router".into(), "scene graph".into()];
+        let lit: Vec<&str> = ranges_of(text, &searches).into_iter().map(|range| &text[range]).collect();
+        assert_eq!(lit, ["3D", "router"]);
+    }
+
+    #[test]
+    fn a_passage_starts_with_the_sentence_of_the_match_where_that_is_near() {
+        let text = "Nothing in the log says why. The build on the old runner, which nobody has updated since it was set up, fails with a needle in it.\nThen it passed.";
+        let shown = "…The build on the old runner, which nobody has updated since it was set up, fails with a needle in it. Then it passed.";
+        assert_eq!(passage(text, text.find("fails").unwrap()), shown);
+        assert_eq!(passage("Find the **needle**", 9), "Find the needle");
+        let table = "| Change | Why |\n|---|:-:|\n| needle | Faster |\n\nDone.";
+        assert_eq!(passage(table, table.find("needle").unwrap()), "Change · Why needle · Faster Done.");
+        let far = format!("{}needle", "word ".repeat(40));
+        assert_eq!(passage(&far, far.find("needle").unwrap()), format!("…{}needle", "word ".repeat(15)));
+        assert_eq!(passage(&"word ".repeat(200), 0).chars().count(), PASSAGE_LENGTH - 1);
     }
 
     #[test]

@@ -54,6 +54,8 @@ What the programs agree on.
 - `highlights.rs`: where a passage is in a message, by its first and last words, whatever Markdown is in
   it. A highlight is the bytes of the message it was found in.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
+- `ask.rs`: "Ask AI" in the command panel: what a server's writer makes of a question, what every
+  server then looks for, and which of what they found comes first.
 - `select.rs`: which account a new thread starts on, and which one a thread goes on with when its
   account reaches its limit.
 - `models.rs`: a model's name from its id, the context window an id asks for (`gpt-6.3-astra[872k]`),
@@ -191,6 +193,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   scrolls, and tool calls with their long output and input cut to their start.
 - `activity.rs`, `search.rs`, `pricing.rs`, `limits.rs`: the activity, message search, prices and
   the accounts' limits.
+- `ask.rs`, `ask/`: "Ask AI": reading a question with the writer of `generate.rs`, which sees no
+  threads, and finding what it is about in the messages, the titles and the highlights, the copies of
+  other servers' too. `ask/index.rs` fills in its tables for what was there before.
 - `stats.rs`: what the machine does, sampled every few seconds, for a server's dropdown.
 - `git.rs`, `pull_requests.rs`, `github.rs`: git, pull requests and GitHub.
 - `linear.rs`, `ricrac.rs`: Linear and Ricrac. `MOTILE_LINEAR_URL`, `MOTILE_RICRAC_URL` stand in
@@ -262,6 +267,9 @@ for tests. `api.rs` is the JSON the client and the core exchange.
 - `palette/`: what the command panel (⌘K) and the sidebar's search find, ranked: commands,
   chats, projects, settings and messages. `core/panel.rs` keeps its searches, and
   `project_search.rs` makes Go to File's and Search Project Contents' answers ready to show.
+- `ask.rs`: "Ask AI" in the command panel, a page of it: what goes to the servers and what they found
+  as its rows. `core/ask.rs` asks one server to read the question and all of them to look, those that
+  are away through another's copies.
 - `voice.rs`: the voice settings and the dictations, on this device or a server; `voice/polish.rs`
   the dictionaries and the fillers every engine's text goes through.
 - `goals.rs`: the goal a thread's agent works towards, as the line at the end of its transcript shows it.
@@ -586,6 +594,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "lose the sign-in" | Fails as its sign-in expired, and so does every turn after until the agent signs in again; `login --device-auth` signs Codex in as `codex login --device-auth` does |
 | "agents hit the limit" | Is stopped by the usage limit while two agents it started work, which it stops after the turn (Claude Code) |
 | "lose the model that writes" | Refuses to write the thread's title with any model it is told to, so its default writes it |
+| Asked in the command panel (Ask AI) | Looks for the question's words: threads with them, messages for "message", quotes for "what did … say" or "quote", highlights for "highlight", or the settings for "where do I …"; "slowly" has it take `FAKE_AGENT_ASK_DELAY` seconds, and "fail to answer" fails (as the writer, Claude Code) |
 | "crash before taking this" | Exits before it takes the prompt (Claude Code); in a group chat, "Scout, crash before taking this" only Scout's does |
 | "show the ui <name>" | Shows the program `fixtures/openui/<name>.oui`, streamed |
 | "show the dashboard" | Shows a program that reads `git_log` and `usage` with `Query` |
