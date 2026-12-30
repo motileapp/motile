@@ -326,7 +326,8 @@ final class TranscriptView: FlippedView, RowOwner {
     private weak var lightingRow: RowView?
     /// Counts the reveals asked for, so that one waiting for its row isn't made after a later one.
     private var reveals = 0
-    /// The outline around a reply its chip brought into sight, and the reply's item, until it fades.
+    /// The outline of a message its chip brought into sight, and the message's item, until it fades:
+    /// on its bubble's edge, or around a reply that has none.
     private let outline = SurfaceView()
     private var outlined: String?
     /// The words a quote's chip lit in a row, until they fade.
@@ -442,8 +443,14 @@ final class TranscriptView: FlippedView, RowOwner {
         document.addSubview(contextTop)
         outline.stroke = Theme.findCurrent
         outline.lineWidth = Self.outlineWidth
-        outline.radius = Radius.lg
         outline.isHidden = true
+        // Over the bubbles, whose views come after it.
+        #if os(macOS)
+        outline.wantsLayer = true
+        outline.layer?.zPosition = 1
+        #else
+        outline.layer.zPosition = 1
+        #endif
         #if os(iOS)
         outline.isUserInteractionEnabled = false
         #endif
@@ -1587,7 +1594,7 @@ final class TranscriptView: FlippedView, RowOwner {
     private func outlineReply(startingAt rowID: String) {
         guard let row = rows.first(where: { $0.id == rowID }) else { return }
         outlined = row.itemID
-        outline.isHidden = false
+        outline.radius = row.isBubble ? ChatBubble.radius : Radius.lg
         outline.opacity = 1
         placeOutline()
         let item = row.itemID
@@ -1692,7 +1699,8 @@ final class TranscriptView: FlippedView, RowOwner {
     private func placeSelectionBar() {}
     #endif
 
-    /// Puts the outline around the rows of the reply it is of, past the column's sides.
+    /// Puts the outline on the edge of its message's bubble, or around the rows of the reply it is
+    /// of, past the column's sides.
     private func placeOutline() {
         guard let item = outlined, let start = rows.firstIndex(where: { $0.itemID == item }), offsets.count == rows.count + 1 else {
             outline.isHidden = true
@@ -1701,11 +1709,23 @@ final class TranscriptView: FlippedView, RowOwner {
         var end = start
         while end + 1 < rows.count, rows[end + 1].itemID == item { end += 1 }
         let lowered = start >= workingIndex ? workingRoom : 0
-        let first = views[rows[start].id].map { $0.convert($0.shownFrame, to: document) }
-        let last = views[rows[end].id].map { $0.convert($0.shownFrame, to: document) }
-        let top = (first?.minY ?? topPadding + offsets[start] + lowered) - Self.outlineReach
-        let bottom = (last?.maxY ?? topPadding + offsets[end + 1] + lowered) + Self.outlineReach
-        outline.frame = onPixels(CGRect(x: columnX - Self.outlineReach, y: top, width: columnWidth + Self.outlineReach * 2, height: bottom - top))
+        let isBubble = rows[start].isBubble
+        let shown = { [self] (index: Int) -> CGRect? in
+            guard let view = views[rows[index].id], let frame = isBubble ? view.bubbleFrame : view.shownFrame else { return nil }
+            return view.convert(frame, to: document)
+        }
+        let column = CGRect(x: columnX, y: 0, width: columnWidth, height: 0)
+        // Its parts are as wide as one another; with none in sight there is nothing to outline.
+        guard let sides = isBubble ? (start ... end).lazy.compactMap(shown).first : column else {
+            outline.isHidden = true
+            return
+        }
+        let reach = isBubble ? 0 : Self.outlineReach
+        let sideReach = isBubble ? 0 : Self.outlineSideReach
+        let top = (shown(start)?.minY ?? topPadding + offsets[start] + lowered) - reach
+        let bottom = (shown(end)?.maxY ?? topPadding + offsets[end + 1] + lowered) + reach
+        outline.frame = onPixels(CGRect(x: sides.minX - sideReach, y: top, width: sides.width + sideReach * 2, height: bottom - top))
+        outline.isHidden = false
     }
 
     /// The rect with its edges on the screen's pixels, wherever the document is scrolled to, so that
@@ -1723,8 +1743,10 @@ final class TranscriptView: FlippedView, RowOwner {
         #endif
     }
 
-    /// How far the outline is from what the reply shows, on every side.
+    /// How far the outline is from what a reply without a bubble shows, above and below it.
     private static let outlineReach: CGFloat = 8
+    /// And at its sides: within a phone's screen, and off the edge of the composer's box on a computer.
+    private static let outlineSideReach: CGFloat = 12
     private static let outlineWidth: CGFloat = 1
 
     /// Lights the words a quote's or an answer's chip points at once the row is in sight, until

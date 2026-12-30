@@ -408,6 +408,9 @@ final class RowModel {
         return false
     }
 
+    /// The row is a message's bubble, or a part of one.
+    var isBubble: Bool { isUser || bubble != nil }
+
     /// A message the user wrote, rather than an agent or a bot, sent or queued.
     var isUsersOwn: Bool {
         if case .queued = kind { return true }

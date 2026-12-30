@@ -49,6 +49,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -329,7 +330,7 @@ private class Follower {
 }
 
 /**
- * The part of a reply's outline beside one of its rows, `reach` from what the reply shows on every side: the top of it on its `first`
+ * The part of a reply's outline beside one of its rows, off what the reply shows on every side: the top of it on its `first`
  * row and the bottom on its `last`, past the `room` those keep from the rows around them, `shown` as it fades.
  */
 @Composable
@@ -338,6 +339,7 @@ private fun BoxScope.ReplyOutline(first: Boolean, last: Boolean, room: Pair<Dp, 
     Box(
         Modifier.matchParentSize().drawBehind {
             val reach = ReplyOutline.reach.toPx()
+            val sideReach = ReplyOutline.sideReach.toPx()
             val stroke = ReplyOutline.stroke.toPx()
             val half = stroke / 2
             val corner = Radius.lg.toPx()
@@ -346,9 +348,9 @@ private fun BoxScope.ReplyOutline(first: Boolean, last: Boolean, room: Pair<Dp, 
             val to = if (last) size.height - room.second.toPx() + reach else size.height
             val top = if (first) from + half else -open
             val bottom = if (last) to - half else size.height + open
-            clipRect(-reach - stroke, from, size.width + reach + stroke, to) {
+            clipRect(-sideReach - stroke, from, size.width + sideReach + stroke, to) {
                 drawRoundRect(
-                    color, Offset(-reach + half, top), Size(size.width + reach * 2 - stroke, bottom - top), CornerRadius(corner - half),
+                    color, Offset(-sideReach + half, top), Size(size.width + sideReach * 2 - stroke, bottom - top), CornerRadius(corner - half),
                     alpha = shown(), style = Stroke(stroke),
                 )
             }
@@ -356,10 +358,30 @@ private fun BoxScope.ReplyOutline(first: Boolean, last: Boolean, room: Pair<Dp, 
     )
 }
 
-private object ReplyOutline {
-    /** How far a reply's outline is from what it shows. */
+internal object ReplyOutline {
+    /** How far the outline of a reply without a bubble is from what it shows, above and below it, then at its sides, within a phone's screen. */
     val reach = 8.dp
+    val sideReach = 12.dp
     val stroke = 1.dp
+}
+
+/** How much the outline of the row's message shows on its bubble's edge, once a reply's chip brought it into sight, or null. */
+val LocalBubbleLight = compositionLocalOf<(() -> Float)?> { null }
+
+/** Outlines a bubble with corners of `radius`, over what it draws, while a reply's chip has it lit. */
+@Composable
+internal fun Modifier.bubbleLight(radius: Dp): Modifier {
+    val shown = LocalBubbleLight.current ?: return this
+    val color = LocalPalette.current.findCurrent
+    return drawWithContent {
+        drawContent()
+        val stroke = ReplyOutline.stroke.toPx()
+        val half = stroke / 2
+        drawRoundRect(
+            color, Offset(half, half), Size(size.width - stroke, size.height - stroke), CornerRadius(radius.toPx() - half),
+            alpha = shown(), style = Stroke(stroke),
+        )
+    }
 }
 
 /**
@@ -851,11 +873,13 @@ fun TranscriptView(
                                         actions.texts[row.id] = texts
                                         onDispose { actions.texts.remove(row.id, texts) }
                                     }
-                                    outlined?.rowIDs?.indexOf(row.id)?.takeIf { it >= 0 }?.let { at ->
-                                        ReplyOutline(at == 0, at == outlined.rowIDs.lastIndex, row.room(actions.chat)) { outline.value }
+                                    val lit = outlined?.rowIDs?.indexOf(row.id)?.takeIf { it >= 0 }
+                                    if (lit != null && !row.isBubble) {
+                                        ReplyOutline(lit == 0, lit == outlined.rowIDs.lastIndex, row.room(actions.chat)) { outline.value }
                                     }
+                                    val bubbleLight: (() -> Float)? = if (lit != null && row.isBubble) ({ outline.value }) else null
                                     val atWork = (row.kind as? RowModel.Kind.Member)?.takeIf { it.working && entries.getOrNull(index + 1) is Working }
-                                    CompositionLocalProvider(LocalRowTexts provides texts) {
+                                    CompositionLocalProvider(LocalRowTexts provides texts, LocalBubbleLight provides bubbleLight) {
                                         if (atWork != null) MemberRow(atWork.member, row.underLine, working = true, activity = model.activity) else TranscriptRow(row)
                                     }
                                 }
