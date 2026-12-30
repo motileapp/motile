@@ -1300,7 +1300,7 @@ struct ThreadStatus: View {
                 Spinner(size: .sm)
             }
         } else if let moved = thread.moved, moved.to {
-            label("Moved", Color.themeMutedStrongerForeground) {
+            label("Moved", Color.themeProcess) {
                 symbol(.arrowRightLeft)
             }
             .tooltip(moved.label)
