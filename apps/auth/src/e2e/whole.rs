@@ -637,7 +637,7 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         bot_id: None,
         group_id: None,
         quote: None,
-        highlighted_by: None,
+        passage: None,
         at: None,
     };
     assert!(!found.item_id.is_empty(), "the thread opens at the message it was found by");
