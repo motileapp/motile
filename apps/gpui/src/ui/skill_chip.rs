@@ -111,14 +111,14 @@ pub enum Lead {
 
 pub const SYMBOL_SIZE: IconSize = IconSize::Sm;
 pub const PADDING: f32 = 5.;
-const GAP: f32 = 4.;
+pub const GAP: f32 = 4.;
 /// The room between the chip and the text on either side.
 pub const MARGIN: f32 = 1.;
 pub const TEXT_SIZE: TextSize = TextSize::Sm;
 /// As tall as a line of the composer's text.
 const HEIGHT: f32 = 20.;
 /// How far the icon's square stands from the box's left, top and bottom alike.
-const ICON_INSET: f32 = (HEIGHT - SYMBOL_SIZE.side()) / 2.;
+pub const ICON_INSET: f32 = (HEIGHT - SYMBOL_SIZE.side()) / 2.;
 
 /// The room before the name: the icon, the room before it and the gap after it.
 fn lead() -> f32 {

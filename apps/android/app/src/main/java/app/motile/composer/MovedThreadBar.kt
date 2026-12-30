@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.MovedThread
+import app.motile.core.ServerIcon
 import app.motile.platform.Symbol
 import app.motile.theme.IconSize
 import app.motile.theme.LocalSurface
@@ -42,7 +43,7 @@ fun MovedThreadBar(moved: MovedThread, modifier: Modifier = Modifier) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Symbol.ArrowRightLeft, IconSize.Sm, color = palette.process)
                     Text("Moved to", weight = FontWeight.Medium, color = palette.process, maxLines = 1)
-                    ServerNameChip(moved.server, palette.process)
+                    ServerNameChip(moved.server, store.server(moved.serverID)?.icon ?: ServerIcon.Server, palette.process)
                 }
                 Text("Open it on ${moved.server} to keep going.", color = palette.mutedForeground)
             }

@@ -44,7 +44,7 @@ struct UnlinkedThreadBar: View {
         HStack(spacing: 6) {
             Image(.unlink, size: .sm)
             Text("Read-only:")
-            ServerNameChip(name: server.shortName, color: .themeWarning)
+            ServerNameChip(name: server.shortName, icon: server.icon, color: .themeWarning)
             Text("is unlinked")
         }
         .font(.ui(.sm, weight: .medium))

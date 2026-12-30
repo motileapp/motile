@@ -24,7 +24,7 @@ struct MovedThreadBar: View {
             HStack(spacing: 6) {
                 Image(.arrowRightLeft, size: .sm)
                 Text("Moved to")
-                ServerNameChip(name: moved.server, color: .themeProcess)
+                ServerNameChip(name: moved.server, icon: store.server(moved.serverID)?.icon ?? .server, color: .themeProcess)
             }
             .font(.ui(.sm, weight: .medium))
             .lineLimit(1)

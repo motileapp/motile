@@ -5,6 +5,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Moved;
+use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 
 use super::{RADIUS, margin};
 use crate::models::Server;
@@ -28,7 +29,7 @@ pub fn unlinked_box(store: &Entity<Store>, server: &Server, cx: &App) -> impl In
         .text_color(c.warning)
         .child(icons::symbol("unlink", IconSize::Sm))
         .child(div().flex_none().text_size(TEXT_SIZE).font_weight(FontWeight::MEDIUM).child("Read-only:"))
-        .child(server_name_chip(server.short_name.clone(), c.warning, cx))
+        .child(server_name_chip(server.short_name.clone(), server.icon, c.warning, cx))
         .child(div().min_w_0().text_size(TEXT_SIZE).font_weight(FontWeight::MEDIUM).truncate().child("is unlinked"));
     let buttons = div()
         .flex()
@@ -82,6 +83,7 @@ pub fn unlinked_box(store: &Entity<Store>, server: &Server, cx: &App) -> impl In
 /// A thread that moved on to another server: where it went on, and the way there.
 pub fn moved_box(store: &Entity<Store>, moved: &Moved, cx: &App) -> impl IntoElement {
     let c = colors(cx);
+    let icon = store.read(cx).server(Some(&moved.server_id)).map_or(DEFAULT_SERVER_ICON, |server| server.icon);
     let title = div()
         .flex()
         .items_center()
@@ -89,7 +91,7 @@ pub fn moved_box(store: &Entity<Store>, moved: &Moved, cx: &App) -> impl IntoEle
         .text_color(c.process)
         .child(icons::symbol("arrow-right-left", IconSize::Sm))
         .child(div().flex_none().text_size(TEXT_SIZE).font_weight(FontWeight::MEDIUM).child("Moved to"))
-        .child(server_name_chip(moved.server.clone(), c.process, cx));
+        .child(server_name_chip(moved.server.clone(), icon, c.process, cx));
     let (store, server_id, thread_id) = (store.clone(), moved.server_id.clone(), moved.thread_id.clone());
     let open = ActionButton::new("moved-open", format!("Open on {}", moved.server))
         .help("Open the thread where it went on")
@@ -125,20 +127,27 @@ pub fn moved_box(store: &Entity<Store>, moved: &Moved, cx: &App) -> impl IntoEle
         .child(div().flex().justify_end().child(open))
 }
 
-/// A server's name, set apart as a skill is in a message: on a wash of the title's colour,
+/// A server's icon and name, set apart as a skill is in a message: on a wash of the title's colour,
 /// inside an edge.
-fn server_name_chip(name: String, color: Hsla, cx: &App) -> Div {
+fn server_name_chip(name: String, icon: &'static str, color: Hsla, cx: &App) -> Div {
+    const BORDER: f32 = 1.;
     let c = colors(cx);
     div()
         .flex_none()
-        .px(px(skill_chip::PADDING))
+        .flex()
+        .items_center()
+        .gap(px(skill_chip::GAP))
+        .pl(px(skill_chip::ICON_INSET - BORDER))
+        .pr(px(skill_chip::PADDING))
         .rounded(px(Radius::XS))
-        .border_1()
+        .border(px(BORDER))
         .border_color(c.at(color, Opacity::ColorTintChart))
         .bg(c.wash(color, false))
         .text_size(TEXT_SIZE)
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
+        .text_color(color)
+        .child(icons::symbol(icon, IconSize::Xs))
         .child(name)
 }
 
