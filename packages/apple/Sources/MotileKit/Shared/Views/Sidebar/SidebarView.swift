@@ -507,7 +507,7 @@ extension AppStore {
         guard !onRemovedServer(thread) else { return [[RowAction(title: "Delete", destructive: true) { delete(thread) }]] }
         let archive = thread.isArchived
             ? RowAction(title: "Unarchive") { self.setArchived([thread.id], archived: false) }
-            : RowAction(title: "Archive", disabled: thread.unfinished) { self.setArchived([thread.id], archived: true, fromSidebar: true) }
+            : RowAction(title: "Archive", disabled: thread.unfinished) { self.setArchived([thread.id], archived: true) }
         let snooze = snoozeAction(for: thread).map { [$0] } ?? []
         let move = moveAction(for: thread).map { [$0] } ?? []
         let projects = projectActions(for: thread)
@@ -609,7 +609,7 @@ private struct RowButtons: View {
                 ActionButton(
                     "Archive", icon: .check, variant: .ghost, size: .small, symbolSize: ControlSize.small.smallSymbol,
                     margin: .sharing(Self.gap, at: count - 1, of: count)
-                ) { store.setArchived([thread.id], archived: true, fromSidebar: true) }
+                ) { store.setArchived([thread.id], archived: true) }
                     .fixedSize()
             }
         }

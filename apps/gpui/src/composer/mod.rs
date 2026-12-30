@@ -561,7 +561,7 @@ impl Composer {
                             if section == Section::Snoozed {
                                 store.wake(std::slice::from_ref(&id));
                             } else {
-                                store.set_archived(std::slice::from_ref(&id), false, false, cx);
+                                store.set_archived(std::slice::from_ref(&id), false, cx);
                             }
                             cx.notify();
                         })

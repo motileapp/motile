@@ -194,7 +194,7 @@ fun MenuBuilder.threadMenu(store: AppStore, thread: ThreadInfo, rename: (ThreadI
     if (thread.isArchived) {
         item("Unarchive") { store.setArchived(listOf(thread.id), false) }
     } else {
-        item("Archive", disabled = thread.unfinished) { store.setArchived(listOf(thread.id), true, fromSidebar = true) }
+        item("Archive", disabled = thread.unfinished) { store.setArchived(listOf(thread.id), true) }
     }
     when {
         thread.section == ThreadSection.Snoozed -> item("Wake") { store.wake(listOf(thread.id)) }

@@ -484,7 +484,7 @@ struct SidebarScreen: View {
             showsBusy = true
             return
         }
-        store.setArchived([thread.id], archived: true, fromSidebar: true)
+        store.setArchived([thread.id], archived: true)
     }
 
     private func swipe(_ row: String, swiped: String?) -> Binding<Bool> {

@@ -233,7 +233,7 @@ impl Sidebar {
                 .margin(sharing(GAP, count - 1, count))
                 .on_click(move |_, _, cx| {
                     store.update(cx, |store, cx| {
-                        store.set_archived(std::slice::from_ref(&thread_id), true, true, cx);
+                        store.set_archived(std::slice::from_ref(&thread_id), true, cx);
                         cx.notify();
                     })
                 });
@@ -683,7 +683,7 @@ impl Sidebar {
                     if section == Section::Snoozed {
                         store.wake(std::slice::from_ref(&id));
                     } else {
-                        store.set_archived(std::slice::from_ref(&id), false, false, cx);
+                        store.set_archived(std::slice::from_ref(&id), false, cx);
                     }
                     cx.notify();
                 })

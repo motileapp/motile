@@ -516,6 +516,8 @@ private final class Demo {
         store.select(.thread(first))
         await wait(0.5)
         store.setArchived([first], archived: true)
+        await expect("archiving the open thread opens another") { store.selection != .thread(first) }
+        store.select(.thread(first))
         await expect("an archived thread is listed as archived") { store.archivedThreads.map(\.id) == [first] }
         await shoot("10-done")
         await shootScreen("10-screen-light")
