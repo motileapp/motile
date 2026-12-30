@@ -136,6 +136,9 @@ class RowView: FlippedView {
     /// In a chat, the part of a message's bubble the row is, drawn around what it shows.
     private(set) var chatBubble: ChatBubble?
     private var chrome: BubbleChrome?
+    /// Where the message's bubble is in the row, or the part of it the row is.
+    var bubbleFrame: CGRect? { chatBubble == nil ? nil : chatBubbleFrame }
+    private var chatBubbleFrame = CGRect.zero
     /// In a chat it is right under the time or a line, which keeps the room above it.
     private(set) var underLine = false
     private(set) var inFold = false
@@ -185,6 +188,7 @@ class RowView: FlippedView {
         let height = top + layout(width: inner) + bubble.bottom(oneLine: oneLine) + stampBelow(bubble)
         let row = CGRect(x: -padding, y: -top, width: width, height: height)
         let box = CGRect(x: -padding, y: bubble.above - top, width: inner + padding * 2, height: height - bubble.above)
+        chatBubbleFrame = box
         chrome?.layout(bubble, box: box, row: row, oneLine: oneLine)
         return height
     }
@@ -633,6 +637,8 @@ final class UserRowView: RowView {
     private var avatar = MessageAvatar.none
     private var sender = MessageSender(json: [:])
     private var pending = false
+
+    override var bubbleFrame: CGRect? { bubble.frame }
 
     override var showsMeta: Bool {
         didSet { meta.shown = showsMeta }

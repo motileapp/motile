@@ -168,6 +168,7 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                 Box(
                     Modifier.fillMaxSize()
                         .reach(if (bubble.joinsAbove) radius + 1.dp else 0.dp, if (bubble.joinsBelow) radius + 1.dp else 0.dp)
+                        .bubbleLight(radius)
                         .border(ChatBubbleView.outline, palette.border, RoundedCornerShape(radius)),
                 )
             }
