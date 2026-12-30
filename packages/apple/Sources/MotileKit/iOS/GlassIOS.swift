@@ -110,12 +110,16 @@ extension View {
     /// A search field at the bottom of the page on the client's glass, as the sidebar's, in place
     /// of the system's, which can't be tinted. `submit` is what return does in it.
     /// `focusAsked` gives the field the keys when it turns true, and turns back. `button` stands
-    /// beside the field. A field that `asks` takes a question rather than a search.
+    /// beside the field. A field that `asks` takes a question rather than a search. `readiesKeyboard`
+    /// is for a page that leads to ones that focus theirs on appearing.
     func bottomSearch(
-        text: Binding<String>, prompt: String, focusesOnAppear: Bool = false, focusAsked: Binding<Bool> = .constant(false),
+        text: Binding<String>, prompt: String, focusesOnAppear: Bool = false, readiesKeyboard: Bool = false, focusAsked: Binding<Bool> = .constant(false),
         button: BottomSearchButton? = nil, asks: Bool = false, submit: @escaping () -> Void = {}
     ) -> some View {
-        modifier(BottomSearch(text: text, prompt: prompt, focusesOnAppear: focusesOnAppear, focusAsked: focusAsked, button: button, asks: asks, submit: submit))
+        modifier(BottomSearch(
+            text: text, prompt: prompt, focusesOnAppear: focusesOnAppear, readiesKeyboard: readiesKeyboard, focusAsked: focusAsked,
+            button: button, asks: asks, submit: submit
+        ))
     }
 }
 
@@ -133,6 +137,7 @@ private struct BottomSearch: ViewModifier {
     @Binding var text: String
     let prompt: String
     let focusesOnAppear: Bool
+    let readiesKeyboard: Bool
     @Binding var focusAsked: Bool
     let button: BottomSearchButton?
     let asks: Bool
@@ -143,7 +148,10 @@ private struct BottomSearch: ViewModifier {
         content
             .safeAreaInset(edge: .bottom) {
                 HStack(spacing: 8) {
-                    SearchField(text: $text, prompt: prompt, capsule: true, icon: asks ? .sparkles : .search, focus: $focused)
+                    SearchField(
+                        text: $text, prompt: prompt, capsule: true, icon: asks ? .sparkles : .search,
+                        iconColor: asks ? .themeMutedForeground : nil, focus: $focused
+                    )
                         .onReturn(submit)
                         .submitLabel(asks ? .send : .search)
                         .padding(.leading, 6)
@@ -155,9 +163,16 @@ private struct BottomSearch: ViewModifier {
                 .padding(.horizontal, sidebarEdge)
                 .padding(.vertical, 8)
             }
-            .task {
-                guard focusesOnAppear else { return }
-                focused = true
+            .background {
+                if focusesOnAppear {
+                    Landed {
+                        let typed = KeyboardLift.takeTyped()
+                        if !typed.isEmpty { text += typed }
+                        focused = true
+                    }
+                } else if readiesKeyboard {
+                    Landed(action: KeyboardLift.load)
+                }
             }
             .onChange(of: focusAsked, initial: true) {
                 guard focusAsked else { return }
@@ -182,6 +197,111 @@ private struct BottomSearch: ViewModifier {
         .glassButton(in: Circle(), primary: primary)
         .disabled(button.disabled)
         .accessibilityLabel(button.label)
+    }
+}
+
+/// Raises the keyboard for a page that is about to be pushed. During a push the system brings it in
+/// from the side, and loading it stalls the slide, so it sets out just before, held by a field of
+/// its own until the page's takes over.
+@MainActor
+enum KeyboardLift {
+    private static var loaded = false
+    private static var wait: SetOut?
+    private static weak var held: UITextField?
+
+    /// Loads the keyboard before it is needed, once, unless something has the keys: the first time
+    /// takes the system longest.
+    static func load() {
+        guard !loaded, Platform.firstResponder == nil, let field = standIn(asks: false) else { return }
+        loaded = true
+        UIView.performWithoutAnimation {
+            field.becomeFirstResponder()
+            field.resignFirstResponder()
+        }
+    }
+
+    /// Runs `push` as soon as the keyboard is on its way.
+    static func raise(asks: Bool, push: @escaping () -> Void) {
+        guard wait == nil else { return }
+        let isUp = Platform.firstResponder != nil
+        guard let field = standIn(asks: asks) else { return push() }
+        loaded = true
+        held = field
+        wait = isUp ? nil : SetOut {
+            wait = nil
+            push()
+        }
+        field.becomeFirstResponder()
+        if isUp { push() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak field] in field?.resignFirstResponder() }
+    }
+
+    /// What was typed before the page's field took over.
+    static func takeTyped() -> String {
+        defer { held?.text = nil }
+        return held?.text ?? ""
+    }
+
+    private static func standIn(asks: Bool) -> UITextField? {
+        guard let window = UIApplication.shared.connectedScenes.lazy.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return nil }
+        let field = UITextField()
+        field.returnKeyType = asks ? .send : .search
+        field.autocapitalizationType = asks ? .sentences : .none
+        field.autocorrectionType = asks ? .default : .no
+        field.addAction(UIAction { [weak field] _ in field?.removeFromSuperview() }, for: .editingDidEnd)
+        window.addSubview(field)
+        return field
+    }
+
+    /// Acts on the frame after the keyboard set out. With real keys none comes, so it doesn't wait for long.
+    private final class SetOut {
+        private let action: () -> Void
+        private let start = CACurrentMediaTime()
+        private var link: CADisplayLink?
+        private var notice: NSObjectProtocol?
+        private var isComing = false
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+            notice = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.isComing = true
+            }
+            link = CADisplayLink(target: self, selector: #selector(tick))
+            link?.add(to: .main, forMode: .common)
+        }
+
+        @objc private func tick() {
+            guard isComing || CACurrentMediaTime() - start > 0.2 else { return }
+            link?.invalidate()
+            if let notice { NotificationCenter.default.removeObserver(notice) }
+            action()
+        }
+    }
+}
+
+/// Acts once the page it is in has landed: a field that takes the keys any sooner stalls the page's slide.
+private struct Landed: UIViewControllerRepresentable {
+    let action: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller(action: action) }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIViewController {
+        private var action: (() -> Void)?
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            action?()
+            action = nil
+        }
     }
 }
 

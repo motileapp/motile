@@ -41,8 +41,8 @@ enum class RevealLight {
 
     companion object {
         const val GROWS = 200
-        const val HOLDS = 1_600
         const val FADES = 800
+        const val HOLDS = LIT_FOR.toInt() - FADES
         const val SHOWN_FOR = (GROWS + HOLDS + FADES).toLong()
 
         fun of(raw: String?): RevealLight? = entries.firstOrNull { it.name.lowercase() == raw }

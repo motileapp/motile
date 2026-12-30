@@ -72,6 +72,7 @@ fun InputField(
     onTextChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     icon: Symbol? = null,
+    iconColor: Color? = null,
     variant: InputVariant = InputVariant.Filled,
     size: ControlSize = ControlSize.Regular,
     clearable: Boolean = false,
@@ -126,7 +127,7 @@ fun InputField(
         horizontalArrangement = Arrangement.spacedBy(size.gap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) Icon(icon, size.smallSymbol, color = if (bare) palette.foreground else palette.mutedStrongerForeground)
+        if (icon != null) Icon(icon, size.smallSymbol, color = iconColor ?: if (bare) palette.foreground else palette.mutedStrongerForeground)
         val style = fieldStyle(size, monospaced, palette.foreground)
         BasicTextField(
             value = value,

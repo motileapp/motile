@@ -47,7 +47,7 @@ enum RevealLight: Equatable {
     case media(String)
 
     /// How long the outline and the edge stay lit before they fade, and how long they fade for.
-    static let hold: TimeInterval = 1.6
+    static let hold = FindState.litFor - fade
     static let fade: TimeInterval = 0.8
 
     init?(_ lit: String?, media: String?) {
@@ -91,7 +91,7 @@ final class FindState {
     /// Counts each lighting and closing, so that a fade only ends the lighting it was set for.
     fileprivate var lit = 0
 
-    /// How long what the sidebar's search found stays lit in the thread it opened.
+    /// How long what a search, a chip or a link opened stays lit.
     static let litFor: TimeInterval = 4
 
     /// "3/41", or "0/0" when nothing matches.

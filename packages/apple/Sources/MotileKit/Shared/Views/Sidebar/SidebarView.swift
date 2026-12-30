@@ -480,12 +480,13 @@ struct SearchField: View {
     /// reaches its trailing end.
     var capsule = false
     var icon = Symbol.search
+    var iconColor: Color?
     var focus: FocusState<Bool>.Binding?
 
     var body: some View {
         InputField(
-            prompt, text: $text, icon: icon, variant: capsule ? .capsule : .filled, size: Platform.scale > 1 ? .large : .regular, clearable: true,
-            focus: focus
+            prompt, text: $text, icon: icon, iconColor: iconColor, variant: capsule ? .capsule : .filled,
+            size: Platform.scale > 1 ? .large : .regular, clearable: true, focus: focus
         )
     }
 }

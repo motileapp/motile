@@ -23,6 +23,7 @@ use super::rows::{self, META_FADE, RowContext};
 use super::selection_bar::{Release, WithSelectionBar};
 use super::sender::AVATAR_FACE;
 use crate::store::Store;
+use crate::store::find::LIT_FOR;
 use crate::store::gallery::Finding;
 use crate::store::highlights::HighlightChange;
 use crate::theme::{self, ControlSize, Radius, colors};
@@ -1624,7 +1625,7 @@ struct Reveal {
 
 /// How long what a reveal lights holds, the outline of a reply its chip brought into sight or the
 /// ring around a picture Show in Chat did, then how long it fades.
-pub const LIGHT_HOLD: Duration = Duration::from_millis(1600);
+pub const LIGHT_HOLD: Duration = LIT_FOR.saturating_sub(LIGHT_FADE);
 pub const LIGHT_FADE: Duration = Duration::from_millis(800);
 /// How long the ring around a picture Show in Chat lit takes to grow before it holds.
 pub const RING_GROW: Duration = Duration::from_millis(200);

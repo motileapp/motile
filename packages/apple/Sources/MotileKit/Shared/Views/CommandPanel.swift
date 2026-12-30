@@ -14,6 +14,10 @@ struct CommandPanel: View {
     private let inStack: Bool
     @State private var next: PanelPage?
     @State private var pages: [PanelPage]
+    /// What each page under the last one showed when the next was pushed over it.
+    @State private var under: [ShownPage] = []
+    /// The page left last, which still shows as it slides away.
+    @State private var gone: (page: PanelPage, shown: ShownPage)?
     @State private var query = ""
     @State private var highlighted = Highlight()
     /// Whether the keys have moved the highlight. A finger picks without one.
@@ -155,9 +159,7 @@ struct CommandPanel: View {
             Array(pages.dropFirst())
         } set: { path in
             guard path.count < pages.count - 1 else { return }
-            let left = page
-            pages = [pages[0]] + path
-            arrive(from: left)
+            leave(for: [pages[0]] + path)
         }
     }
 
@@ -174,7 +176,7 @@ struct CommandPanel: View {
             .background(Color.themeBackground.ignoresSafeArea())
             .navigationTitle(title(page))
             .navigationBarTitleDisplayMode(.inline)
-            .bottomSearch(text: typing, prompt: prompt(page), focusesOnAppear: page.isTyped, button: searchButton(page), asks: asks(page), submit: submit)
+            .bottomSearch(text: kept(page).map { .constant($0.query) } ?? typing, prompt: prompt(page), focusesOnAppear: page.isTyped, readiesKeyboard: ranks(page), button: searchButton(page), asks: asks(page), submit: submit)
             .textInputAutocapitalization(asks(page) ? .sentences : .never)
             .autocorrectionDisabled(!asks(page))
             .toolbar {
@@ -337,7 +339,8 @@ struct CommandPanel: View {
     }
 
     private func results(_ page: PanelPage) -> some View {
-        let sections = self.sections(page)
+        let shown = kept(page) ?? now(page)
+        let sections = shown.sections
         let rows = sections.flatMap(\.items).count
         let refused = notice(page)
         #if os(macOS)
@@ -349,9 +352,9 @@ struct CommandPanel: View {
         return ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if asks(page), let asked {
-                        question(asked)
-                        progress
+                    if asks(page), let asked = shown.asked {
+                        question(asked, of: shown)
+                        progress(of: shown)
                     }
                     if rows == 0, !asks(page) {
                         EmptyNote(emptyText(page))
@@ -390,7 +393,7 @@ struct CommandPanel: View {
                             .padding(.vertical, 12)
                     }
                     #endif
-                    if asks(page), let answer, answer.phase == .done, let note = answer.note {
+                    if asks(page), let answer = shown.answer, answer.phase == .done, let note = answer.note {
                         Text(note)
                             .font(.ui(.xs))
                             .foregroundStyle(Color.themeMutedForeground)
@@ -455,7 +458,7 @@ struct CommandPanel: View {
         case .folder: browseError ?? "No folders found"
         case .icon: browseError ?? "No images found"
         case .github(let id): store.repoErrors[id] ?? "No repository found"
-        case .commands: query.trimmingCharacters(in: .whitespaces).hasPrefix(">") ? "No matching commands." : "No matching commands, projects or threads."
+        case .commands: "No matching commands."
         case .files where store.fileSearchTarget == nil, .contents where store.fileSearchTarget == nil: "Open a thread to search its files."
         case .files: browseError ?? (query.isEmpty ? "No files found." : "No matching files.")
         case .contents: query.isEmpty ? "Type to search across your project." : browseError ?? "No results found."
@@ -464,8 +467,8 @@ struct CommandPanel: View {
     }
 
     /// The question asked last and how it went, on a line over what was found for it.
-    private func question(_ asked: String) -> some View {
-        let state = asking ? "Answering" : answer?.phase == .failed ? "Couldn't answer" : "Answered"
+    private func question(_ asked: String, of shown: ShownPage) -> some View {
+        let state = shown.asking ? "Answering" : shown.answer?.phase == .failed ? "Couldn't answer" : "Answered"
         let label = Text("\(state): ").foregroundStyle(Color.themeMutedStrongerForeground)
         return Text("\(label)\(asked)")
             .font(.ui(.sm))
@@ -477,17 +480,20 @@ struct CommandPanel: View {
             .padding(.bottom, 6)
     }
 
-    /// What is being done for the answer and for how long, or why there is none. It is where and as
+    /// How long the answer takes, or why there is none. It is where and as
     /// large as the title of the first section, which takes its place without moving anything.
-    @ViewBuilder private var progress: some View {
-        if waitsForRows {
+    @ViewBuilder private func progress(of shown: ShownPage) -> some View {
+        if shown.waitsForRows {
             TimelineView(.periodic(from: Time.nextSecond, by: 1)) { context in
-                ShimmerText(text: "\(answer?.status ?? "Thinking") for \(Time.elapsed(since: askedAt, now: context.date.timeIntervalSince1970))", font: .ui(.xs, weight: .medium))
+                ShimmerText(
+                    text: "Thinking for \(Time.elapsed(since: askedAt, now: context.date.timeIntervalSince1970))", font: .ui(.xs, weight: .medium),
+                    color: .themeMutedStrongerForeground, bright: .themeEmphasizedForeground
+                )
             }
             .padding(.horizontal, PanelRow.edge)
             .padding(.top, 10)
             .padding(.bottom, 4)
-        } else if let answer, answer.phase == .failed {
+        } else if let answer = shown.answer, answer.phase == .failed {
             Text(answer.note ?? "That didn't work.")
                 .font(.ui(.xs, weight: .medium))
                 .foregroundStyle(Color.themeDestructive)
@@ -554,6 +560,17 @@ struct CommandPanel: View {
     #endif
 
     // MARK: What is offered
+
+    private func now(_ page: PanelPage) -> ShownPage {
+        ShownPage(query: query, ranked: ranked, asked: asked, answer: answer, sections: sections(page))
+    }
+
+    /// What a page that isn't the last showed, under another or sliding away.
+    private func kept(_ page: PanelPage) -> ShownPage? {
+        guard page != self.page else { return nil }
+        if let place = pages.dropLast().lastIndex(of: page), under.indices.contains(place) { return under[place] }
+        return gone?.page == page ? gone?.shown : nil
+    }
 
     private func sections(_ page: PanelPage) -> [PanelSection] {
         var sections: [PanelSection]
@@ -1013,13 +1030,17 @@ struct CommandPanel: View {
         guard var item = found?.item, let chatID = found?.chatID else { return nil }
         guard let message = row.message else { return item }
         let searched = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        item.detailFound = [FoundPart(text: message.byUser ? "You: " : "Agent: ")] + message.parts.map { FoundPart(text: $0.text, matched: $0.matched) }
+        let speaker = message.byUser ? "You: " : "Agent: "
+        let parts = message.parts.map { FoundPart(text: $0.text, matched: $0.matched) }
+        item.detailFound = [FoundPart(text: speaker)] + parts
         item.message = true
         if let passage = message.passage {
-            if passage == .highlight { item.detailFound?.removeFirst() }
+            item.detailFound = parts
             let thread = row.kind == .thread ? store.anyThread(row.id) : nil
             let project = thread.map { store.project($0.projectID)?.name ?? CoreBridge.pathName($0.cwd) }
-            item.passageOf = PanelItem.Source(icon: item.icon, words: [project, item.title].compactMap { $0 })
+            item.passageOf = PanelItem.Source(
+                icon: item.icon, words: [project, item.title].compactMap { $0 }, speaker: passage == .highlight ? "" : speaker
+            )
             item.icon =
                 switch passage {
                 case .message: .symbol(.messageSquareText)
@@ -1106,7 +1127,7 @@ struct CommandPanel: View {
         })
     }
 
-    private var asking: Bool { asked != nil && answer?.running ?? true }
+    private var asking: Bool { ShownPage.asking(asked, answer) }
 
     /// Nothing is found yet, so there is no row to move to or open.
     private var waitsForRows: Bool { asks(page) && asking && answer?.sections.isEmpty ?? true }
@@ -1153,11 +1174,10 @@ struct CommandPanel: View {
 
     /// A row that asks AI, under a search that found nothing or reads like a question.
     private func askSection(after found: [PanelSection]) -> [PanelSection] {
-        guard !typed.isEmpty, !typed.hasPrefix(">"), let ranked, ranked.query == query else { return [] }
-        let empty = found.isEmpty && !ranked.searching
-        guard empty || typed.split(whereSeparator: \.isWhitespace).count > 2 else { return [] }
+        guard !typed.isEmpty, !typed.hasPrefix(">") else { return [] }
+        guard found.isEmpty || typed.split(whereSeparator: \.isWhitespace).count > 2 else { return [] }
         let item = PanelItem(id: "ask-typed", title: "Ask AI", detail: "“\(typed)”", icon: .symbol(.sparkles), keepsOpen: true) { openAsk() }
-        return [PanelSection(title: empty ? "Nothing Found" : "Ask", items: [item])]
+        return [PanelSection(title: "Ask", items: [item])]
     }
 
     private static let examples = [
@@ -1167,7 +1187,7 @@ struct CommandPanel: View {
     private var askSections: [PanelSection] {
         guard let asked else {
             let examples = Self.examples.map { example in
-                PanelItem(id: example, title: example, detail: "", icon: .symbol(.sparkles), keepsOpen: true) { ask(example) }
+                PanelItem(id: example, title: example, detail: "", icon: nil, keepsOpen: true) { ask(example) }
             }
             return [PanelSection(title: "Try Asking", items: examples)]
         }
@@ -1490,7 +1510,17 @@ struct CommandPanel: View {
     // MARK: Acting
 
     private func open(_ page: PanelPage) {
+        #if os(iOS)
+        guard page.isTyped else { return push(page) }
+        KeyboardLift.raise(asks: asks(page)) { push(page) }
+        #else
+        push(page)
+        #endif
+    }
+
+    private func push(_ page: PanelPage) {
         guard !inStack else { return next = page }
+        under.append(now(self.page))
         pages.append(page)
         arrive()
     }
@@ -1502,7 +1532,17 @@ struct CommandPanel: View {
 
     private func back() {
         guard pages.count > 1 else { return }
-        arrive(from: pages.removeLast())
+        leave(for: pages.dropLast())
+    }
+
+    /// Goes back to the last of `path`, which shows what it did when it was left.
+    private func leave(for path: [PanelPage]) {
+        let left = page
+        gone = (left, now(left))
+        let back = under.indices.contains(path.count - 1) ? under[path.count - 1] : nil
+        under = Array(under.prefix(path.count - 1))
+        pages = path
+        arrive(from: left, to: back)
     }
 
     /// Moves between the repositories and what GitHub still needs as the server's answer changes.
@@ -1516,10 +1556,12 @@ struct CommandPanel: View {
     }
 
     /// Starts the page anew. Back `from` Ask AI, the search it was opened with is there again.
-    private func arrive(from left: PanelPage? = nil) {
+    private func arrive(from left: PanelPage? = nil, to back: ShownPage? = nil) {
         stopAsking()
         if !inStack { store.panelShows = page }
-        ranked = nil
+        var search = ""
+        if case .ask(let question) = left { search = question }
+        ranked = back?.query == search ? back?.ranked : nil
         highlighted.key(startIndex(page))
         store.clearPanelNotice()
         copied = false
@@ -1530,8 +1572,7 @@ struct CommandPanel: View {
         options = ContentOptions()
         browseError = nil
         (asked, answer) = (nil, nil)
-        query = ""
-        if case .ask(let question) = left { query = question }
+        query = search
         switch page {
         case .ask(let question): ask(question)
         case .folder: query = "~/"
@@ -1692,6 +1733,20 @@ private extension PanelPage {
     }
 }
 
+/// What a page shows: what is typed, what the core ranked, the question asked and the rows.
+private struct ShownPage {
+    let query: String
+    let ranked: PanelRanking?
+    let asked: String?
+    let answer: PanelAnswer?
+    let sections: [PanelSection]
+
+    var asking: Bool { Self.asking(asked, answer) }
+    var waitsForRows: Bool { asking && answer?.sections.isEmpty ?? true }
+
+    static func asking(_ asked: String?, _ answer: PanelAnswer?) -> Bool { asked != nil && answer?.running ?? true }
+}
+
 private struct PanelSection: Identifiable {
     let title: String
     let items: [PanelItem]
@@ -1727,8 +1782,10 @@ private struct PanelItem: Identifiable {
     }
 
     struct Source {
-        let icon: Icon
+        let icon: Icon?
         let words: [String]
+        /// Who wrote it, before its words.
+        let speaker: String
     }
 
     var id: String
@@ -1750,7 +1807,7 @@ private struct PanelItem: Identifiable {
     var pickID: String?
     /// The detail follows the title on its line.
     var oneLine = false
-    var icon: Icon
+    var icon: Icon?
     /// The digit that runs it with ⌘.
     var shortcut: Int?
     /// The keys of the command it runs, as the shortcuts have them.
@@ -1785,7 +1842,7 @@ private struct PanelItem: Identifiable {
     }
 
     init(
-        id: String, title: String, detail: String, icon: Icon, shortcut: Int? = nil, keepsOpen: Bool = false, look: Look = .row,
+        id: String, title: String, detail: String, icon: Icon?, shortcut: Int? = nil, keepsOpen: Bool = false, look: Look = .row,
         action: @escaping () -> Void = {}
     ) {
         self.id = id
@@ -1888,8 +1945,10 @@ private struct PanelRow: View {
 
     private var row: some View {
         HStack(alignment: wraps ? .top : .center, spacing: Self.iconGap) {
-            icon(item.icon, size: Self.iconSize)
-                .frame(width: PlatformImage.symbolSide(Self.iconSize), height: PlatformImage.symbolSide(Self.iconSize))
+            if let icon = item.icon {
+                self.icon(icon, size: Self.iconSize)
+                    .frame(width: PlatformImage.symbolSide(Self.iconSize), height: PlatformImage.symbolSide(Self.iconSize))
+            }
             VStack(alignment: .leading, spacing: wraps ? 4 : 2) {
                 if let source = item.passageOf {
                     passage(of: source)
@@ -1945,13 +2004,14 @@ private struct PanelRow: View {
 
     /// The words, then where they are.
     @ViewBuilder private func passage(of source: PanelItem.Source) -> some View {
-        Text(Self.setOff(item.detailFound ?? [], size: .md))
+        let speaker = Text(source.speaker).foregroundStyle(Color.themeMutedForeground)
+        Text("\(speaker)\(Text(Self.setOff(item.detailFound ?? [], size: .md)))")
             .font(.ui(.md))
             .foregroundStyle(Color.themeForeground)
             .lineLimit(Self.foundLines)
             .fixedSize(horizontal: false, vertical: true)
         HStack(spacing: Self.dotGap) {
-            icon(source.icon, size: .xs)
+            if let icon = source.icon { self.icon(icon, size: .xs) }
             dotted(source.words)
         }
     }
@@ -2049,7 +2109,7 @@ private struct PanelRow: View {
                 .frame(width: PlatformImage.symbolSide(size), height: PlatformImage.symbolSide(size))
         case .symbol(let name):
             Image(name, size: size)
-                .foregroundStyle(item.passageOf == nil ? Color.themeMutedForeground : Color.themeForeground)
+                .foregroundStyle(Color.themeMutedForeground)
         case .project(let project):
             ProjectIcon(project: project, size: size)
         case .image(let image, let project):
