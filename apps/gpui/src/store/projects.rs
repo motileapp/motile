@@ -412,6 +412,25 @@ impl Store {
         });
     }
 
+    /// Has the server name its branches its own way again.
+    pub fn reset_branch_names(&mut self, server_id: &str) {
+        self.ask(Command::ResetBranchNames { server_id: server_id.to_string() }, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+
+    /// Has the server end the names of the branches it makes with random characters.
+    pub fn set_random_branch_suffix(&mut self, enabled: bool, server: &Server) {
+        let command = Command::SetRandomBranchSuffix { server_id: server.id.clone(), enabled };
+        self.ask(command, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+
     /// Sets the shell script that runs in every new worktree of the project, or takes it away.
     pub fn set_setup(&mut self, project: &Project, script: String) {
         let script = (!script.trim().is_empty()).then_some(script);

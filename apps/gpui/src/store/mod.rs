@@ -332,7 +332,9 @@ pub struct MediaStorage {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum UndoKind {
-    Archive,
+    Archive {
+        was_open: bool,
+    },
     Snooze,
     /// Bots or group chats put to rest, by their chats.
     Rest,

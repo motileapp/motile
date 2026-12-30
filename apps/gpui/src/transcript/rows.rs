@@ -24,7 +24,7 @@ use super::model::{AboveGoal, RowModel};
 use super::prose::{self, CodeBox, ParaStyle, ProseBlock, TableCell, TextPara};
 use super::sender::{BotAvatar, SenderAvatar, agent_of};
 use super::tool_parts::{PartContext, tool_part};
-use super::view::{LitMedia, TranscriptView};
+use super::view::{LitMedia, TranscriptView, bubble_outline};
 use crate::models::{AttachedFile, ShownIn, duration, elapsed};
 use crate::panel::state::PanelTab;
 use crate::store::Store;
@@ -121,6 +121,8 @@ pub struct RowContext {
     pub in_bubble: bool,
     /// The image or the video Show in Chat lit, whose ring grows, holds, then shrinks away.
     pub lit_media: Option<LitMedia>,
+    /// The message whose bubble a reply's chip outlined, by its item, and since when.
+    pub lit_bubble: Option<(String, Instant)>,
 }
 
 /// What a part of an open tool row is known by among the opened rows.
@@ -893,6 +895,18 @@ fn bubble_of(model: &RowModel) -> Option<&Bubble> {
     model.row.bubble.as_ref()
 }
 
+/// Whether the row is a message's bubble, or a part of one.
+pub(super) fn is_bubble(model: &RowModel) -> bool {
+    matches!(model.row.kind, RowKind::User { .. }) || bubble_of(model).is_some()
+}
+
+/// The outline on the edge of the row's bubble while a reply's chip has it lit.
+fn bubble_light(model: &RowModel, ctx: &RowContext, cx: &App) -> Option<AnyElement> {
+    let (_, at) = ctx.lit_bubble.as_ref().filter(|(item, _)| *item == model.row.item)?;
+    let (above, below) = bubble_of(model).map_or((false, false), |bubble| (bubble.joins_above, bubble.joins_below));
+    Some(bubble_outline(px(BUBBLE_RADIUS), !above, !below, &model.row.id, *at, cx))
+}
+
 /// The room a part of a chat's message keeps above its bubble: a little within a run of one
 /// speaker's or under its work, more where another speaker's run starts, and none inside the bubble
 /// or under a line, which keeps its own room.
@@ -1028,7 +1042,8 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
                 .flex_col()
                 .children(name)
                 .child(content)
-                .children(stamp.map(|stamp| stamp.element(chat_ink_padding(one_line), cx))),
+                .children(stamp.map(|stamp| stamp.element(chat_ink_padding(one_line), cx)))
+                .children(bubble_light(model, ctx, cx)),
         )
         .into_any_element()
 }
@@ -1904,6 +1919,7 @@ fn user_row(
                         .pb(px(bottom))
                         .bg(c.bubble)
                         .rounded(px(BUBBLE_RADIUS))
+                        .children(bubble_light(model, ctx, cx))
                         .when(dimmed, |bubble| bubble.opacity(0.6)),
                 ),
         )
@@ -2120,9 +2136,6 @@ fn queued_row(
 /// The room a row keeps above and below what it shows, apart from other rows: a prose row's around
 /// its text, a code row's around its box.
 pub fn content_insets(model: &RowModel, ctx: &RowContext, cx: &App) -> (f32, f32) {
-    if let Some(bubble) = bubble_of(model) {
-        return (bubble_above(bubble, model.row.under_line), 0.);
-    }
     match &model.row.kind {
         RowKind::Prose { .. } => {
             let ends_in_code =
@@ -3827,6 +3840,7 @@ mod tests {
                 found: Rc::default(),
                 in_bubble: false,
                 lit_media: None,
+                lit_bubble: None,
             };
             let row = render_row(&self.row, &ctx, window, cx);
             let c = colors(cx);

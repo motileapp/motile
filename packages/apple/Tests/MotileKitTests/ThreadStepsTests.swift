@@ -109,6 +109,28 @@ final class ThreadStepsTests: XCTestCase {
         XCTAssertEqual(steps("thread.jump.2", 1), ["d"])
     }
 
+    func testArchivingGoesDownToTheWorkingThreadsAndNoFurther() {
+        list([("a", "active"), ("b", "active"), ("c", "working"), ("d", "snoozed"), ("e", "archived")])
+        store.select(.thread("a"))
+        XCTAssertEqual(steps("thread.done", 2), ["b", "c"])
+        XCTAssertEqual(steps("thread.undo", 1), ["b"])
+        list([("a", "active"), ("d", "snoozed"), ("e", "archived")])
+        store.select(.thread("a"))
+        _ = store.perform("thread.done")
+        guard case .draft = store.selection else { return XCTFail("opened \(opened)") }
+    }
+
+    func testArchivingAThreadOpensTheBotBelowIt() {
+        list([("a", "active"), ("b", "working")])
+        let bot: JSON = [
+            "id": "scout", "chat_id": "chat", "server_id": "studio", "name": "Scout", "created_at": 1.0, "section": "working", "running": true,
+            "working_position": 200.0,
+        ]
+        tell(["type": "bots", "server_id": "studio", "bots": [bot]])
+        store.select(.thread("a"))
+        XCTAssertEqual(steps("thread.done", 1), ["chat"])
+    }
+
     func testAStepClosesTheSettingsOverTheThread() {
         list([("a", "active"), ("b", "active")])
         store.select(.thread("a"))

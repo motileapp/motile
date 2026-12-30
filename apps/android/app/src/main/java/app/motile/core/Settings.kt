@@ -68,6 +68,8 @@ fun autoArchiveLabel(days: Int): String = when (days) {
 /** What the log is, said beside the way to it. */
 val logDescription get() = "What Motile did on this ${Platform.device}, such as connecting to your servers. It helps look into a problem."
 
+const val randomBranchSuffixCaption = "Adds 4 characters."
+
 /** What automatically pulling does, said under its switch. */
 const val pullDefaultBranchCaption = "Keeps each project's folder current while it is on its default branch with no changes or commits of its own."
 
@@ -135,7 +137,7 @@ data class SettingsEntry(
             SettingsEntry("text-model", "Model", SettingsSection.TextGeneration, "titles branch names commit messages pull requests writer effort reasoning", about = "Writes titles, commit messages and pull requests"),
             SettingsEntry("dictation-model", "Dictation Cleanup", SettingsSection.TextGeneration, "voice dictate clean up model effort reasoning", about = "Tidies up what you dictate"),
             SettingsEntry("ask-model", "Ask AI", SettingsSection.TextGeneration, "command panel question search find model effort reasoning", about = "Reads your questions"),
-            SettingsEntry("branch-names", "Branch Names", SettingsSection.TextGeneration, "instructions prefix naming", about = "How new branches are named"),
+            SettingsEntry("branch-names", "Branch Names", SettingsSection.TextGeneration, "instructions prefix naming random suffix", about = "How new branches are named"),
             SettingsEntry("integration-linear", "Linear", SettingsSection.Integrations, "issues tracker tab connect", about = "Issues beside your threads"),
             SettingsEntry("integration-ricrac", "Ricrac", SettingsSection.Integrations, "issues tracker tab connect", about = "Issues beside your threads"),
             SettingsEntry("shortcuts", "Keybindings", SettingsSection.Keyboard, "keys keyboard shortcuts hotkeys commands record keybindings.json", about = "Change any keyboard shortcut"),

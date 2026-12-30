@@ -40,8 +40,8 @@ use crate::models::{
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
 use crate::store::integrations::Integration;
 use crate::store::settings::{
-    BOT_ALERTS, NO_BOT_TAKERS_CAPTION, PULL_DEFAULT_BRANCH_CAPTION, RESTORED_BOTS_CAPTION, SettingsSection,
-    THREAD_ALERTS,
+    BOT_ALERTS, NO_BOT_TAKERS_CAPTION, PULL_DEFAULT_BRANCH_CAPTION, RANDOM_BRANCH_SUFFIX_CAPTION,
+    RESTORED_BOTS_CAPTION, SettingsSection, THREAD_ALERTS,
 };
 use crate::store::{PanelPage, Store};
 use crate::theme::{self, Appearance, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
@@ -2261,17 +2261,32 @@ impl BranchInstructions {
 impl Render for BranchInstructions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let changed = self.changed(cx);
-        let unchanged = self.server.branch_instructions == self.server.default_branch_instructions && !changed;
+        let unchanged = self.server.names_branches_by_default() && !changed;
+        let suffix = self.server.random_branch_suffix.map(|on| {
+            let (store, server) = (self.store.clone(), self.server.clone());
+            let switch = Switch::new("random-branch-suffix", on).on_change(move |on, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.set_random_branch_suffix(on, &server);
+                    cx.notify();
+                })
+            });
+            let caption = Some(RANDOM_BRANCH_SUFFIX_CAPTION.to_string());
+            let label = label("Random suffix", caption, None, Cut::Wraps, cx);
+            div().flex().items_center().gap(px(12.)).pl(px(ControlSize::Regular.padding())).child(label).child(switch)
+        });
         div().flex().flex_col().gap(px(6.)).child(TextArea::new(&self.text).surface(Surface::Card)).child(
             div()
                 .flex()
-                .justify_end()
+                .items_center()
+                .mt(px(2.))
+                .children(suffix)
+                .child(div().flex_1())
                 .child(large("branch-reset", "Reset").disabled(unchanged).margin(beside(0., 4.)).on_click(cx.listener(
                     |this, _, window, cx| {
                         let default = this.server.default_branch_instructions.clone();
                         this.text.update(cx, |text, cx| text.set_value(default, window, cx));
                         let id = this.server.id.clone();
-                        this.store.update(cx, |store, _| store.set_branch_instructions(None, &id));
+                        this.store.update(cx, |store, _| store.reset_branch_names(&id));
                     },
                 )))
                 .child(large("branch-save", "Save").primary().disabled(!changed).margin(beside(4., 0.)).on_click(

@@ -798,6 +798,7 @@ impl Server {
             Request::SetBranchInstructions { instructions } => {
                 hub.set_branch_instructions(instructions).map(|_| Message::Ok)
             }
+            Request::SetRandomBranchSuffix { enabled } => hub.set_random_branch_suffix(enabled).map(|_| Message::Ok),
             Request::SetProjectSetup { project_id, script } => {
                 hub.set_project_setup(&project_id, script).await.map(|_| Message::Ok)
             }

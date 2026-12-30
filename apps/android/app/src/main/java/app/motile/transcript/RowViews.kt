@@ -408,7 +408,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
         Column(Modifier.fillMaxWidth().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.End) {
             val shape = RoundedCornerShape(bubbleRadius())
             WithAvatar(user, beside) {
-                Box(Modifier.bubbleWidth(bubbleRoom()).opacity(Opacity.Disabled, on = pending && slowSend(user.at)).clip(shape).background(palette.bubble, shape)) {
+                Box(Modifier.bubbleWidth(bubbleRoom()).opacity(Opacity.Disabled, on = pending && slowSend(user.at)).bubbleLight(bubbleRadius()).clip(shape).background(palette.bubble, shape)) {
                     Column(
                         Modifier
                             .widthIn(min = if (stamp != null && !hasText) stampWidth + Bubble.PADDING.dp * 2 else 0.dp)

@@ -1161,6 +1161,7 @@ impl Render for TranscriptView {
             Some(at) => at.elapsed() < RING_GROW + LIGHT_HOLD + LIGHT_FADE,
             None => lit.since.elapsed() < Finding::GIVE_UP_AFTER,
         });
+        self.outlined = self.outlined.take().filter(|(_, at)| at.elapsed() < LIGHT_HOLD + LIGHT_FADE);
         let ctx = RowContext {
             view: cx.entity().downgrade(),
             store: self.store.clone(),
@@ -1179,9 +1180,12 @@ impl Render for TranscriptView {
             found: model.marks(),
             in_bubble: false,
             lit_media: self.lit_media.clone(),
+            lit_bubble: self.outlined.as_ref().and_then(|(row_id, at)| {
+                let model = &rows[model.row_index(row_id)?];
+                rows::is_bubble(model).then(|| (model.row.item.clone(), *at))
+            }),
         };
-        self.outlined = self.outlined.take().filter(|(_, at)| at.elapsed() < LIGHT_HOLD + LIGHT_FADE);
-        let outline = self.outlined.as_ref().and_then(|(row_id, at)| {
+        let outline = self.outlined.as_ref().filter(|_| ctx.lit_bubble.is_none()).and_then(|(row_id, at)| {
             let (first, last) = model.reply_items(row_id)?;
             Some((first, last, row_id.clone(), *at))
         });
@@ -1624,31 +1628,58 @@ pub const LIGHT_HOLD: Duration = Duration::from_millis(1600);
 pub const LIGHT_FADE: Duration = Duration::from_millis(800);
 /// How long the ring around a picture Show in Chat lit takes to grow before it holds.
 pub const RING_GROW: Duration = Duration::from_millis(200);
-/// How far the outline is from what the reply shows, on every side.
+/// How far the outline is from what a reply without a bubble shows, above and below it, then at its
+/// sides, where it stays off the edge of the composer's box.
 const OUTLINE_REACH: f32 = 8.;
+const OUTLINE_SIDE_REACH: f32 = 12.;
 const OUTLINE_WIDTH: f32 = 1.;
 
 /// A row's part of the outline around a reply its chip brought into sight, from when it was lit:
-/// the sides, with the top on the reply's first row and the bottom on its last, each `OUTLINE_REACH`
-/// from the row's content, which `top` and `bottom` are inset by. It holds, then fades.
+/// the sides, with the top on the reply's first row and the bottom on its last, off
+/// the row's content, which `top` and `bottom` are inset by. It holds, then fades.
 fn reply_outline(top: Option<f32>, bottom: Option<f32>, row_id: &str, at: Instant, cx: &App) -> AnyElement {
-    let c = colors(cx);
+    let place = div()
+        .top(px(top.map_or(0., |inset| inset - OUTLINE_REACH)))
+        .bottom(px(bottom.map_or(0., |inset| inset - OUTLINE_REACH)))
+        .left(px(-OUTLINE_SIDE_REACH))
+        .right(px(-OUTLINE_SIDE_REACH));
+    outline_part(place, px(Radius::LG), top.is_some(), bottom.is_some(), row_id, at, cx)
+}
+
+/// A row's part of the outline on the edge of the bubble of a message its chip brought into sight,
+/// open where the bubble goes on in the rows above or below it.
+pub(super) fn bubble_outline(
+    radius: Pixels,
+    top: bool,
+    bottom: bool,
+    row_id: &str,
+    at: Instant,
+    cx: &App,
+) -> AnyElement {
+    outline_part(div().inset_0(), radius, top, bottom, row_id, at, cx)
+}
+
+fn outline_part(
+    place: Div,
+    radius: Pixels,
+    top: bool,
+    bottom: bool,
+    row_id: &str,
+    at: Instant,
+    cx: &App,
+) -> AnyElement {
     let whole = LIGHT_HOLD + LIGHT_FADE;
     let left = whole.saturating_sub(at.elapsed());
     let start = 1. - left.as_secs_f32() / whole.as_secs_f32();
     let held = LIGHT_HOLD.as_secs_f32() / whole.as_secs_f32();
-    let (radius, edge) = (px(Radius::LG), px(OUTLINE_WIDTH));
-    div()
+    let edge = px(OUTLINE_WIDTH);
+    place
         .absolute()
-        .top(px(top.map_or(0., |inset| inset - OUTLINE_REACH)))
-        .bottom(px(bottom.map_or(0., |inset| inset - OUTLINE_REACH)))
-        .left(px(-OUTLINE_REACH))
-        .right(px(-OUTLINE_REACH))
-        .border_color(c.find_current)
+        .border_color(colors(cx).find_current)
         .border_l(edge)
         .border_r(edge)
-        .when(top.is_some(), |outline| outline.border_t(edge).rounded_t(radius))
-        .when(bottom.is_some(), |outline| outline.border_b(edge).rounded_b(radius))
+        .when(top, |outline| outline.border_t(edge).rounded_t(radius))
+        .when(bottom, |outline| outline.border_b(edge).rounded_b(radius))
         .with_animation(
             SharedString::from(format!("outline-{row_id}-{at:?}")),
             Animation::new(left.max(Duration::from_millis(1))),

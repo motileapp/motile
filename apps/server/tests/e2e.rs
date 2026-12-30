@@ -5007,6 +5007,9 @@ async fn changes_are_committed_pushed_and_opened_as_a_pull_request() {
     // the branch and writes the commit message and the pull request.
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     next(&mut list).await;
+    let plain = Request::SetRandomBranchSuffix { enabled: false };
+    assert_eq!(connection.request(&plain).await.unwrap(), Message::Ok);
+    server_until(&mut list, "it says so", |server| server.branch_instructions.random_suffix == Some(false)).await;
     let whole = GitRun { paths: &["greet.py"], new_branch: true, ..run(GitAction::CommitPushPr) };
     let (stages, end) = git_run(&connection, &project.id, whole).await;
     use GitStage::{Commit, Message as Written, Pull, PullRequest, PullRequestText, Push};
@@ -6137,13 +6140,20 @@ async fn a_thread_works_in_a_worktree_of_its_own_on_a_branch_named_for_it() {
     assert_eq!(git_says(&repository, &["status", "--porcelain", "--branch"]), "## main...origin/main [behind 1]");
     assert_eq!(server.branch_instructions.text, instructions.clone().unwrap());
 
-    // The writer named the branch the way the instructions say.
-    let branch = "team/greet-f-string";
+    // The writer named the branch the way the instructions say, and the server ended it with
+    // random characters, as it does until it is told not to.
+    assert_eq!(server.branch_instructions.random_suffix, Some(true));
     let mut worktrees = own(projects)[0].worktrees.clone();
-    while worktrees[0].branch.as_deref() != Some(branch) {
+    let branch = loop {
+        if let Some(branch) = worktrees[0].branch.clone().filter(|name| name.starts_with("team/greet-f-string-")) {
+            break branch;
+        }
         let Message::Projects { projects } = next(&mut list).await else { continue };
         worktrees = own(projects)[0].worktrees.clone();
-    }
+    };
+    let branch = branch.as_str();
+    let suffix = branch.trim_start_matches("team/greet-f-string-");
+    assert!(suffix.len() == 4 && suffix.chars().all(|character| character.is_ascii_hexdigit()), "{branch}");
     assert_eq!((worktrees.len(), worktrees[0].path.as_str()), (1, threads[0].cwd.as_str()));
     assert_eq!(git_says(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]), branch);
     assert_eq!(
@@ -6188,7 +6198,7 @@ async fn a_thread_works_in_a_worktree_of_its_own_on_a_branch_named_for_it() {
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
     assert_eq!(server.branch_instructions.text, server.branch_instructions.default);
-    assert!(server.branch_instructions.default.contains("fix/login-redirect-ae9d"));
+    assert!(server.branch_instructions.default.contains("fix/login-redirect"));
 
     // The worktree goes with its thread, and the branch stays.
     connection.request(&Request::Delete { thread_id }).await.unwrap();

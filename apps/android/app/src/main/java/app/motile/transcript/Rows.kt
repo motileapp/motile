@@ -150,6 +150,8 @@ class RowModel(
     }
 
     val isUser: Boolean get() = kind is Kind.User
+    /** The row is a message's bubble, or a part of one. */
+    val isBubble: Boolean get() = isUser || bubble != null
 
     /** What a message says, as it was written. */
     val messageText: String?

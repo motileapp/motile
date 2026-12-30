@@ -233,7 +233,7 @@ impl Sidebar {
                 .margin(sharing(GAP, count - 1, count))
                 .on_click(move |_, _, cx| {
                     store.update(cx, |store, cx| {
-                        store.set_archived(std::slice::from_ref(&thread_id), true, true, cx);
+                        store.set_archived(std::slice::from_ref(&thread_id), true, cx);
                         cx.notify();
                     })
                 });
@@ -683,7 +683,7 @@ impl Sidebar {
                     if section == Section::Snoozed {
                         store.wake(std::slice::from_ref(&id));
                     } else {
-                        store.set_archived(std::slice::from_ref(&id), false, false, cx);
+                        store.set_archived(std::slice::from_ref(&id), false, cx);
                     }
                     cx.notify();
                 })
@@ -818,7 +818,7 @@ pub fn thread_status(thread: &ThreadInfo, read_only: bool, cx: &App) -> AnyEleme
             .into_any_element();
     }
     if let Some(moved) = thread.moved.as_ref().filter(|moved| moved.to) {
-        return label("Moved".into(), c.muted_stronger_foreground, symbol("arrow-right-left"))
+        return label("Moved".into(), c.process, symbol("arrow-right-left"))
             .id(SharedString::from(format!("moved-{}", thread.id)))
             .tooltip(tooltip(moved.label.clone()))
             .into_any_element();

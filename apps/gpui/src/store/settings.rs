@@ -89,6 +89,8 @@ impl SettingsSection {
     }
 }
 
+pub const RANDOM_BRANCH_SUFFIX_CAPTION: &str = "Adds 4 characters.";
+
 /// What automatically pulling does, said under its switch.
 pub const PULL_DEFAULT_BRANCH_CAPTION: &str =
     "Keeps each project's folder current while it is on its default branch with no changes or commits of its own.";
@@ -345,7 +347,7 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 50] = [
         SettingsSection::TextGeneration,
         "command panel question search find model effort reasoning",
     ),
-    ("branch-names", "Branch Names", SettingsSection::TextGeneration, "instructions prefix naming"),
+    ("branch-names", "Branch Names", SettingsSection::TextGeneration, "instructions prefix naming random suffix"),
     ("integration-linear", "Linear", SettingsSection::Integrations, "issues tracker tab connect"),
     ("integration-ricrac", "Ricrac", SettingsSection::Integrations, "issues tracker tab connect"),
     (

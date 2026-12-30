@@ -106,6 +106,8 @@ pub struct Server {
     /// How the writer there is told to name branches, and what that is until it is changed.
     pub branch_instructions: String,
     pub default_branch_instructions: String,
+    /// It ends the names of the branches it makes with random characters; None from a server too old to.
+    pub random_branch_suffix: Option<bool>,
     /// What the server does with pull requests by itself.
     pub pull_request_settings: PullRequestSettings,
     /// What the server goes on with by itself: threads whose usage limit reset, and threads whose
@@ -241,6 +243,7 @@ impl From<ServerView> for Server {
                 .as_ref()
                 .map(|info| info.branch_instructions.default.clone())
                 .unwrap_or_default(),
+            random_branch_suffix: info.as_ref().and_then(|info| info.branch_instructions.random_suffix),
             pull_request_settings: info.as_ref().map(|info| info.pull_request_settings).unwrap_or_default(),
             continue_settings: info.as_ref().map(|info| info.continue_settings).unwrap_or_default(),
             account_switching: info.as_ref().map(|info| info.account_switching).unwrap_or_default(),
@@ -699,6 +702,11 @@ impl Server {
     /// Whether the server asks its agents for their models when asked to.
     pub fn refreshes_models(&self) -> bool {
         self.protocol_version >= 23
+    }
+
+    /// Whether its branches are named the server's own way: by its instructions, with the random suffix.
+    pub fn names_branches_by_default(&self) -> bool {
+        self.branch_instructions == self.default_branch_instructions && self.random_branch_suffix != Some(false)
     }
 
     /// Whether the server can keep its projects' folders pulled on their default branch.

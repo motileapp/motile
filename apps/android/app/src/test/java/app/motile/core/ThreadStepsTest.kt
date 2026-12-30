@@ -5,6 +5,7 @@ import app.motile.platform.Platform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -90,6 +91,27 @@ class ThreadStepsTest {
         assertEquals(listOf("a"), store.steps("thread.previous", 1))
         store.select(Selection.Thread("c"))
         assertEquals(listOf("d"), store.steps("thread.jump.2", 1))
+    }
+
+    @Test
+    fun archivingGoesDownToTheWorkingThreadsAndNoFurther() {
+        val store = listing("a" to "active", "b" to "active", "c" to "working", "d" to "snoozed", "e" to "archived")
+        assertEquals(listOf("b", "c"), store.steps("thread.done", 2))
+        assertEquals(listOf("b"), store.steps("thread.undo", 1))
+        val last = listing("a" to "active", "d" to "snoozed", "e" to "archived")
+        last.perform("thread.done")
+        assertTrue(last.selection is Selection.Draft)
+    }
+
+    @Test
+    fun archivingAThreadOpensTheBotBelowIt() {
+        val store = listing("a" to "active", "b" to "working")
+        val bot = mapOf(
+            "id" to "scout", "chat_id" to "chat", "server_id" to "studio", "name" to "Scout", "created_at" to 1.0, "section" to "working",
+            "running" to true, "working_position" to 200.0,
+        )
+        store.tell("type" to "bots", "server_id" to "studio", "bots" to listOf(bot))
+        assertEquals(listOf("chat"), store.steps("thread.done", 1))
     }
 
     @Test

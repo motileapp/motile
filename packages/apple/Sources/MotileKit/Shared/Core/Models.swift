@@ -547,6 +547,8 @@ struct Server: Equatable, Identifiable {
     /// How the writer there is told to name branches, and what that is until it is changed.
     let branchInstructions: String
     let defaultBranchInstructions: String
+    /// It ends the names of the branches it makes with random characters; nil from a server too old to.
+    let randomBranchSuffix: Bool?
     /// The agents installed on the server, with their versions.
     let agents: [Agent: String]
     /// Every agent the server knows, installed or not, with its newest release and its update.
@@ -651,6 +653,7 @@ struct Server: Equatable, Identifiable {
         let naming = info?.object("branch_instructions")
         branchInstructions = naming?.string("text") ?? ""
         defaultBranchInstructions = naming?.string("default") ?? ""
+        randomBranchSuffix = naming?["random_suffix"] as? Bool
         agentReleases = (info?.objects("agents") ?? []).compactMap(AgentRelease.init(json:))
         agents = Dictionary(uniqueKeysWithValues: agentReleases.compactMap { release in release.version.map { (release.agent, $0) } })
         let accounts = (info?.objects("agent_accounts") ?? []).map(AgentAccount.init(json:))
@@ -706,6 +709,9 @@ struct Server: Equatable, Identifiable {
 
     /// Whether the server asks its agents for their models when asked to.
     var refreshesModels: Bool { protocolVersion >= 23 }
+
+    /// Whether its branches are named the server's own way: by its instructions, with the random suffix.
+    var namesBranchesByDefault: Bool { branchInstructions == defaultBranchInstructions && randomBranchSuffix != false }
 
     /// Whether the server can keep its projects' folders pulled on their default branch.
     var pullsDefaultBranch: Bool { protocolVersion >= 25 }

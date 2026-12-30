@@ -63,6 +63,8 @@ func autoArchiveLabel(_ days: Int) -> String {
 /// What the log is, said beside the way to it.
 let logDescription = "What Motile did on this \(Platform.device), such as connecting to your servers. It helps look into a problem."
 
+let randomBranchSuffixCaption = "Adds 4 characters."
+
 /// What automatically pulling does, said under its switch.
 let pullDefaultBranchCaption = "Keeps each project's folder current while it is on its default branch with no changes or commits of its own."
 
@@ -135,7 +137,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "text-model", title: "Model", section: .textGeneration, keywords: "titles branch names commit messages pull requests writer effort reasoning", about: "Writes titles, commit messages and pull requests"),
         SettingsEntry(id: "dictation-model", title: "Dictation Cleanup", section: .textGeneration, keywords: "voice dictate clean up model effort reasoning", about: "Tidies up what you dictate"),
         SettingsEntry(id: "ask-model", title: "Ask AI", section: .textGeneration, keywords: "command panel question search find model effort reasoning", about: "Reads your questions"),
-        SettingsEntry(id: "branch-names", title: "Branch Names", section: .textGeneration, keywords: "instructions prefix naming", about: "How new branches are named"),
+        SettingsEntry(id: "branch-names", title: "Branch Names", section: .textGeneration, keywords: "instructions prefix naming random suffix", about: "How new branches are named"),
         SettingsEntry(id: "integration-linear", title: "Linear", section: .integrations, keywords: "issues tracker tab connect", about: "Issues beside your threads"),
         SettingsEntry(id: "integration-ricrac", title: "Ricrac", section: .integrations, keywords: "issues tracker tab connect", about: "Issues beside your threads"),
         SettingsEntry(id: "shortcuts", title: "Keybindings", section: .keyboard, keywords: "keys keyboard shortcuts hotkeys commands record keybindings.json", about: "Change any keyboard shortcut"),

@@ -330,7 +330,7 @@ fun SidebarScreen(underThread: Boolean) {
             }
             return
         }
-        store.setArchived(listOf(thread.id), true, fromSidebar = true)
+        store.setArchived(listOf(thread.id), true)
     }
 
     val palette = Theme.colors

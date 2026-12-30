@@ -194,7 +194,7 @@ fun MenuBuilder.threadMenu(store: AppStore, thread: ThreadInfo, rename: (ThreadI
     if (thread.isArchived) {
         item("Unarchive") { store.setArchived(listOf(thread.id), false) }
     } else {
-        item("Archive", disabled = thread.unfinished) { store.setArchived(listOf(thread.id), true, fromSidebar = true) }
+        item("Archive", disabled = thread.unfinished) { store.setArchived(listOf(thread.id), true) }
     }
     when {
         thread.section == ThreadSection.Snoozed -> item("Wake") { store.wake(listOf(thread.id)) }
@@ -607,7 +607,7 @@ fun ThreadStatus(thread: ThreadInfo, readOnly: Boolean = false) {
             StatusLabel(asking.word, palette.warning, described) { Icon(asking.symbol, statusSymbol) }
         }
         thread.moving?.underWay == true -> StatusLabel("Moving", palette.process) { Spinner(statusSymbol) }
-        thread.moved?.to == true -> StatusLabel("Moved", palette.mutedStrongerForeground, Modifier.semantics { contentDescription = thread.moved.label }) {
+        thread.moved?.to == true -> StatusLabel("Moved", palette.process, Modifier.semantics { contentDescription = thread.moved.label }) {
             Icon(Symbol.ArrowRightLeft, statusSymbol)
         }
         thread.waitsOnAgents -> Row(

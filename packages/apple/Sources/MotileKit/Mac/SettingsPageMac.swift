@@ -897,15 +897,25 @@ private struct BranchInstructionsEditor: View {
             }
             TextArea("How to name a branch", text: $text, maxLines: 16)
             HStack(spacing: 0) {
+                if let suffixed = server.randomBranchSuffix {
+                    HStack(spacing: 12) {
+                        SettingsLabel("Random suffix", description: randomBranchSuffixCaption)
+                            .accessibilityHidden(true)
+                        Switch(isOn: Binding { suffixed } set: { store.setRandomBranchSuffix($0, on: server) })
+                            .accessibilityLabel("Random suffix")
+                    }
+                    .padding(.leading, ControlSize.regular.padding)
+                }
                 Spacer()
                 ActionButton("Reset", variant: .outline, size: .large, margin: .beside(trailing: 4)) {
                     text = server.defaultBranchInstructions
-                    store.setBranchInstructions(nil, on: server)
+                    store.resetBranchNames(on: server)
                 }
-                .disabled(server.branchInstructions == server.defaultBranchInstructions && !changed)
+                .disabled(server.namesBranchesByDefault && !changed)
                 ActionButton("Save", variant: .primary, size: .large, margin: .beside(leading: 4)) { store.setBranchInstructions(text, on: server) }
                     .disabled(!changed)
             }
+            .padding(.top, 2)
         }
         .padding(settingsInset)
         .onAppear { text = server.branchInstructions }

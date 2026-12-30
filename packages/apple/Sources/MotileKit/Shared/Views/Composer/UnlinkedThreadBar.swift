@@ -44,25 +44,12 @@ struct UnlinkedThreadBar: View {
         HStack(spacing: 6) {
             Image(.unlink, size: .sm)
             Text("Read-only:")
-            nameChip
+            ServerNameChip(name: server.shortName, icon: server.icon, color: .themeWarning)
             Text("is unlinked")
         }
         .font(.ui(.sm, weight: .medium))
         .lineLimit(1)
         .foregroundStyle(Color.themeWarning)
-    }
-
-    /// The server's name, set apart as a skill is in a message: on a wash of the title's colour,
-    /// inside an edge.
-    private var nameChip: some View {
-        let shape = RoundedRectangle(cornerRadius: SkillChip.radius, style: .continuous)
-        return Text(server.shortName)
-            .font(.ui(.sm, weight: .medium))
-            .lineLimit(1)
-            .padding(.horizontal, scaled(SkillChip.padding))
-            .padding(.vertical, 1)
-            .background(Color.themeWarning.wash(), in: shape)
-            .overlay { shape.strokeBorder(Color.themeWarning.at(.colorTintChart), lineWidth: 1) }
     }
 
     private var buttons: some View {
