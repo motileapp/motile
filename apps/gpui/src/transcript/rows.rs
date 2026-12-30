@@ -42,7 +42,7 @@ pub const TOOL_ROW_HEIGHT: f32 = 28.;
 /// Between a tool row's icon and its title.
 const TOOL_ICON_GAP: f32 = 8.;
 const TOOL_TEXT: TextSize = TextSize::Md;
-const WORKING_TEXT: TextSize = TextSize::Md;
+pub(super) const WORKING_TEXT: TextSize = TextSize::Md;
 /// What a tool row keeps from a paragraph above it, so that the two are a paragraph apart.
 pub const AFTER_PROSE: f32 = 8.;
 /// The room between a fold's words or its work and the rule under them, and between the rule and the row after.
@@ -2483,7 +2483,7 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
                 div()
                     .ml(px(if line.opens { 6. } else { 2. }))
                     .flex_none()
-                    .text_size(TextSize::Xs)
+                    .text_size(TOOL_TEXT)
                     .text_color(c.muted_stronger_foreground)
                     .whitespace_nowrap()
                     .child(StyledText::new(elapsed(started)).with_runs(vec![run(
@@ -3279,12 +3279,12 @@ fn working_words(cx: &App) -> (f32, f32) {
 /// Shown under the transcript while the agent is at work or waits for an approval.
 pub fn working_line(activity: &crate::models::Activity, cx: &App) -> AnyElement {
     let line = div().h(px(TURN_END_HEIGHT)).pt(px(WORKING_PAD)).line_height(px(WORKING_LINE));
-    working_words_in(line.text_size(WORKING_TEXT), activity, cx)
+    working_words_in(line, activity, cx)
 }
 
 /// The working line beside the name of the member at work, on the name's line.
 pub fn working_beside_name(activity: &crate::models::Activity, cx: &App) -> AnyElement {
-    working_words_in(div().flex_none().line_height(px(NAME_LINE)).text_size(NAME_SIZE), activity, cx)
+    working_words_in(div().flex_none().line_height(px(NAME_LINE)), activity, cx)
 }
 
 fn working_words_in(line: Div, activity: &crate::models::Activity, cx: &App) -> AnyElement {
@@ -3312,7 +3312,8 @@ fn working_words_in(line: Div, activity: &crate::models::Activity, cx: &App) -> 
         }
     };
     let digits = digits_font(FontWeight::NORMAL);
-    line.text_color(c.muted_stronger_foreground)
+    line.text_size(WORKING_TEXT)
+        .text_color(c.muted_stronger_foreground)
         .font(digits.clone())
         .child(if waiting {
             div().child(words).into_any_element()

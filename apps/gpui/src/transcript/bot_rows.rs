@@ -10,7 +10,8 @@ use motile_protocol::wire::RunOutcome;
 use super::kit::RowButton;
 use super::model::RowModel;
 use super::rows::{
-    CHAT_FACE, CHAT_FACE_GAP, CHAT_SPEAKER_GAP, NAME_LINE, NAME_SIZE, RowContext, first_name_top, note_line,
+    CHAT_FACE, CHAT_FACE_GAP, CHAT_SPEAKER_GAP, NAME_LINE, NAME_SIZE, RowContext, WORKING_TEXT, first_name_top,
+    note_line,
 };
 use super::sender::AVATAR_FACE;
 use crate::theme::{ControlSize, Radius, TextSize, colors};
@@ -199,7 +200,7 @@ pub fn member_row(model: &RowModel, activity: Option<&crate::models::Activity>, 
         div()
             .flex_none()
             .ml(px(-CHAT_FACE_GAP))
-            .text_size(NAME_SIZE)
+            .text_size(WORKING_TEXT)
             .line_height(px(NAME_LINE))
             .text_color(c.muted_strongest_foreground)
             .whitespace_nowrap()
@@ -231,7 +232,7 @@ pub fn member_row(model: &RowModel, activity: Option<&crate::models::Activity>, 
             let note = div()
                 .flex_none()
                 .ml(px(-CHAT_FACE_GAP))
-                .text_size(NAME_SIZE)
+                .text_size(WORKING_TEXT)
                 .line_height(px(NAME_LINE))
                 .text_color(c.muted_stronger_foreground)
                 .whitespace_nowrap()

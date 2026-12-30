@@ -404,11 +404,11 @@ private fun AloneMemberRow(member: GroupFace, underLine: Boolean, activity: Acti
                 color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (quiet) {
-                Text(" · ", Modifier.alignByBaseline(), style = Theme.ui(TextSize.Sm), color = palette.mutedStrongestForeground, maxLines = 1)
-                Text(MemberRowFace.QUIET_NOTE, Modifier.alignByBaseline(), style = Theme.ui(TextSize.Sm), color = palette.mutedStrongerForeground, maxLines = 1)
+                Text(" · ", Modifier.alignByBaseline(), style = Theme.ui(WorkingLine.textSize), color = palette.mutedStrongestForeground, maxLines = 1)
+                Text(MemberRowFace.QUIET_NOTE, Modifier.alignByBaseline(), style = Theme.ui(WorkingLine.textSize), color = palette.mutedStrongerForeground, maxLines = 1)
             } else if (activity != null) {
-                Text(" · ", Modifier.alignByBaseline(), style = Theme.ui(TextSize.Sm), color = palette.mutedStrongestForeground, maxLines = 1)
-                WorkingWords(activity, Modifier.alignByBaseline(), TextSize.Sm)
+                Text(" · ", Modifier.alignByBaseline(), style = Theme.ui(WorkingLine.textSize), color = palette.mutedStrongestForeground, maxLines = 1)
+                WorkingWords(activity, Modifier.alignByBaseline())
             }
         }
     }

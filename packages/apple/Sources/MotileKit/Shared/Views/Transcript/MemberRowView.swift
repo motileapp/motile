@@ -370,10 +370,10 @@ final class NameLineView: FlippedView {
     static func line(_ name: String, color: PlatformColor, dotted: Bool, note: String? = nil) -> NSAttributedString {
         let line = NSMutableAttributedString(string: name, attributes: [.font: ChatBubble.nameFont, .foregroundColor: color])
         guard dotted else { return line }
-        let dot: [NSAttributedString.Key: Any] = [.font: PlatformFont.ui(.sm), .foregroundColor: Theme.mutedStrongestForeground.drawn]
+        let dot: [NSAttributedString.Key: Any] = [.font: PlatformFont.ui(.md), .foregroundColor: Theme.mutedStrongestForeground.drawn]
         line.append(NSAttributedString(string: " · ", attributes: dot))
         guard let note else { return line }
-        let words: [NSAttributedString.Key: Any] = [.font: PlatformFont.ui(.sm), .foregroundColor: Theme.mutedStrongerForeground.drawn]
+        let words: [NSAttributedString.Key: Any] = [.font: PlatformFont.ui(.md), .foregroundColor: Theme.mutedStrongerForeground.drawn]
         line.append(NSAttributedString(string: note, attributes: words))
         return line
     }

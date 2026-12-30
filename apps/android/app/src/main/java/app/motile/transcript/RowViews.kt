@@ -1064,7 +1064,7 @@ private fun ToolRow(row: RowModel) {
                     }
                     if (startedAt != null) {
                         val now = ticking(true)
-                        Text(Time.elapsed(startedAt, now), Modifier.padding(start = 6.dp), style = Theme.uiDigits(TextSize.Xs), color = palette.mutedStrongerForeground, maxLines = 1)
+                        Text(Time.elapsed(startedAt, now), Modifier.padding(start = 6.dp), style = Theme.uiDigits(ToolRow.textSize), color = palette.mutedStrongerForeground, maxLines = 1)
                     }
                 }
             }
@@ -1679,7 +1679,7 @@ fun WorkingLine(activity: Activity, modifier: Modifier = Modifier) {
 
 /** What the working line says, shining while the agent works. */
 @Composable
-fun WorkingWords(activity: Activity, modifier: Modifier = Modifier, size: TextSize = WorkingLine.textSize) {
+fun WorkingWords(activity: Activity, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     val asking = activity.approvals.firstOrNull()?.ask
     val now = ticking(asking == null)
@@ -1691,7 +1691,7 @@ fun WorkingWords(activity: Activity, modifier: Modifier = Modifier, size: TextSi
         }
     }
     ShimmerText(
-        AnnotatedString(words), Theme.uiDigits(size), palette.mutedStrongerForeground, palette.emphasizedForeground, asking == null, modifier,
+        AnnotatedString(words), Theme.uiDigits(WorkingLine.textSize), palette.mutedStrongerForeground, palette.emphasizedForeground, asking == null, modifier,
     )
 }
 
