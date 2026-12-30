@@ -13,16 +13,21 @@ impl Store {
     /// Brings the reply a quote's or an answer's chip points at into sight, its thread opened
     /// first, with the words quoted or the reply lit for a while.
     pub fn open_quote(&mut self, quote: &ChipQuote, cx: &mut Context<Self>) {
-        if !self.threads.contains_key(&quote.thread_id) {
+        self.open_quoted(&quote.thread_id, quote.written.clone(), cx);
+    }
+
+    /// Opens the thread at what the link `written` quotes.
+    pub fn open_quoted(&mut self, thread_id: &str, written: String, cx: &mut Context<Self>) {
+        if !self.threads.contains_key(thread_id) {
             return self.fail("That reply's thread isn't on any of your servers.");
         }
-        if self.transcript.read(cx).thread_id.as_ref() != Some(&quote.thread_id) {
-            self.open_started_thread(&quote.thread_id, cx);
+        if self.transcript.read(cx).thread_id.as_deref() != Some(thread_id) {
+            self.open_started_thread(thread_id, cx);
         }
         if self.panel_maximized() {
             self.set_panel_open(false);
         }
-        self.send(Command::RevealQuote { thread_id: quote.thread_id.clone(), written: quote.written.clone() });
+        self.send(Command::RevealQuote { thread_id: thread_id.to_string(), written });
     }
 
     /// Quotes `words` of the reply `item_id` of the open thread in its draft, for its agent to read.

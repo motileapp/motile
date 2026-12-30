@@ -14,6 +14,7 @@
 //!                                                       install it itself, with the command that does
 //!   active on | active off                              as if the window came to the front or left it
 //!   open <title>                                        opens the thread with that title
+//!   ask <question>                                      asks AI in the command panel
 //!   stats <short name>                                  opens that server's dropdown of what its machine does
 //!   slide <label> <share> | press <label>               drags the latest program's slider with that label
 //!                                                       to a share of its track, or presses its button
@@ -288,6 +289,10 @@ fn act(verb: &str, rest: &str, store: &Entity<Store>, window: &mut Window, cx: &
         "fileexit" => {
             window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Exited), cx);
         }
+        "ask" => store.update(cx, |store, cx| {
+            store.open_panel(crate::store::PanelPage::Ask(rest.trim().to_string()));
+            cx.notify();
+        }),
         "open" => {
             store.update(cx, |store, cx| {
                 let title = rest.trim();

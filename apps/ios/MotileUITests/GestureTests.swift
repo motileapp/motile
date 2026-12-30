@@ -850,6 +850,37 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(shown(newThread))
     }
 
+    /// A question that is sent leaves the field and is the line over its answer, until another is sent.
+    func testAQuestionToAskAILeavesTheFieldAndShowsOverItsAnswer() {
+        app.swipeRight()
+        XCTAssertTrue(shown(newThread))
+        app.buttons["Commands"].tap()
+        XCTAssertTrue(shown(app.navigationBars["Commands"]))
+        app.buttons["Ask AI"].firstMatch.tap()
+        XCTAssertTrue(shown(app.navigationBars["Ask AI"]))
+        let field = app.textFields["Ask about threads or settings"]
+        let send = app.buttons["Ask"]
+        XCTAssertTrue(shown(send))
+        XCTAssertFalse(send.isEnabled)
+        let answered = { (question: String) in self.app.staticTexts["Answered: \(question)"] }
+        let ahead = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Ask in a New Thread")).firstMatch
+        let first = "Where did I say the login page loads slowly?"
+        let second = "What did I highlight this week?"
+        for question in [first, second] {
+            field.tap()
+            type(question, into: field)
+            XCTAssertTrue(send.isEnabled)
+            send.tap()
+            if question == first { XCTAssertTrue(app.staticTexts["Answering: \(first)"].waitForExistence(timeout: 3)) }
+            XCTAssertTrue(answered(question).waitForExistence(timeout: 20))
+            XCTAssertTrue(ahead.exists)
+            XCTAssertNotEqual(field.value as? String, question)
+            XCTAssertFalse(send.isEnabled)
+            keep(question)
+        }
+        XCTAssertFalse(answered(first).exists)
+    }
+
     func testATapInASheetBesideItsFieldPutsTheKeyboardAway() {
         app.swipeRight()
         XCTAssertTrue(shown(newThread))
@@ -900,6 +931,14 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(shown(app.buttons["Rename"]))
         app.buttons["Search in Thread"].tap()
         XCTAssertTrue(shown(app.textFields["Search in thread"]))
+    }
+
+    /// Keeps a picture of the screen in the test's results.
+    private func keep(_ name: String) {
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
     }
 
     private func tapRow(_ title: String) {
@@ -1343,7 +1382,7 @@ final class GestureTests: XCTestCase {
         screen.tap()
         guard let keyboard = panelButton("Keyboard") else { return XCTFail("no keyboard button") }
         keyboard.tap()
-        let command = app.buttons["cmd"]
+        let command = app.buttons["Cmd"]
         XCTAssertTrue(command.waitForExistence(timeout: 5))
         command.tap()
         XCTAssertTrue(eventually { command.isSelected }, "cmd holds")

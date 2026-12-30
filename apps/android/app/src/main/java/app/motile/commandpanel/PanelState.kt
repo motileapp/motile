@@ -15,7 +15,14 @@ import app.motile.core.CustomSnooze
 import app.motile.core.FoundContents
 import app.motile.core.FoundPaths
 import app.motile.core.GroupInfo
+import app.motile.core.MessageMatch
 import app.motile.core.PanelRanking
+import app.motile.core.PanelAnswer
+import app.motile.core.ChipQuote
+import app.motile.core.askPanel
+import app.motile.core.stopAsking
+import app.motile.core.startNewThread
+import app.motile.core.openQuote
 import app.motile.core.SettingsEntry
 import app.motile.core.SettingsSection
 import app.motile.core.lightFound
@@ -103,6 +110,15 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     /** A server is asked for what is listed, and hasn't answered yet. */
     var waiting by mutableStateOf(false)
         private set
+    /** The question asked last on Ask AI, and what came for it so far. */
+    var asked by mutableStateOf<String?>(null)
+        private set
+    var answer by mutableStateOf<PanelAnswer?>(null)
+        private set
+    var askedAt = 0.0
+        private set
+    /** Puts the keyboard away, so that it doesn't cover what is found. */
+    var dismissKeyboard: () -> Unit = {}
 
     val page: PanelPage get() = pages.lastOrNull() ?: PanelPage.Commands
 
@@ -133,8 +149,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     fun back() {
         if (pages.size <= 1) return
         forward = false
-        pages.removeAt(pages.lastIndex)
-        arrive()
+        arrive(from = pages.removeAt(pages.lastIndex))
     }
 
     /** Starts over on the page the store opened the panel on. */
@@ -161,9 +176,10 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         arrive()
     }
 
-    fun arrive() {
+    /** Starts the page anew. Back `from` Ask AI, the search it was opened with is there again. */
+    fun arrive(from: PanelPage? = null) {
+        stopAsking()
         if (!inStack) store.goToPanelPage(page)
-        highlighted = startIndex
         store.panelNotice = null
         store.projectTaken = null
         copied = false
@@ -173,16 +189,20 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         contents = null
         ranking = null
         browseError = null
+        asked = null
+        answer = null
         val page = page
-        val start = if (page is PanelPage.Folder) "~/" else ""
+        val start = if (page is PanelPage.Folder) "~/" else (from as? PanelPage.Ask)?.question ?: ""
         when (page) {
             is PanelPage.GitHub -> store.loadRepos(page.serverID)
             is PanelPage.Sources -> if (store.github[page.serverID] == GitHubState.Ready) store.loadRepos(page.serverID)
             else -> Unit
         }
         query = start
+        highlighted = startIndex
         browse()
         rank()
+        if (page is PanelPage.Ask) ask(page.question)
     }
 
     /** Asks the core to rank what the page offers for the search, with the chats. */
@@ -208,8 +228,13 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         run(item)
     }
 
-    /** Tab on the folder page goes into the highlighted folder, as Enter does. Whether the page takes it. */
+    /** Tab asks AI what is searched for, and on the folder page goes into the highlighted folder, as Enter does. Whether the page takes it. */
     fun complete(): Boolean {
+        if (ranks(page)) {
+            openAsk()
+            return true
+        }
+        if (page is PanelPage.Ask) return true
         if (page !is PanelPage.Folder) return false
         val item = sections(page).flatMap { it.items }.firstOrNull { it.index == highlighted && it.selectable } ?: return true
         if (item.keepsOpen) run(item)
@@ -218,19 +243,31 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     fun steer(step: Int) {
         val count = sections(page).flatMap { it.items }.count { it.selectable }
-        highlighted = if (steered) (highlighted + step).coerceIn(0, maxOf(0, count - 1)) else startIndex
+        highlighted = if (steered) (highlighted + step).coerceIn(0, maxOf(0, count - 1)) else maxOf(0, startIndex)
         steered = true
     }
 
-    /** The highlight starts on the first project, past "No project", or on the appearance chosen. */
+    /**
+     * The highlight starts on the first project, past "No project", or on the appearance chosen. On Ask AI
+     * a question that is typed has it on no row, so that Return asks it.
+     */
     private val startIndex: Int
         get() {
+            val asks = page is PanelPage.Ask
+            if (asks && (typed.isNotEmpty() || answer?.firstActs == true)) return -1
             val items = sections(page).flatMap { it.items }
-            val first = if (page == PanelPage.Appearance) items.firstOrNull { it.note != null } else items.firstOrNull { it.selectable && !it.oneLine }
+            val first = if (page == PanelPage.Appearance) items.firstOrNull { it.note != null } else items.firstOrNull { it.selectable && (asks || !it.oneLine) }
             return first?.index ?: 0
         }
 
-    fun runHighlighted() {
+    /** Return in the search field: asks the question typed, unless the keys chose a row since, or runs the highlighted row. */
+    fun submit() {
+        if (page !is PanelPage.Ask) return runHighlighted()
+        if (typed.isNotEmpty() && highlighted < 0) return ask(typed)
+        if (typed.isNotEmpty() || steered) runHighlighted()
+    }
+
+    private fun runHighlighted() {
         val item = sections(page).flatMap { it.items }.firstOrNull { it.index == highlighted } ?: return
         run(item)
     }
@@ -307,10 +344,83 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     /** Whether the core ranks what the page offers, with the chats. */
     fun ranks(page: PanelPage): Boolean = page == PanelPage.Commands || page == PanelPage.Threads
 
+    // Asking AI
+
+    val typed: String get() = query.trim()
+
+    val asking: Boolean get() = asked != null && answer?.running != false
+
+    /** Nothing is found for the question yet. */
+    val waitsForRows: Boolean get() = asking && answer?.sections.isNullOrEmpty()
+
+    /** Asks what is typed on a page of its own, or shows what can be asked. */
+    fun openAsk() = open(PanelPage.Ask(if (typed.startsWith(">")) "" else typed))
+
+    fun ask(question: String) {
+        if (question.isEmpty()) return
+        query = ""
+        asked = question
+        askedAt = Time.now()
+        answer = null
+        highlighted = startIndex
+        dismissKeyboard()
+        store.askPanel(session, question, offered(PanelPage.Commands).filter { it.item.id != ASK }.map { it.json })
+    }
+
+    /** Stops the question that runs, which goes back in the field unless another is typed. */
+    fun stopAsking() {
+        if (!asking) return
+        store.stopAsking()
+        if (typed.isEmpty()) query = asked ?: ""
+        asked = null
+        answer = null
+        highlighted = startIndex
+    }
+
+    /** Shows what came for the question. The row the keys moved to stays chosen where it goes. */
+    fun answered(new: PanelAnswer) {
+        if (page !is PanelPage.Ask || new.session != session || new.question != asked) return
+        val chosen = if (steered && highlighted > startIndex) rows().firstOrNull { it.second.index == highlighted }?.first else null
+        answer = new
+        highlighted = chosen?.let { place -> rows().firstOrNull { it.first == place }?.second?.index } ?: startIndex
+    }
+
+    /** The page's selectable rows, each by its section and its key. */
+    private fun rows(): List<Pair<String, PanelItem>> =
+        sections(page).flatMap { section -> section.items.filter { it.selectable }.map { "${section.title}/${it.key}" to it } }
+
+    /** A row that asks AI, under a search that found nothing or reads like a question. */
+    private fun askSection(found: List<PanelSection>): PanelSection? {
+        val ranking = ranking ?: return null
+        if (typed.isEmpty() || typed.startsWith(">") || ranking.query != query) return null
+        val empty = found.all { it.items.isEmpty() } && !ranking.searching
+        if (!empty && typed.split(Regex("\\s+")).size < 3) return null
+        val item = PanelItem("ask-typed", "Ask AI", "“$typed”", PanelIcon.Glyph(Symbol.Sparkles), keepsOpen = true) { openAsk() }
+        return PanelSection(if (empty) "Nothing Found" else "Ask", listOf(item))
+    }
+
+    private val askSections: List<PanelSection>
+        get() {
+            val asked = asked ?: return listOf(PanelSection("Try Asking", examples.map { example ->
+                PanelItem(example, example, "", PanelIcon.Glyph(Symbol.Sparkles), keepsOpen = true) { ask(example) }.apply { oneLine = true }
+            }))
+            val found = answer?.let { rankedSections(it.sections, PanelPage.Commands, wraps = true) }?.filter { it.items.isNotEmpty() } ?: emptyList()
+            if (asking) return found
+            val thread = PanelItem("ask-thread", "Ask in a New Thread", "Opens with your question, ready to send", PanelIcon.Glyph(Symbol.SquarePen)) {
+                store.startNewThread(asking = asked)
+            }
+            if (answer?.phase == PanelAnswer.Phase.Failed) {
+                val again = PanelItem("ask-again", "Try Again", "", PanelIcon.Glyph(Symbol.RotateCw), keepsOpen = true) { ask(asked) }.apply { oneLine = true }
+                return listOf(PanelSection("", listOf(again, thread)))
+            }
+            return found + PanelSection(if (found.isEmpty()) "Nothing Found" else "Not What You Meant?", listOf(thread))
+        }
+
     // What is shown
 
     fun title(page: PanelPage): String = when (page) {
         PanelPage.Commands -> "Commands"
+        is PanelPage.Ask -> "Ask AI"
         PanelPage.Projects -> "New Thread"
         PanelPage.DraftProject -> "Project"
         PanelPage.Threads -> "Go To"
@@ -329,7 +439,8 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     }
 
     fun prompt(page: PanelPage): String = when (page) {
-        PanelPage.Commands -> "Search chats, projects and commands"
+        PanelPage.Commands -> "Search chats and commands"
+        is PanelPage.Ask -> "Ask about threads or settings"
         PanelPage.Projects -> "Start a thread in"
         PanelPage.DraftProject -> "Search projects"
         PanelPage.Threads -> "Go to a chat or thread"
@@ -358,6 +469,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     fun emptyText(page: PanelPage): String? = when (page) {
         is PanelPage.Folder -> browseError ?: "No folders found"
         is PanelPage.Icon -> browseError ?: "No images found"
+        is PanelPage.Ask -> null
         is PanelPage.GitHub -> store.repoErrors[page.serverID] ?: "No repository found"
         PanelPage.Commands, PanelPage.Threads -> when {
             ranking == null -> null
@@ -411,7 +523,12 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             )
             PanelPage.Commands, PanelPage.Threads -> {
                 narrows = false
-                rankedSections(page)
+                val found = ranking?.let { rankedSections(it.sections, page) } ?: emptyList()
+                found + listOfNotNull(askSection(found))
+            }
+            is PanelPage.Ask -> {
+                narrows = false
+                askSections
             }
             PanelPage.Files -> {
                 narrows = false
@@ -487,10 +604,9 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     }
 
     /** The sections the core ranked, each row the page's item or the chat it names. One that is gone is left out. */
-    private fun rankedSections(page: PanelPage): List<PanelSection> {
-        val ranking = ranking ?: return emptyList()
+    private fun rankedSections(ranked: List<PanelRanking.Section>, page: PanelPage, wraps: Boolean = false): List<PanelSection> {
         val offered = offered(page).associate { it.item.id to it.item }
-        return ranking.sections.map { section -> PanelSection(section.title, section.rows.mapNotNull { rankedItem(it, offered) }) }
+        return ranked.map { section -> PanelSection(section.title, section.rows.mapNotNull { row -> rankedItem(row, offered)?.also { it.wraps = wraps } }.distinctBy { it.key }) }
     }
 
     private fun rankedItem(row: PanelRanking.Row, offered: Map<String, PanelItem>): PanelItem? {
@@ -504,21 +620,37 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         val message = row.message
         val hint = row.hint
         item.found = when {
-            message != null -> FoundDetail(if (message.byUser) "You: " else "Agent: ", message.parts)
+            message != null -> FoundDetail(if (message.passage == MessageMatch.Passage.Highlight) "" else if (message.byUser) "You: " else "Agent: ", message.parts)
             hint != null -> FoundDetail("${hint.label} · ", hint.parts)
             row.detail.isNotEmpty() -> FoundDetail("", row.detail)
             else -> null
         }
         if (message == null || row.kind == PanelRanking.Kind.Item) return item
         val opens = item.action
-        val searched = query.trim()
-        return PanelItem(item.id, item.title, item.detail, item.icon) {
+        val searched = typed
+        val quote = message.quote?.let(ChipQuote::of)
+        val icon = when (message.passage) {
+            MessageMatch.Passage.Message -> PanelIcon.Glyph(Symbol.MessageSquareText)
+            MessageMatch.Passage.Quote -> PanelIcon.Glyph(Symbol.Quote)
+            MessageMatch.Passage.Highlight -> PanelIcon.Glyph(Symbol.Highlighter)
+            null -> item.icon
+        }
+        return PanelItem(item.id, item.title, item.detail, icon) {
+            if (quote != null) return@PanelItem store.openQuote(quote)
             opens()
             store.lightFound(searched, message.itemID)
         }.apply {
             titleParts = item.titleParts
             found = item.found
+            if (message.passage != null) passageOf = PassageSource(item.icon, listOfNotNull(projectName(row), item.title))
+            note = message.at?.let { Time.ago(it).capitalizedFirst }
+            key = "${item.id}/${message.quote ?: ""}"
         }
+    }
+
+    private fun projectName(row: PanelRanking.Row): String? {
+        val thread = store.anyThread(row.id).takeIf { row.kind == PanelRanking.Kind.Thread } ?: return null
+        return store.project(thread.projectID)?.name ?: ServerPath.name(thread.cwd)
     }
 
     private fun matches(item: PanelItem): Boolean {
@@ -794,17 +926,20 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             }
         }
 
-    /** A page's choices offered at the top, only to a search: the appearances, and adding a project on each server when there are several. */
+    /** A page's choices offered at the top, only to a search: asking AI, the appearances, and adding a project on each server when there are several. */
     private val suggestions: List<PanelItem>
         get() {
-            val appearances = Appearance.entries.map { appearance ->
+            val ask = PanelItem(ASK, "Ask AI", "Find threads, messages and settings in your own words", PanelIcon.Glyph(Symbol.Sparkles), keepsOpen = true) {
+                open(PanelPage.Ask(""))
+            }
+            val choices = listOf(ask) + Appearance.entries.map { appearance ->
                 PanelItem("appearance-${appearance.raw}", "Appearance: ${appearance.label}", "", PanelIcon.Glyph(appearance.symbol)) { Appearance.choose(appearance) }.apply {
                     note = if (appearance == Appearance.chosen) "Current" else null
                 }
             }
             val connected = store.servers.filter { it.state == Server.State.Connected }
-            if (connected.size < 2) return appearances
-            return appearances + connected.map { server ->
+            if (connected.size < 2) return choices
+            return choices + connected.map { server ->
                 PanelItem("add-project-on-${server.id}", "Add Project on ${server.shortName}", "A new one, one of your GitHub's or a folder", PanelIcon.Glyph(Symbol.FolderPlus), keepsOpen = true) {
                     open(PanelPage.Sources(server.id))
                 }
@@ -814,7 +949,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     /** Every group of the settings, found by its words and its section's title. */
     private val settingItems: List<PanelItem>
         get() = SettingsEntry.all.filter { it.section in SettingsSection.shown }.map { entry ->
-            PanelItem("setting-${entry.id}", entry.title, entry.section.title, PanelIcon.Glyph(entry.section.symbol)) { store.openFoundSetting(entry) }.apply {
+            PanelItem("setting-${entry.id}", entry.title, entry.detail, PanelIcon.Glyph(entry.section.symbol)) { store.openFoundSetting(entry) }.apply {
                 keywords = entry.keywords.split(" ").filter { it.isNotEmpty() } + entry.section.title
             }
         }
@@ -1018,6 +1153,14 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     private companion object {
         val repoName = Regex("""[\w.-]+/[\w.-]+""")
         const val NO_FOLDER = "Open a thread to search its files."
+        /** The row that opens Ask AI, which isn't one to find by asking. */
+        const val ASK = "ask-ai"
+        val examples = listOf(
+            "Where did I ask about the login bug?",
+            "What did I highlight this week?",
+            "Threads I worked on yesterday",
+            "Where do I change how titles are written?",
+        )
         /** The panels opened so far, which number each one's session with the core. */
         var sessions = 0L
     }
@@ -1049,7 +1192,7 @@ internal val PanelPage.githubID: String? get() = (this as? PanelPage.GitHub)?.se
 
 /** It asks for something to be typed rather than searched. */
 internal val PanelPage.isTyped: Boolean
-    get() = this is PanelPage.NewProject || this is PanelPage.Folder || this == PanelPage.NewBot || this is PanelPage.Snooze
+    get() = (this is PanelPage.Ask && question.isEmpty()) || this is PanelPage.NewProject || this is PanelPage.Folder || this == PanelPage.NewBot || this is PanelPage.Snooze
 
 /** The keyboard comes by itself: the page asks for something to be typed, or searches the files. */
 internal val PanelPage.takesKeyboard: Boolean

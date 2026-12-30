@@ -37,6 +37,7 @@ import UserNotifications
 ///     click <x> <y>                     clicks the server's screen there, in parts of its width and height
 ///     note                              opens or closes the last line of the server's in the transcript
 ///     file <path>                       opens a file in the panel
+///     ask <question>                    asks AI in the command panel
 ///     chip <label>                      taps the file, model or server chip that says it
 ///     shell <command>|keyboard          runs a command in the terminal shown, or gives it the keyboard
 ///     change <path>                     opens what the latest turn changed in a file
@@ -417,6 +418,7 @@ enum DemoDriver {
         case "change":
             guard let turn = store.rightPanel.turns.last else { return }
             store.rightPanel.showChange(turn: turn.id, path: rest)
+        case "ask": store.openPanel(.ask(rest))
         case "sheet":
             switch rest {
             case "commands": store.openPanel(.commands)

@@ -1,6 +1,7 @@
 package app.motile.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,6 +41,26 @@ class PanelSearchTest {
         assertEquals("Branch", thread.hint?.label)
         assertEquals("i9", thread.message?.itemID)
         assertTrue(thread.message?.byUser == true)
+    }
+
+    @Test
+    fun anAnswerKeepsHowFarItIsAndTheLinksOfWhatItFound() {
+        val message = mapOf("speaker" to "agent", "passage" to "highlight", "parts" to listOf(part("the token", true)), "quote" to "[the token](motile://quote/s/t1/i9)", "at" to 12.5)
+        val event = mapOf(
+            "type" to "panel_answer", "session" to 7, "question" to "where is the token?", "phase" to "searching", "status" to "Searching studio",
+            "first_acts" to true,
+            "sections" to listOf(mapOf("title" to "Highlights", "rows" to listOf(mapOf("kind" to "thread", "id" to "t1", "message" to message)))),
+        )
+        val answer = PanelAnswer(jsonOf(event) as JSON)
+        assertTrue(answer.running && answer.firstActs)
+        assertNull(answer.note)
+        val found = answer.sections.single().rows.single().message!!
+        assertEquals(MessageMatch.Passage.Highlight, found.passage)
+        assertEquals("i9", ChipQuote.of(found.quote!!)?.itemID)
+        assertEquals(12.5, found.at!!, 0.0)
+        val failed = PanelAnswer(jsonOf(event + mapOf("phase" to "failed", "note" to "The model is overloaded.")) as JSON)
+        assertFalse(failed.running)
+        assertEquals("The model is overloaded.", failed.note)
     }
 
     @Test

@@ -324,8 +324,7 @@ private struct MicGlyph: View {
         ZStack {
             Image(.mic, size: micSymbolSize)
                 .swapped(in: !stops)
-            RoundedRectangle(cornerRadius: 2.5)
-                .frame(width: 11, height: 11)
+            StopMark()
                 .swapped(in: stops)
         }
     }
@@ -372,8 +371,7 @@ struct DictationFirstGlyph: View {
         ZStack {
             TurningPlus(turned: turned, size: plusSize)
                 .swapped(in: hold == nil)
-            RoundedRectangle(cornerRadius: 2.5)
-                .frame(width: 11, height: 11)
+            StopMark()
                 .swapped(in: hold == .send || hold == .stop)
             Image(.x, size: micSymbolSize)
                 .swapped(in: hold == .cancel)
@@ -481,9 +479,10 @@ struct CenteredBesideEnd: Layout {
 /// Muted text with a band of light sweeping across it, for work under way.
 struct ShimmerText: View {
     let text: String
+    var font = Font.ui(.sm)
 
     var body: some View {
-        let label = Text(text).font(.ui(.sm)).lineLimit(1)
+        let label = Text(text).font(font).monospacedDigit().lineLimit(1)
         label
             .foregroundStyle(Color.themeMutedForeground)
             .overlay {

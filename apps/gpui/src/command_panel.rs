@@ -2,7 +2,7 @@
 //! project's icon, open a file, search the files, snooze threads or run a command, all from the keyboard. ⌘N and
 //! the new-thread button open it on the projects when there is more than one, ⌘K on the commands,
 //! ⌘P on the files and ⌘⇧F on the files' contents. The core ranks what the commands' page and Go
-//! To offer, with the chats.
+//! To offer, with the chats. Tab, or the button beside the search, asks AI what is typed there.
 
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -14,28 +14,31 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Command;
+use motile_core::ask::{Answer, Phase};
 use motile_core::bots::groups::GroupView;
 use motile_core::bots::{BotView, FaceDrawing};
 use motile_core::palette::{self, Chats, ItemKind, RowKind};
-use motile_core::search::Part;
+use motile_core::search::{Part, Passage};
 use motile_protocol::wire::{ContentOptions, GitHubState, Repo, RestartWhen, Speaker};
 
 use crate::format;
 use crate::format::capitalized;
 use crate::models::{
-    FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, interruption_label, last_component, shortened,
-    waiting_phrase,
+    FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, elapsed, interruption_label, last_component, now,
+    shortened, waiting_phrase,
 };
 use crate::panel::state::{PanelTab, file_symbol};
 use crate::store::project_search::{FoundContents, FoundLine, FoundPaths};
 use crate::store::settings::{SettingsEntry, SettingsSection};
-use crate::store::{AddingProject, ComposerScope, CustomSnooze, PanelPage, PanelRanking, Store};
+use crate::store::{AddingProject, ComposerScope, CustomSnooze, PanelAnswer, PanelPage, PanelRanking, Store};
 use crate::theme::{
     Appearance, Colors, ControlSize, IconSize, Layer, Opacity, Radius, ShadowSize, Surface, TextSize, colors,
 };
+use crate::transcript::kit::Shimmer;
+use crate::transcript::rows::digits_font;
 use crate::ui::bot_face::{bot_face, face_color, group_faces};
 use crate::ui::parts::{hidden_list_edges, with_edge_fades};
-use crate::ui::{ActionButton, InputField, InputVariant, KeyCaps, Spinner, icons, logos};
+use crate::ui::{ActionButton, InputField, InputVariant, KeyCaps, Spinner, Variant, icons, logos};
 
 const WIDTH: f32 = 620.;
 const RADIUS: f32 = Radius::XL;
@@ -43,11 +46,22 @@ const ROW_HEIGHT: f32 = 52.;
 const ONE_LINE_HEIGHT: f32 = 40.;
 const ROW_RADIUS: f32 = Radius::MD;
 const SIDE_MARGIN: f32 = 8.;
+const ROW_INSET: f32 = 10.;
+const ICON_GAP: f32 = 12.;
+/// Where what a row shows starts and ends.
+const EDGE: f32 = SIDE_MARGIN + ROW_INSET;
 const TITLE_HEIGHT: f32 = 17.;
 const DETAIL_HEIGHT: f32 = 15.;
 const DOT_GAP: f32 = 6.;
+/// How many lines what was found takes, at most, in a row that wraps it.
+const FOUND_LINES: usize = 3;
 /// A row's icon, beside a title and a detail under it.
 const ROW_ICON: IconSize = IconSize::Lg;
+/// How far the header's buttons stand from its top, bottom and right edges.
+const HEADER_MARGIN: f32 = EDGE + (ROW_ICON.side() - ControlSize::Regular.height()) / 2.;
+/// The icon and what is typed stand slightly left of the rows' icons and titles.
+const HEADER_LEADING: f32 = HEADER_MARGIN - 2.;
+const HEADER_GAP: f32 = EDGE + ROW_ICON.side() + ICON_GAP - HEADER_MARGIN - ControlSize::Regular.height();
 const NOTICE_HEIGHT: f32 = 36.;
 const SECTION_HEIGHT: f32 = 32.;
 /// One section of one row, so that finding nothing takes as much room as finding one thing.
@@ -63,6 +77,16 @@ const LINE_NUMBER_WIDTH: f32 = 40.;
 const FILE_HEADING_HEIGHT: f32 = 34.;
 /// What the folder rule says while there is no folder to search.
 const NO_FOLDER: &str = "Open a thread to search its files.";
+/// The questions Ask AI offers before one is asked.
+const EXAMPLES: [&str; 4] = [
+    "Where did I ask about the login bug?",
+    "What did I highlight this week?",
+    "Threads I worked on yesterday",
+    "Where do I change how titles are written?",
+];
+const ASK_HELP: &str = "Find threads, messages and settings in your own words";
+/// The key cap on the button that asks AI, as wide as `KeyCaps` draws it.
+const TAB_CAP_WIDTH: f32 = 32.;
 /// The layer the card is, which its rows, bars and key caps lie on.
 const SURFACE: Surface = Surface::Popover;
 
@@ -96,6 +120,10 @@ struct Item {
     keywords: Vec<String>,
     /// Shown instead of the detail: what the search found, after what it is.
     found: Option<(String, Vec<Part>)>,
+    /// What was found takes a few lines rather than one.
+    wraps: bool,
+    /// Where the highlight it is of is, under the highlighted words, which take the title's place.
+    passage_of: Option<(ItemIcon, Vec<String>)>,
     /// A line found in a file, drawn as code.
     code: Option<Rc<FoundLine>>,
     /// Shown instead of `detail`, between dots.
@@ -142,6 +170,8 @@ impl Item {
             detail: detail.into(),
             keywords: Vec::new(),
             found: None,
+            wraps: false,
+            passage_of: None,
             code: None,
             detail_parts: Vec::new(),
             one_line: false,
@@ -208,6 +238,15 @@ struct FileHeading {
     count: u32,
 }
 
+/// What put the highlight where it is.
+#[derive(Clone, Copy, PartialEq)]
+enum Chosen {
+    /// The list, as it started over.
+    Start,
+    Keys,
+    Pointer,
+}
+
 /// A row of the list.
 enum Entry {
     /// What is said when nothing was found, in the middle of the height it has.
@@ -219,6 +258,16 @@ enum Entry {
     Row(usize, usize),
     /// What a server refused.
     Notice(String),
+    /// The question asked last.
+    Question(String),
+    /// What is being done for the answer, and for how long.
+    Progress(String),
+    /// Why there is no answer.
+    Failed(String),
+    /// What the answer leaves out.
+    Note(String),
+    /// The room over a section without a title.
+    Gap,
     /// The room under the last row.
     End,
 }
@@ -245,7 +294,13 @@ pub struct CommandPanel {
     /// The last page names a new bot: the commands' page again, as the store has no page of it.
     naming_bot: bool,
     query: Entity<InputState>,
-    highlighted: usize,
+    /// The row Return opens, by its index. None while Return asks AI what is typed.
+    highlighted: Option<usize>,
+    chosen: Chosen,
+    /// The question asked last on Ask AI, and what came for it so far.
+    asked: Option<String>,
+    asked_at: f64,
+    answer: Option<Rc<PanelAnswer>>,
     /// The folders under the path typed on the folder page. Missing while they are asked for.
     listing: Option<FolderListing>,
     /// The images that fit the search on the icon page. Missing while they are asked for.
@@ -270,6 +325,7 @@ impl CommandPanel {
         let query = cx.new(|cx| InputState::new(window, cx));
         query.update(cx, |query, cx| query.focus(window, cx));
         let subscriptions = vec![
+            Self::take_tab(&query, window, cx),
             cx.subscribe_in(&query, window, |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::Change = event {
                     this.query_changed(window, cx);
@@ -284,6 +340,7 @@ impl CommandPanel {
                 this.follow_github(window, cx);
                 this.refresh(cx);
                 this.adopt_ranking(cx);
+                this.adopt_answer(cx);
                 this.rank(cx);
             }),
         ];
@@ -303,7 +360,11 @@ impl CommandPanel {
             pages: vec![start],
             naming_bot: false,
             query,
-            highlighted: 0,
+            highlighted: Some(0),
+            chosen: Chosen::Start,
+            asked: None,
+            asked_at: 0.,
+            answer: None,
             listing: None,
             images: None,
             browse_error: None,
@@ -318,7 +379,7 @@ impl CommandPanel {
             projects_added,
             _subscriptions: subscriptions,
         };
-        panel.arrive(window, cx);
+        panel.arrive(None, window, cx);
         panel
     }
 
@@ -348,19 +409,29 @@ impl CommandPanel {
         self.browse(window, cx);
         self.rank(cx);
         self.refresh(cx);
-        self.highlighted = self.start_index(cx);
+        self.start_over(cx);
     }
 
-    /// The highlight starts on the first project, past "No project", or on the appearance chosen.
-    fn start_index(&mut self, cx: &App) -> usize {
+    fn start_over(&mut self, cx: &App) {
+        self.highlighted = self.start_index(cx);
+        self.chosen = Chosen::Start;
+    }
+
+    /// The highlight starts on the first project, past "No project", or on the appearance chosen. On
+    /// Ask AI it is on no row while Return asks, nor on one that does something at once.
+    fn start_index(&mut self, cx: &App) -> Option<usize> {
+        let asks = self.asks();
+        if asks && (!self.typed(cx).is_empty() || self.answered_with().is_some_and(|answer| answer.first_acts)) {
+            return None;
+        }
         let sections = self.current(cx);
         let mut items = sections.iter().flat_map(|section| &section.items);
         let first = if self.page() == PanelPage::Appearance {
             items.find(|item| item.note.is_some())
         } else {
-            items.find(|item| item.selectable() && !item.one_line)
+            items.find(|item| item.selectable() && (asks || !item.one_line))
         };
-        first.and_then(|item| item.index).unwrap_or(0)
+        Some(first.and_then(|item| item.index).unwrap_or(0))
     }
 
     fn server_name(&self, id: &str, cx: &App) -> String {
@@ -403,7 +474,12 @@ impl CommandPanel {
                 items.push(self.add_project());
                 vec![section("Without a Project", self.no_project_items("No project", cx)), section("Projects", items)]
             }
-            PanelPage::Commands | PanelPage::Threads => self.ranked_sections(cx),
+            PanelPage::Commands | PanelPage::Threads => {
+                let mut sections = self.ranked_sections(cx);
+                sections.extend(self.ask_section(&sections, cx));
+                sections
+            }
+            PanelPage::Ask(_) => self.ask_sections(cx),
             PanelPage::Servers => {
                 narrows = true;
                 vec![section("Servers", self.server_items(cx))]
@@ -478,7 +554,7 @@ impl CommandPanel {
     /// What the commands' page offers to be ranked: its commands, the projects to start a thread
     /// in, and, for a search, its pages' choices and the settings.
     fn offered(&self, cx: &App) -> Vec<(ItemKind, String, Item)> {
-        if self.page() != PanelPage::Commands || self.naming_bot {
+        if self.naming_bot || !matches!(self.page(), PanelPage::Commands | PanelPage::Ask(_)) {
             return Vec::new();
         }
         let groups = [
@@ -497,24 +573,26 @@ impl CommandPanel {
             .collect()
     }
 
+    /// What the page offers as the core takes it.
+    fn offers(&self, cx: &App) -> Vec<palette::Item> {
+        let offer = |(kind, section, item): (ItemKind, String, Item)| palette::Item {
+            id: item.pick,
+            kind,
+            section,
+            title: item.title,
+            keywords: item.keywords,
+            detail: item.detail,
+        };
+        self.offered(cx).into_iter().map(offer).collect()
+    }
+
     /// Asks the core to rank what the page offers for what is typed, unless it has already.
     fn rank(&mut self, cx: &mut Context<Self>) {
         if !self.ranks() {
             return;
         }
         let query = self.query_text(cx);
-        let items: Vec<palette::Item> = self
-            .offered(cx)
-            .into_iter()
-            .map(|(kind, section, item)| palette::Item {
-                id: item.pick,
-                kind,
-                section,
-                title: item.title,
-                keywords: item.keywords,
-                detail: item.detail,
-            })
-            .collect();
+        let items = self.offers(cx);
         let chats = if self.page() == PanelPage::Threads { Chats::All } else { Chats::Recent };
         let current = self.current_chat(cx);
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -558,7 +636,7 @@ impl CommandPanel {
         self.ranking = Some(ranking);
         self.refresh(cx);
         if searched_again {
-            self.highlighted = self.start_index(cx);
+            self.start_over(cx);
         }
     }
 
@@ -577,10 +655,19 @@ impl CommandPanel {
             }
             return sections;
         };
+        self.drawn_sections(&ranking.sections, offered, cx)
+    }
+
+    /// The core's sections, each row drawn as what the page offers or as the chat.
+    fn drawn_sections(
+        &self,
+        sections: &[palette::Section],
+        offered: Vec<(ItemKind, String, Item)>,
+        cx: &App,
+    ) -> Vec<Section> {
         let mut items: std::collections::HashMap<String, Item> =
             offered.into_iter().map(|(_, _, item)| (item.pick.clone(), item)).collect();
-        ranking
-            .sections
+        sections
             .iter()
             .map(|section| Section {
                 title: section.title.clone(),
@@ -624,7 +711,32 @@ impl CommandPanel {
         }
         let Some(message) = &row.message else { return Some(item) };
         let speaker = if message.speaker == Speaker::User { "You: " } else { "Agent: " };
+        let speaker = if message.passage == Some(Passage::Highlight) { "" } else { speaker };
         item.found = Some((speaker.to_string(), message.parts.clone()));
+        item.note = message.at.map(|at| capitalized(&ago(at)));
+        if let Some(passage) = message.passage {
+            let thread = store.threads.get(&row.id).filter(|_| row.kind == RowKind::Thread);
+            let project = thread.map(|thread| {
+                let project = store.project(Some(&thread.project_id));
+                project.map_or_else(|| last_component(&thread.cwd), |project| project.name.clone())
+            });
+            let symbol = match passage {
+                Passage::Message => "message-square-text",
+                Passage::Quote => "quote",
+                Passage::Highlight => "highlighter",
+            };
+            let icon = std::mem::replace(&mut item.icon, ItemIcon::Symbol(symbol));
+            item.passage_of = Some((icon, project.into_iter().chain([item.title.clone()]).collect()));
+        }
+        if let Some(quote) = message.quote.clone() {
+            item.id = format!("{}:{quote}", item.id);
+            let thread_id = message.thread_id.clone();
+            item.action = Rc::new(move |this, _, cx| {
+                let (thread_id, quote) = (thread_id.clone(), quote.clone());
+                this.store.update(cx, |store, cx| store.open_quoted(&thread_id, quote, cx));
+            });
+            return Some(item);
+        }
         let (thread_id, item_id) = (message.thread_id.clone(), message.item_id.clone());
         item.action = Rc::new(move |this, _, cx| {
             let (query, thread_id) = (this.query_text(cx).trim().to_string(), thread_id.clone());
@@ -637,19 +749,21 @@ impl CommandPanel {
         Some(item)
     }
 
-    /// What ⌘K offers to a search beside its commands: the appearances, and adding a project on
+    /// What ⌘K offers to a search beside its commands: Ask AI, the appearances, and adding a project on
     /// each connected server when there are several.
     fn suggestions(&self, cx: &App) -> Vec<Item> {
-        let mut items: Vec<Item> = Appearance::ALL
-            .into_iter()
-            .map(|appearance| {
-                let title = format!("Appearance: {}", appearance.label());
-                let id = format!("appearance-{}", appearance.label().to_lowercase());
-                Item::new(id, title, "", ItemIcon::Symbol(appearance_symbol(appearance)), move |this, _, cx| {
-                    this.store.update(cx, |store, _| store.prefs.set("appearance", appearance))
-                })
+        let ask = Item::new("ask-ai", "Ask AI", ASK_HELP, ItemIcon::Symbol("sparkles"), |this, window, cx| {
+            this.open(PanelPage::Ask(String::new()), window, cx)
+        })
+        .keeps_open();
+        let mut items = vec![ask];
+        items.extend(Appearance::ALL.into_iter().map(|appearance| {
+            let title = format!("Appearance: {}", appearance.label());
+            let id = format!("appearance-{}", appearance.label().to_lowercase());
+            Item::new(id, title, "", ItemIcon::Symbol(appearance_symbol(appearance)), move |this, _, cx| {
+                this.store.update(cx, |store, _| store.prefs.set("appearance", appearance))
             })
-            .collect();
+        }));
         let store = self.store.read(cx);
         let servers: Vec<&Server> = store.live_servers().filter(|server| server.connected()).collect();
         if servers.len() > 1 {
@@ -678,7 +792,7 @@ impl CommandPanel {
                 let mut item = Item::new(
                     format!("setting-{}", entry.id),
                     entry.title.clone(),
-                    section,
+                    entry.detail(),
                     ItemIcon::Symbol(entry.section.symbol()),
                     move |this, _, cx| this.store.update(cx, |store, cx| store.open_settings_found(&entry, cx)),
                 );
@@ -686,6 +800,171 @@ impl CommandPanel {
                 item
             })
             .collect()
+    }
+
+    // Asking AI
+
+    fn asks(&self) -> bool {
+        !self.naming_bot && matches!(self.page(), PanelPage::Ask(_))
+    }
+
+    fn typed(&self, cx: &App) -> String {
+        self.query_text(cx).trim().to_string()
+    }
+
+    fn answered_with(&self) -> Option<&Answer> {
+        self.answer.as_ref().map(|answer| &answer.answer)
+    }
+
+    fn asking(&self) -> bool {
+        let running = |answer: &Answer| matches!(answer.phase, Phase::Reading | Phase::Searching);
+        self.asked.is_some() && self.answered_with().is_none_or(running)
+    }
+
+    /// Nothing is found yet, so there is no row to move to or open.
+    fn waits_for_rows(&self) -> bool {
+        self.asks() && self.asking() && self.answered_with().is_none_or(|answer| answer.sections.is_empty())
+    }
+
+    /// Return asks what is typed, as the keys chose no row since.
+    fn asks_typed(&self, cx: &App) -> bool {
+        self.asks() && !self.typed(cx).is_empty() && self.chosen != Chosen::Keys
+    }
+
+    /// Asks what is typed on a page of its own, or shows what can be asked.
+    fn open_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.typed(cx);
+        let question = if typed.starts_with('>') { String::new() } else { typed };
+        self.open(PanelPage::Ask(question), window, cx);
+    }
+
+    fn ask(&mut self, question: String, window: &mut Window, cx: &mut Context<Self>) {
+        if question.is_empty() {
+            return;
+        }
+        self.asked = Some(question.clone());
+        self.asked_at = now();
+        self.answer = None;
+        self.set_query(String::new(), window, cx);
+        let items = self.offers(cx).into_iter().filter(|item| item.id != "ask-ai").collect();
+        let current = self.current_thread_id(cx);
+        let session = self.session;
+        self.store.update(cx, |store, _| store.send(Command::AskPanel { session, question, items, current }));
+    }
+
+    /// Stops the question that runs, which goes back in the field unless another is typed.
+    fn stop_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.asking() {
+            return;
+        }
+        self.store.update(cx, |store, _| store.send(Command::StopAsking));
+        let question = self.asked.take().filter(|_| self.typed(cx).is_empty());
+        self.answer = None;
+        if let Some(question) = question {
+            self.set_query(question, window, cx);
+        }
+        self.refresh(cx);
+        self.start_over(cx);
+    }
+
+    /// The thread shown now, a bot's or a group's chat too.
+    fn current_thread_id(&self, cx: &App) -> Option<String> {
+        let store = self.store.read(cx);
+        if let Some(bot) = store.selected_bot() {
+            return Some(bot.bot.chat_id.clone());
+        }
+        if let Some(group) = store.selected_group() {
+            return Some(group.group.chat_id.clone());
+        }
+        store.selected_thread().map(|thread| thread.id.clone())
+    }
+
+    /// Shows what came for the question. The row the keys moved to stays chosen where it goes.
+    fn adopt_answer(&mut self, cx: &mut Context<Self>) {
+        let Some(came) = self.store.read(cx).panel_answer.clone() else { return };
+        let seen = self.answer.as_ref().is_some_and(|answer| Rc::ptr_eq(answer, &came));
+        if seen || !self.asks() || came.session != self.session || self.asked.as_ref() != Some(&came.answer.question) {
+            return;
+        }
+        let kept = match self.highlighted.filter(|_| self.chosen == Chosen::Keys) {
+            Some(index) => self.row_where(|item| item.index == Some(index), cx).map(|(id, _)| id),
+            None => None,
+        };
+        self.answer = Some(came);
+        self.refresh(cx);
+        if self.chosen == Chosen::Pointer {
+            return;
+        }
+        match kept.and_then(|id| self.row_where(|item| item.id == id, cx)) {
+            Some((_, index)) => self.highlighted = index,
+            None => self.start_over(cx),
+        }
+    }
+
+    fn row_where(&mut self, fits: impl Fn(&Item) -> bool, cx: &App) -> Option<(String, Option<usize>)> {
+        let sections = self.current(cx);
+        let item = sections.iter().flat_map(|section| &section.items).find(|item| item.selectable() && fits(item))?;
+        Some((item.id.clone(), item.index))
+    }
+
+    /// A row that asks AI, under a search that found nothing or reads like a question.
+    fn ask_section(&self, found: &[Section], cx: &App) -> Option<Section> {
+        let typed = self.typed(cx);
+        let ranking = self.ranking.as_ref().filter(|ranking| ranking.query == self.query_text(cx))?;
+        if typed.is_empty() || typed.starts_with('>') {
+            return None;
+        }
+        let empty = !ranking.searching && found.iter().all(|section| section.items.is_empty());
+        if !empty && typed.split_whitespace().count() < 3 {
+            return None;
+        }
+        let ask = Item::new(
+            "ask-typed",
+            "Ask AI",
+            format!("“{typed}”"),
+            ItemIcon::Symbol("sparkles"),
+            |this, window, cx| this.open_ask(window, cx),
+        );
+        let title = if empty { "Nothing Found" } else { "Ask" };
+        Some(Section { title: title.into(), items: vec![ask.keeps_open()], file: None })
+    }
+
+    fn ask_sections(&self, cx: &App) -> Vec<Section> {
+        let section = |title: &str, items: Vec<Item>| Section { title: title.to_string(), items, file: None };
+        let Some(asked) = self.asked.clone() else {
+            let example = |question: &'static str| {
+                Item::new(question, question, "", ItemIcon::Symbol("sparkles"), move |this, window, cx| {
+                    this.ask(question.to_string(), window, cx)
+                })
+                .keeps_open()
+            };
+            return vec![section("Try Asking", EXAMPLES.into_iter().map(example).collect())];
+        };
+        let answer = self.answered_with();
+        let mut found =
+            answer.map(|answer| self.drawn_sections(&answer.sections, self.offered(cx), cx)).unwrap_or_default();
+        found.iter_mut().flat_map(|section| &mut section.items).for_each(|item| item.wraps = item.found.is_some());
+        if self.asking() {
+            return found;
+        }
+        let question = asked.clone();
+        let thread = Item::new(
+            "ask-thread",
+            "Ask in a New Thread",
+            "Opens with your question, ready to send",
+            ItemIcon::Symbol("square-pen"),
+            move |this, _, cx| this.store.update(cx, |store, cx| store.start_new_thread_asking(question.clone(), cx)),
+        );
+        if answer.is_some_and(|answer| answer.phase == Phase::Failed) {
+            let again =
+                Item::new("ask-again", "Try Again", "", ItemIcon::Symbol("rotate-cw"), move |this, window, cx| {
+                    this.ask(asked.clone(), window, cx)
+                });
+            return vec![section("", vec![again.keeps_open(), thread])];
+        }
+        let title = if found.is_empty() { "Nothing Found" } else { "Not What You Meant?" };
+        found.push(section(title, vec![thread]));
+        found
     }
 
     fn appearance_items(&self, cx: &App) -> Vec<Item> {
@@ -1391,7 +1670,7 @@ impl CommandPanel {
     fn name_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pages.push(PanelPage::Commands);
         self.naming_bot = true;
-        self.arrive(window, cx);
+        self.arrive(None, window, cx);
     }
 
     /// A bot named as typed, on each server it can be made on, and the page that picks its face.
@@ -1732,7 +2011,7 @@ impl CommandPanel {
 
     fn open(&mut self, page: PanelPage, window: &mut Window, cx: &mut Context<Self>) {
         self.pages.push(page);
-        self.arrive(window, cx);
+        self.arrive(None, window, cx);
     }
 
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1740,8 +2019,8 @@ impl CommandPanel {
             return;
         }
         self.naming_bot = false;
-        self.pages.pop();
-        self.arrive(window, cx);
+        let left = self.pages.pop();
+        self.arrive(left, window, cx);
     }
 
     /// Moves between the repositories and what GitHub still needs as the server's answer changes.
@@ -1755,10 +2034,14 @@ impl CommandPanel {
         if let Some(last) = self.pages.last_mut() {
             *last = replacement;
         }
-        self.arrive(window, cx);
+        self.arrive(None, window, cx);
     }
 
-    fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Starts the page anew. Back from Ask AI, the search it was opened with is there again.
+    fn arrive(&mut self, left: Option<PanelPage>, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_asking(window, cx);
+        self.asked = None;
+        self.answer = None;
         self.copied = false;
         self.listing = None;
         self.images = None;
@@ -1773,8 +2056,9 @@ impl CommandPanel {
         if self.store.read(cx).panel_shown != shown {
             self.store.update(cx, |store, _| store.panel_shown = shown);
         }
-        let query = match self.page() {
-            PanelPage::Folder(_) => "~/".into(),
+        let query = match (self.page(), left) {
+            (PanelPage::Folder(_), _) => "~/".into(),
+            (_, Some(PanelPage::Ask(question))) => question,
             _ => String::new(),
         };
         self.set_query(query, window, cx);
@@ -1787,6 +2071,11 @@ impl CommandPanel {
         };
         if let Some(id) = lists_repos {
             self.store.update(cx, |store, _| store.load_repos(&id, false));
+        }
+        if let PanelPage::Ask(question) = self.page()
+            && !self.naming_bot
+        {
+            self.ask(question, window, cx);
         }
         self.refresh(cx);
     }
@@ -1921,8 +2210,10 @@ impl CommandPanel {
 
     fn run_highlighted(&mut self, alternate: bool, window: &mut Window, cx: &mut Context<Self>) {
         let sections = self.current(cx);
-        let Some(item) =
-            sections.iter().flat_map(|section| &section.items).find(|item| item.index == Some(self.highlighted))
+        let Some(item) = sections
+            .iter()
+            .flat_map(|section| &section.items)
+            .find(|item| item.selectable() && item.index == self.highlighted)
         else {
             return;
         };
@@ -1941,8 +2232,10 @@ impl CommandPanel {
         if count == 0 {
             return;
         }
-        self.highlighted = (self.highlighted as isize + step).clamp(0, count as isize - 1) as usize;
-        let highlighted = self.highlighted;
+        let highlighted =
+            self.highlighted.map_or(0, |index| (index as isize + step).clamp(0, count as isize - 1) as usize);
+        self.highlighted = Some(highlighted);
+        self.chosen = Chosen::Keys;
         let entry = self.entries.iter().position(|entry| {
             matches!(entry, Entry::Row(section, item) if sections[*section].items[*item].index == Some(highlighted))
         });
@@ -1958,7 +2251,7 @@ impl CommandPanel {
         let highlighted = sections
             .iter()
             .flat_map(|section| &section.items)
-            .find(|item| item.index == Some(self.highlighted) && item.keeps_open);
+            .find(|item| item.selectable() && item.index == self.highlighted && item.keeps_open);
         if let Some(item) = highlighted {
             self.run(item, window, cx);
         }
@@ -1980,10 +2273,37 @@ impl CommandPanel {
         });
     }
 
+    /// Tab completes a folder or asks AI. It is taken before the window moves the focus with it.
+    fn take_tab(query: &Entity<InputState>, window: &Window, cx: &mut Context<Self>) -> Subscription {
+        let (panel, field, home) = (cx.weak_entity(), query.clone(), window.window_handle());
+        cx.intercept_keystrokes(move |event, window, cx| {
+            let tab = event.keystroke.key == "tab" && !event.keystroke.modifiers.modified();
+            if !tab || window.window_handle() != home || !field.read(cx).focus_handle(cx).is_focused(window) {
+                return;
+            }
+            if panel.update(cx, |panel, cx| panel.tab(window, cx)).unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        })
+    }
+
+    fn tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.page() {
+            PanelPage::Folder(_) => self.complete_folder(window, cx),
+            _ if self.ranks() => self.open_ask(window, cx),
+            _ => return self.asks(),
+        }
+        true
+    }
+
     /// Takes the keys the panel is steered with before the search field does.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let command = event.keystroke.modifiers.secondary();
         let handled = match event.keystroke.key.as_str() {
+            "escape" if self.asking() => {
+                self.stop_asking(window, cx);
+                true
+            }
             "escape" if self.pages.len() > 1 => {
                 self.back(window, cx);
                 true
@@ -1992,16 +2312,16 @@ impl CommandPanel {
                 self.close(cx);
                 true
             }
-            "tab" if matches!(self.page(), PanelPage::Folder(_)) => {
-                self.complete_folder(window, cx);
-                true
-            }
             "down" => {
                 self.move_highlight(1, cx);
                 true
             }
             "up" => {
                 self.move_highlight(-1, cx);
+                true
+            }
+            "enter" if self.asks_typed(cx) => {
+                self.ask(self.typed(cx), window, cx);
                 true
             }
             "enter" => {
@@ -2046,6 +2366,7 @@ impl CommandPanel {
         }
         match self.page() {
             PanelPage::Commands => "Search chats, projects and commands".into(),
+            PanelPage::Ask(_) => "Ask about your threads, highlights or settings".into(),
             PanelPage::Projects => "Start a thread in".into(),
             PanelPage::DraftProject => "Search projects".into(),
             PanelPage::Threads => "Go to thread".into(),
@@ -2105,7 +2426,7 @@ impl CommandPanel {
             self.page(),
             PanelPage::Github(_) | PanelPage::Folder(_) | PanelPage::Icon(_) | PanelPage::Files | PanelPage::Contents
         );
-        if fills {
+        if fills || self.asked.is_some() {
             return MAX_HEIGHT;
         }
         let notice = if notice { NOTICE_HEIGHT } else { 0. };
@@ -2117,6 +2438,7 @@ impl CommandPanel {
         let c = colors(cx);
         let leading: AnyElement = if self.pages.len() > 1 {
             ActionButton::icon("panel-back", "arrow-left", "Back")
+                .symbol_size(ROW_ICON)
                 .surface(SURFACE)
                 .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)))
                 .into_any_element()
@@ -2127,7 +2449,7 @@ impl CommandPanel {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icons::symbol("search", IconSize::Lg).text_color(c.muted_stronger_foreground))
+                .child(icons::symbol("search", ROW_ICON).text_color(c.muted_stronger_foreground))
                 .into_any_element()
         };
         let field_size = ControlSize::Large;
@@ -2139,23 +2461,66 @@ impl CommandPanel {
         let searches_files = matches!(self.page(), PanelPage::Files | PanelPage::Contents);
         let disabled = searches_files && self.store.read(cx).search_folder().is_none();
         let options = (self.page() == PanelPage::Contents).then_some(self.options);
+        let asking = self.asking();
+        let typed = !self.typed(cx).is_empty();
+        let stops = asking && !typed;
         div()
-            .h(px(52.))
-            .px(px(16.))
+            .h(px(ControlSize::Regular.height() + 2. * HEADER_MARGIN))
+            .pl(px(HEADER_LEADING))
+            .pr(px(HEADER_MARGIN))
             .flex()
             .items_center()
             .gap(px(10.))
             .child(leading)
             .child(
-                div().flex_1().min_w_0().h_full().mx(px(-(field_size.padding() - 2.))).child(
-                    InputField::new(&self.query)
-                        .variant(InputVariant::Bare)
-                        .size(field_size)
-                        .text_size(TextSize::Lg)
-                        .surface(SURFACE)
-                        .disabled(disabled),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .mr(px(2. - field_size.padding()))
+                    .ml(px(HEADER_GAP - 8. - field_size.padding()))
+                    .child(
+                        InputField::new(&self.query)
+                            .variant(InputVariant::Bare)
+                            .size(field_size)
+                            .text_size(TextSize::Lg)
+                            .surface(SURFACE)
+                            .disabled(disabled),
+                    ),
             )
+            .when(self.ranks(), |header| {
+                header.child(
+                    ActionButton::new("panel-ask", "Ask AI")
+                        .symbol("sparkles")
+                        .mark(KeyCaps::new(["Tab"]), TAB_CAP_WIDTH)
+                        .help(ASK_HELP)
+                        .ghost()
+                        .padding(EDGE - HEADER_MARGIN)
+                        .surface(SURFACE)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_ask(window, cx))),
+                )
+            })
+            .when(self.asks() && stops, |header| {
+                header.child(
+                    ActionButton::new("stop-asking", "")
+                        .picture(div().size(px(11.)).rounded(px(2.5)).bg(c.foreground))
+                        .help("Stop (Esc)")
+                        .round(true)
+                        .surface(SURFACE)
+                        .on_click(cx.listener(|this, _, window, cx| this.stop_asking(window, cx))),
+                )
+            })
+            .when(self.asks() && !stops, |header| {
+                header.child(
+                    ActionButton::icon("ask-typed", "arrow-up", "Ask (↩)")
+                        .variant(Variant::Primary)
+                        .symbol_size(IconSize::Md)
+                        .round(true)
+                        .surface(SURFACE)
+                        .disabled(!typed)
+                        .on_click(cx.listener(|this, _, window, cx| this.ask(this.typed(cx), window, cx))),
+                )
+            })
             .when_some(options, |header, options| {
                 let toggles = OptionToggle::ALL;
                 header.child(div().flex().items_center().children(toggles.into_iter().enumerate().map(
@@ -2185,19 +2550,31 @@ impl CommandPanel {
     fn follow_entries(&mut self, sections: &[Section], notice: Option<String>, height: f32, cx: &App) {
         let mut entries = Vec::new();
         let empty = sections.iter().all(|section| section.items.is_empty());
-        if empty {
+        if empty && !self.asks() {
             let notice = if notice.is_some() { NOTICE_HEIGHT } else { 0. };
             entries.push(Entry::Empty(self.empty_text(cx), height - notice));
+        }
+        entries.extend(self.asked.clone().filter(|_| self.asks()).map(Entry::Question));
+        let answer = self.answered_with().filter(|_| self.asks());
+        if self.waits_for_rows() {
+            entries.push(Entry::Progress(answer.map_or("Thinking".into(), |answer| answer.status.clone())));
+        }
+        if let Some(failed) = answer.filter(|answer| answer.phase == Phase::Failed) {
+            entries.push(Entry::Failed(failed.note.clone().unwrap_or("That didn't work.".into())));
         }
         for (position, section) in sections.iter().enumerate() {
             if !section.title.is_empty() {
                 entries.push(Entry::Title(position));
+            } else if self.asks() {
+                entries.push(Entry::Gap);
             }
             if section.file.is_some() {
                 entries.push(Entry::Heading(position));
             }
             entries.extend((0..section.items.len()).map(|item| Entry::Row(position, item)));
         }
+        let note = answer.filter(|answer| answer.phase == Phase::Done).and_then(|answer| answer.note.clone());
+        entries.extend(note.map(Entry::Note));
         entries.extend(notice.map(Entry::Notice));
         if !empty {
             entries.push(Entry::End);
@@ -2209,8 +2586,12 @@ impl CommandPanel {
                 Entry::Title(section) => sections[*section].title.hash(&mut hasher),
                 Entry::Heading(section) => sections[*section].file.as_ref().map(|file| &file.path).hash(&mut hasher),
                 Entry::Empty(text, height) => (text, height.to_bits()).hash(&mut hasher),
-                Entry::Notice(text) => text.hash(&mut hasher),
-                Entry::End => {}
+                Entry::Notice(text)
+                | Entry::Failed(text)
+                | Entry::Note(text)
+                | Entry::Question(text)
+                | Entry::Progress(text) => text.hash(&mut hasher),
+                Entry::Gap | Entry::End => {}
             }
         }
         let signature = hasher.finish();
@@ -2239,7 +2620,7 @@ impl CommandPanel {
                 .into_any_element(),
             Entry::Heading(section) => self.file_heading(*section, cx),
             Entry::Title(section) => div()
-                .px(px(SIDE_MARGIN + 10.))
+                .px(px(EDGE))
                 .pt(px(10.))
                 .pb(px(4.))
                 .text_size(TextSize::Xs)
@@ -2253,7 +2634,7 @@ impl CommandPanel {
             }
             Entry::Notice(notice) => div()
                 .h(px(NOTICE_HEIGHT))
-                .px(px(SIDE_MARGIN + 10.))
+                .px(px(EDGE))
                 .flex()
                 .items_center()
                 .text_size(TextSize::Xs)
@@ -2261,8 +2642,66 @@ impl CommandPanel {
                 .line_clamp(2)
                 .child(notice.clone())
                 .into_any_element(),
-            Entry::End => div().h(px(8.)).into_any_element(),
+            Entry::Question(question) => self.question(question, cx),
+            // Where and as large as the title of the first section, which takes its place.
+            Entry::Progress(status) => {
+                let words = format!("{status} for {}", elapsed(self.asked_at));
+                let digits = digits_font(FontWeight::MEDIUM);
+                let runs = vec![TextRun {
+                    len: words.len(),
+                    font: digits.clone(),
+                    color: c.muted_stronger_foreground,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }];
+                div()
+                    .px(px(EDGE))
+                    .pt(px(10.))
+                    .pb(px(4.))
+                    .text_size(TextSize::Xs)
+                    .font(digits)
+                    .child(Shimmer::new("asking", words, runs, c.emphasized_foreground))
+                    .into_any_element()
+            }
+            Entry::Failed(why) => div()
+                .px(px(EDGE))
+                .pt(px(10.))
+                .text_size(TextSize::Xs)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.destructive)
+                .child(why.clone())
+                .into_any_element(),
+            Entry::Note(note) => div()
+                .px(px(EDGE))
+                .pt(px(10.))
+                .text_size(TextSize::Xs)
+                .text_color(c.muted_foreground)
+                .child(note.clone())
+                .into_any_element(),
+            Entry::Gap | Entry::End => div().h(px(SIDE_MARGIN)).into_any_element(),
         }
+    }
+
+    /// The question asked last and how it went, on a line over what was found for it.
+    fn question(&self, question: &str, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let state = match self.answered_with().map(|answer| answer.phase) {
+            Some(Phase::Done) => "Answered",
+            Some(Phase::Failed) => "Couldn't answer",
+            _ => "Answering",
+        };
+        div()
+            .px(px(EDGE))
+            .pt(px(14.))
+            .pb(px(6.))
+            .text_size(TextSize::Sm)
+            .text_color(c.muted_foreground)
+            .flex()
+            .gap(px(4.))
+            .child(div().flex_shrink_0().text_color(c.muted_stronger_foreground).child(format!("{state}:")))
+            .child(div().min_w_0().truncate().child(question.to_string()))
+            .into_any_element()
     }
 
     /// The file the lines under it were found in: its icon, its name, its folder and how many
@@ -2273,7 +2712,7 @@ impl CommandPanel {
         div()
             .w_full()
             .h(px(FILE_HEADING_HEIGHT))
-            .px(px(SIDE_MARGIN + 10.))
+            .px(px(EDGE))
             .pt(px(6.))
             .flex()
             .items_center()
@@ -2299,41 +2738,60 @@ impl CommandPanel {
             .into_any_element()
     }
 
-    fn row(&self, item: &Item, cx: &mut Context<Self>) -> AnyElement {
+    fn icon(&self, icon: &ItemIcon, size: IconSize, color: Hsla, lit: bool, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
-        let placeholder_fill = c.muted_strongest_plus_foreground;
-        let lit = item.selectable() && item.index == Some(self.highlighted);
-        let placeholder = item.placeholder_lines > 0;
-        let icon: AnyElement = match &item.icon {
-            ItemIcon::Symbol(_) if placeholder => {
-                div().size(px(ROW_ICON.side())).rounded(px(Radius::XS)).bg(placeholder_fill).into_any_element()
-            }
-            ItemIcon::Symbol(name) => icons::symbol(name, ROW_ICON).text_color(c.muted_foreground).into_any_element(),
-            ItemIcon::GitHub => logos::github_mark(ROW_ICON, cx).text_color(c.muted_foreground).into_any_element(),
-            ItemIcon::Project(project) => logos::project_icon(project.as_ref().as_ref(), ROW_ICON, cx),
-            ItemIcon::Face(drawing, color) => {
-                bot_face(drawing, face_color(color, cx), ROW_ICON.side()).into_any_element()
-            }
+        match icon {
+            ItemIcon::Symbol(name) => icons::symbol(name, size).text_color(color).into_any_element(),
+            ItemIcon::GitHub => logos::github_mark(size, cx).text_color(c.muted_foreground).into_any_element(),
+            ItemIcon::Project(project) => logos::project_icon(project.as_ref().as_ref(), size, cx),
+            ItemIcon::Face(drawing, color) => bot_face(drawing, face_color(color, cx), size.side()).into_any_element(),
             ItemIcon::Faces(faces) => {
                 let faces: Vec<(FaceDrawing, Hsla)> =
                     faces.iter().map(|(drawing, color)| (drawing.clone(), face_color(color, cx))).collect();
                 let backdrop =
                     if lit { SURFACE.color(c).blend(SURFACE.layer(Layer::Row, c)) } else { SURFACE.color(c) };
-                group_faces(&faces, ROW_ICON.side(), backdrop).into_any_element()
+                group_faces(&faces, size.side(), backdrop).into_any_element()
             }
             ItemIcon::Image(image) => {
                 let (image, project) = image.as_ref();
                 match self.store.update(cx, |store, _| store.project_image_file(project, image)) {
-                    Some(file) => logos::icon_file(file, ROW_ICON, "image", cx),
-                    None => icons::symbol("image", ROW_ICON).text_color(c.muted_foreground).into_any_element(),
+                    Some(file) => logos::icon_file(file, size, "image", cx),
+                    None => icons::symbol("image", size).text_color(c.muted_foreground).into_any_element(),
                 }
             }
+        }
+    }
+
+    fn row(&self, item: &Item, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let placeholder_fill = c.muted_strongest_plus_foreground;
+        let lit = item.selectable() && item.index == self.highlighted;
+        let placeholder = item.placeholder_lines > 0;
+        let icon: AnyElement = match placeholder {
+            true => div().size(px(ROW_ICON.side())).rounded(px(Radius::XS)).bg(placeholder_fill).into_any_element(),
+            false => {
+                let color = if item.passage_of.is_some() { c.foreground } else { c.muted_foreground };
+                self.icon(&item.icon, ROW_ICON, color, lit, cx)
+            }
         };
+        let source = item.passage_of.as_ref();
+        let source = source.map(|(icon, words)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(DOT_GAP))
+                .min_w_0()
+                .child(self.icon(icon, IconSize::Xs, c.muted_foreground, lit, cx))
+                .child(detail_parts(words, c).min_w_0())
+        });
         let paths = self.page() == PanelPage::Files;
         let text = match &item.code {
             _ if placeholder => placeholder_lines(item, placeholder_fill),
             Some(line) => code_line(line, c),
-            None => lines(item, paths, c),
+            None => match source {
+                Some(source) => passage_lines(item, source, c),
+                None => lines(item, paths, c),
+            },
         };
         let trailing: Option<AnyElement> = if item.busy {
             Some(div().text_color(c.muted_foreground).child(Spinner::regular().render(cx)).into_any_element())
@@ -2363,21 +2821,20 @@ impl CommandPanel {
         let selectable = item.selectable();
         let id = item.id.clone();
         let row_light = SURFACE.layer(Layer::Row, c);
-        // Every row lights under the pointer, as a button does, though only some can be run.
         let row = div()
             .id(SharedString::from(format!("panel-{}", item.id)))
-            .group("panel-row")
             .px(px(SIDE_MARGIN))
             .child(
                 div()
-                    .h(px(item.height()))
-                    .px(px(10.))
+                    .map(|row| match item.wraps {
+                        true => row.py(px(10.)).items_start(),
+                        false => row.h(px(item.height())).items_center(),
+                    })
+                    .px(px(ROW_INSET))
                     .flex()
-                    .items_center()
-                    .gap(px(12.))
+                    .gap(px(ICON_GAP))
                     .rounded(px(ROW_RADIUS))
                     .when(lit, |row| row.bg(row_light))
-                    .when(!lit, |row| row.group_hover("panel-row", move |row| row.bg(row_light)))
                     .when(item.off, |row| row.opacity(c.opacity(Opacity::Disabled)))
                     .when(item.code.is_none(), |row| {
                         row.child(
@@ -2393,13 +2850,14 @@ impl CommandPanel {
                     .child(div().flex_1().min_w_0().flex().child(text))
                     .children(trailing.map(|trailing| div().ml(px(8.)).flex_shrink_0().child(trailing))),
             )
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if let (true, Some(index)) = (*hovered, index)
-                    && this.highlighted != index
-                {
-                    this.highlighted = index;
-                    cx.notify();
+            // Only a pointer that moves chooses, not one that rests while rows come and go under it.
+            .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, cx| {
+                if !selectable || (this.highlighted == index && this.chosen == Chosen::Pointer) {
+                    return;
                 }
+                this.highlighted = index;
+                this.chosen = Chosen::Pointer;
+                cx.notify();
             }))
             .when(selectable, |row| {
                 row.on_click(cx.listener(move |this, _, window, cx| {
@@ -2439,19 +2897,30 @@ impl CommandPanel {
         let folder = matches!(self.page(), PanelPage::Folder(_));
         let opens = matches!(self.page(), PanelPage::Files | PanelPage::Contents);
         let github = matches!(self.page(), PanelPage::Github(_));
-        let back = self.pages.len() > 1;
+        let waits = self.waits_for_rows();
+        let found = self.answered_with().is_some_and(|answer| !answer.sections.is_empty());
+        let returns = match self.asks() {
+            true if self.asks_typed(cx) || self.asked.is_none() => "Ask",
+            true if found => "Open",
+            _ => "Select",
+        };
+        let leaves = match self.pages.len() {
+            _ if self.asking() => "Stop",
+            1 => "Close",
+            _ => "Back",
+        };
         div()
             .h(px(40.))
-            .px(px(16.))
+            .px(px(EDGE))
             .flex()
             .items_center()
             .gap(px(14.))
-            .child(hint(&["up", "down"], "Navigate"))
+            .when(!waits, |hints| hints.child(hint(&["up", "down"], "Navigate")))
             .when(folder, |hints| hints.child(hint(&["enter"], "Open")).child(hint(&["mod+enter"], "Add")))
             .when(opens, |hints| hints.child(hint(&["enter"], "Open")))
-            .when(!folder && !opens, |hints| hints.child(hint(&["enter"], "Select")))
+            .when(!folder && !opens && !waits, |hints| hints.child(hint(&["enter"], returns)))
             .when(github, |hints| hints.child(hint(&["mod+r"], "Refresh")))
-            .child(hint(&["escape"], if back { "Back" } else { "Close" }))
+            .child(hint(&["escape"], leaves))
             .child(div().flex_1())
             .children(self.status(cx))
     }
@@ -2510,6 +2979,16 @@ fn lines(item: &Item, paths: bool, c: &Colors) -> Div {
             },
         );
     }
+    if let Some((before, parts)) = item.found.as_ref().filter(|_| item.wraps) {
+        let found = div().line_clamp(FOUND_LINES).text_size(TextSize::Sm).text_color(c.muted_foreground).child(marked(
+            "",
+            before,
+            parts,
+            Some(c.muted_foreground),
+            c,
+        ));
+        return div().flex().flex_col().gap(px(4.)).min_w_0().child(title).child(found);
+    }
     if let Some((before, parts)) = &item.found {
         let found = div()
             .min_w_0()
@@ -2539,6 +3018,14 @@ fn lines(item: &Item, paths: bool, c: &Colors) -> Div {
                     .text_color(c.muted_foreground),
             )
         })
+}
+
+/// The words, then where they are.
+fn passage_lines(item: &Item, source: Div, c: &Colors) -> Div {
+    let words = item.found.as_ref().map(|(before, parts)| {
+        div().line_clamp(FOUND_LINES).text_size(TextSize::Md).child(marked("", before, parts, None, c))
+    });
+    div().flex().flex_col().gap(px(4.)).min_w_0().children(words).child(source)
 }
 
 /// `before`, then the parts with what the search found set off as the sidebar's search results
@@ -2959,7 +3446,7 @@ mod tests {
                     let rows = sections.iter().flat_map(|section| &section.items).map(|item| {
                         if item.detail.ends_with("Archived") { item.pick.to_uppercase() } else { item.pick.clone() }
                     });
-                    (rows.collect(), panel.highlighted)
+                    (rows.collect(), panel.highlighted.expect("a row under the keyboard"))
                 })
                 .expect("the panel")
         }
@@ -2994,7 +3481,7 @@ mod tests {
         });
         assert_eq!(go_to.shown(), ("aBc".into(), 0));
 
-        go_to.panel(|panel| panel.highlighted = 1);
+        go_to.panel(|panel| panel.highlighted = Some(1));
         go_to.tell(|store, _| {
             store.threads.insert("c".into(), archived("c"));
         });
@@ -3005,5 +3492,55 @@ mod tests {
             store.panel_ranking = ranked(session, &["c", "a", "b"]);
         });
         assert_eq!(go_to.shown(), ("CB".into(), 1));
+    }
+
+    fn answered(session: u64, question: &str, phase: Phase, ids: &[&str]) -> Option<Rc<PanelAnswer>> {
+        let answer = Answer {
+            question: question.into(),
+            phase,
+            status: String::new(),
+            sections: ranked(session, ids).expect("a ranking").sections.clone(),
+            first_acts: false,
+            note: None,
+        };
+        Some(Rc::new(PanelAnswer { session, answer }))
+    }
+
+    #[test]
+    fn ask_ai_keeps_the_chosen_row_as_more_is_found_and_goes_back_to_the_search() {
+        let Some(mut go_to) = GoTo::open(&["a", "b", "c"]) else { return };
+        let window = go_to.window;
+        let act = |go_to: &mut GoTo, act: &dyn Fn(&mut CommandPanel, &mut Window, &mut Context<CommandPanel>)| {
+            window.update(&mut go_to.cx, |panel, window, cx| act(panel, window, cx)).expect("the panel")
+        };
+        act(&mut go_to, &|panel, window, cx| {
+            panel.set_query("the login bug".into(), window, cx);
+            panel.open_ask(window, cx);
+        });
+        assert_eq!(
+            go_to.panel(|panel| (panel.asked.clone(), panel.waits_for_rows())),
+            (Some("the login bug".into()), true)
+        );
+
+        go_to.tell(|store, session| {
+            store.panel_answer = answered(session, "the login bug", Phase::Searching, &["a", "b"]);
+        });
+        assert_eq!(go_to.shown(), ("ab".into(), 0));
+        act(&mut go_to, &|panel, _, cx| panel.move_highlight(1, cx));
+        go_to.tell(|store, session| {
+            store.panel_answer = answered(session, "the login bug", Phase::Done, &["c", "a", "b"]);
+        });
+        assert_eq!(go_to.shown(), ("cabask-thread".into(), 2));
+
+        act(&mut go_to, &|panel, window, cx| {
+            assert_eq!(panel.query_text(cx), "", "what is sent leaves the field");
+            panel.set_query("the slow page".into(), window, cx);
+            assert!(panel.highlighted.is_none() && panel.asks_typed(cx));
+            panel.back(window, cx);
+            assert_eq!(panel.query_text(cx), "the login bug");
+            panel.open_ask(window, cx);
+            panel.stop_asking(window, cx);
+            assert_eq!((panel.query_text(cx), panel.asked.clone()), ("the login bug".to_string(), None));
+        });
     }
 }

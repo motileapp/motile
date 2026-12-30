@@ -2885,6 +2885,19 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         removed: Vec<String>,
     },
+    /// Has the writer work out what the user asks in the command panel looks for, once. `AskPlanned`
+    /// answers. The writer stops when the client no longer waits.
+    PlanAsk {
+        question: crate::ask::Question,
+    },
+    /// The threads, messages or highlights that `lookup` describes, best first, at most `limit` of them,
+    /// through the server's copies of the threads of `origins` too. `LookedUp` answers.
+    LookUp {
+        lookup: crate::ask::Lookup,
+        limit: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        origins: Vec<String>,
+    },
     /// The thread's own items that finding in it reads and that have every word of `query` in
     /// them, whatever their case and accents: those the client may lack. `FoundInThread` answers.
     FindInThread {
@@ -5203,6 +5216,12 @@ pub enum WriterPurpose {
     Text,
     /// The cleanup of a dictation.
     Dictation,
+    /// What the user asks in the command panel.
+    Ask,
+}
+
+impl WriterPurpose {
+    pub const ALL: [WriterPurpose; 3] = [WriterPurpose::Text, WriterPurpose::Dictation, WriterPurpose::Ask];
 }
 
 /// The model and effort a writer runs, each `None` for the server to pick.
@@ -5219,6 +5238,9 @@ pub struct WriterPick {
 pub struct Writers {
     pub text: WriterPick,
     pub dictation: WriterPick,
+    /// Without a model, `text` writes this too.
+    #[serde(default)]
+    pub ask: WriterPick,
 }
 
 /// An update kept for a server until it is back.
@@ -5747,6 +5769,15 @@ pub enum Message {
     },
     ThreadMatches {
         matches: Vec<ThreadMatch>,
+    },
+    AskPlanned {
+        plan: crate::ask::Plan,
+    },
+    LookedUp {
+        found: Vec<crate::ask::Sighting>,
+        /// The server still reads its earlier messages after an update, so some may be missing.
+        #[serde(default)]
+        reading: bool,
     },
     /// The newest of the items `FindInThread` asked for, oldest first; `complete` when they are all.
     FoundInThread {

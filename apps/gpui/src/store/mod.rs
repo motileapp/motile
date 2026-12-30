@@ -255,6 +255,8 @@ fn preview_of(text: &str, attachments: &[String]) -> Option<String> {
 pub enum PanelPage {
     /// Everything that can be done from here.
     Commands,
+    /// A question about the threads and the app, asked at once unless it is empty.
+    Ask(String),
     /// The projects, to start a thread in one.
     Projects,
     /// The projects, to choose the one the open draft works in.
@@ -292,6 +294,13 @@ pub struct PanelRanking {
     pub sections: Vec<motile_core::palette::Section>,
     /// Servers may still find messages.
     pub searching: bool,
+}
+
+/// The answer to a question asked in the command panel opened as `session`, as far as it has come.
+#[derive(Clone, PartialEq, Debug)]
+pub struct PanelAnswer {
+    pub session: u64,
+    pub answer: motile_core::ask::Answer,
 }
 
 /// A project that a server is making or cloning.
@@ -447,6 +456,7 @@ pub struct Store {
     pub panel_shown: Option<PanelPage>,
     /// What the core last ranked for the panel.
     pub panel_ranking: Option<Rc<PanelRanking>>,
+    pub panel_answer: Option<Rc<PanelAnswer>>,
     /// What a server refused while the panel was adding a project.
     pub panel_notice: Option<String>,
     /// Whether GitHub can be used on each server, as last heard.
@@ -747,6 +757,7 @@ impl Store {
             panel_opened: 0,
             panel_shown: None,
             panel_ranking: None,
+            panel_answer: None,
             panel_notice: None,
             github: HashMap::new(),
             repos: HashMap::new(),
@@ -1322,6 +1333,9 @@ impl Store {
             }
             Event::Panel { session, query, sections, searching } => {
                 self.panel_ranking = Some(Rc::new(PanelRanking { session, query, sections, searching }))
+            }
+            Event::PanelAnswer { session, answer } => {
+                self.panel_answer = Some(Rc::new(PanelAnswer { session, answer }))
             }
             Event::Gateway { gateway } => self.apply_gateway(*gateway),
             Event::Found { thread_id, query, count, current, rows, ready } => {

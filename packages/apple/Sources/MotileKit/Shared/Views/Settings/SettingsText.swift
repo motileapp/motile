@@ -80,7 +80,11 @@ extension Server {
     }
 
     func writer(_ purpose: WriterPurpose) -> WriterPick {
-        purpose == .text ? textWriter : dictationWriter
+        switch purpose {
+        case .text: textWriter
+        case .dictation: dictationWriter
+        case .ask: askWriter
+        }
     }
 
     func writerModel(_ purpose: WriterPurpose) -> ModelInfo? {
@@ -121,6 +125,7 @@ extension WriterPurpose {
         switch self {
         case .text: "Model"
         case .dictation: "Dictation Cleanup"
+        case .ask: "Ask AI"
         }
     }
 
@@ -128,6 +133,7 @@ extension WriterPurpose {
         switch self {
         case .text: "The model that writes thread titles, branch names, commit messages and pull requests"
         case .dictation: "The model that cleans up what you dictate"
+        case .ask: "The model that reads what you ask in the command panel"
         }
     }
 }

@@ -93,6 +93,7 @@ import app.motile.core.remove
  *     file <path>                       opens a file in the panel
  *     stats <server>                    opens the sheet of what the server with that short name does
  *     update by hand                    fails the first server's update as one that can't install it itself
+ *     ask <question>                    asks AI in the command panel
  *     change <path>                     opens what the latest turn changed in a file
  *     code find [text]|next|previous|close   opens the code view's find with the text, or moves through what it found, or closes it
  *     sheet commands|projects|settings|usage|server|thread|new bot|new group|bot|group|routine|close
@@ -455,6 +456,7 @@ object DemoDriver {
                 val turn = store.rightPanel.turns.lastOrNull() ?: return
                 store.rightPanel.showChange(turn.id, rest)
             }
+            "ask" -> store.openPanel(PanelPage.Ask(rest))
             "sheet" -> when (rest) {
                 "commands" -> store.openPanel(PanelPage.Commands)
                 "projects" -> store.openPanel(PanelPage.Projects)

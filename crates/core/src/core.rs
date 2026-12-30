@@ -32,7 +32,7 @@ use motile_protocol::wire::{
     PullRequestSettings, Request, RunSettings, ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch,
     ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, bot_project_id, group_of_project,
 };
-use motile_protocol::{FORKS_PROTOCOL, HIGHLIGHTS_PROTOCOL, now};
+use motile_protocol::{ASK_PROTOCOL, FORKS_PROTOCOL, HIGHLIGHTS_PROTOCOL, now};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -420,6 +420,17 @@ enum Input {
         origin: String,
         thread_ids: Vec<String>,
     },
+    /// What came back for the question `serial` in the command panel.
+    Ask {
+        serial: u64,
+        heard: ask::Heard,
+    },
+    /// The transcript another server's copy has of a thread whose own server is away.
+    CopiedAround {
+        thread_id: String,
+        item_id: String,
+        items: Vec<Item>,
+    },
     /// A server's copy of the transcript of a removed server's thread.
     CopyOpened {
         thread_id: String,
@@ -599,6 +610,9 @@ struct OpenThread {
     earlier: bool,
     /// The stretches of `seq` between the loaded turns that a jump went past, shown as gaps.
     unloaded: Vec<Range<u64>>,
+    /// The stretch around an item that came from another server's copy while the thread's own is
+    /// away. The cache doesn't keep it, as the copy may be behind.
+    copied: Option<(String, Range<u64>)>,
     /// What of the thread the cache has every item of. A change to an item outside it is left out:
     /// the item comes whole with its page.
     held: Held,
@@ -779,6 +793,10 @@ fn regap(open: &mut OpenThread) -> Option<Splice> {
             cache::merged(open.held.gaps(first, last).into_iter().chain(open.unloaded.clone()))
         }
         _ => Vec::new(),
+    };
+    let gaps = match &open.copied {
+        Some((_, copied)) => without(&gaps, copied),
+        None => gaps,
     };
     open.transcript.set_gaps(gaps)
 }
@@ -1027,6 +1045,7 @@ struct Core {
     left_at: Option<Instant>,
     search: Search,
     panel: panel::Panel,
+    ask: ask::Ask,
     file_searches: panel::FileSearches,
     relay: Relay,
     gateway: Gateway,
@@ -1137,6 +1156,7 @@ impl Relay {
     }
 }
 
+mod ask;
 mod panel;
 mod skill_lists;
 
@@ -1250,6 +1270,7 @@ fn load(
         deleting_servers: HashSet::new(),
         search: Search::default(),
         panel: panel::Panel::default(),
+        ask: ask::Ask::default(),
         file_searches: panel::FileSearches::default(),
         relay: Relay::default(),
         gateway: Gateway::default(),
@@ -1757,6 +1778,7 @@ impl Core {
                     match purpose {
                         WriterPurpose::Text => writers.text = pick,
                         WriterPurpose::Dictation => writers.dictation = pick,
+                        WriterPurpose::Ask => writers.ask = pick,
                     }
                 }
                 let info = info.clone();
@@ -1901,6 +1923,8 @@ impl Core {
                 self.emit_servers();
                 self.start_relay();
             }
+            Input::Ask { serial, heard } => self.ask_heard(serial, heard),
+            Input::CopiedAround { thread_id, item_id, items } => self.copied_around(&thread_id, &item_id, items),
             Input::CopyOpened { thread_id, result } => self.copy_opened(&thread_id, result),
             Input::CopyDeleted { origin, thread_ids } => {
                 for thread_id in thread_ids {
@@ -4695,6 +4719,11 @@ impl Core {
         }
     }
 
+    fn is_away(&self, server_id: &str) -> bool {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        server.is_some_and(|server| !server.removed && server.status.state != State::Connected)
+    }
+
     fn is_removed(&self, server_id: &str) -> bool {
         self.servers.iter().any(|server| server.device.public_key == server_id && server.removed)
     }
@@ -5397,6 +5426,7 @@ impl Core {
                 if let Some((item_id, pointed)) = reveal {
                     self.reveal_again(thread_id, &item_id, pointed);
                 }
+                self.fetch_again_copied(thread_id);
             }
             Message::TextDone { id, rev, .. } => {
                 if !open.transcript.append_text(&id, "", rev) {
@@ -7043,6 +7073,8 @@ impl Core {
             Command::RankPanel { session, query, items, chats, current } => {
                 self.rank_panel(session, query, items, chats, current)
             }
+            Command::AskPanel { session, question, items, current } => self.ask_ai(session, question, items, current),
+            Command::StopAsking => self.stop_asking(),
             Command::PanelPicked { query, id: picked } => {
                 self.panel_picked(&query, &picked);
                 self.reply(id, Ok(json!({})));
@@ -7385,8 +7417,11 @@ impl Core {
                     Err(error) => return self.reply(id, Err(error)),
                 };
                 let server = self.servers.iter().find(|server| server.device.public_key == server_id);
-                let picks_writers =
-                    server.and_then(|server| server.info.as_ref()).is_some_and(|info| info.writers.is_some());
+                let info = server.and_then(|server| server.info.as_ref());
+                if purpose == WriterPurpose::Ask && info.is_none_or(|info| info.protocol < ASK_PROTOCOL) {
+                    return self.reply(id, Err("Update the server to pick what answers in the command panel.".into()));
+                }
+                let picks_writers = info.is_some_and(|info| info.writers.is_some());
                 let request = match picks_writers {
                     true => Request::SetWriter { purpose, model: model.clone(), effort: effort.clone() },
                     false if purpose == WriterPurpose::Text => Request::SetTextModel { model: model.clone() },
@@ -9075,7 +9110,10 @@ impl Core {
         if finding {
             self.emit_found(thread_id);
         }
-        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let Some(open) = self.open.get(thread_id) else { return };
+        if self.is_away(&open.server_id) {
+            return self.fetch_copied_around(&open.server_id, thread_id, item_id);
+        }
         // A thread with no copy yet records where its copy starts first.
         if !open.live {
             return;
@@ -9331,6 +9369,7 @@ impl Core {
             agent: None,
             earlier,
             unloaded: Vec::new(),
+            copied: None,
             held,
             copy_from,
             reveal: None,
@@ -11243,6 +11282,80 @@ mod tests {
         assert!(kept.upgrade().is_some());
         core.close_thread("t");
         assert!(core.open.contains_key("t") && kept.upgrade().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_message_found_in_a_copy_is_shown_there_and_never_kept_while_its_server_is_away() {
+        let folder = tempfile::tempdir().unwrap();
+        let entry = |seq: u64, kind: ItemKind| Item {
+            id: format!("i{seq}"),
+            seq,
+            rev: seq + 1,
+            created_at: 0.0,
+            media: Vec::new(),
+            files: Vec::new(),
+            parent: None,
+            actor: Default::default(),
+            ui: Default::default(),
+            highlights: Vec::new(),
+            kind,
+        };
+        let entries: Vec<Item> = (0..300)
+            .map(|seq| match seq % 2 {
+                0 => entry(seq, ItemKind::Assistant { text: format!("The needle is in reply {seq}.") }),
+                _ => entry(seq, ItemKind::TurnEnd { summary: Default::default() }),
+            })
+            .collect();
+        {
+            let cache = Cache::open(&folder.path().join("cache.sqlite")).unwrap();
+            cache.set_account(&account(&[("s", "box")]));
+            cache.start_copy("t", 290);
+            cache.save_items("t", &entries[290..].iter().collect::<Vec<_>>(), Some(300));
+        }
+        let (sender, mut events) = mpsc::unbounded_channel();
+        let sink: EventSink = Arc::new(move |event| drop(sender.send(event)));
+        let ((inputs, _inputs), (links, _links)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
+        let mut core = load(offline_config(folder.path().into()), sink, inputs, links).unwrap();
+        core.sync_servers();
+        core.open_thread("s", "t").unwrap();
+        assert!(core.open["t"].transcript.item("i100").is_none());
+
+        core.reveal_pointed("t", "i100", Pointed::Words("needle is in reply 100".into()));
+        while events.try_recv().is_ok() {}
+        core.copied_around("t", "i7", entries.clone());
+        assert!(events.try_recv().is_err(), "only what is waited for is shown");
+        core.copied_around("t", "i100", entries);
+
+        let told: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        let lit = told.iter().find_map(|event| match event {
+            Event::Reveal { range, lit, .. } => Some((range.is_some(), *lit == Some(Lit::Range))),
+            _ => None,
+        });
+        assert_eq!(lit, Some((true, true)));
+        let open = &core.open["t"];
+        assert!(open.transcript.item("i100").is_some());
+        assert_eq!(open.transcript.gaps(), std::slice::from_ref(&(200..290)));
+        assert!(core.cache.item("t", "i100").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_question_no_server_can_read_says_what_to_do() {
+        let mut client = Client::of(&["studio"]);
+        let answer = |client: &mut Client| {
+            client.core.ask_ai(1, " Where is the needle? ".into(), Vec::new(), None);
+            let told = std::iter::from_fn(|| client.events.try_recv().ok());
+            let answers = told.filter_map(|event| match event {
+                Event::PanelAnswer { answer, .. } => Some(answer),
+                _ => None,
+            });
+            answers.last().unwrap()
+        };
+        let away = answer(&mut client);
+        assert_eq!((away.question.as_str(), away.phase), ("Where is the needle?", crate::ask::Phase::Failed));
+        assert_eq!(away.note.as_deref(), Some("Connect to one of your servers to ask AI."));
+
+        client.server("studio").status.state = State::Connected;
+        assert_eq!(answer(&mut client).note.as_deref(), Some("Update one of your servers to ask AI."));
     }
 
     /// A client's list of threads, as every client applies the events.

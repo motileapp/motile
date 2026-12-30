@@ -23,6 +23,9 @@ internal sealed interface PanelIcon {
 /** What a search found besides the title: words before it, then the parts with what fits set off. */
 internal class FoundDetail(val lead: String, val parts: List<MessageMatch.Part>, val cutInMiddle: Boolean = false)
 
+/** Where a message, a quote or a highlight is: the icon and the names of its project and its chat. */
+internal class PassageSource(val icon: PanelIcon, val words: List<String>)
+
 /** A row of what a search through the files' contents found: a file's heading, or one of its lines. */
 internal sealed interface ContentRow {
     data class Heading(val file: FoundContents.File) : ContentRow
@@ -59,9 +62,15 @@ internal class PanelItem(
     var titleParts: List<MessageMatch.Part>? = null
     /** Shown in place of the detail. */
     var found: FoundDetail? = null
+    /** What was found takes a few lines rather than one. */
+    var wraps = false
+    /** Said under the words of a message, a quote or a highlight, which take the title's place. */
+    var passageOf: PassageSource? = null
     /** Words it is found by that it doesn't show. */
     var keywords: List<String> = emptyList()
     var content: ContentRow? = null
+    /** Tells it from the other rows of its section, as those of a chat found by several messages. */
+    var key = id
 
     val selectable: Boolean get() = !off && placeholderLines == 0 && content !is ContentRow.Heading
 

@@ -127,6 +127,8 @@ data class SendingDraft(
 sealed interface PanelPage {
     /** Everything that can be done from here. */
     data object Commands : PanelPage
+    /** A question about the threads and the app, asked at once unless it is empty. */
+    data class Ask(val question: String) : PanelPage
     /** The projects, to start a thread in one. */
     data object Projects : PanelPage
     /** The projects, to choose the one the open draft works in. */
@@ -705,6 +707,8 @@ class AppStore(private val context: Context) {
         private set
     /** The open command panel, told what the core ranks for it. */
     var panelRanked: ((PanelRanking) -> Unit)? = null
+    /** The same panel, told what came for the question asked in it. */
+    var panelAnswered: ((PanelAnswer) -> Unit)? = null
 
     val updater = AppUpdater()
     val rightPanel = RightPanel()
@@ -887,6 +891,10 @@ class AppStore(private val context: Context) {
             "panel" -> {
                 val ranking = PanelRanking.of(event)
                 return { panelRanked?.invoke(ranking) }
+            }
+            "panel_answer" -> {
+                val answer = PanelAnswer(event)
+                return { panelAnswered?.invoke(answer) }
             }
             "account" -> {
                 val account = Account(event.obj("account") ?: EmptyJSON)

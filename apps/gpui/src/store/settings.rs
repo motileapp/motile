@@ -112,11 +112,65 @@ pub struct SettingsEntry {
     pub keywords: &'static str,
 }
 
+/// What each group does, in a few words.
+const ABOUT: [(&str, &str); 50] = [
+    ("account", "The account you're signed in with"),
+    ("updates", "This app's version and newer ones"),
+    ("appearance", "Light, dark or as the system is"),
+    ("messages", "Queue a message or send it right away"),
+    ("working-shelf", "Working threads on a shelf of their own"),
+    ("auto-archive", "Once nothing has happened in them for a while"),
+    ("snooze", "The times a snoozed thread comes back at"),
+    ("turn-changes", "The files each turn changed, at its end"),
+    ("storage", "How much space they take on this device"),
+    ("log", "What the app did, to look into a problem"),
+    ("notifications", "Whether Motile may show them"),
+    ("toasts", "Alerts shown inside the app"),
+    ("alert-threads", "What a thread alerts you about"),
+    ("alert-bots", "What a bot alerts you about"),
+    ("voice-target", "This device, a server or a cloud provider"),
+    ("voice-models", "The models that write down what you say"),
+    ("voice-providers", "API keys for transcribing in the cloud"),
+    ("voice-recognition", "The language you speak"),
+    ("voice-dictionary", "Words and names it should know"),
+    ("voice-cleanup", "Punctuation, numbers and corrections"),
+    ("voice-shortcut", "The keys that start dictating"),
+    ("voice-microphones", "Which microphone is used first"),
+    ("agent-accounts", "Sign in to Claude Code, Codex and the others"),
+    ("servers", "Add, remove and set up your servers"),
+    ("backup", "Your threads in an S3 bucket"),
+    ("relay", "How devices connect when they can't directly"),
+    ("auto-update", "New releases of Motile and of its providers"),
+    ("continue-limits", "Threads go on once the limit resets"),
+    ("continue-restarts", "Threads go on once the server is back"),
+    ("pick-account", "The one with the most room left"),
+    ("switch-accounts", "A thread goes on with another account"),
+    ("computer-use", "Let agents use the apps on a server"),
+    ("answer-dialogs", "Let agents answer the system's prompts"),
+    ("auto-approve", "Agents with full access never wait for you"),
+    ("gateway", "The machine that holds your sign-ins"),
+    ("gateway-accounts", "The accounts your agents share"),
+    ("gateway-log", "The requests that went through it"),
+    ("mcp-servers", "The tools your agents can use"),
+    ("mcp-activity", "The calls your agents made"),
+    ("projects", "Their folders, icons and setup scripts"),
+    ("merged", "Once its pull request is done"),
+    ("worktrees", "Removes what a merged branch leaves behind"),
+    ("pull", "Keeps projects current with their default branch"),
+    ("text-model", "Writes titles, commit messages and pull requests"),
+    ("dictation-model", "Tidies up what you dictate"),
+    ("ask-model", "Reads your questions"),
+    ("branch-names", "How new branches are named"),
+    ("integration-linear", "Issues beside your threads"),
+    ("integration-ricrac", "Issues beside your threads"),
+    ("shortcuts", "Change any keyboard shortcut"),
+];
+
 /// The titles of the switches of the alerts the user wants.
 pub const THREAD_ALERTS: &str = "Threads";
 pub const BOT_ALERTS: &str = "Bots";
 
-const ENTRIES: [(&str, &str, SettingsSection, &str); 49] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 50] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
@@ -287,6 +341,12 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 49] = [
         SettingsSection::TextGeneration,
         "voice dictate clean up model effort reasoning",
     ),
+    (
+        "ask-model",
+        "Ask AI",
+        SettingsSection::TextGeneration,
+        "command panel question search find model effort reasoning",
+    ),
     ("branch-names", "Branch Names", SettingsSection::TextGeneration, "instructions prefix naming random suffix"),
     ("integration-linear", "Linear", SettingsSection::Integrations, "issues tracker tab connect"),
     ("integration-ricrac", "Ricrac", SettingsSection::Integrations, "issues tracker tab connect"),
@@ -306,6 +366,16 @@ impl SettingsEntry {
             section: *section,
             keywords,
         })
+    }
+
+    /// What the command panel says under its title.
+    pub fn detail(&self) -> String {
+        let section = self.section.title();
+        match ABOUT.iter().find(|(id, _)| *id == self.id) {
+            Some((_, about)) if section == self.title => about.to_string(),
+            Some((_, about)) => format!("{section} · {about}"),
+            None => section.to_string(),
+        }
     }
 
     /// The group of that id, to open as a search would.

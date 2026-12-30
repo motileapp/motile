@@ -125,6 +125,8 @@ struct OutgoingMessage: Equatable {
 enum PanelPage: Hashable {
     /// Everything that can be done from here.
     case commands
+    /// A question about the threads and the app, asked at once unless it is empty.
+    case ask(String)
     /// The projects, to start a thread in one.
     case projects
     /// The projects, to choose the one the open draft works in.
@@ -371,6 +373,9 @@ final class AppStore {
     /// panel hears a ranking that is the same as the one before.
     private(set) var panelRanking: PanelRanking?
     private(set) var panelRankings = 0
+    /// The last answer to a question in a command panel, and how many came.
+    private(set) var panelAnswer: PanelAnswer?
+    private(set) var panelAnswers = 0
     /// What a server refused while the panel was adding a project.
     private(set) var panelNotice: String?
     /// Whether GitHub can be used on each server, as last heard.
@@ -1020,6 +1025,12 @@ final class AppStore {
             return { [weak self] in
                 self?.panelRanking = ranking
                 self?.panelRankings += 1
+            }
+        case "panel_answer":
+            let answer = PanelAnswer(json: event)
+            return { [weak self] in
+                self?.panelAnswer = answer
+                self?.panelAnswers += 1
             }
         case "account":
             let account = Account(json: event.object("account") ?? [:])

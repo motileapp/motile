@@ -327,6 +327,8 @@ pub struct ControlLabel {
     /// Words after the title in `tint`, as "working" after "2 agents", which leave the title in
     /// the foreground.
     pub tinted: Option<SharedString>,
+    /// After its words, as the key that presses it, and how wide that is.
+    pub mark: Option<(AnyElement, f32)>,
     pub tint: Option<Hsla>,
     /// Its words stand for what isn't chosen yet, in the placeholder colour.
     pub placeholder: bool,
@@ -378,6 +380,7 @@ impl ControlLabel {
             tabular: false,
             tinted: None,
             tint: None,
+            mark: None,
             placeholder: false,
             spread: false,
             symbol_after: false,
@@ -458,7 +461,8 @@ impl ControlLabel {
             true => size.chevron().side() * 14. / 24. + if has_stack { size.gap() } else { 0. },
             false => 0.,
         };
-        (leading + self.picture_inset() + stack + chevron + trailing).max(size.height())
+        let after = self.mark.as_ref().map_or(0., |(_, width)| size.gap() + width);
+        (leading + self.picture_inset() + stack + after + chevron + trailing).max(size.height())
     }
 
     /// How much nearer its sides its symbol and its chevron stand than its words would.
@@ -593,6 +597,7 @@ impl ControlLabel {
                     });
                 label.child(stack)
             })
+            .when_some(self.mark, |label, (mark, _)| label.child(div().flex_shrink_0().child(mark)))
             .when(self.chevron, |label| {
                 let color = self.chevron_color.unwrap_or(c.muted_stronger_foreground);
                 let chevron = icons::trimmed_chevron(size.chevron()).text_color(color);
@@ -984,6 +989,12 @@ impl ActionButton {
     /// Words after its title in its tint, which leave the title in the foreground.
     pub fn tinted(mut self, words: impl Into<SharedString>) -> Self {
         self.label.tinted = Some(words.into());
+        self
+    }
+
+    /// Something `width` wide after its words, as the key that presses it.
+    pub fn mark(mut self, mark: impl IntoElement, width: f32) -> Self {
+        self.label.mark = Some((mark.into_any_element(), width));
         self
     }
 

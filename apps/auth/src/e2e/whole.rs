@@ -67,6 +67,8 @@ struct Client {
     /// The command panel: what it ranked for, whether servers may still find messages, and its
     /// sections by title with their rows' ids.
     panel: (String, bool, Vec<(String, Vec<String>)>),
+    /// What Ask AI answered last.
+    answer: Option<motile_core::ask::Answer>,
 }
 
 impl Client {
@@ -113,6 +115,7 @@ impl Client {
             live: false,
             search: Default::default(),
             panel: Default::default(),
+            answer: None,
         }
     }
 
@@ -179,6 +182,7 @@ impl Client {
                     .map(|section| (section.title, section.rows.into_iter().map(|row| row.id).collect()));
                 self.panel = (query, searching, sections.collect());
             }
+            Event::PanelAnswer { answer, .. } => self.answer = Some(answer),
             Event::Restored
             | Event::Backup { .. }
             | Event::ServerLinks { .. }
@@ -632,6 +636,9 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         item_id: client.search.2[0].item_id.clone(),
         bot_id: None,
         group_id: None,
+        quote: None,
+        passage: None,
+        at: None,
     };
     assert!(!found.item_id.is_empty(), "the thread opens at the message it was found by");
     assert_eq!(client.search.2, [found]);
@@ -668,6 +675,17 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
             !client.panel.1 && client.panel.2 == [("In Messages".to_string(), vec![thread_id.clone()])]
         })
         .await;
+
+    // Ask AI finds the message too, with the link that opens the thread at it.
+    let question = "Where did I ask about the limiter?".to_string();
+    client.handle.send(0, Command::AskPanel { session: 1, question, items: Vec::new(), current: None });
+    let done =
+        |client: &Client| client.answer.as_ref().is_some_and(|answer| answer.phase == motile_core::ask::Phase::Done);
+    client.until("Ask AI answers", done).await;
+    let sections = &client.answer.as_ref().unwrap().sections;
+    assert_eq!(sections[0].rows[0].id, thread_id);
+    let message = sections[0].rows[0].message.as_ref().unwrap();
+    assert!(message.quote.as_ref().unwrap().contains(&thread_id));
 
     // Going to a file, and searching the files' contents, in the project's folder.
     let project_id = client.projects[0].project.id.clone();

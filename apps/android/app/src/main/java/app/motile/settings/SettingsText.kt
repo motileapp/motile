@@ -83,7 +83,11 @@ val Server.accountsUnavailable: String?
         return null
     }
 
-fun Server.writer(purpose: WriterPurpose): WriterPick = if (purpose == WriterPurpose.Text) textWriter else dictationWriter
+fun Server.writer(purpose: WriterPurpose): WriterPick = when (purpose) {
+    WriterPurpose.Text -> textWriter
+    WriterPurpose.Dictation -> dictationWriter
+    WriterPurpose.Ask -> askWriter
+}
 
 fun Server.writerModel(purpose: WriterPurpose): ModelInfo? = models.firstOrNull { it.id == writer(purpose).model }
 
@@ -107,12 +111,14 @@ val WriterPurpose.title: String
     get() = when (this) {
         WriterPurpose.Text -> "Model"
         WriterPurpose.Dictation -> "Dictation Cleanup"
+        WriterPurpose.Ask -> "Ask AI"
     }
 
 val WriterPurpose.caption: String
     get() = when (this) {
         WriterPurpose.Text -> "The model that writes thread titles, branch names, commit messages and pull requests"
         WriterPurpose.Dictation -> "The model that cleans up what you dictate"
+        WriterPurpose.Ask -> "The model that reads what you ask in the command panel"
     }
 
 /** What its row says under the agent's name: "v0.176.0 · v0.177.3 is available", "Updating to v0.177.3", "Not installed". */

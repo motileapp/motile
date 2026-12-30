@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use motile_protocol::ask::{MAX_QUESTION, Plan, Question};
 use motile_protocol::attachment_marks;
 use motile_protocol::file_links;
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount};
@@ -50,6 +51,7 @@ use crate::agents::{
     self, AgentEvent, Background, GoalChange, Parser, Prompt, Settings, ToolImage, Turn, claude, executable_name,
     models, opencode, skills, window_of,
 };
+use crate::ask;
 use crate::computer_use::{BotScreens, ComputerUse};
 use crate::files::{FileBytes, Readable};
 use crate::forks::{ForkAt, SessionFork};
@@ -141,6 +143,11 @@ const DICTATION_MODEL: &str = "dictation_model";
 const DICTATION_EFFORT: &str = "dictation_effort";
 const TEXT_AGENT: &str = "text_agent";
 const DICTATION_AGENT: &str = "dictation_agent";
+const ASK_MODEL: &str = "ask_model";
+const ASK_EFFORT: &str = "ask_effort";
+const ASK_AGENT: &str = "ask_agent";
+/// How long a question waits for the model that reads it.
+const ASK_WITHIN: Duration = Duration::from_secs(20);
 const AGENT_ACCOUNTS: &str = "agent_accounts";
 /// The models the agents' accounts last listed, served until they are asked again.
 const MODELS: &str = "models";
@@ -279,7 +286,7 @@ pub struct Hub {
     skill_watch: std::sync::Mutex<skill_watch::SkillWatch>,
     memory_watch: std::sync::Mutex<memory_watch::MemoryWatch>,
     /// The models and efforts the user picked to write with.
-    writers: std::sync::Mutex<[(WriterPurpose, KeptPick); 2]>,
+    writers: std::sync::Mutex<[(WriterPurpose, KeptPick); 3]>,
     /// How the user wants branches named.
     branch_instructions: std::sync::Mutex<Option<String>>,
     random_branch_suffix: AtomicBool,
@@ -878,7 +885,7 @@ impl Hub {
             highlighted,
             skill_watch: std::sync::Mutex::default(),
             memory_watch: std::sync::Mutex::default(),
-            writers: std::sync::Mutex::new([WriterPurpose::Text, WriterPurpose::Dictation].map(|purpose| {
+            writers: std::sync::Mutex::new(WriterPurpose::ALL.map(|purpose| {
                 let kept = KeptPick::read(&store, purpose);
                 (purpose, kept)
             })),
@@ -1345,6 +1352,7 @@ impl Hub {
             writers: Some(Writers {
                 text: self.writer_pick(WriterPurpose::Text),
                 dictation: self.writer_pick(WriterPurpose::Dictation),
+                ask: self.writer_pick(WriterPurpose::Ask),
             }),
             branch_instructions: self.branch_instructions(),
             pull_request_settings: self.pull_request_settings(),
@@ -3259,6 +3267,16 @@ impl Hub {
         Ok(self.writer_for(&self.default_account(self.installed_writer()), WriterPurpose::Dictation))
     }
 
+    /// Who reads what the user asks in the command panel: the model picked for that, or else what
+    /// writes text.
+    fn ask_writer(&self) -> anyhow::Result<Writer> {
+        self.ensure_writer()?;
+        let picked = self.writer_pick(WriterPurpose::Ask).model.is_some();
+        let purpose = if picked { WriterPurpose::Ask } else { WriterPurpose::Text };
+        let writer = self.writer_for(&self.default_account(self.installed_writer()), purpose);
+        Ok(writer.quicker(&self.models()))
+    }
+
     /// The account writes when it is of the picked model's agent, that agent's default account
     /// otherwise.
     fn writer_for(&self, account: &AgentAccount, purpose: WriterPurpose) -> Writer {
@@ -4246,6 +4264,17 @@ impl Hub {
         self.keep_written(&writer, Purpose::Dictation, "", None);
         let cleaned = answer?["text"].as_str().map(str::trim).unwrap_or_default().to_string();
         Ok(if cleaned.is_empty() { text.to_string() } else { cleaned })
+    }
+
+    /// What the user's question in the command panel looks for. Dropped, it stops the writer.
+    pub async fn plan_ask(&self, question: &Question) -> anyhow::Result<Plan> {
+        anyhow::ensure!(!question.text.trim().is_empty(), "Ask something first.");
+        anyhow::ensure!(question.text.len() <= MAX_QUESTION * 4, "That question is too long.");
+        let writer = self.ask_writer()?;
+        let (prompt, schema) = (ask::prompt(question), ask::schema());
+        let answer = tokio::time::timeout(ASK_WITHIN, generate::ask(&writer, &prompt, &schema)).await;
+        self.keep_written(&writer, Purpose::Ask, "", None);
+        Ok(ask::plan(&answer.context("The model took too long.")??, question))
     }
 
     /// The branches of the project's repository. The project is announced again when its branch
@@ -9267,6 +9296,7 @@ impl KeptPick {
         match purpose {
             WriterPurpose::Text => [TEXT_MODEL, TEXT_EFFORT, TEXT_AGENT],
             WriterPurpose::Dictation => [DICTATION_MODEL, DICTATION_EFFORT, DICTATION_AGENT],
+            WriterPurpose::Ask => [ASK_MODEL, ASK_EFFORT, ASK_AGENT],
         }
     }
 

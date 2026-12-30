@@ -13,6 +13,7 @@ use motile_protocol::wire::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::agents::ModelUsage;
+use crate::ask::index::{self, Source};
 use crate::forks::{self, SessionFork};
 
 pub(crate) const MIGRATIONS: &[&str] = &[
@@ -77,6 +78,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0058_forks.sql"),
     include_str!("../migrations/0059_highlights.sql"),
     include_str!("../migrations/0060_goals.sql"),
+    include_str!("../migrations/0061_ask.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -148,6 +150,8 @@ pub enum Purpose {
     PullRequest,
     /// Cleaning up what was dictated.
     Dictation,
+    /// Reading what the user asks in the command panel.
+    Ask,
 }
 
 impl Purpose {
@@ -159,6 +163,7 @@ impl Purpose {
             Self::Commit => "commit",
             Self::PullRequest => "pull_request",
             Self::Dictation => "dictation",
+            Self::Ask => "ask",
         }
     }
 }
@@ -1192,9 +1197,10 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(thread_id, id) DO UPDATE SET rev = excluded.rev, payload = excluded.payload,
              media_count = excluded.media_count, video_count = excluded.video_count, media_sent = excluded.media_sent,
-             highlighted = excluded.highlighted",
+             highlighted = excluded.highlighted
+             RETURNING rowid",
         )?;
-        write.execute(params![
+        let values = params![
             thread_id,
             item.id,
             item.seq as i64,
@@ -1204,8 +1210,9 @@ impl Store {
             videos,
             media > 0 && item.is_sent_to_user(),
             !item.highlights.is_empty(),
-        ])?;
-        Ok(())
+        ];
+        let row = write.query_row(values, |row| row.get(0))?;
+        index::keep(connection, Source::Own, row, "", thread_id, item)
     }
 
     /// Keeps a request for `server` until it reaches it.

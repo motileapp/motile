@@ -392,6 +392,14 @@ impl Store {
         }
     }
 
+    /// Opens a new thread with the question in its composer, for an agent to look into.
+    pub fn start_new_thread_asking(&mut self, question: String, cx: &mut Context<Self>) {
+        self.open_empty_draft(cx);
+        self.set_draft(&ComposerScope::Main, question);
+        self.draft_version += 1;
+        self.focus_composer(&ComposerScope::Main);
+    }
+
     /// Where the app goes when what was open is gone.
     pub(crate) fn open_empty_draft(&mut self, cx: &mut Context<Self>) {
         let draft = self.empty_draft();

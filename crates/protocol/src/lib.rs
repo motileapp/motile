@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod alerts;
+pub mod ask;
 pub mod attachment_marks;
 pub mod auth_api;
 #[cfg(feature = "auth-client")]
@@ -46,7 +47,9 @@ pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
 /// (`frame::write_frame_packed`), and a client is answered so. The first gateways of
 /// `GATEWAY_ALPN_ZSTD` can't read them, and those of 9 December 2026 answer to it without either.
 pub const GATEWAY_ALPN_PACKED: &[u8] = b"motile-gateway/3";
-pub const PROTOCOL_VERSION: u32 = 69;
+pub const PROTOCOL_VERSION: u32 = 70;
+/// The first protocol whose servers answer what the user asks in the command panel.
+pub const ASK_PROTOCOL: u32 = 70;
 /// The first protocol whose servers keep highlights.
 pub const HIGHLIGHTS_PROTOCOL: u32 = 69;
 /// The first protocol whose servers fork threads and merge the forks back.
