@@ -1,6 +1,6 @@
 //! What the composer shows of the agents the thread's agent started: the strip over it while
 //! some wait for the user, and the bar in its place while one of them is shown. And the strip
-//! over it while a side chat of the thread waits or works out of sight.
+//! over it while a side chat of the thread waits, works or monitors out of sight.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -59,13 +59,14 @@ pub fn children_strip(store: &Entity<Store>, text: String, first: &WaitingChild,
         )
 }
 
-/// Above the composer of a thread whose side chat waits for the user or works while the panel
-/// doesn't show it: which, and the way to it.
+/// Above the composer of a thread whose side chat waits for the user, works or monitors while the
+/// panel doesn't show it: which, and the way to it.
 pub fn side_chat_strip(store: &Entity<Store>, side_chat: &ThreadInfo, cx: &App) -> Div {
     let c = colors(cx);
     let (color, symbol, said) = match side_chat.asking() {
         Some(ask) => (c.warning, ask_label(ask).1, format!("Side chat {}", ask_phrase(ask))),
-        None => (c.process, "messages-square", "Side chat is working".to_string()),
+        None if side_chat.running => (c.process, "messages-square", "Side chat is working".to_string()),
+        None => (c.foreground, "messages-square", "Side chat is monitoring".to_string()),
     };
     let title = side_chat.title.clone();
     let (store, thread_id) = (store.clone(), side_chat.id.clone());

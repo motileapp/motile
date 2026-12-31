@@ -171,13 +171,13 @@ fun ComposerView(modifier: Modifier = Modifier) {
                             main && thread != null && thread.outOfReach ->
                                 OfflineStrip(store.server(thread.serverID))
                             thread != null && approval != null -> WaitingStrip(approval, activity.approvals.size, Modifier.weight(1f, fill = false))
-                            !main -> {}
+                            !main -> if (thread != null && !thread.outOfReach && activity.monitoring) MonitoringStrip(thread, scope)
                             thread != null && thread.moving != null -> MovingStrip(thread, thread.moving)
                             group != null && answering != null -> AnsweringStrip(answering, group.faces.filter { it.botID in answering.bots })
                             thread != null && thread.dialogs.isNotEmpty() -> DialogStrip(thread)
                             waitingChild != null && waitingText != null -> ChildrenStrip(waitingText, waitingChild, children.waiting.size)
                             thread != null && !thread.busy && !store.activity.busy && interruption != null -> InterruptionStrip(interruption)
-                            thread != null && store.activity.monitoring -> MonitoringStrip(thread)
+                            thread != null && activity.monitoring -> MonitoringStrip(thread, scope)
                             thread != null && children?.runningText != null ->
                                 AgentsStrip(children.runningText, children, stops = thread.waitsOnAgents && !store.activity.running)
                             sideChat != null -> SideChatStrip(sideChat)
@@ -258,7 +258,7 @@ private fun placeholder(store: AppStore, scope: ComposerScope): String {
 }
 
 @Composable
-private fun MonitoringStrip(thread: ThreadInfo) {
+private fun MonitoringStrip(thread: ThreadInfo, scope: ComposerScope) {
     val store = LocalStore.current
     var now by remember { mutableDoubleStateOf(Time.now()) }
     LaunchedEffect(Unit) {
@@ -267,7 +267,8 @@ private fun MonitoringStrip(thread: ThreadInfo) {
             now = Time.now()
         }
     }
-    val children = thread.children
+    // The Agents tab lists the open thread's agents, not a side chat's.
+    val children = thread.children.takeIf { scope == ComposerScope.Main }
     val agentsText = children?.runningText
     Row(Modifier.fillMaxWidth().composerStrip(ComposerStrip.Edge.Top), verticalAlignment = Alignment.CenterVertically) {
         Icon(Symbol.Eye, ControlSize.Regular.symbol, Modifier.padding(start = ComposerStrip.inset + AgentsButton.lead, end = AgentsButton.symbolGap), color = Theme.colors.foreground)
@@ -279,8 +280,10 @@ private fun MonitoringStrip(thread: ThreadInfo) {
         } else {
             Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
         }
-        val help = if (agentsText == null) "Stop monitoring" else "Stop monitoring and its agents"
-        ActionButton("Stop", help = store.shortcuts.help(help, "thread.stop"), variant = ButtonVariant.Ghost, margin = ComposerStrip.margin) { store.stop() }
+        val stops = if (agentsText == null) "Stop monitoring" else "Stop monitoring and its agents"
+        // The shortcut stops the open thread, not a side chat.
+        val help = if (scope == ComposerScope.Main) store.shortcuts.help(stops, "thread.stop") else stops
+        ActionButton("Stop", help = help, variant = ButtonVariant.Ghost, margin = ComposerStrip.margin) { store.stop(scope) }
     }
 }
 
@@ -345,18 +348,21 @@ private fun PutAwayBanner(thread: ThreadInfo) {
     }
 }
 
-/** Above the composer of a thread while one of its side chats waits or works, and its tab isn't the one shown: which, and the way to it. */
+/** Above the composer of a thread while one of its side chats waits, works or monitors, and its tab isn't the one shown: which, and the way to it. */
 @Composable
 private fun SideChatStrip(sideChat: ThreadInfo) {
     val store = LocalStore.current
     val palette = Theme.colors
-    val waits = sideChat.needsApproval
-    val tint = if (waits) palette.warning else palette.process
+    val (does, tint) = when {
+        sideChat.needsApproval -> "needs you" to palette.warning
+        sideChat.running -> "working" to palette.process
+        else -> "monitoring" to palette.foreground
+    }
     val title = store.sideChats.title(sideChat.id)
     Row(Modifier.fillMaxWidth().composerStrip(ComposerStrip.Edge.Top), verticalAlignment = Alignment.CenterVertically) {
         Icon(Symbol.MessagesSquare, iconSize(text = TextSize.Xs), Modifier.padding(start = 14.dp, end = 7.dp), color = tint)
         Text(
-            if (waits) "Side chat needs you: $title" else "Side chat working: $title", Modifier.weight(1f).padding(end = 8.dp),
+            "Side chat $does: $title", Modifier.weight(1f).padding(end = 8.dp),
             size = TextSize.Xs, weight = FontWeight.Medium, color = tint, maxLines = 1,
         )
         ActionButton("Open", help = "Open $title", variant = ButtonVariant.Ghost, margin = ComposerStrip.margin) { store.openSideChat(sideChat.id) }

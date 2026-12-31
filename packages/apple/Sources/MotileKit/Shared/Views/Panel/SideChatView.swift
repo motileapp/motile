@@ -74,21 +74,23 @@ private struct SideChatBar: View {
     }
 }
 
-/// Over the thread's composer while one of its side chats works or waits, with the way to it.
+/// Over the thread's composer while one of its side chats works, monitors or waits, with the way to it.
 struct SideChatStrip: View {
     @Environment(AppStore.self) private var store
     let sideChat: ThreadInfo
 
     var body: some View {
-        let waits = sideChat.needsApproval
+        let (does, tint) = sideChat.needsApproval
+            ? ("needs you", Color.themeWarning)
+            : sideChat.running ? ("working", Color.themeProcess) : ("monitoring", Color.themeForeground)
         HStack(spacing: 0) {
             Image(.messagesSquare, size: .sm)
-                .foregroundStyle(waits ? Color.themeWarning : Color.themeProcess)
+                .foregroundStyle(tint)
                 .padding(.leading, 14)
                 .padding(.trailing, 7)
-            Text(waits ? "Side chat needs you: \(sideChat.title)" : "Side chat working: \(sideChat.title)")
+            Text("Side chat \(does): \(sideChat.title)")
                 .font(.ui(.xs, weight: .medium))
-                .foregroundStyle(waits ? Color.themeWarning : Color.themeProcess)
+                .foregroundStyle(tint)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .tooltip(sideChat.title)
@@ -161,8 +163,10 @@ private struct SideChatRow: View {
     private var status: some View {
         if thread.needsApproval {
             Text("Waiting").font(.ui(.xs, weight: .medium)).foregroundStyle(Color.themeWarning)
-        } else if thread.busy {
+        } else if thread.running {
             Text("Working").font(.ui(.xs, weight: .medium)).foregroundStyle(Color.themeProcess)
+        } else if thread.monitoring {
+            Text("Monitoring").font(.ui(.xs, weight: .medium)).foregroundStyle(Color.themeForeground)
         } else if thread.unread {
             Text("Finished").font(.ui(.xs, weight: .medium)).foregroundStyle(Color.themeSuccess)
         } else {

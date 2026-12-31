@@ -82,7 +82,7 @@ struct ComposerView: View {
         } else if store.composerThread(scope) != nil, let approval = activity.approvals.first {
             WaitingStrip(approval: approval, count: activity.approvals.count)
         } else if scope != .main {
-            EmptyView()
+            if let thread = store.composerThread(scope), !thread.outOfReach, activity.monitoring { monitoringStrip(thread) }
         } else if let thread = store.selectedThread, let moving = thread.moving {
             MovingStrip(thread: thread, moving: moving)
         } else if let group = store.selectedGroup, let answering = store.composerAnswering {
@@ -94,8 +94,8 @@ struct ComposerView: View {
             ChildrenStrip(text: text, first: first, count: children.waiting.count)
         } else if let thread = store.selectedThread, !thread.busy, !store.activity.busy, let interruption = thread.interruption {
             InterruptionStrip(interruption: interruption)
-        } else if store.selectedThread != nil, store.activity.monitoring {
-            monitoringStrip
+        } else if let thread = store.selectedThread, activity.monitoring {
+            monitoringStrip(thread)
         } else if let thread = store.selectedThread, let children = thread.children, let text = children.runningText {
             agentsStrip(text, children: children, stops: thread.waitsOnAgents && !store.activity.running)
         } else if let sideChat = store.sideChatToShow {
@@ -240,26 +240,24 @@ struct ComposerView: View {
     /// The composer's own space, whose top is 0, for how far a finger holding the microphone went up.
     static let space = "composer"
 
-    private func monitoringLabel(now: Double) -> String {
-        guard let thread = store.selectedThread else { return "Monitoring" }
-        return "Monitoring: \(Time.elapsed(since: thread.monitoringSince, now: now))"
-    }
-
-    private var monitoringStrip: some View {
-        HStack(spacing: 0) {
+    private func monitoringStrip(_ thread: ThreadInfo) -> some View {
+        // The Agents tab lists the open thread's agents, not a side chat's.
+        let children = scope == .main ? thread.children : nil
+        let help = children?.runningText == nil ? "Stop monitoring" : "Stop monitoring and its agents"
+        return HStack(spacing: 0) {
             Image(.eye, size: ControlSize.regular.symbol)
                 .foregroundStyle(Color.themeForeground)
                 .padding(.leading, ComposerStrip.inset + Self.agentsButtonLead)
                 .padding(.trailing, Self.symbolGap)
             TimelineView(.periodic(from: Time.nextSecond, by: 1)) { context in
-                Text(monitoringLabel(now: context.date.timeIntervalSince1970))
+                Text("Monitoring: \(Time.elapsed(since: thread.monitoringSince, now: context.date.timeIntervalSince1970))")
                     .font(ControlSize.regular.font)
                     .monospacedDigit()
                     .foregroundStyle(Color.themeForeground)
                     .lineLimit(1)
                     .fixedSize()
             }
-            if let children = store.selectedThread?.children, let text = children.runningText {
+            if let children, let text = children.runningText {
                 // The button's own room before its symbol is the dot's on its other side.
                 Circle()
                     .fill(Color.themeMutedStrongerForeground)
@@ -268,13 +266,10 @@ struct ComposerView: View {
                 agentsButton(text, children: children)
             }
             Spacer(minLength: 8)
-            ActionButton("Stop", help: store.shortcuts.help(stopHelp, "thread.stop"), variant: .ghost, margin: ComposerStrip.margin) { store.stop() }
+            // The shortcut stops the open thread, not a side chat.
+            ActionButton("Stop", help: scope == .main ? store.shortcuts.help(help, "thread.stop") : help, variant: .ghost, margin: ComposerStrip.margin) { store.stop(scope) }
         }
         .modifier(ComposerStrip(edge: .top))
-    }
-
-    private var stopHelp: String {
-        store.selectedThread?.children?.runningText == nil ? "Stop monitoring" : "Stop monitoring and its agents"
     }
 
     /// While the agents the thread's agent started work: which, and once its turn is over, the way

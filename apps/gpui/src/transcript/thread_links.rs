@@ -291,14 +291,17 @@ fn details(store: &Store, thread: &ThreadInfo, cx: &App) -> Div {
         .child(div().text_size(TextSize::Xs).font_weight(FontWeight::MEDIUM).text_color(color).child(status))
 }
 
-/// Whether the thread waits for the user, works or is done.
+/// Whether the thread waits for the user, works, monitors or is done.
 fn status(thread: &ThreadInfo, cx: &App) -> (&'static str, Hsla) {
     let c = colors(cx);
     if thread.waits_for().is_some() {
         return ("Waiting", c.warning);
     }
-    if thread.working() || thread.busy() {
+    if thread.working() {
         return ("Working", c.process);
+    }
+    if thread.monitoring {
+        return ("Monitoring", c.foreground);
     }
     ("Done", c.success)
 }

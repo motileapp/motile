@@ -487,8 +487,8 @@ impl Store {
         }
     }
 
-    /// The open thread's side chat that waits for the user, or else one that works, unless the
-    /// panel shows it: the strip over the composer opens it.
+    /// The open thread's side chat that waits for the user, or else one that works, or else one that
+    /// monitors, unless the panel shows it: the strip over the composer opens it.
     pub fn side_chat_to_show(&self) -> Option<&ThreadInfo> {
         let thread = self.selected_thread().filter(|thread| thread.parent.is_none())?;
         let shown = self.side_chat.as_ref().map(|side_chat| side_chat.thread_id.as_str());
@@ -500,7 +500,8 @@ impl Store {
         side_chats
             .iter()
             .find(|side_chat| side_chat.needs_approval)
-            .or_else(|| side_chats.iter().find(|side_chat| side_chat.busy()))
+            .or_else(|| side_chats.iter().find(|side_chat| side_chat.running))
+            .or_else(|| side_chats.iter().find(|side_chat| side_chat.monitoring))
             .copied()
     }
 }

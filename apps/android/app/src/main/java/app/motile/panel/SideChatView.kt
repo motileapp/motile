@@ -146,7 +146,7 @@ private fun PreviousSideChats(sideChats: List<ThreadInfo>, draft: String, bottom
     }
 }
 
-/** A side chat of the thread: its title, and whether it waits, works or has a reply not seen yet, or else when it last changed. */
+/** A side chat of the thread: its title, and whether it waits, works, monitors or has a reply not seen yet, or else when it last changed. */
 @Composable
 private fun SideChatRow(thread: ThreadInfo, draft: String) {
     val store = LocalStore.current
@@ -161,7 +161,8 @@ private fun SideChatRow(thread: ThreadInfo, draft: String) {
             Text(store.sideChats.title(thread.id), Modifier.weight(1f), size = TextSize.Sm, color = palette.foreground, maxLines = 1)
             val (word, color) = when {
                 thread.needsApproval -> "Waiting" to palette.warning
-                thread.busy -> "Working" to palette.process
+                thread.running -> "Working" to palette.process
+                thread.monitoring -> "Monitoring" to palette.foreground
                 thread.unread -> "Finished" to palette.success
                 else -> null to palette.mutedStrongerForeground
             }
