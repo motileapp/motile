@@ -187,7 +187,7 @@ struct BotStatus: View {
             }
             .foregroundStyle(Color.themeWarning)
             .fixedSize()
-        } else if deleting || chat.working || chat.interruption != nil {
+        } else if deleting || chat.working || chat.monitoring || chat.interruption != nil {
             ThreadStatus(thread: chat)
         } else {
             HStack(spacing: 5) {

@@ -125,6 +125,13 @@ final class ServerModelsTests: XCTestCase {
         XCTAssertTrue(opened.change(from: opened, choices: [new]).isEmpty)
     }
 
+    func testABotThatMonitorsIsBusyButNotRunning() {
+        let bot = BotInfo(json: ["id": "b", "running": false, "monitoring": true])
+        XCTAssertTrue(bot.chat.monitoring && !bot.running)
+        XCTAssertEqual(bot.resting(at: nil).section, .working)
+        XCTAssertEqual(BotInfo(json: ["id": "b"]).resting(at: nil).section, .active)
+    }
+
     func testTheProjectsFolderIsShownFromTheHomeFolder() {
         let folder = { (info: JSON) in Server(json: ["id": "s", "name": "studio", "state": "connected", "info": info]).projectsFolderShown }
         XCTAssertEqual(folder(["home": "/Users/ada", "projects_folder": "/Users/ada/.motile/projects"]), "~/.motile/projects")

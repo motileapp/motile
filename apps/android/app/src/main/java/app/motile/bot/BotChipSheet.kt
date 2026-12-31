@@ -43,6 +43,7 @@ object BotFacts {
     fun state(bot: BotInfo): String = when {
         bot.isAsleep -> "Resting"
         bot.needsYou -> "Needs you"
+        bot.chat.monitoring -> "Monitoring"
         !bot.running -> "Idle"
         else -> "Working"
     }
@@ -50,6 +51,7 @@ object BotFacts {
     private fun stateIcon(bot: BotInfo): Detail.Icon = when {
         bot.isAsleep -> Detail.Icon.Of(Symbol.Moon)
         bot.needsYou -> Detail.Icon.Of(Symbol.Hand)
+        bot.chat.monitoring -> Detail.Icon.Of(Symbol.Eye)
         !bot.running -> Detail.Icon.Of(Symbol.Circle)
         else -> Detail.Icon.Of(Symbol.CircleDashed)
     }

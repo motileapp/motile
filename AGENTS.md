@@ -607,6 +607,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "you are for …" (a bot) | Sets the bot's description with `update_bot` and rewrites its `AGENTS.md` |
 | "fill your context" (a bot) | Answers with its context nearly full, which has the server save its memory and start a new session |
 | "… every morning at 9" (a bot) | Makes the routine "Check the deploys", daily at 9:00, with `create_routine` |
+| "watch the deploy" (a bot) | Stays after its turn while it monitors, then wakes by itself and says the deploy finished |
 | "work for a while" (a bot) | Takes two seconds before it answers, so that a routine falls due behind it |
 | "ask a background agent" (a bot) | Starts an agent in the background and ends its turn; once the agent reports, wakes by itself with no message of the user's, runs a command and says what it found; "and check again" has it start another agent first |
 | "ask an agent", "ask another server" (a bot) | Starts an agent that looks over the deploys, on the first server its server controls for "another server", and waits for what it found |

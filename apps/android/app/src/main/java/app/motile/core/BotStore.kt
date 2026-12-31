@@ -757,6 +757,6 @@ private val BotInfo.widgetState: KeptBot.State
     get() = when {
         isAsleep -> KeptBot.State.Resting
         needsYou -> KeptBot.State.NeedsYou
-        running -> KeptBot.State.Working
+        chat.busy -> KeptBot.State.Working
         else -> KeptBot.State.Idle
     }

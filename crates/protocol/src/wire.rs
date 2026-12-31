@@ -396,6 +396,9 @@ pub struct Bot {
     /// Where it is listed among the working threads while it works.
     pub working_position: f64,
     pub running: bool,
+    /// Its turn is over, but its agent still watches something it left running.
+    #[serde(default)]
+    pub monitoring: bool,
     pub needs_approval: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asking: Option<Ask>,
@@ -440,6 +443,11 @@ pub struct Bot {
 }
 
 impl Bot {
+    /// Its agent's process is still there, working or monitoring.
+    pub fn busy(&self) -> bool {
+        self.running || self.monitoring
+    }
+
     /// Its chat as a thread, for what works on any transcript alike. It is never listed as one.
     pub fn chat(&self) -> Thread {
         Thread {
@@ -460,7 +468,7 @@ impl Bot {
             position: self.position,
             working_position: self.working_position,
             running: self.running,
-            monitoring: false,
+            monitoring: self.monitoring,
             needs_approval: self.needs_approval,
             asking: self.asking,
             agents: self.agents,

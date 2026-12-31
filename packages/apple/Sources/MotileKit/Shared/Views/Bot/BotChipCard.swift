@@ -24,6 +24,7 @@ enum BotFacts {
     private static func state(of bot: BotInfo) -> Detail {
         if bot.isAsleep { return Detail(title: "State", value: "Resting", icon: .symbol(.moon)) }
         if bot.needsYou { return Detail(title: "State", value: "Needs you", icon: .symbol(.hand), tone: .themeWarning) }
+        if bot.chat.monitoring { return Detail(title: "State", value: "Monitoring", icon: .symbol(.eye)) }
         guard bot.running else { return Detail(title: "State", value: "Idle", icon: .symbol(.circle)) }
         return Detail(title: "State", value: "Working", icon: .symbol(.circleDashed), tone: .themeProcess)
     }
