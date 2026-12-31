@@ -118,6 +118,9 @@ const PRINTED_KEPT: usize = 128 * 1024;
 const TICK: Duration = Duration::from_secs(2);
 /// How long a server's update is still shown while the server can't be reached to confirm it.
 const UNCONFIRMED_UPDATE: Duration = Duration::from_secs(60);
+/// How long a client that asked for earlier turns waits for the answer that there are none to be had,
+/// as while the server is away.
+const EARLIER_AGAIN: Duration = Duration::from_secs(1);
 /// How often the client is told how far a download is.
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 /// How often a thread's agents are sent while they change: many starting at once redraw the
@@ -1428,6 +1431,11 @@ impl Core {
 
     fn reply(&self, id: u64, result: Result<Value, String>) {
         reply(&self.sink, id, result);
+    }
+
+    /// Answers a command that changed the thread's rows, which the client shows before it hears this.
+    fn reply_after_rows(&self, thread_id: &str, id: u64, result: Result<Value, String>) {
+        self.emit(answer(id, result, Some(thread_id.to_string())));
     }
 
     /// Whether the thread can have side chats: one of the server's own that no agent started and that
@@ -7059,7 +7067,7 @@ impl Core {
                 for project_id in of.iter().flat_map(SkillsOf::projects) {
                     self.ask_skills(&server_id, &project_id, None);
                 }
-                self.reply(id, result.map(|_| json!({})));
+                self.reply_after_rows(&thread_id, id, result.map(|_| json!({})));
             }
             Command::CloseThread { thread_id } => {
                 self.close_thread(&thread_id);
@@ -8718,7 +8726,7 @@ impl Core {
             Command::LoadStart { thread_id } => self.load_start(&thread_id, id),
             Command::LoadGap { thread_id, row_id } => {
                 self.load_gap(&thread_id, &row_id);
-                self.reply(id, Ok(json!({})));
+                self.reply_after_rows(&thread_id, id, Ok(json!({})));
             }
             Command::LeaveToolCall { thread_id, item_id } => {
                 if let Some(open) = self.open.get_mut(&thread_id) {
@@ -8757,7 +8765,7 @@ impl Core {
             }
             Command::TrimEarlier { thread_id, keep_rows } => {
                 self.trim_earlier(&thread_id, keep_rows);
-                self.reply(id, Ok(json!({})));
+                self.reply_after_rows(&thread_id, id, Ok(json!({})));
             }
         }
     }
@@ -8911,15 +8919,19 @@ impl Core {
             }
         }
         for id in waiting.ids {
-            self.reply(id, Ok(json!({})));
+            self.reply_after_rows(thread_id, id, Ok(json!({})));
         }
     }
 
     /// Puts the thread's first turns in front of the loaded ones, from the cache or else from the
     /// server, and then answers. An older server sends every turn back to the first instead.
     fn load_start(&mut self, thread_id: &str, id: u64) {
+        // What an earlier reveal still waits for from the server doesn't take the view back there.
+        if let Some(open) = self.open.get_mut(thread_id) {
+            (open.reveal, open.reveal_page) = (None, None);
+        }
         let Some(open) = self.open.get(thread_id).filter(|open| open.earlier) else {
-            return self.reply(id, Ok(json!({})));
+            return self.reply_after_rows(thread_id, id, Ok(json!({})));
         };
         let start = Request::History { thread_id: thread_id.to_string(), page: PageAt::Start { stop: None } };
         let refused = self.link(&open.server_id).ok().and_then(|link| link.refuses(&start)).is_some();
@@ -8936,7 +8948,7 @@ impl Core {
             self.emit_rows(thread_id, false, splice);
         }
         if started {
-            return self.reply(id, Ok(json!({})));
+            return self.reply_after_rows(thread_id, id, Ok(json!({})));
         }
         self.fetch_page(thread_id, PageAt::Start { stop }, Waiting { ids: vec![id], all: false });
     }
@@ -8976,13 +8988,17 @@ impl Core {
         let towards_reveal = open.reveal_page.as_ref() == Some(&fetch_key(&at));
         let mut splices = Vec::new();
         let mut page_end = None;
+        // Neither the server nor the copy has shown more, and asking again at once wouldn't either.
+        let mut stuck = false;
         match result {
             Err(error) => {
                 tracing::debug!(thread_id, "couldn't fetch a page of the thread: {error}");
+                stuck = true;
                 if let PageAt::Before { seq, .. } = at
                     && open.transcript.first_seq() == Some(seq)
                 {
                     let page = self.cache.any_page(thread_id, seq);
+                    stuck = page.items.is_empty();
                     splices.extend(open.transcript.prepend(page.items));
                 }
                 if towards_reveal {
@@ -9053,12 +9069,20 @@ impl Core {
         if towards_reveal {
             self.emit_found(thread_id);
         }
-        if waiting.all && matches!(at, PageAt::Before { .. }) {
+        let before = matches!(at, PageAt::Before { .. });
+        if waiting.all && before && !stuck {
             return self.load_earlier(thread_id, waiting);
         }
-        for id in waiting.ids {
-            self.reply(id, Ok(json!({})));
+        let answers = waiting.ids.into_iter().map(|id| answer(id, Ok(json!({})), Some(thread_id.to_string())));
+        if !stuck || !before || waiting.all {
+            return answers.for_each(|answer| self.emit(answer));
         }
+        // A client near its first row asks again as soon as it is answered.
+        let (sink, answers) = (self.sink.clone(), answers.collect::<Vec<_>>());
+        tokio::spawn(async move {
+            tokio::time::sleep(EARLIER_AGAIN).await;
+            answers.into_iter().for_each(|answer| sink(answer));
+        });
     }
 
     /// Loads the turns of the gap a gap row shows, a page from each side: from the cache where it
@@ -10242,15 +10266,20 @@ fn update_by_hand(id: u64, name: &str, platform: &str) -> Event {
          then on it updates itself."
     );
     let install = json!({ "command": command, "spans": highlight::command(command) });
-    Event::Reply { id, ok: false, value: json!({ "offline": false, "error": error, "install": install }) }
+    let value = json!({ "offline": false, "error": error, "install": install });
+    Event::Reply { id, ok: false, value, after_rows_of: None }
 }
 
 fn reply(sink: &EventSink, id: u64, result: Result<Value, String>) {
+    sink(answer(id, result, None));
+}
+
+fn answer(id: u64, result: Result<Value, String>, after_rows_of: Option<String>) -> Event {
     let (ok, value) = match result {
         Ok(value) => (true, value),
         Err(error) => (false, json!({ "offline": offline(&error), "error": error })),
     };
-    sink(Event::Reply { id, ok, value });
+    Event::Reply { id, ok, value, after_rows_of }
 }
 
 /// What to show before the server answers. A thread whose stream is caught up has its latest
@@ -12030,5 +12059,43 @@ mod tests {
         stage.until_answered(&[3]).await;
         assert_eq!(server.took("stuck"), [renamed("Unanswered"), renamed("After")]);
         stage.handle.stop();
+    }
+
+    #[tokio::test]
+    async fn a_client_that_asks_again_for_turns_the_server_cannot_give_is_not_answered_at_once() {
+        let server = HastyServer::away(&["t"]).await;
+        let port = server.endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+        let folder = tempfile::tempdir().unwrap();
+        let cache = Cache::open(&folder.path().join("cache.sqlite")).unwrap();
+        cache.set_threads(&server.key, &[server.thread("t")]);
+        let items: Vec<Item> = (100..104).map(said).collect();
+        cache.save_items("t", &items.iter().collect::<Vec<_>>(), Some(1));
+        cache.start_copy("t", 100);
+        drop(cache);
+        server.come_back();
+        let addresses = HashMap::from([(server.key.clone(), format!("127.0.0.1:{port}"))]);
+        let mut stage = Stage::open_at(folder, &[(&server.key, "studio")], addresses);
+        stage.handle.send(2, Command::OpenThread { server_id: server.key.clone(), thread_id: "t".into() });
+        stage.request(3, &server, Request::Ping);
+        stage.until_answered(&[2, 3]).await;
+
+        let asked = std::time::Instant::now();
+        stage.handle.send(4, Command::LoadStart { thread_id: "t".into() });
+        let start = stage.until_answered(&[4]).await;
+        assert_eq!(start.last().unwrap().thread_id(), Some("t"));
+        assert!(asked.elapsed() < EARLIER_AGAIN);
+        stage.handle.send(5, Command::LoadEarlier { thread_id: "t".into() });
+        let earlier = stage.until_answered(&[5]).await;
+        assert_eq!(earlier.last().unwrap().thread_id(), Some("t"));
+        assert!(asked.elapsed() >= EARLIER_AGAIN);
+        stage.handle.stop();
+    }
+
+    fn said(seq: u64) -> Item {
+        let id = format!("said-{seq}");
+        serde_json::from_value(
+            json!({ "id": id, "seq": seq, "rev": 1, "created_at": 1.0, "type": "user", "text": "Hello", "attachments": [] }),
+        )
+        .unwrap()
     }
 }

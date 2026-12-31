@@ -406,6 +406,11 @@ class TranscriptModel {
     }
     private var rungFor: Int? = null
 
+    /** The user went elsewhere before the row came. */
+    fun dropReveal() {
+        revealing = null
+    }
+
     /** The view has scrolled to the row. */
     fun revealed(serial: Int) {
         if (revealing?.serial == serial) revealing = null

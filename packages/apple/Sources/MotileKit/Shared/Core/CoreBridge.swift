@@ -89,16 +89,14 @@ final class CoreHub {
         var replaying: UInt64?
     }
 
-    /// The commands whose answers follow what they have their thread's transcript show.
-    private static let ofTranscripts: Set<String> = ["open_thread", "load_earlier"]
     /// An event that takes this long to decode is logged.
     private static let slow: TimeInterval = 0.5
 
     /// Where each lane's events are decoded, in order. Kept once made, for what a thread was sent
     /// while it was last open is still ahead of what it is sent now.
     private var queues: [Arrivals.Lane: DispatchQueue] = [:]
-    /// The lanes the commands' answers belong to that aren't the account's.
-    private var answerLanes: [UInt64: Arrivals.Lane] = [:]
+    /// The commands whose answers are large.
+    private var largeAnswers: Set<UInt64> = []
     private let lanesLock = NSLock()
     private var nextID: UInt64 = 0
     private var nextPort = 0
@@ -186,9 +184,6 @@ final class CoreHub {
         if let ready, let threadID = fields["thread_id"] as? String {
             decodedLock.withLock { opening = (threadID, nextID, ready) }
         }
-        if Self.ofTranscripts.contains(type), let threadID = fields["thread_id"] as? String {
-            lanesLock.withLock { answerLanes[nextID] = .thread(threadID) }
-        }
         own(type, fields, by: port)
         post(type, fields, id: nextID)
         return nextID
@@ -212,7 +207,7 @@ final class CoreHub {
         dispatchPrecondition(condition: .onQueue(.main))
         nextID += 1
         readersLock.withLock { readers[nextID] = read }
-        lanesLock.withLock { answerLanes[nextID] = .answers }
+        _ = lanesLock.withLock { largeAnswers.insert(nextID) }
         readReplies[nextID] = { result in reply(result.map { $0 as! Read }) }
         own(type, fields, by: port)
         post(type, fields, id: nextID)
@@ -240,7 +235,7 @@ final class CoreHub {
     }
 
     /// An event of the core's: decoded on its lane's queue, and applied in the order the events came.
-    fileprivate func received(_ data: Data, threadID: String?, answers command: UInt64) {
+    func received(_ data: Data, threadID: String?, answers command: UInt64) {
         let lane = lane(threadID: threadID, answers: command)
         let arrival = decodedLock.withLock { arrivals.arrived(at: Self.now) }
         queue(of: lane).async { [weak self] in
@@ -259,16 +254,11 @@ final class CoreHub {
         }
     }
 
-    /// A thread's events wait for no others, and neither does anything for a large answer. What
-    /// highlights an answer follows it.
+    /// A thread's events, with the answers the core says follow its rows, wait for no others, and
+    /// neither does anything for a large answer. What highlights an answer follows it.
     private func lane(threadID: String?, answers command: UInt64) -> Arrivals.Lane {
         if let threadID { return .thread(threadID) }
-        guard command != 0 else { return .account }
-        return lanesLock.withLock {
-            guard let lane = answerLanes[command] else { return .account }
-            if lane != .answers { answerLanes[command] = nil }
-            return lane
-        }
+        return lanesLock.withLock { largeAnswers.contains(command) } ? .answers : .account
     }
 
     private func queue(of lane: Arrivals.Lane) -> DispatchQueue {

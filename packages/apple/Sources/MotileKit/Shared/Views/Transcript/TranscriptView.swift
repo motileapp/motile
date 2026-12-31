@@ -376,6 +376,8 @@ final class TranscriptView: FlippedView, RowOwner {
             topSpinner.isHidden = !loadingStart
         }
     }
+    /// Counts the ways to the top, so that an answer to one from before another thread showed isn't taken for the last's.
+    private var starts = 0
     private var trimming = false
     /// Where the viewport was when rows came in front of it while it bounced at the top.
     private var heldAnchor: Anchor?
@@ -965,7 +967,7 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     private func loadEarlierIfNear() {
-        guard hasEarlier, !loadingEarlier, spliced == nil, !rows.isEmpty, bounds.width > 0 else { return }
+        guard hasEarlier, !loadingEarlier, !loadingStart, spliced == nil, !rows.isEmpty, bounds.width > 0 else { return }
         let y = scroller.offsetY
         // Rows that come in front while the view bounces at the top can't be scrolled past.
         guard y > -0.5, y < earlierDistance else { return }
@@ -1039,26 +1041,41 @@ final class TranscriptView: FlippedView, RowOwner {
         trimEarlierIfFar()
     }
 
-    /// Goes to the thread's first row, with the thread's first turns fetched first.
+    /// Goes to the thread's first row, with the thread's first turns fetched first. The core is asked even
+    /// when they are loaded: it lets go of a reveal that still waits for the server.
     func scrollToStart() {
         guard !loadingStart else { return }
-        stopGlide()
-        pinned = false
-        revealedAnchor = nil
-        userScrolling = false
-        placed = nil
-        guard hasEarlier, let onNeedStart else { return showStart() }
-        loadingEarlier = true
+        leaveForStart()
+        guard let onNeedStart else { return showStart() }
         loadingStart = true
+        starts += 1
+        let start = starts
         onNeedStart { [weak self] in
-            guard let self, self.loadingStart else { return }
-            self.loadingEarlier = false
+            guard let self, self.loadingStart, self.starts == start else { return }
             self.loadingStart = false
             self.showStart()
         }
     }
 
+    /// Lets go of whatever else would move the viewport.
+    private func leaveForStart() {
+        stopGlide()
+        // On the Mac, the finger that clicks has already ended the momentum.
+        #if os(iOS)
+        scroller.stop()
+        #endif
+        pinned = false
+        userScrolling = false
+        reveals += 1
+        revealing = nil
+        revealedAnchor = nil
+        heldAnchor = nil
+        toggled = nil
+        placed = nil
+    }
+
     private func showStart() {
+        leaveForStart()
         // The first turns' splice is laid out here, or its wait would put back where the viewport was.
         let waiting = spliced
         spliced = nil

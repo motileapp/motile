@@ -126,7 +126,7 @@ impl Seed {
         self.handle.send(sent, command);
         let (ok, value) = self
             .wait("an answer", |event| match event {
-                Event::Reply { id, ok, value } if *id == sent => Some((*ok, value.clone())),
+                Event::Reply { id, ok, value, .. } if *id == sent => Some((*ok, value.clone())),
                 _ => None,
             })
             .await?;

@@ -1294,7 +1294,7 @@ impl Store {
             }
             Event::Unsent { message, error } => self.unsent(*message, error, cx),
             Event::Replayed { .. } => {}
-            Event::Reply { id, ok, value } => {
+            Event::Reply { id, ok, value, .. } => {
                 let Some(answer) = self.answers.remove(&id) else { return };
                 let result = if ok { Ok(value) } else { Err(CoreError::of(&value)) };
                 answer(self, result, cx);

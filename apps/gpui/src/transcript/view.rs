@@ -115,6 +115,8 @@ impl TranscriptView {
                 this.selection_bar = None;
                 this.lit_media = None;
                 this.fetched.retain(|id| !id.starts_with("gap/"));
+                this.loading_earlier = false;
+                this.loading_start = false;
             }
             let shown = model.read(cx);
             this.fetched.retain(|id| !id.starts_with("gap/") || shown.row_index(id).is_some());
@@ -428,7 +430,7 @@ impl TranscriptView {
     /// they are among the rows.
     fn load_earlier_if_near(&mut self, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
-        if self.agent || self.loading_earlier || !model.earlier || model.rows.is_empty() {
+        if self.agent || self.loading_earlier || self.loading_start || !model.earlier || model.rows.is_empty() {
             return;
         }
         let Some(thread_id) = model.thread_id.clone() else { return };
@@ -688,38 +690,45 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Goes to the thread's first row, with the thread's first turns fetched first.
+    /// Goes to the thread's first row, with the thread's first turns fetched first. The core is asked even
+    /// when they are loaded: it lets go of a reveal that still waits for the server.
     fn scroll_to_start(&mut self, cx: &mut Context<Self>) {
         if self.loading_start {
             return;
         }
-        self.hold_still(cx);
-        self.let_revealed_go(cx);
-        let model = self.model.read(cx);
-        let Some(thread_id) = model.thread_id.clone().filter(|_| model.earlier && !self.agent) else {
+        self.leave_for_start(cx);
+        let Some(thread_id) = self.model.read(cx).thread_id.clone().filter(|_| !self.agent) else {
             return self.show_start(cx);
         };
-        self.loading_earlier = true;
         self.loading_start = true;
         cx.notify();
-        let (view, asked) = (cx.entity().downgrade(), thread_id.clone());
+        let (view, resets) = (cx.entity().downgrade(), self.resets);
         self.store.update(cx, |store, _| {
             store.ask(Command::LoadStart { thread_id }, move |_, _, cx| {
                 cx.defer(move |cx| {
                     let _ = view.update(cx, |view, cx| {
-                        view.loading_earlier = false;
-                        view.loading_start = false;
-                        cx.notify();
-                        if view.model.read(cx).thread_id.as_deref() == Some(&asked) {
-                            view.show_start(cx);
+                        // Another thread shows, whose own way to the top may be loading.
+                        if view.resets != resets {
+                            return;
                         }
+                        view.loading_start = false;
+                        view.show_start(cx);
                     });
                 });
             });
         });
     }
 
+    /// Lets go of whatever else would move the viewport.
+    fn leave_for_start(&mut self, cx: &mut Context<Self>) {
+        self.hold_still(cx);
+        self.let_revealed_go(cx);
+        self.revealing = None;
+        self.model.update(cx, |model, _| model.revealing = None);
+    }
+
     fn show_start(&mut self, cx: &mut Context<Self>) {
+        self.leave_for_start(cx);
         self.list(cx).scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
         cx.notify();
     }
