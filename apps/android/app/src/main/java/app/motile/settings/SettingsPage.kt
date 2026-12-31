@@ -387,7 +387,7 @@ private fun SettingsGroups.textGeneration(store: AppStore, navigator: SettingsNa
     ) {
         for (server in naming) row {
             SettingsLink({ navigator.push(SettingsRoute.BranchNames(server.id)) }) {
-                RowText(if (naming.size > 1) server.name else "Branch Names", Modifier.weight(1f), maxLines = 1)
+                if (naming.size > 1) ServerItem(server) else RowText("Branch Names", Modifier.weight(1f), maxLines = 1)
                 RowText(if (server.namesBranchesByDefault) "Default" else "Custom", color = LocalPalette.current.mutedForeground)
             }
         }
@@ -402,7 +402,7 @@ private fun SettingsGroups.writers(id: String, purpose: WriterPurpose, servers: 
         if (only != null) return@group writerRows(only, purpose, store, navigator)
         for (server in servers) row {
             SettingsLink({ navigator.push(SettingsRoute.Writer(server.id, purpose)) }) {
-                RowText(server.name, Modifier.weight(1f), maxLines = 1)
+                ServerItem(server)
                 RowText(server.writerSummary(purpose), color = LocalPalette.current.mutedForeground, maxLines = 1)
             }
         }
@@ -467,7 +467,9 @@ private fun SettingsGroups.cleansMergedWorktrees(store: AppStore, servers: List<
     group("worktrees", header = title) {
         for (server in servers) row {
             val options = server.worktreeCleanups.map { it.title to it }
-            SettingsPicker(server.name, options, server.cleanMergedWorktrees) { store.setPullRequestSettings(server, cleanMergedWorktrees = it) }
+            SettingsPicker(server.name, options, server.cleanMergedWorktrees, picture = { SettingsTile(server.icon.symbol) }) {
+                store.setPullRequestSettings(server, cleanMergedWorktrees = it)
+            }
         }
     }
 }
@@ -507,7 +509,7 @@ internal fun SettingsGroups.toggles(
             row { SettingsToggle(toggle, isOn(only)) { set(only, it) } }
             return@group
         }
-        for (server in servers) row { SettingsToggle(server.name, isOn(server)) { set(server, it) } }
+        for (server in servers) row { ServerToggle(server, isOn(server)) { set(server, it) } }
     }
 }
 

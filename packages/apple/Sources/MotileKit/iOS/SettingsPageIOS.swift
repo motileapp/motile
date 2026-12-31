@@ -475,7 +475,7 @@ struct SettingsPage: View {
                         ServerSettingsPage(serverID: server.id, removed: true).glassBackButton()
                     } label: {
                         SettingsItem(server.name, description: server.deleting ? "Deleting" : "Its threads stay readable from the copies") {
-                            SettingsTile(symbol: .server)
+                            SettingsTile(symbol: server.icon.symbol)
                         }
                     }
                 }
@@ -654,7 +654,7 @@ struct SettingsPage: View {
                                 Text(server.namesBranchesByDefault ? "Default" : "Custom")
                             } label: {
                                 if naming.count > 1 {
-                                    Text(server.name)
+                                    ServerItem(server)
                                 } else {
                                     SettingsItemTitle("Branch Names", standsForGroup: true)
                                 }
@@ -682,7 +682,11 @@ struct SettingsPage: View {
                     NavigationLink {
                         WriterPage(serverID: server.id, purpose: purpose).glassBackButton()
                     } label: {
-                        LabeledContent(server.name, value: server.writerSummary(purpose))
+                        LabeledContent {
+                            Text(server.writerSummary(purpose))
+                        } label: {
+                            ServerItem(server)
+                        }
                     }
                 }
             }
@@ -734,8 +738,10 @@ struct SettingsPage: View {
             }
             let cleansMergedWorktrees = Section {
                 ForEach(servers) { server in
-                    Picker(server.name, selection: cleansWorktrees(server)) {
+                    Picker(selection: cleansWorktrees(server)) {
                         ForEach(server.worktreeCleanups) { Text($0.title).tag($0) }
+                    } label: {
+                        ServerItem(server)
                     }
                 }
             } header: {
@@ -1460,6 +1466,23 @@ extension SettingsItem where Footer == EmptyView {
     }
 }
 
+/// A server's row: its icon and its name, with what keeps it from working under it.
+private struct ServerItem: View {
+    let server: Server
+    let description: String?
+
+    init(_ server: Server, description: String? = nil) {
+        self.server = server
+        self.description = description
+    }
+
+    var body: some View {
+        SettingsItem(server.name, description: description, truncates: nil) {
+            SettingsTile(symbol: server.icon.symbol)
+        }
+    }
+}
+
 /// A setting each server has: a switch alone when there is one server, a switch for each under
 /// the setting's name when there are more. The name heads the group, `toggle` labels the switch alone.
 private struct SettingsToggles: View {
@@ -1487,13 +1510,13 @@ private struct SettingsToggles: View {
         Section {
             if let all {
                 AllServersRows(title, caption: caption, all: all, servers: servers, isOn: { isOn($0).wrappedValue }) { server in
-                    Toggle(server.name, isOn: isOn(server))
+                    Toggle(isOn: isOn(server)) { ServerItem(server) }
                 }
             } else if servers.count == 1, let server = servers.first {
                 Toggle(isOn: isOn(server)) { SettingsItemTitle(toggle, standsForGroup: true) }
             } else {
                 ForEach(servers) { server in
-                    Toggle(server.name, isOn: isOn(server))
+                    Toggle(isOn: isOn(server)) { ServerItem(server) }
                 }
             }
         } header: {
@@ -1563,14 +1586,7 @@ private struct ComputerUseRow: View {
 
     var body: some View {
         Toggle(isOn: Binding { server.computerUse?.enabled == true } set: { store.setComputerUse($0, on: server) }) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(server.name)
-                if let problem = server.computerUse?.problem {
-                    Text(problem)
-                        .font(.footnote)
-                        .foregroundStyle(Color.themeMutedForeground)
-                }
-            }
+            ServerItem(server, description: server.computerUse?.problem)
         }
         if let opens = server.computerUse?.opens {
             Button { store.openPrivacySettings(opens, on: server) } label: {

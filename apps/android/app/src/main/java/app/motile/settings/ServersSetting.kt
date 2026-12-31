@@ -7,7 +7,6 @@ import app.motile.core.AllServers
 import app.motile.core.AppStore
 import app.motile.core.Server
 import app.motile.theme.LocalPalette
-import app.motile.ui.Switch
 
 /** A setting each server has, and all of them at once, those linked later too. `toggle` labels the switch of the only server. */
 enum class ServersSetting(
@@ -106,11 +105,7 @@ private fun SettingsGroups.eachServer(setting: ServersSetting, servers: List<Ser
             val computerUse = server.computerUse.takeIf { setting == ServersSetting.ComputerUse }
             val problem = computerUse?.problem
             row {
-                if (problem == null) return@row SettingsToggle(server.name, setting.isOn(server)) { setting.set(store, server, it) }
-                SettingsRow {
-                    SettingsItem(server.name, problem, lines = Int.MAX_VALUE)
-                    Switch(setting.isOn(server), { setting.set(store, server, it) })
-                }
+                ServerToggle(server, setting.isOn(server), description = problem) { setting.set(store, server, it) }
             }
             computerUse?.opens?.let { opens -> row { OpenSettingsButton(opens, server, store) } }
         }

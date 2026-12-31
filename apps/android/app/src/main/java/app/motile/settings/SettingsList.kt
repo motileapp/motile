@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
+import app.motile.core.Server
 import app.motile.layout.KeyboardFocus
 import app.motile.layout.keyboard
 import app.motile.platform.Symbol
@@ -393,6 +394,20 @@ fun RowScope.SettingsItem(
     }
 }
 
+/** A server's row: its icon and its name, with what keeps it from working under it. */
+@Composable
+fun RowScope.ServerItem(server: Server, description: String? = null) {
+    SettingsItem(server.name, description, lines = Int.MAX_VALUE) { SettingsTile(server.icon.symbol) }
+}
+
+@Composable
+fun ServerToggle(server: Server, isOn: Boolean, description: String? = null, onChange: (Boolean) -> Unit) {
+    SettingsRow {
+        ServerItem(server, description)
+        Switch(isOn, onChange)
+    }
+}
+
 /** A name with its value after it, as SwiftUI's `LabeledContent`. */
 @Composable
 fun SettingsLabeled(title: String, value: String, truncates: TextOverflow = TextOverflow.Ellipsis, color: Color? = null) {
@@ -433,9 +448,11 @@ fun <T> SettingsPicker(
     selection: T,
     symbol: ((T) -> Symbol)? = null,
     placeholder: String = "",
+    picture: (@Composable () -> Unit)? = null,
     onSelect: (T) -> Unit,
 ) {
     SettingsRow {
+        picture?.invoke()
         RowTitle(title, Modifier.weight(1f), maxLines = 2)
         ActionMenu(options.firstOrNull { it.second == selection }?.first ?: placeholder, icon = symbol?.invoke(selection), variant = ButtonVariant.Ghost) {
             for ((label, value) in options) item(label, symbol?.invoke(value), checked = value == selection) { onSelect(value) }
