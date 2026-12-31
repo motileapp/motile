@@ -1112,6 +1112,7 @@ private fun FoldRule(modifier: Modifier = Modifier) {
 object ToolRow {
     val height = 36.dp
     val textSize = TextSize.Md
+    val targetSize = (textSize.fontSize.value - 1).sp
     val iconGap = 8.dp
     /** The room between a fold's words or its work and the rule under them, and between the rule and the row after. */
     val ruleGap = 4.dp
@@ -1159,7 +1160,7 @@ private fun toolTitle(words: String, target: String, failed: Boolean, running: B
         running -> palette.mutedStrongerForeground
         else -> palette.mutedForeground
     }
-    withStyle(SpanStyle(fontFamily = Theme.mono, color = targetColor)) { append(target) }
+    withStyle(SpanStyle(fontFamily = Theme.mono, fontSize = ToolRow.targetSize, color = targetColor)) { append(target) }
 }
 
 /**

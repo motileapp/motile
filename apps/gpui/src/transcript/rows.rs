@@ -42,6 +42,7 @@ pub const TOOL_ROW_HEIGHT: f32 = 28.;
 /// Between a tool row's icon and its title.
 const TOOL_ICON_GAP: f32 = 8.;
 const TOOL_TEXT: TextSize = TextSize::Md;
+const TOOL_TARGET_TEXT: f32 = TOOL_TEXT.points() - 1.;
 pub(super) const WORKING_TEXT: TextSize = TextSize::Md;
 /// What a tool row keeps from a paragraph above it, so that the two are a paragraph apart.
 pub const AFTER_PROSE: f32 = 8.;
@@ -2396,7 +2397,9 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         let answer_color = if line.failed { c.muted_foreground } else { c.foreground };
         runs.push(run(line.target.len(), font(theme::UI_FONT, FontWeight::NORMAL, false), answer_color));
         text.push_str(&line.target);
-    } else if !line.target.is_empty() {
+    }
+    let mut words = TailLine::new(text, runs);
+    if !line.asks && !line.target.is_empty() {
         let target_color = if line.failed {
             c.destructive
         } else if line.running {
@@ -2404,16 +2407,16 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         } else {
             c.muted_foreground
         };
-        runs.push(run(line.target.len(), font(theme::mono_font(), FontWeight::NORMAL, false), target_color));
-        text.push_str(&line.target);
+        let target_run = run(line.target.len(), font(theme::mono_font(), FontWeight::NORMAL, false), target_color);
+        words = words.ending(line.target.clone(), target_run, px(TOOL_TARGET_TEXT));
     }
     let title = div().min_w_0().pr(px(4.)).text_size(TOOL_TEXT).overflow_hidden();
     let title: AnyElement = if line.running {
         title
-            .child(Shimmer::new(SharedString::from(format!("{row_id}-shine")), text, runs, c.foreground))
+            .child(Shimmer::over(SharedString::from(format!("{row_id}-shine")), words, c.foreground))
             .into_any_element()
     } else {
-        title.child(TailLine::new(text, runs)).into_any_element()
+        title.child(words).into_any_element()
     };
 
     let view = ctx.view.clone();
