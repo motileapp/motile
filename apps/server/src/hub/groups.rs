@@ -17,6 +17,7 @@ use crate::agents::skills;
 use crate::bots::{self, BotBrief};
 use crate::groups::{self, GroupRecord, Seat};
 use crate::store::{Store, StoredThread, TitleSource};
+use crate::ui;
 
 /// A group chat as the server keeps it, and as the clients were last told.
 pub(super) struct GroupState {
@@ -365,9 +366,11 @@ impl Hub {
         self.answer_in_group(live, &group_id, message)
     }
 
-    fn answer_in_group(self: &Arc<Self>, live: &mut Live, group_id: &str, message: Queued) -> anyhow::Result<()> {
+    fn answer_in_group(self: &Arc<Self>, live: &mut Live, group_id: &str, mut message: Queued) -> anyhow::Result<()> {
         let text = message.text.clone();
-        let told = super::with_marked_attachments(text.clone(), &message.attachments);
+        message.programs = super::untold_programs(&self.store, &live.stored.thread.id, &message)?;
+        let told = ui::told(&text, message.context.as_ref(), &message.programs);
+        let told = super::with_attachments(&told, &message.attachments);
         live.stored.thread.interruption = None;
         live.append_queued(&self.store, message)?;
         let answering = self.answerers(group_id, &text, true).unwrap_or_default();
@@ -577,6 +580,12 @@ impl Hub {
             handed.push(Answer { bot_id: bot_id.to_string(), from: turn.name.clone(), text: reply.clone(), skills });
         }
         speaking.next.splice(0..0, handed);
+        let bot_id = turn.bot_id;
+        let Some((notice, text)) = self.repair_of(live)? else { return Ok(()) };
+        let told = Queued { notice: Some(notice), ..super::plain_message(text.clone(), Actor::Unknown) };
+        live.append_queued(&self.store, told)?;
+        let Some(speaking) = live.members.as_mut() else { return Ok(()) };
+        speaking.next.insert(0, Answer { bot_id, from: "Motile".to_string(), text, skills: Vec::new() });
         Ok(())
     }
 }

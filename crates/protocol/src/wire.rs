@@ -1158,7 +1158,7 @@ pub struct Item {
     /// it is of.
     #[serde(default, skip_serializing_if = "Actor::is_unknown")]
     pub actor: Actor,
-    /// The state the user left the programs of an assistant item in, by the index of each
+    /// The state the user left the programs of its `program_text` in, by the index of each
     /// program's block. Only the clients read it. A copy passed on by a server older than protocol
     /// 34 has lost it, as it has `context` and `programs`, until every server is updated.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "blocks")]
@@ -1217,6 +1217,15 @@ impl Item {
         }
     }
 
+    /// The text whose fences are programs: a reply, a message sent with `send_to_user` or a plan.
+    pub fn program_text(&self) -> Option<Cow<'_, str>> {
+        match &self.kind {
+            ItemKind::Assistant { text } => Some(Cow::Borrowed(text)),
+            ItemKind::Tool { .. } => self.message(),
+            _ => None,
+        }
+    }
+
     /// Whether it is a message the agent sent the user with `send_to_user`.
     pub fn is_sent_to_user(&self) -> bool {
         matches!(&self.kind, ItemKind::Tool { call } if call.sent_to_user().is_some())
@@ -1230,8 +1239,8 @@ fn blocks<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<
     Ok(read.into_iter().filter_map(|(block, state)| Some((block.parse().ok()?, state))).collect())
 }
 
-/// A program of an assistant item whose state the user changed before sending a message, which
-/// the agent is told with it.
+/// A program of an item's `program_text` whose state the user changed before sending a message,
+/// which the agent is told with it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct ProgramState {
     pub item_id: String,
@@ -2017,8 +2026,8 @@ pub enum Request {
         #[serde(default)]
         force: bool,
     },
-    /// Keeps the state of the program in the block `block` of an assistant item; `null` forgets
-    /// it. `Ok` answers.
+    /// Keeps the state of the program in the block `block` of an item's `program_text`;
+    /// `null` forgets it. `Ok` answers.
     SetUi {
         thread_id: String,
         item_id: String,

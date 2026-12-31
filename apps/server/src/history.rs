@@ -387,5 +387,11 @@ mod tests {
         let before = asked.clone();
         cut(&mut asked);
         assert_eq!(asked, before);
+
+        let program = format!("```openui-lang\nroot = Text(\"{}\")\n```", "x".repeat(4000));
+        let mut sent = call(SEND_TO_USER_TOOL, serde_json::json!({ "message": program }), "Shown to the user.");
+        let before = sent.clone();
+        cut(&mut sent);
+        assert_eq!(sent, before);
     }
 }

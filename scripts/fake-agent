@@ -57,10 +57,13 @@ reply made up on the spot instead:
   "look it up" reads its `AGENTS.md` first; when the message says "hand over", it @mentions the first other member, who answers after it, both
   reading their `AGENTS.md` first when it says "slowly"; when
   it says "only <another member>", it calls `nothing_new`, which the chat leaves out; "highlight
-  the version" has Scout highlight what it says.
+  the version" has Scout highlight what it says, and "show a broken ui" has Scout show a program with
+  errors, which it fixes once told of them.
 - "show the screenshot": a turn that writes `screenshot.png` in its folder, reads it, and shows it in the reply.
 - "send the screenshot along the way": a turn that writes `screenshot.png`, sends it to the user
   with `send_to_user`, runs the tests and ends with a short reply.
+- "send a form along the way": a turn that sends `inputs.oui` with `send_to_user`, checks a patch of it
+  with `check_ui` and ends with what that said.
 - "highlight the version": a turn that says what it deploys, highlights words of the reply it ends
   with through `highlight_for_user` and writes that reply. A bot does it too. "highlight the plan"
   highlights all of a long reply, with paragraphs, a list, code and a quote. "highlight it" has it
@@ -2220,6 +2223,17 @@ def send_the_screenshot_along_the_way():
     turn.done()
 
 
+def send_a_form_along_the_way():
+    turn = Turn("00000000-0000-4000-8000-0000000005ca")
+    with open(os.path.join(OPENUI, "inputs.oui")) as f:
+        form = f.read()
+    call_motile(turn, "send_to_user", {"message": f"Tell me about the trip:\n\n```openui-lang\n{form}```"})
+    checked = call_motile(turn, "check_ui", {"program": 'submit = Button("Plan it", @ToAssistant("Plan it"))'})
+    fits = checked.get("valid") and checked.get("patch")
+    turn.text(f"A change to the form's button {'fits' if fits else 'does not fit'}.")
+    turn.done()
+
+
 DEPLOYED = ("All three services run **1.4.2** now, and the health checks pass:\n\n"
             "- `web` took two tries, as its first image didn't build\n"
             "- The old pods stay up for ten minutes, so `kubectl rollout undo` brings them back at once\n\n"
@@ -3442,6 +3456,7 @@ SCRIPTED = {
     "change the settings": change_the_settings,
     "show the screenshot": show_screenshot,
     "send the screenshot along the way": send_the_screenshot_along_the_way,
+    "send a form along the way": send_a_form_along_the_way,
     "highlight the version": highlight_the_version,
     "highlight the plan": highlight_the_plan,
     "highlight it": highlight_it,
@@ -3670,7 +3685,9 @@ def answer_in_group(turn, name, message):
     sender, text = asked.group(1), asked.group(2).lower()
     other = re.search(r"as @(.+?), and it answers after you", argument("--append-system-prompt") or "")
     only = re.search(r"\bonly @?([\w-]+)", text)
-    if only and only.group(1) != name.lower():
+    if sender == "Motile":
+        turn.text(f"```openui-lang\n{FIXED_UI}\n```")
+    elif only and only.group(1) != name.lower():
         call_motile(turn, "nothing_new", {})
         turn.text("Nothing to add.")
     elif "hand over" in text and sender == "The user" and other:
@@ -3684,6 +3701,8 @@ def answer_in_group(turn, name, message):
         turn.text(f"{name} here: {sender} handed over to me, and I agree.")
     elif "where are your instructions" in text:
         turn.text(f"{name} here: mine are in [AGENTS.md](AGENTS.md).")
+    elif "show a broken ui" in text and name == "Scout":
+        turn.text(f"{name} here:\n\n```openui-lang\n{BROKEN_UI}\n```")
     elif "write it out" in text and name == "Scout":
         turn.text(BOT_LONG_REPLY)
     elif "list the hardware" in text and name == "Scout":

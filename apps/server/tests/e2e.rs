@@ -8809,6 +8809,148 @@ async fn a_program_keeps_its_state_and_a_message_tells_the_agent_what_it_sent() 
 }
 
 #[tokio::test]
+async fn a_program_sent_mid_turn_is_patched_and_keeps_its_state_as_a_replys_does() {
+    let a = Harness::with_sessions(fixture(Agent::Claude), &[]).await;
+    let b = a.another(fixture(Agent::Claude)).await;
+    let connection = a.connect().await;
+    let new_thread = a.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "Send a form along the way").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.texts().last().unwrap(), &"A change to the form's button fits.");
+
+    let sent = transcript.items.iter().find(|item| item.is_sent_to_user()).unwrap();
+    let set = |item_id: &str, state: &serde_json::Value| Request::SetUi {
+        thread_id: thread_id.clone(),
+        item_id: item_id.to_string(),
+        block: 1,
+        state: state.clone(),
+    };
+    let state = json!({ "$name": "Ada", "$people": 2 });
+    assert_eq!(connection.request(&set(&sent.id, &state)).await.unwrap(), Message::Ok);
+    let another = transcript
+        .items
+        .iter()
+        .find(|item| matches!(&item.kind, ItemKind::Tool { call } if call.name.ends_with("check_ui")));
+    assert!(matches!(connection.request(&set(&another.unwrap().id, &state)).await.unwrap(), Message::Error { .. }));
+
+    let reopened = finished_transcript(&connection, &thread_id).await;
+    let kept = reopened.items.iter().find(|item| item.id == sent.id).unwrap();
+    assert_eq!((&kept.ui[&1], kept.message()), (&state, sent.message()));
+    relay::round(peers(&[&a, &b]).await, named(&[&a, &b]), false, |_| {}).await;
+    let copied = copied_transcript(&b.connect().await, &a, &thread_id).await;
+    assert_eq!(copied.iter().find(|item| item.id == sent.id).unwrap().ui[&1], state);
+
+    send(&connection, Some(thread_id.clone()), None, "Plan it").await;
+    finished_transcript(&connection, &thread_id).await;
+    let told = json!({ "item": sent.id, "block": 1, "state": state });
+    assert_eq!(a.recorded_prompts().last().unwrap(), &format!("Plan it\ncontext and form values = {told}"));
+    send(&connection, Some(thread_id.clone()), None, "Thanks").await;
+    finished_transcript(&connection, &thread_id).await;
+    assert_eq!(a.recorded_prompts().last().unwrap(), "Thanks", "a state is told once");
+}
+
+/// A thread whose reply is a program with a form, that reply's id, and a request that sets its state.
+async fn thread_with_a_form(
+    harness: &Harness,
+    connection: &Connection,
+) -> (String, impl Fn(&serde_json::Value) -> Request) {
+    let new_thread = harness.new_thread(connection, Agent::Claude).await;
+    let thread_id = send(connection, None, new_thread, "Ask with a form").await;
+    let transcript = finished_transcript(connection, &thread_id).await;
+    let reply = transcript.items.iter().find(|item| matches!(item.kind, ItemKind::Assistant { .. })).unwrap();
+    let (of, item_id) = (thread_id.clone(), reply.id.clone());
+    let set = move |state: &serde_json::Value| Request::SetUi {
+        thread_id: of.clone(),
+        item_id: item_id.clone(),
+        block: 1,
+        state: state.clone(),
+    };
+    (thread_id, set)
+}
+
+#[tokio::test]
+async fn a_message_that_waited_tells_the_state_its_program_is_in_once_the_agent_is_given_it() {
+    let variables = [("FAKE_AGENT_CHILD_STEP", "0.2"), ("FAKE_AGENT_PROMPTS_FILE", "prompts.txt")];
+    let harness = Harness::start_with(fixture(Agent::Claude), "0", &variables).await;
+    let connection = harness.connect().await;
+    let (thread_id, set) = thread_with_a_form(&harness, &connection).await;
+
+    send(&connection, Some(thread_id.clone()), None, "Look over greet.py slowly").await;
+    assert_eq!(connection.request(&set(&json!({ "$name": "Ada" }))).await.unwrap(), Message::Ok);
+    send(&connection, Some(thread_id.clone()), None, "Plan it").await;
+    let state = json!({ "$name": "Ada", "$people": 0.1 + 0.2 });
+    assert_eq!(connection.request(&set(&state)).await.unwrap(), Message::Ok);
+    transcript_once(&connection, &thread_id, |transcript| transcript.turn_ends().len() == 3).await;
+
+    let told = harness.recorded_prompts().pop().unwrap();
+    assert!(told.starts_with("Plan it\ncontext and form values = "), "{told}");
+    assert!(told.contains(&state.to_string()), "{told}");
+    send(&connection, Some(thread_id.clone()), None, "Thanks").await;
+    finished_transcript(&connection, &thread_id).await;
+    assert_eq!(harness.recorded_prompts().last().unwrap(), "Thanks", "a state is told once");
+}
+
+#[tokio::test]
+async fn compacting_leaves_the_state_of_a_program_for_the_next_message_to_tell() {
+    let harness = Harness::with_sessions(fixture(Agent::Claude), &[]).await;
+    let connection = harness.connect().await;
+    let (thread_id, set) = thread_with_a_form(&harness, &connection).await;
+
+    assert_eq!(connection.request(&set(&json!({ "$name": "Ada" }))).await.unwrap(), Message::Ok);
+    for text in ["/compact", "Plan it"] {
+        send(&connection, Some(thread_id.clone()), None, text).await;
+        finished_transcript(&connection, &thread_id).await;
+    }
+
+    let told = harness.recorded_prompts();
+    assert_eq!(told[told.len() - 2], "/compact");
+    assert!(told.last().unwrap().contains(r#""state":{"$name":"Ada"}"#), "{told:?}");
+}
+
+#[tokio::test]
+async fn a_group_chats_members_are_told_what_a_program_sent_and_fix_their_own() {
+    let variables = [("FAKE_AGENT_PROMPTS_FILE", "prompts.txt")];
+    let harness = Harness::start_with(fixture(Agent::Claude), "0", &variables).await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let scout = create_bot(&connection, "Scout").await;
+    let ledger = create_bot(&connection, "Ledger").await;
+    bots_until(&mut list, &mut HashMap::new(), |bots| {
+        rests_saying(bots, &scout.id, "Hi") && rests_saying(bots, &ledger.id, "Hi")
+    })
+    .await;
+    let group = create_group(&connection, &[&scout, &ledger]).await;
+
+    send(&connection, Some(group.chat_id.clone()), None, "Show a broken ui").await;
+    let shown = group_rested_after(&mut list, None).await;
+    let said = group_said(&finished_transcript(&connection, &group.chat_id).await);
+    let [_, broken, fixed, last] = &said[..] else { panic!("the member that showed it fixes it: {said:?}") };
+    assert!(broken.starts_with("Scout: Scout here:") && broken.contains("BarChart"), "{said:?}");
+    assert!(fixed.starts_with("Scout: ```openui-lang\nchart = Chart("), "{said:?}");
+    assert_eq!(last, "Ledger: Ledger here: all good on my side.");
+
+    let context = json!(["User clicked: Book it", { "people": 4 }]);
+    let request = Request::Send {
+        thread_id: Some(group.chat_id.clone()),
+        new_thread: None,
+        text: "Book it".into(),
+        attachments: Vec::new(),
+        now: false,
+        context: Some(context.clone()),
+        message_id: None,
+        side_chats: Vec::new(),
+        time_zone: None,
+        runs_with: None,
+    };
+    assert!(matches!(connection.request(&request).await.unwrap(), Message::Sent { .. }));
+    group_rested_after(&mut list, shown.turn_ended_at).await;
+    let told = harness.recorded_prompts();
+    let booked = told.iter().filter(|told| told.contains(&format!("Book it\ncontext and form values = {context}")));
+    assert!(booked.count() >= 2, "each member is told: {told:?}");
+}
+
+#[tokio::test]
 async fn a_program_with_errors_goes_back_to_its_agent_until_a_patch_fixes_it() {
     let (harness, connection, _list) = with_children().await;
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
