@@ -879,6 +879,8 @@ func rowOutset(for height: CGFloat) -> CGFloat {
 /// What a row of text on its right gives as its control's height, which stands it at the row's inset.
 let settingsTextHeight = settingsRowHeight - 2 * settingsInset
 
+private let branchLabelInset: CGFloat = 4
+
 /// How a server's writer is told to name the branches it makes, to change and to put back.
 private struct BranchInstructionsEditor: View {
     @Environment(AppStore.self) private var store
@@ -893,6 +895,7 @@ private struct BranchInstructionsEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             if named {
                 SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: server.icon.symbol)
+                    .padding(.horizontal, branchLabelInset)
                     .padding(.bottom, 4)
             }
             TextArea("How to name a branch", text: $text, maxLines: 16)
@@ -904,7 +907,7 @@ private struct BranchInstructionsEditor: View {
                         Switch(isOn: Binding { suffixed } set: { store.setRandomBranchSuffix($0, on: server) })
                             .accessibilityLabel("Random suffix")
                     }
-                    .padding(.leading, ControlSize.regular.padding)
+                    .padding(.horizontal, branchLabelInset)
                 }
                 Spacer()
                 ActionButton("Reset", variant: .outline, size: .large, margin: .beside(trailing: 4)) {

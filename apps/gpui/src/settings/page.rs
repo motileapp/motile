@@ -1509,7 +1509,8 @@ impl SettingsPage {
         let mut rows = Vec::new();
         for (index, server) in naming.iter().enumerate() {
             if let Some(editor) = self.branch_editors.get(&server.id) {
-                let label = (naming.len() > 1).then(|| div().pb(px(4.)).child(server_label(server, cx)));
+                let label = (naming.len() > 1)
+                    .then(|| div().px(px(BRANCH_LABEL_INSET)).pb(px(4.)).child(server_label(server, cx)));
                 let block = div().p(px(INSET)).flex().flex_col().gap(px(6.)).children(label).child(editor.clone());
                 rows.push(block.into_any_element());
             }
@@ -2227,6 +2228,8 @@ fn deleting_button(id: impl Into<ElementId>, size: ControlSize) -> ActionButton 
     ActionButton::new(id, "Delete").variant(Variant::Outline).size(size).pending(true).pending_title("Deleting")
 }
 
+const BRANCH_LABEL_INSET: f32 = 4.;
+
 /// How a server's writer is told to name the branches it makes, to change and to put back.
 pub struct BranchInstructions {
     store: Entity<Store>,
@@ -2272,7 +2275,7 @@ impl Render for BranchInstructions {
             });
             let caption = Some(RANDOM_BRANCH_SUFFIX_CAPTION.to_string());
             let label = label("Random suffix", caption, None, Cut::Wraps, cx);
-            div().flex().items_center().gap(px(12.)).pl(px(ControlSize::Regular.padding())).child(label).child(switch)
+            div().flex().items_center().gap(px(12.)).px(px(BRANCH_LABEL_INSET)).child(label).child(switch)
         });
         div().flex().flex_col().gap(px(6.)).child(TextArea::new(&self.text).surface(Surface::Card)).child(
             div()
