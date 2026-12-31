@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use motile_protocol::link::LinkRequest;
 use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
-    Access, Agent, Highlight, Item, ItemKind, Media, Queued, QueuedUpdate, Thread, ThreadAt, ThreadParent, Tokens,
-    UsageBucket,
+    Access, Agent, Highlight, Item, ItemKind, Media, PLAN_TOOL, Queued, QueuedUpdate, SEND_TO_USER_TOOL, Thread,
+    ThreadAt, ThreadParent, Tokens, UsageBucket,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
@@ -1088,28 +1088,25 @@ impl Store {
         Ok(items)
     }
 
-    /// The thread's own replies whose programs the user changed after the last message.
-    pub fn programs_changed(&self, thread_id: &str) -> rusqlite::Result<Vec<Item>> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(
-            "SELECT payload FROM items WHERE thread_id = ?1 AND json_extract(payload, '$.type') = 'assistant'
-                 AND json_extract(payload, '$.ui') IS NOT NULL AND json_extract(payload, '$.parent') IS NULL
-                 AND rev > COALESCE((SELECT rev FROM items WHERE thread_id = ?1
-                            AND json_extract(payload, '$.type') IN ('user', 'notice') ORDER BY seq DESC LIMIT 1), 0)
-             ORDER BY seq",
-        )?;
-        let payloads = statement.query_map([thread_id], |row| row.get::<_, String>(0))?;
-        Ok(payloads.filter_map(|payload| serde_json::from_str(&payload.ok()?).ok()).collect())
+    /// The thread's own items with programs the user changed, and its messages that told the agent of
+    /// some.
+    pub fn program_states(&self, thread_id: &str) -> rusqlite::Result<Vec<Item>> {
+        let filter = "json_extract(payload, '$.parent') IS NULL
+             AND (json_extract(payload, '$.ui') IS NOT NULL OR json_extract(payload, '$.programs') IS NOT NULL)";
+        self.picked_items(thread_id, filter, u64::MAX)
     }
 
-    /// The thread's own messages, notices, turn ends and replies with a program in them: what its
-    /// programs and the turns that showed them are read from.
+    /// The thread's own messages, notices, turn ends, replies with a program in them, plans and
+    /// `send_to_user` calls: what its programs and the turns that showed them are read from.
     pub fn program_items(&self, thread_id: &str) -> rusqlite::Result<Vec<Item>> {
-        let filter = "json_extract(payload, '$.parent') IS NULL
+        let filter = format!(
+            "json_extract(payload, '$.parent') IS NULL
              AND (json_extract(payload, '$.type') IN ('user', 'notice', 'turn_end')
                   OR (json_extract(payload, '$.type') = 'assistant'
-                      AND instr(json_extract(payload, '$.text'), '```openui') > 0))";
-        self.picked_items(thread_id, filter, u64::MAX)
+                      AND instr(json_extract(payload, '$.text'), 'openui') > 0)
+                  OR json_extract(payload, '$.call.name') IN ('{SEND_TO_USER_TOOL}', '{PLAN_TOOL}'))"
+        );
+        self.picked_items(thread_id, &filter, u64::MAX)
     }
 
     /// How many tools the thread's own agent called.
@@ -1500,7 +1497,7 @@ fn renumber_agent_accounts(connection: &Connection) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use motile_protocol::wire::{RunSettings, SEND_TO_USER_TOOL};
+    use motile_protocol::wire::RunSettings;
 
     use super::*;
 
@@ -2020,6 +2017,48 @@ mod tests {
             "id": id, "seq": 0, "rev": 0, "created_at": 0.0, "media": [media], "type": "assistant", "text": "",
         });
         serde_json::from_value(item).unwrap()
+    }
+
+    #[test]
+    fn programs_are_read_from_replies_and_what_was_sent_to_the_user() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
+        put_thread(&store.connection(), "t", None);
+        let save = |id: &str, seq: u64, kind: serde_json::Value, more: serde_json::Value| {
+            let mut item = serde_json::json!({ "id": id, "seq": seq, "rev": seq + 1, "created_at": 0.0 });
+            for fields in [kind, more] {
+                item.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            }
+            store.save_item("t", &serde_json::from_value(item).unwrap()).unwrap();
+        };
+        let program = "Here:\n\n```openui-lang\nroot = Card([Title(\"Hi\")])\n```";
+        let call = |name: &str, status: &str| {
+            let input = serde_json::json!({ "message": program }).to_string();
+            serde_json::json!({
+                "type": "tool",
+                "call": {"id": "c", "name": name, "input": input, "output": null, "status": status},
+            })
+        };
+        let changed = serde_json::json!({ "ui": {"1": {"$name": "Ada"}} });
+        let childs = serde_json::json!({ "ui": {"1": {"$name": "Ada"}}, "parent": "agent" });
+        save("before", 0, call(SEND_TO_USER_TOOL, "succeeded"), changed.clone());
+        let told = serde_json::json!([{"item_id": "before", "block": 1, "state": {"$name": "Ada"}}]);
+        let message = serde_json::json!({"type": "user", "text": "Hi", "attachments": [], "programs": told});
+        save("told", 1, message, serde_json::json!({}));
+        save("reply", 2, serde_json::json!({"type": "assistant", "text": program}), changed.clone());
+        save("sent", 3, call(SEND_TO_USER_TOOL, "succeeded"), changed.clone());
+        save("unchanged", 4, call(SEND_TO_USER_TOOL, "succeeded"), serde_json::json!({}));
+        save("failed", 5, call(SEND_TO_USER_TOOL, "failed"), changed.clone());
+        save("childs", 6, call(SEND_TO_USER_TOOL, "succeeded"), childs);
+        save("another", 7, call("Write", "succeeded"), serde_json::json!({}));
+        save("plan", 8, call(PLAN_TOOL, "succeeded"), changed.clone());
+        let spaced = serde_json::json!({"type": "assistant", "text": "~~~ openui-lang\nroot = Card([])\n~~~"});
+        save("spaced", 9, spaced, serde_json::json!({}));
+
+        let ids = |items: Vec<Item>| items.into_iter().map(|item| item.id).collect::<Vec<_>>();
+        assert_eq!(ids(store.program_states("t").unwrap()), ["before", "told", "reply", "sent", "failed", "plan"]);
+        let read = ids(store.program_items("t").unwrap());
+        assert_eq!(read, ["before", "told", "reply", "sent", "unchanged", "failed", "plan", "spaced"]);
     }
 
     fn due_in_order(store: &Store) -> Vec<String> {

@@ -545,6 +545,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "highlight it" | Says when the staging database runs out of space, then highlights that (Claude Code) |
 | "highlight with {…}" | Says "It is up. It is up, and done.", calls `highlight_for_user` with that JSON and ends with what it answers (Claude Code) |
 | "send the screenshot along the way" | Makes an image, sends it with `send_to_user`, runs the tests and ends with a short reply |
+| "send a form along the way" | Sends a program with a form with `send_to_user`, checks a patch of it with `check_ui` and says whether it fits (Claude Code) |
 | "show the logo" | Writes an SVG and shows it |
 | "point at the files" | Writes `lib/greeting.py`, `cd`s into a style guide outside its folder, and answers with links to them and their lines, paths in code, a bare file name found by searching, a path of no file and a link that opens nothing, which show as file chips and text |
 | "try every tool" | Writes a file with a heredoc, runs scripts inside commands, fails a command, reads a file, asks an MCP server and prints a long log in colours, for what an opened tool call shows (Claude Code) |
@@ -627,6 +628,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | A member's turn in a group chat (a bot) | Answers in one line that names it, "Scout here: …"; "at length", in a few lines |
 | "look it up" (a group chat's member) | Reads its `AGENTS.md`, then answers in one line that names it, so that its turn folds |
 | "hand over" (a group chat's member, from the user) | @mentions the first other member, who answers after it; "slowly" has both read their `AGENTS.md` first, the other for a few seconds |
+| "show a broken ui" (a group chat's member) | Scout shows a program with errors and, told of them, a patch that fixes them |
 | "only <another member>" (a group chat's member) | Calls `nothing_new`, which the chat leaves out |
 
 As `claude auth login` and `agy login` it takes any code without "wrong" in it. Without `--no-browser`,

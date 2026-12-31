@@ -30,10 +30,10 @@ use motile_protocol::wire::{
     ChangedFile, ContextUsed, ContinueSettings, CopiedThread, DiffScope, EveryServerSetting, FileKind, GitAction,
     GitHubState, GitStage, GitStatus, Goal, GoalState, HandoffEnd, Interruption, Item, ItemKind, Media, MediaAt,
     MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL, PageAt,
-    PointedFile, Preferences, Project, ProviderSignIn, PullRequest, PullRequestAction, QUESTION_TOOL, Queued,
-    QueuedUpdate, Request, RunSettings, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, Skill, SkillMention,
-    Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter,
-    TurnSummary, Worktree, bot_of_project, bot_project_id, keep_newer,
+    PointedFile, Preferences, ProgramState, Project, ProviderSignIn, PullRequest, PullRequestAction, QUESTION_TOOL,
+    Queued, QueuedUpdate, Request, RunSettings, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, Skill,
+    SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome,
+    TurnStarter, TurnSummary, Worktree, bot_of_project, bot_project_id, keep_newer,
 };
 use motile_protocol::{error_text, now, select};
 use serde_json::Value;
@@ -2879,7 +2879,7 @@ impl Hub {
         if merged.is_some() {
             self.announce(&live.stored.thread);
         }
-        let message = Queued {
+        let mut message = Queued {
             merged,
             id: message_id.unwrap_or_else(new_id),
             media: self.keep_attached(&thread_id, &attachments, captured)?,
@@ -2887,7 +2887,7 @@ impl Hub {
                 Some(group_id) => self.group_mentions(group_id, &text),
                 None => self.mentioned_skills(&live.stored.thread, &text),
             },
-            programs: ui::states(&self.store.programs_changed(&thread_id)?),
+            programs: Vec::new(),
             text: text.clone(),
             attachments,
             held: false,
@@ -2933,6 +2933,7 @@ impl Hub {
             }
             live.note_skills(&message.skills);
             let (sent, memory) = if idle {
+                message.programs = untold_programs(&self.store, &thread_id, &message)?;
                 live.give_memory(&self.store, prompt(&self.store, &thread_id, &message))
             } else {
                 (Prompt::default(), None)
@@ -2953,6 +2954,7 @@ impl Hub {
         }
         self.go_on_with(live, &message)?;
         self.note_handoff(live)?;
+        message.programs = untold_programs(&self.store, &thread_id, &message)?;
         let prompt = prompt(&self.store, &thread_id, &message);
         let named = attachment_marks::plain(&text, &message.attachments);
         live.append_queued(&self.store, message)?;
@@ -2971,7 +2973,7 @@ impl Hub {
         Ok(self.store.item(&live.stored.thread.id, message_id)?.is_some())
     }
 
-    /// Keeps the state the user left a program of an assistant item in. Only the server's own
+    /// Keeps the state the user left a program of an item in. Only the server's own
     /// threads keep it: a removed server's copies are as their server left them.
     pub async fn set_ui(&self, thread_id: &str, item_id: &str, block: u32, state: Value) -> anyhow::Result<()> {
         if state.to_string().len() > ui::MAX_STATE {
@@ -7728,7 +7730,8 @@ impl Hub {
         }
     }
 
-    fn start_next_turn(self: &Arc<Self>, live: &mut Live, queued: Queued) -> anyhow::Result<()> {
+    fn start_next_turn(self: &Arc<Self>, live: &mut Live, mut queued: Queued) -> anyhow::Result<()> {
+        queued.programs = untold_programs(&self.store, &live.stored.thread.id, &queued)?;
         let prompt = prompt(&self.store, &live.stored.thread.id, &queued);
         live.save_queued(&self.store)?;
         if let Err(error) = self.go_on_with(live, &queued) {
@@ -7915,14 +7918,23 @@ impl Hub {
     }
 
     /// Asks the agent to fix the programs of the turn that just ended that the clients can't draw
-    /// whole, unless the usage limit ended it.
+    /// whole, unless the usage limit ended it. A group chat's member is asked in its round.
     fn send_back_programs(self: &Arc<Self>, live: &mut Live) -> anyhow::Result<()> {
-        if live.limited() {
+        if live.stored.group_id.is_some() {
             return Ok(());
+        }
+        let Some((notice, text)) = self.repair_of(live)? else { return Ok(()) };
+        self.tell(live, notice, text)
+    }
+
+    /// What asks the agent of the turn that just ended to fix its programs, if it has to.
+    fn repair_of(&self, live: &mut Live) -> anyhow::Result<Option<(AgentNotice, String)>> {
+        if live.limited() {
+            return Ok(None);
         }
         live.flush(&self.store)?;
         let thread = &live.stored.thread;
-        let Some(repair) = ui::repair(&self.store.program_items(&thread.id)?) else { return Ok(()) };
+        let Some(repair) = ui::repair(&self.store.program_items(&thread.id)?) else { return Ok(None) };
         let notice = AgentNotice {
             thread_id: thread.id.clone(),
             title: "Program errors".to_string(),
@@ -7935,7 +7947,7 @@ impl Hub {
             bot: None,
             chain: Vec::new(),
         };
-        self.tell(live, notice, repair.text)
+        Ok(Some((notice, repair.text)))
     }
 }
 
@@ -8196,7 +8208,8 @@ impl Live {
         self.unanswered = std::mem::take(&mut self.given);
         let queued = std::mem::take(&mut self.queued);
         self.save_queued(store)?;
-        for queued in queued {
+        for mut queued in queued {
+            queued.programs = untold_programs(store, &self.stored.thread.id, &queued)?;
             self.unanswered.push(queued.clone());
             self.append_queued(store, queued)?;
         }
@@ -8248,6 +8261,7 @@ impl Live {
     /// `false` when it takes no more.
     fn give(&mut self, store: &Store, index: usize) -> anyhow::Result<bool> {
         self.note_skills(&self.queued[index].skills.clone());
+        self.queued[index].programs = untold_programs(store, &self.stored.thread.id, &self.queued[index])?;
         let queued = &self.queued[index];
         let (prompt, id) = (prompt(store, &self.stored.thread.id, queued), queued.id.clone());
         let (prompt, memory) = self.give_memory(store, prompt);
@@ -8295,6 +8309,7 @@ impl Live {
             return Ok(false);
         }
         self.note_skills(&self.queued[index].skills.clone());
+        self.queued[index].programs = untold_programs(store, &self.stored.thread.id, &self.queued[index])?;
         let queued = &self.queued[index];
         let (prompt, id) = (prompt(store, &self.stored.thread.id, queued), queued.id.clone());
         let prompt = self.noted(prompt);
@@ -8672,8 +8687,8 @@ impl Live {
 
     fn set_ui(&mut self, store: &Store, item_id: &str, block: u32, state: Value) -> anyhow::Result<()> {
         let mut item = self.item(store, item_id)?.context("That reply is no longer in the thread.")?;
-        if !matches!(item.kind, ItemKind::Assistant { .. }) {
-            bail!("Only an agent's reply has programs.");
+        if item.program_text().is_none() {
+            bail!("Only what an agent shows the user has programs.");
         }
         match state {
             Value::Null => item.ui.remove(&block),
@@ -9654,6 +9669,15 @@ fn goal_in_session(thread: &mut Thread, continuation: &Continuation, session_id:
         (None, Some(found)) if found.is_active() => SessionGoal::Clears,
         (None, _) => SessionGoal::Agrees,
     }
+}
+
+/// The states of the thread's programs that the message tells the agent of as it is given it: those no
+/// message has told yet. A notice and compacting tell none.
+fn untold_programs(store: &Store, thread_id: &str, message: &Queued) -> anyhow::Result<Vec<ProgramState>> {
+    if message.notice.is_some() || agents::compacts(&message.text, &message.attachments) {
+        return Ok(Vec::new());
+    }
+    Ok(ui::untold(&store.program_states(thread_id)?))
 }
 
 fn prompt(store: &Store, thread_id: &str, message: &Queued) -> Prompt {
