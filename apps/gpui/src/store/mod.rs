@@ -191,6 +191,13 @@ pub struct StopQuestion {
     pub question: String,
 }
 
+/// Clearing a goal the agent hasn't reached, which asks first.
+#[derive(Clone, Debug)]
+pub struct ClearGoalQuestion {
+    pub thread_id: String,
+    pub consequence: &'static str,
+}
+
 /// A command a program asks to run, which waits for the user to allow it.
 #[derive(Clone, Debug)]
 pub struct UiConfirm {
@@ -539,6 +546,8 @@ pub struct Store {
     pub error_message: Option<String>,
     /// The stop that waits for the user to say it may end the agents a thread started.
     pub stopping: Option<StopQuestion>,
+    /// The goal that waits for the user to say it may be cleared.
+    pub clearing_goal: Option<ClearGoalQuestion>,
     /// A program's command the user is asked to allow before it runs.
     pub ui_confirm: Option<UiConfirm>,
     pub thread_drafts: Vec<ThreadDraft>,
@@ -804,6 +813,7 @@ impl Store {
             awaited_threads: HashMap::new(),
             error_message: None,
             stopping: None,
+            clearing_goal: None,
             ui_confirm: None,
             thread_drafts: Vec::new(),
             own_drafts: HashSet::new(),

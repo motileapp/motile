@@ -851,7 +851,13 @@ pub fn thread_status(thread: &ThreadInfo, read_only: bool, cx: &App) -> AnyEleme
                         .tooltip(tooltip(help)),
                 )
             })
-            .child(label(thread.worked_for(), c.process, symbol("circle-dashed")))
+            .child(match thread.pursues_goal() {
+                true => label(elapsed(thread.updated_at), c.process, symbol("target"))
+                    .id(SharedString::from(format!("goal-{}", thread.id)))
+                    .tooltip(tooltip("Working towards a goal"))
+                    .into_any_element(),
+                false => label(elapsed(thread.updated_at), c.process, symbol("circle-dashed")).into_any_element(),
+            })
             .into_any_element();
     }
     if let Some(stage) = thread.git_stage {

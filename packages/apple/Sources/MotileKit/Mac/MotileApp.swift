@@ -413,6 +413,7 @@ private struct WindowSheets: ViewModifier {
             }
             .asking(programConfirm) { $0.confirmation(store) }
             .asking($store.stopping) { $0.confirmation(store) }
+            .asking($store.clearingGoal) { $0.confirmation(store) }
     }
 
     private var shownError: Binding<ShownError?> {

@@ -3376,6 +3376,7 @@ pub fn goal_line(goal: &GoalView, open: bool, above: AboveGoal, ctx: &RowContext
         });
     let (store, thread_id) = (ctx.store.clone(), ctx.thread_id.clone().unwrap_or_default());
     let clear = RowButton::new("goal-clear", goal.action, goal.action_help)
+        .danger(goal.state == GoalState::Active)
         .hover(c.background_accent_larger)
         .height(line)
         .on_click(move |_, _, cx| {

@@ -1479,11 +1479,8 @@ struct ThreadInfo: Equatable, Identifiable {
     /// It works, or an agent it started does.
     var working: Bool { running || (children?.running ?? 0) > 0 }
 
-    /// How long it has worked, after "Goal" while it works towards one.
-    func workedFor(now: Double) -> String {
-        let elapsed = Time.elapsed(since: updatedAt, now: now)
-        return goal?.state == .active ? "Goal \(elapsed)" : elapsed
-    }
+    /// Its goal is neither met nor given up.
+    var pursuesGoal: Bool { goal?.state == .active }
 
     /// Its agent ended its turn, and the agents it started work on.
     var waitsOnAgents: Bool { !running && (children?.running ?? 0) > 0 }
@@ -1684,6 +1681,8 @@ struct ThreadGoal: Equatable {
     let detail: String
     let action: String
     let actionHelp: String
+    /// What clearing it does, which the user is asked about first. Nil once it ended.
+    let consequence: String?
 
     init?(json: JSON) {
         guard let state = State(rawValue: json.string("state")) else { return nil }
@@ -1693,6 +1692,7 @@ struct ThreadGoal: Equatable {
         detail = json.string("detail")
         action = json.string("action")
         actionHelp = json.string("action_help")
+        consequence = json.optionalString("consequence")
     }
 }
 
@@ -1895,6 +1895,21 @@ struct StopQuestion: Identifiable {
         Confirmation(
             title: question, message: "What they did so far stays in their threads.",
             answers: [Answer(title: "Stop", variant: .danger) { store.stopNow(threadID: threadID) }]
+        )
+    }
+}
+
+/// Clearing a goal the agent hasn't reached, which asks first.
+struct ClearGoalQuestion: Identifiable {
+    let threadID: String
+    let consequence: String
+
+    var id: String { threadID }
+
+    func confirmation(_ store: AppStore) -> Confirmation {
+        Confirmation(
+            title: "Clear the Goal?", message: consequence,
+            answers: [Answer(title: "Clear", variant: .danger) { store.clearGoalNow(threadID: threadID) }]
         )
     }
 }

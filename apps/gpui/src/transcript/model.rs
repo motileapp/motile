@@ -1172,7 +1172,7 @@ mod tests {
     fn the_goal_goes_under_the_working_line_and_closes_when_it_is_another() {
         let goal = |text: &str| {
             let goal = Goal { text: text.into(), state: GoalState::Active, reason: None };
-            Some(motile_core::goals::view(&goal, &Default::default(), true))
+            Some(motile_core::goals::view(&goal, &Default::default(), true, false))
         };
         let mut transcript = Transcript::new();
         transcript.set_activity(Activity { running: true, started_at: Some(1.), ..Activity::default() });

@@ -89,7 +89,7 @@ import app.motile.core.remove
  *     group                             opens or closes the first row of agents started together
  *     dialog                            opens the server's screen on the open thread's dialog
  *     dismiss                           dismisses the dialogs open on the open thread's server's screen
- *     goal clear                        clears the open thread's goal, or puts away one that ended
+ *     goal clear|confirm                asks to clear the open thread's goal, or puts away one that ended; clears it
  *     click <x> <y>                     clicks the server's screen there, in parts of its width and height
  *     note                              opens or closes the last line of the server's in the transcript
  *     file <path>                       opens a file in the panel
@@ -404,7 +404,12 @@ object DemoDriver {
                 store.openScreen(dialog, thread)
             }
             "dismiss" -> store.selectedThread?.let(store::dismissDialogs)
-            "goal" -> store.selectedThread?.let(store::clearGoal)
+            "goal" -> {
+                val thread = store.selectedThread ?: return
+                if (rest != "confirm") return store.clearGoal(thread)
+                store.clearingGoal = null
+                store.clearGoalNow(thread.id)
+            }
             "click" -> {
                 // A click on the screen at parts of its width and height: "click 0.6 0.56".
                 val place = rest.split(" ").mapNotNull { it.toDoubleOrNull() }

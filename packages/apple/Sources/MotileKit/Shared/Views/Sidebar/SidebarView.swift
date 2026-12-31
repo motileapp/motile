@@ -1329,10 +1329,12 @@ struct ThreadStatus: View {
                     .tooltip(agents == 1 ? "1 agent is working" : "\(agents) agents are working")
                 }
                 TimelineView(.periodic(from: Time.nextSecond, by: 1)) { context in
-                    label(thread.workedFor(now: context.date.timeIntervalSince1970), Color.themeProcess) {
-                        symbol(.circleDashed)
+                    label(Time.elapsed(since: thread.updatedAt, now: context.date.timeIntervalSince1970), Color.themeProcess) {
+                        symbol(thread.pursuesGoal ? .target : .circleDashed)
+                            .accessibilityLabel(thread.pursuesGoal ? "Working towards a goal" : "")
                     }
                 }
+                .tooltip(thread.pursuesGoal ? "Working towards a goal" : nil)
             }
         } else if let stage = thread.gitStage {
             label(stage.label, Color.themeProcess) {

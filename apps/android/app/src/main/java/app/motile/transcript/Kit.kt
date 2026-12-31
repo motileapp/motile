@@ -134,12 +134,13 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun RowButton(
-    title: String, help: String, modifier: Modifier = Modifier, bordered: Boolean = false, litAsBorder: Boolean = false, solid: Boolean = false,
+    title: String, help: String, modifier: Modifier = Modifier, bordered: Boolean = false, litAsBorder: Boolean = false, solid: Boolean = false, danger: Boolean = false,
     fill: ButtonVariant = ButtonVariant.Solid, margin: PaddingValues = PaddingValues(0.dp), onClick: () -> Unit,
 ) {
     val variant = when {
         solid -> fill
         bordered -> if (litAsBorder) ButtonVariant.Line else ButtonVariant.Outline
+        danger -> ButtonVariant.DangerGhost
         else -> ButtonVariant.Ghost
     }
     val frames = DemoHooks.rowButtons
