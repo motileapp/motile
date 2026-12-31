@@ -3923,6 +3923,13 @@ async fn an_agent_a_message_starts_again_in_a_new_process_goes_on_under_the_call
     next(&mut list).await;
     let thread_id = send(&connection, None, new_thread, "Leave an agent working").await;
     thread_where(&mut list, |thread| !thread.running && thread.agents == 1).await;
+    let mut working = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let agents_read =
+        |item: &Item| item.parent.is_some() && matches!(&item.kind, ItemKind::Tool { call } if call.name == "Read");
+    while !working.items.iter().any(agents_read) {
+        working.apply(next(&mut follow).await);
+    }
     connection.request(&Request::Stop { thread_id: thread_id.clone() }).await.unwrap();
     thread_where(&mut list, |thread| thread.agents == 0).await;
 
