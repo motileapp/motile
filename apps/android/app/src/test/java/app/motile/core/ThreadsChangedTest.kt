@@ -92,6 +92,18 @@ class ThreadsChangedTest {
     }
 
     @Test
+    fun aSideChatThatWorksShowsBeforeOneThatOnlyMonitors() {
+        val store = launch()[0]
+        val beside = mapOf("thread_id" to "main", "side" to true)
+        val watches = thread("watches", more = mapOf("parent" to beside, "monitoring" to true, "created_at" to 3.0))
+        val works = thread("works", more = mapOf("parent" to beside, "running" to true, "created_at" to 2.0))
+        store.tell("type" to "threads", "server_id" to "studio", "threads" to listOf(thread("main"), watches, works))
+        assertEquals("works", store.sideChatToShow(store.threads.getValue("main"))?.id)
+        store.tell("type" to "threads", "server_id" to "studio", "threads" to listOf(thread("main"), watches))
+        assertEquals("watches", store.sideChatToShow(store.threads.getValue("main"))?.id)
+    }
+
+    @Test
     fun theThreadOpenAtTheLastLaunchOpensOnceItsServerHasIt() {
         val stores = launch(lastOpen = "late")
         val other = mapOf("other" to thread("other"))

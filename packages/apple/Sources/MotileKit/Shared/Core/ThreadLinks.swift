@@ -55,7 +55,7 @@ extension AppStore {
         if let group = group(ofChat: link.threadId) { return [group.title, group.subtitle].joined(separator: "\n") }
         guard let thread = anyThread(link.threadId) else { return nil }
         let place = [project(thread.projectID)?.name, server(thread.serverID)?.shortName].compactMap { $0 }
-        let state = thread.needsApproval ? "Waiting for you" : thread.busy ? "Working" : thread.archivedAt != nil ? "Archived" : "Done"
+        let state = thread.needsApproval ? "Waiting for you" : thread.working ? "Working" : thread.monitoring ? "Monitoring" : thread.archivedAt != nil ? "Archived" : "Done"
         return [thread.title, place.joined(separator: " · "), "\(thread.ran.agent.name) · \(modelLabel(of: thread))", state]
             .filter { !$0.isEmpty }
             .joined(separator: "\n")

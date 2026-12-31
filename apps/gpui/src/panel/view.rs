@@ -310,7 +310,7 @@ fn launch_rows(store: &Store, target: &PanelTarget) -> Vec<LaunchRow> {
     let side_chats_working = target
         .thread_id
         .as_ref()
-        .map_or(0, |thread_id| store.side_chats_of(thread_id).iter().filter(|side_chat| side_chat.busy()).count());
+        .map_or(0, |thread_id| store.side_chats_of(thread_id).iter().filter(|side_chat| side_chat.running).count());
     let side_chat_unavailable = store.side_chat_unavailable();
     let folder_unavailable = store.folder_unavailable();
     store

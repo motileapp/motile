@@ -140,15 +140,17 @@ impl SideChatView {
             .children(side_chats.iter().map(|side_chat| self.row(side_chat, cx)))
     }
 
-    /// A side chat of the thread: whether it waits, works or finished unseen, or else when it last
-    /// changed. A click shows it in this one's tab.
+    /// A side chat of the thread: whether it waits, works, monitors or finished unseen, or else
+    /// when it last changed. A click shows it in this one's tab.
     fn row(&self, side_chat: &ThreadInfo, cx: &App) -> Stateful<Div> {
         let c = colors(cx);
         let group: SharedString = format!("previous-side-chat-{}", side_chat.id).into();
         let (status, color, weight) = if side_chat.needs_approval {
             ("Waiting".to_string(), c.warning, FontWeight::MEDIUM)
-        } else if side_chat.busy() {
+        } else if side_chat.running {
             ("Working".to_string(), c.process, FontWeight::MEDIUM)
+        } else if side_chat.monitoring {
+            ("Monitoring".to_string(), c.foreground, FontWeight::MEDIUM)
         } else if side_chat.unread {
             ("Finished".to_string(), c.success, FontWeight::MEDIUM)
         } else {

@@ -102,11 +102,20 @@ pub(super) fn strip(top: bool, height: Option<f32>, cx: &App) -> Div {
 
 /// The agent is watching something it left running: the strip says for how long, which agents
 /// it started work meanwhile, and has the button that stops it.
-pub fn monitoring_strip(store: &Entity<Store>, thread: &ThreadInfo, width: f32, window: &mut Window, cx: &App) -> Div {
+pub fn monitoring_strip(
+    store: &Entity<Store>,
+    scope: &ComposerScope,
+    thread: &ThreadInfo,
+    width: f32,
+    window: &mut Window,
+    cx: &App,
+) -> Div {
     let c = colors(cx);
-    let children = thread.children.as_ref().filter(|children| children.running_text.is_some());
+    // The Agents tab lists the open thread's agents, not a side chat's.
+    let children = thread.children.as_ref().filter(|_| scope == &ComposerScope::Main);
+    let children = children.filter(|children| children.running_text.is_some());
     let help = if children.is_some() { "Stop monitoring and its agents" } else { "Stop monitoring" };
-    let stop = stop_button(store, "stop-monitoring", help, cx);
+    let stop = stop_button(store, scope, "stop-monitoring", help, cx);
     let label = format!("Monitoring: {}", elapsed(thread.monitoring_since()));
     let size = ControlSize::Regular;
     let room = width
@@ -163,7 +172,7 @@ pub fn agents_strip(
     window: &mut Window,
     cx: &App,
 ) -> Div {
-    let stop = stops.then(|| stop_button(store, "stop-agents", "Stop its agents", cx));
+    let stop = stops.then(|| stop_button(store, &ComposerScope::Main, "stop-agents", "Stop its agents", cx));
     let room = width - strip_sides() - INSET - SPACER - stop.as_ref().map_or(0., |stop| stop.natural_width(window, cx));
     strip(true, Some(HEIGHT), cx)
         .child(div().pl(px(INSET)).flex_shrink_0().child(agents_button(store, children, room, window, cx)))
@@ -193,13 +202,17 @@ fn strip_sides() -> f32 {
     RADIUS * 2. + 2.
 }
 
-fn stop_button(store: &Entity<Store>, id: &'static str, help: &str, cx: &App) -> ActionButton {
-    let help = store.read(cx).shortcuts.help(help, "thread.stop");
-    let store = store.clone();
+fn stop_button(store: &Entity<Store>, scope: &ComposerScope, id: &'static str, help: &str, cx: &App) -> ActionButton {
+    // The shortcut stops the open thread, not a side chat.
+    let help = match scope {
+        ComposerScope::Main => store.read(cx).shortcuts.help(help, "thread.stop"),
+        ComposerScope::SideChat(_) => help.to_string(),
+    };
+    let (store, scope) = (store.clone(), scope.clone());
     ActionButton::new(id, "Stop").help(help).ghost().surface(Surface::Composer).margin(margin()).on_click(
         move |_, _, cx| {
             store.update(cx, |store, cx| {
-                store.stop_thread(cx);
+                store.stop_turn(&scope, cx);
                 cx.notify();
             })
         },

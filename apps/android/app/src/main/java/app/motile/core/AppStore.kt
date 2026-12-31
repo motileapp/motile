@@ -1599,10 +1599,10 @@ class AppStore(private val context: Context) {
     fun sideChatsOf(threadID: String): List<ThreadInfo> =
         startedThreads.values.filter { it.sideChatOf == threadID }.sortedByDescending { it.createdAt }
 
-    /** The thread's side chat for the strip over its composer: one that waits for the user, or else one that works, unless its tab shows. */
+    /** The thread's side chat for the strip over its composer: one that waits for the user, or else one that works, or else one that monitors, unless its tab shows. */
     fun sideChatToShow(thread: ThreadInfo): ThreadInfo? {
         val sideChats = sideChatsOf(thread.id).filter { sideChats.transcript.threadID != it.id }
-        return sideChats.firstOrNull { it.needsApproval } ?: sideChats.firstOrNull { it.busy }
+        return sideChats.firstOrNull { it.needsApproval } ?: sideChats.firstOrNull { it.running } ?: sideChats.firstOrNull { it.monitoring }
     }
 
     /** Opens the side chat in its thread's panel, opening the thread first when another is open. */

@@ -1393,7 +1393,7 @@ impl Render for Composer {
             Some(side_chat) if side_chat.needs_approval => (Some(side_chat), None),
             side_chat => (None, side_chat),
         };
-        let monitoring = parent.is_some() && store.activity.monitoring;
+        let monitoring = thread.as_ref().filter(|thread| activity.monitoring && !thread.out_of_reach);
         let working_children = parent.and_then(|thread| {
             let children = thread.children.clone().filter(|children| children.running_text.is_some())?;
             Some((children, thread.waits_on_agents() && !store.activity.running))
@@ -1436,8 +1436,8 @@ impl Render for Composer {
             Some(children::children_strip(&self.store, text, &first, count, cx))
         } else if let Some(interruption) = interrupted {
             Some(interruption_strip(&self.store, interruption, self.width, window, cx))
-        } else if let Some(thread) = parent.filter(|_| monitoring) {
-            Some(monitoring_strip(&self.store, thread, self.width, window, cx))
+        } else if let Some(thread) = monitoring {
+            Some(monitoring_strip(&self.store, &self.scope, thread, self.width, window, cx))
         } else {
             working_children
                 .map(|(children, stops)| agents_strip(&self.store, &children, stops, self.width, window, cx))

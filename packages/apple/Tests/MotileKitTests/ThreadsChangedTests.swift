@@ -178,4 +178,17 @@ final class ThreadsChangedTests: XCTestCase {
         comeBack(stores, from: ["moves": thread("moves")], to: [:])
         XCTAssertEqual(stores.map { $0.threads["moves"]?.serverID }, ["spark", "spark"])
     }
+
+    func testASideChatThatWorksShowsBeforeOneThatOnlyMonitors() {
+        let store = launch()[0]
+        defer { store.rightPanel.forget("main") }
+        let beside: JSON = ["thread_id": "main", "side": true]
+        let watches = thread("watches", ["parent": beside, "monitoring": true, "created_at": 3.0])
+        let works = thread("works", ["parent": beside, "running": true, "created_at": 2.0])
+        tell(store, ["type": "threads", "server_id": "studio", "threads": [thread("main"), watches, works]])
+        store.select(.thread("main"))
+        XCTAssertEqual(store.sideChatToShow?.id, "works")
+        tell(store, ["type": "threads", "server_id": "studio", "threads": [thread("main"), watches]])
+        XCTAssertEqual(store.sideChatToShow?.id, "watches")
+    }
 }

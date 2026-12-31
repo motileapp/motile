@@ -217,11 +217,11 @@ extension AppStore {
         focusSideChat(threadID)
     }
 
-    /// The open thread's side chat that waits for the user, or else one that works, for the strip
-    /// over the composer.
+    /// The open thread's side chat that waits for the user, or else one that works, or else one that
+    /// monitors, for the strip over the composer.
     var sideChatToShow: ThreadInfo? {
         guard let thread = selectedThread, thread.parentID == nil else { return nil }
         let sideChats = sideChats(of: thread.id).filter { rightPanel.tabs.active?.sideChat != $0.id || !rightPanel.isOpen }
-        return sideChats.first(where: \.needsApproval) ?? sideChats.first(where: \.busy)
+        return sideChats.first(where: \.needsApproval) ?? sideChats.first(where: \.running) ?? sideChats.first(where: \.monitoring)
     }
 }

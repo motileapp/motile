@@ -1712,6 +1712,25 @@ mod tests {
     }
 
     #[test]
+    fn a_side_chat_that_works_shows_before_one_that_only_monitors() {
+        let mut clients = listing(&[("main", Section::Active)]);
+        let parent = json!({ "thread_id": "main", "side": true });
+        let watches = json!({ "parent": parent, "monitoring": true, "created_at": 3.0 });
+        let works = json!({ "parent": parent, "running": true, "created_at": 2.0 });
+        let main = listed(&["main"], "studio");
+        let mut monitoring = main.clone();
+        monitoring.insert("watches".into(), view("watches", "studio", watches, Section::Working));
+        let mut both = monitoring.clone();
+        both.insert("works".into(), view("works", "studio", works, Section::Working));
+        let shown =
+            |store: &mut Store, _: &mut Context<Store>| store.side_chat_to_show().map(|thread| thread.id.clone());
+        clients.come_back("studio", &main, &both);
+        assert_eq!(clients.each(shown)[0].as_deref(), Some("works"));
+        clients.come_back("studio", &both, &monitoring);
+        assert_eq!(clients.each(shown)[0].as_deref(), Some("watches"));
+    }
+
+    #[test]
     fn what_changed_leaves_the_lists_as_the_whole_list_does() {
         let mut clients = Clients::launch(None);
         let mut held = [("studio", Listed::new()), ("spark", Listed::new())];
