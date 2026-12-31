@@ -1774,6 +1774,10 @@ pub enum Event {
         ok: bool,
         /// The answer, or `{"error": …, "offline": …}`, `offline` when the server couldn't be reached.
         value: Value,
+        /// The thread whose rows the command changed, which the client has to show before it hears
+        /// the answer.
+        #[serde(skip)]
+        after_rows_of: Option<String>,
     },
     /// The answer to the `replay` command `id`.
     Replayed {
@@ -1783,7 +1787,8 @@ pub enum Event {
 }
 
 impl Event {
-    /// The thread the event belongs to, which only the window that has it open is told of.
+    /// The thread the event belongs to, which only the window that has it open is told of. Its events
+    /// reach the client in order, an answer that follows its rows among them.
     pub fn thread_id(&self) -> Option<&str> {
         match self {
             Event::Rows { thread_id, .. }
@@ -1802,6 +1807,7 @@ impl Event {
             | Event::OpenUrl { thread_id, .. }
             | Event::Copy { thread_id, .. } => Some(thread_id),
             Event::Page { chat_id, .. } => Some(chat_id),
+            Event::Reply { after_rows_of, .. } => after_rows_of.as_deref(),
             _ => None,
         }
     }

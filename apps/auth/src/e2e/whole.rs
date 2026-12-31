@@ -69,6 +69,10 @@ struct Client {
     panel: (String, bool, Vec<(String, Vec<String>)>),
     /// What Ask AI answered last.
     answer: Option<motile_core::ask::Answer>,
+    /// The thread whose rows the last answer said it follows.
+    answered_after: Option<String>,
+    /// The row the client was last told to bring into sight.
+    revealed: Option<String>,
 }
 
 impl Client {
@@ -116,12 +120,15 @@ impl Client {
             search: Default::default(),
             panel: Default::default(),
             answer: None,
+            answered_after: None,
+            revealed: None,
         }
     }
 
     fn apply(&mut self, event: &Event) {
         match event.clone() {
             Event::Account { account } => self.account = account,
+            Event::Reveal { row_id, .. } => self.revealed = Some(row_id),
             Event::Servers { servers } => self.servers = servers,
             Event::AllServers { all_servers } => self.all_servers = all_servers,
             Event::ServerPath { server_id, path, rtt_ms } => {
@@ -204,7 +211,6 @@ impl Client {
             | Event::Outbox { .. }
             | Event::Sent { .. }
             | Event::Found { .. }
-            | Event::Reveal { .. }
             | Event::Gateway { .. }
             | Event::Preferences { .. }
             | Event::ServerStats { .. }
@@ -256,8 +262,11 @@ impl Client {
         loop {
             let event = self.next_event(deadline, &format!("for the answer to {id}")).await;
             self.apply(&event);
+            if event.answers() == Some(id) {
+                self.answered_after = event.thread_id().map(String::from);
+            }
             match event {
-                Event::Reply { id: answered, ok: true, value } if answered == id => return Ok(value),
+                Event::Reply { id: answered, ok: true, value, .. } if answered == id => return Ok(value),
                 Event::Reply { id: answered, value, .. } if answered == id => {
                     return Err(value["error"].as_str().unwrap_or_default().to_string());
                 }
@@ -760,7 +769,7 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
     while answers.len() < 2 {
         let event = client.next_event(deadline, "for the stopped download's answers").await;
         client.apply(&event);
-        if let Event::Reply { id, ok, value } = event {
+        if let Event::Reply { id, ok, value, .. } = event {
             answers.insert(id, (ok, value["error"].as_str().map(str::to_string)));
         }
     }
@@ -1298,6 +1307,7 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
 
     // The turns before come from the server as they are scrolled to.
     second.ask(Command::LoadEarlier { thread_id: thread_id.clone() }).await.unwrap();
+    assert_eq!(second.answered_after.as_ref(), Some(&thread_id));
     assert!(messages(&second).len() > shown.len());
 
     // A message far back opens with the turns around it, and a gap to the ones loaded.
@@ -1327,7 +1337,7 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
 
     let first = "Add a rate limiter to the API".to_string();
     second.ask(Command::LoadStart { thread_id: thread_id.clone() }).await.unwrap();
-    assert!(!second.earlier);
+    assert!(!second.earlier && second.answered_after.as_ref() == Some(&thread_id));
 
     while let Some(row_id) = gap(&second) {
         second.ask(Command::LoadGap { thread_id: thread_id.clone(), row_id: row_id.clone() }).await.unwrap();
@@ -1340,7 +1350,7 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
     second.ask(Command::TrimEarlier { thread_id: thread_id.clone(), keep_rows: 10 }).await.unwrap();
     assert!(second.earlier && messages(&second).len() < wanted.len());
     second.ask(Command::LoadStart { thread_id: thread_id.clone() }).await.unwrap();
-    assert!(!second.earlier);
+    assert!(!second.earlier && second.answered_after.as_ref() == Some(&thread_id));
     assert_eq!(messages(&second), wanted);
 
     // A message far back that the copy has comes with the turns around it alone, and those between
@@ -1372,10 +1382,25 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
     third.until("the last turns are shown", |client| client.live && client.earlier).await;
     third.ask(Command::LoadStart { thread_id: thread_id.clone() }).await.unwrap();
     assert!(!third.earlier && gap(&third).is_some());
+    assert_eq!(third.answered_after.as_ref(), Some(&thread_id));
     let shown = messages(&third);
     assert_eq!(shown.first().map(String::as_str), Some("Add a rate limiter to the API"));
     assert_eq!(shown.last().map(String::as_str), Some("Turn 119"));
     assert!(!shown.contains(&"Turn 60".to_string()));
+
+    // The way to the top is the last word over a message whose turns are still on their way from the server.
+    let between = format!("long-{}", starts[60]);
+    let reveal = Command::RevealRow {
+        thread_id: thread_id.clone(),
+        item_id: between.clone(),
+        row_id: format!("{between}/0"),
+        media: None,
+    };
+    third.handle.send(u64::MAX, reveal);
+    third.ask(Command::LoadStart { thread_id: thread_id.clone() }).await.unwrap();
+    third.until("the turns between are here", |client| messages(client).contains(&"Turn 60".to_string())).await;
+    third.ask(Command::LoadStart { thread_id: thread_id.clone() }).await.unwrap();
+    assert_eq!(third.revealed, None);
 
     // A message after more of its turn than a page holds comes all the same, a page after the other.
     let store = Store::open(&server_data.database()).unwrap();

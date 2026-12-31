@@ -74,8 +74,6 @@ struct Routes {
     readers: HashMap<u64, (u64, Reader)>,
     /// The port each `replay` command came from.
     replays: HashMap<u64, u64>,
-    /// The threads whose rows the answers to these commands follow.
-    of_transcripts: HashMap<u64, String>,
     opening: Option<Opening>,
     arrivals: Arrivals<Delivery>,
     lanes: HashMap<Lane, Queue>,
@@ -159,12 +157,17 @@ struct Router {
 impl Router {
     fn route(&self, event: Event) {
         let (lane, making) = lock(&self.routes).making(event);
-        let mut routes = lock(&self.routes);
-        let arrival = routes.arrivals.arrived(Instant::now());
         let Some(lane) = lane else {
-            drop(routes);
+            let arrival = lock(&self.routes).arrivals.arrived(Instant::now());
             return self.ready(arrival, making());
         };
+        self.enqueue(lane, making);
+    }
+
+    /// Has the lane make the event ready, after those it has.
+    fn enqueue(&self, lane: Lane, making: Making) {
+        let mut routes = lock(&self.routes);
+        let arrival = routes.arrivals.arrived(Instant::now());
         let queue = routes.lanes.entry(lane.clone()).or_default();
         queue.makings.push_back((arrival, making));
         if std::mem::replace(&mut queue.worked, true) {
@@ -220,11 +223,11 @@ impl Routes {
     /// How the event is made ready, and in which lane, or None for one that is ready as it is.
     fn making(&mut self, event: Event) -> (Option<Lane>, Making) {
         match event {
-            Event::Reply { id, ok, value } => {
+            Event::Reply { id, ok, value, after_rows_of } => {
                 let Some((port, read)) = self.readers.remove(&id) else {
-                    let lane = self.of_transcripts.remove(&id).map(Lane::Thread);
+                    let lane = after_rows_of.clone().map(Lane::Thread);
                     let delivery: Delivery = Box::new(move |routes| {
-                        routes.broadcast(Event::Reply { id, ok, value }, true);
+                        routes.broadcast(Event::Reply { id, ok, value, after_rows_of }, true);
                         routes.opened(|opening| opening.command == id);
                     });
                     return (lane, Box::new(move || delivery));
@@ -327,15 +330,12 @@ impl Bridge {
         self.hub.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
-    fn follow(&self, id: u64, command: &Command) {
+    /// Keeps which port has each thread open.
+    fn follow(&self, command: &Command) {
         let mut routes = self.hub.routes();
         match command {
             Command::OpenThread { thread_id, .. } => {
                 routes.owners.insert(thread_id.clone(), self.port);
-                routes.of_transcripts.insert(id, thread_id.clone());
-            }
-            Command::LoadEarlier { thread_id, .. } => {
-                routes.of_transcripts.insert(id, thread_id.clone());
             }
             Command::CloseThread { thread_id } if routes.owners.get(thread_id) == Some(&self.port) => {
                 routes.owners.remove(thread_id);
@@ -347,7 +347,7 @@ impl Bridge {
     /// Sends the command and answers with its id, which its reply carries.
     pub fn send(&mut self, command: Command) -> u64 {
         let id = self.next_id();
-        self.follow(id, &command);
+        self.follow(&command);
         self.hub.handle.send(id, command);
         id
     }
@@ -358,7 +358,7 @@ impl Bridge {
         let (ready, opened) = sync_channel(2);
         self.hub.routes().opening = Some(Opening { thread_id: thread_id.clone(), command: id, ready });
         let command = Command::OpenThread { server_id, thread_id };
-        self.follow(id, &command);
+        self.follow(&command);
         self.hub.handle.send(id, command);
         (id, opened)
     }
@@ -381,7 +381,7 @@ impl Bridge {
         let id = self.next_id();
         let reader: Reader = Box::new(move |value| Box::new(read(value)));
         self.hub.routes().readers.insert(id, (self.port, reader));
-        self.follow(id, &command);
+        self.follow(&command);
         self.hub.handle.send(id, command);
         id
     }
@@ -497,6 +497,29 @@ mod tests {
         Event::ThreadError { thread_id: thread_id.into(), message: String::new() }
     }
 
+    fn answer(id: u64, after_rows_of: Option<&str>) -> Event {
+        Event::Reply { id, ok: true, value: Value::Null, after_rows_of: after_rows_of.map(String::from) }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_follows_a_threads_rows_waits_for_them_however_long_they_take() {
+        let (router, mut receivers) = ports(1);
+        let (release, held) = sync_channel::<()>(1);
+        let lane = Lane::Thread("a".into());
+        let slow: Making = Box::new(move || {
+            let _ = held.recv();
+            Box::new(|routes| routes.broadcast(error("a"), true))
+        });
+        router.enqueue(lane, slow);
+        router.route(answer(1, Some("a")));
+        router.route(answer(2, None));
+        delivered(&router, 2).await;
+        assert_eq!(told(&mut receivers), [kinds(&["reply"])]);
+        release.send(()).unwrap();
+        delivered(&router, 0).await;
+        assert_eq!(told(&mut receivers), [kinds(&["thread_error", "reply"])]);
+    }
+
     #[tokio::test]
     async fn a_threads_events_go_to_the_window_that_has_it_open_and_the_rest_to_every_window() {
         let (router, mut receivers) = ports(2);
@@ -518,7 +541,7 @@ mod tests {
             Box::new(())
         });
         lock(&router.routes).readers.insert(1, (1, read));
-        router.route(Event::Reply { id: 1, ok: true, value: Value::Null });
+        router.route(answer(1, None));
         router.route(Event::CodeSpans { id: 1, file: 0, lines: Vec::new() });
         router.route(error("a"));
         router.route(Event::Badge { count: 1 });
@@ -538,7 +561,7 @@ mod tests {
             routes.replays.insert(9, 2);
         }
         router.route(Event::Badge { count: 1 });
-        router.route(Event::Reply { id: 3, ok: true, value: Value::Null });
+        router.route(answer(3, None));
         router.route(Event::Replayed { id: 9, events: vec![Event::Badge { count: 1 }, Event::Restored] });
         router.route(Event::Badge { count: 2 });
         assert_eq!(

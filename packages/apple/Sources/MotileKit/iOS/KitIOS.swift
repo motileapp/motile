@@ -1189,6 +1189,11 @@ final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognize
         scrollView.contentOffset = CGPoint(x: 0, y: min((y * scale).rounded() / scale, end))
     }
 
+    /// Ends the momentum the user's fingers gave the viewport, which goes on through a tap outside it.
+    func stop() {
+        scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) { onScroll?() }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

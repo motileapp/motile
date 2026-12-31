@@ -35,8 +35,8 @@ class CoreBridge {
     private val arrivals = Arrivals()
     /** Where each lane's events are decoded, in order. Kept once made, for what a thread was sent while it was last open is still ahead of what it is sent now. */
     private val lanes = HashMap<Lane, Executor>()
-    /** The lanes the commands' answers belong to that aren't the account's. */
-    private val answerLanes = ConcurrentHashMap<Long, Lane>()
+    /** The commands whose answers are large. */
+    private val largeAnswers = ConcurrentHashMap.newKeySet<Long>()
     private val takeOne = Runnable { take(all = false) }
     /** The main thread is doing decoded work. */
     private var taking = false
@@ -62,15 +62,8 @@ class CoreBridge {
     fun send(type: String, fields: Map<String, Any?> = emptyMap(), reply: ((Result<JSON>) -> Unit)? = null): Long {
         nextID += 1
         if (reply != null) replies[nextID] = reply
-        followTranscript(type, fields)
         post(type, fields, nextID)
         return nextID
-    }
-
-    /** The answers to these follow what the commands have their thread's transcript show. */
-    private fun followTranscript(type: String, fields: Map<String, Any?>) {
-        if (type != "open_thread" && type != "load_earlier") return
-        (fields["thread_id"] as? String)?.let { answerLanes[nextID] = Lane.Thread(it) }
     }
 
     /**
@@ -84,7 +77,6 @@ class CoreBridge {
         if (reply != null) replies[nextID] = reply
         val waiting = Opening(threadID, nextID)
         opening = waiting
-        followTranscript("open_thread", fields)
         post("open_thread", fields, nextID)
         val opened = waiting.ready.await(waitMillis, TimeUnit.MILLISECONDS)
         opening = null
@@ -97,7 +89,7 @@ class CoreBridge {
     fun <R : Any> send(type: String, fields: Map<String, Any?>, read: (JSON) -> R, reply: (Result<R>) -> Unit): Long {
         nextID += 1
         readers[nextID] = read
-        answerLanes[nextID] = Lane.Answers
+        largeAnswers += nextID
         readReplies[nextID] = { result -> reply(result.map { it as R }) }
         post(type, fields, nextID)
         return nextID
@@ -129,12 +121,10 @@ class CoreBridge {
         }
     }
 
-    /** A thread's events wait for no others, and neither does anything for a large answer. What highlights an answer follows it. */
+    /** A thread's events, with the answers the core says follow its rows, wait for no others, and neither does anything for a large answer. What highlights an answer follows it. */
     private fun laneOf(threadID: String?, command: Long): Lane {
         if (threadID != null) return Lane.Thread(threadID)
-        val lane = answerLanes[command] ?: return Lane.Account
-        if (lane != Lane.Answers) answerLanes.remove(command)
-        return lane
+        return if (command in largeAnswers) Lane.Answers else Lane.Account
     }
 
     /** Reads the event into what the main thread does with it. */

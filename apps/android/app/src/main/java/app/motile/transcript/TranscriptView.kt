@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -323,8 +324,10 @@ private class Follower {
     /** The view has come to rest on the end once since the rows were replaced, and is shown. */
     var settled by mutableStateOf(false)
     var loadingEarlier = false
-    /** Whether the way to the top waits for every earlier turn before it goes there. */
+    /** Whether the way to the top waits for the thread's first turns before it goes there. */
     var loadingStart by mutableStateOf(false)
+    /** The view goes to the first row with the next composition, which has the rows that came before this was set. */
+    var goesToStart by mutableStateOf(false)
     var trimming = false
     val highlighted = mutableSetOf<String>()
 }
@@ -591,9 +594,17 @@ fun TranscriptView(
         if (index >= 0) state.requestScrollToItem(index, -offset)
     }
 
+    // Asked for in the composition that has the first turns: the list would keep the row it was at in place as they come.
+    val goesToStart = follower.goesToStart
+    SideEffect {
+        if (!goesToStart) return@SideEffect
+        follower.goesToStart = false
+        state.requestScrollToItem(0)
+    }
+
     fun loadEarlierIfNear() {
         val threadID = model.threadID ?: return
-        if (ofAgent || !model.earlier || follower.loadingEarlier || model.rows.isEmpty()) return
+        if (ofAgent || !model.earlier || follower.loadingEarlier || follower.loadingStart || model.rows.isEmpty()) return
         val (above, viewport) = state.distanceAbove() ?: return
         if (above >= viewport * 3) return
         follower.loadingEarlier = true
@@ -617,28 +628,37 @@ fun TranscriptView(
         store.core.send("trim_earlier", mapOf("thread_id" to threadID, "keep_rows" to keep)) { follower.trimming = false }
     }
 
-    /** Goes to the thread's first row, with the thread's first turns fetched first. */
-    fun scrollToStart() {
-        if (follower.loadingStart) return
+    /** Lets go of whatever else would move the viewport. */
+    fun leaveForStart() {
         follower.pinned = false
         follower.userScrolling = false
         follower.hold = null
         follower.revealed = null
+        actions.revealing = null
+        model.dropReveal()
+    }
+
+    /**
+     * Goes to the thread's first row, with the thread's first turns fetched first. The core is asked even
+     * when they are loaded: it lets go of a reveal that still waits for the server.
+     */
+    fun scrollToStart() {
+        if (follower.loadingStart) return
+        // A fling that goes on while the turns load would take the view elsewhere.
+        scope.launch { state.stopScroll() }
+        leaveForStart()
         val threadID = model.threadID
-        if (ofAgent || !model.earlier || threadID == null) {
-            scope.launch { state.scrollToItem(0) }
+        // A bot's page has its chat's thread.
+        if (ofAgent || startsAtTop || threadID == null) {
+            follower.goesToStart = true
             return
         }
-        follower.loadingEarlier = true
         follower.loadingStart = true
         store.core.send("load_start", mapOf("thread_id" to threadID)) {
-            follower.loadingEarlier = false
             follower.loadingStart = false
             if (model.threadID != threadID) return@send
-            scope.launch {
-                withFrameNanos {}
-                state.scrollToItem(0)
-            }
+            leaveForStart()
+            follower.goesToStart = true
         }
     }
 
@@ -704,6 +724,8 @@ fun TranscriptView(
         if (revealIndex < 0) return@LaunchedEffect
         actions.revealing = request.rowID
         reveal(state, { shownEntries }, request, actions, listTop[0], with(density) { ReplyOutline.reach.toPx() }) { holdRevealed(request.rowID) }
+        // The way to the top was taken meanwhile.
+        if (model.revealing?.serial != request.serial) return@LaunchedEffect
         holdRevealed(request.rowID)
         actions.revealing = null
         val waits = model.light(request)
