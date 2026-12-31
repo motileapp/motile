@@ -17,7 +17,7 @@ class PanelSearchTest {
                 "sections" to listOf(
                     mapOf("title" to "Commands", "rows" to listOf(mapOf("kind" to "item", "id" to "archive", "title" to listOf(part("Archive"))))),
                     mapOf(
-                        "title" to "In Messages",
+                        "title" to "Messages",
                         "rows" to listOf(
                             mapOf(
                                 "kind" to "thread", "id" to "t1", "server_id" to "s",
@@ -31,7 +31,7 @@ class PanelSearchTest {
             ),
         )
         assertEquals(7L, ranking.session)
-        assertEquals(listOf("Commands", "In Messages"), ranking.sections.map { it.title })
+        assertEquals(listOf("Commands", "Messages"), ranking.sections.map { it.title })
         val item = ranking.sections[0].rows[0]
         assertEquals(PanelRanking.Kind.Item, item.kind)
         assertNull(item.message)

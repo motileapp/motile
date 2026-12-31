@@ -221,7 +221,7 @@ fn unsearched(ranking: &Ranking) -> Vec<Section> {
     let (title, limit) = match ranking.shown {
         Chats::None => return sections,
         Chats::Recent => ("Recent", RECENT),
-        Chats::All => ("Chats and Threads", usize::MAX),
+        Chats::All => ("Threads and Bots", usize::MAX),
     };
     let mut chats: Vec<&Chat> = ranking.chats.iter().filter(|chat| Some(chat.id.as_str()) != ranking.current).collect();
     chats.sort_by(|a, b| b.used_at.total_cmp(&a.used_at));
@@ -280,7 +280,7 @@ fn searched(ranking: &Ranking, query: &Query) -> Vec<Section> {
             .unwrap_or(groups.len());
         let mut chats = chats;
         chats.truncate(CHATS_FOUND);
-        groups.insert(at, (ItemKind::Project, "Chats and Threads".into(), chats));
+        groups.insert(at, (ItemKind::Project, "Threads and Bots".into(), chats));
     }
     let messages = if ranking.shown == Chats::None { Vec::new() } else { messages(ranking, &titled, &whole_names) };
     let phrase = messages.first().is_some_and(|message| message.class == 2);
@@ -297,7 +297,7 @@ fn searched(ranking: &Ranking, query: &Query) -> Vec<Section> {
         .collect();
     if !messages.is_empty() {
         let rows = messages.into_iter().take(MESSAGES).map(|message| message.row).collect();
-        sections.push((if phrase { 5 } else { 0 }, Section { title: "In Messages".into(), rows }));
+        sections.push((if phrase { 5 } else { 0 }, Section { title: "Messages".into(), rows }));
     }
     sections.sort_by_key(|section| std::cmp::Reverse(section.0));
     sections.into_iter().map(|(_, section)| section).filter(|section| !section.rows.is_empty()).collect()
@@ -668,7 +668,7 @@ mod tests {
         assert_eq!(
             ranked("dark", &items(), &chats, &[], &[]),
             [
-                ("Chats and Threads".to_string(), vec!["c".to_string(), "b".into(), "a".into()]),
+                ("Threads and Bots".to_string(), vec!["c".to_string(), "b".into(), "a".into()]),
                 ("Suggestions".into(), vec!["dark".into()]),
             ]
         );
@@ -756,12 +756,12 @@ mod tests {
             message("c", "the deploy failed again"),
         ];
         let found = ranked("deploy failed", &[], &chats, &messages, &[]);
-        assert_eq!(found[0], ("In Messages".to_string(), vec!["a".to_string(), "c".into(), "b".into()]));
+        assert_eq!(found[0], ("Messages".to_string(), vec!["a".to_string(), "c".into(), "b".into()]));
         let loose = ranked("failed deploy", &[], &chats, &messages[1..2], &[]);
-        assert_eq!(loose, [("In Messages".to_string(), vec!["b".to_string()])]);
+        assert_eq!(loose, [("Messages".to_string(), vec!["b".to_string()])]);
         let one_word = ranked("deploy", &[], &chats, &messages, &[]);
         assert_eq!(one_word[0].1, ["a"]);
-        assert_eq!(one_word[1], ("In Messages".to_string(), vec!["b".to_string(), "c".into()]));
+        assert_eq!(one_word[1], ("Messages".to_string(), vec!["b".to_string(), "c".into()]));
     }
 
     #[test]
@@ -771,7 +771,7 @@ mod tests {
         let messages = [message("a", "the add project thing should be at the top")];
         let found = ranked("add project", &items, &chats, &messages, &[]);
         assert_eq!(found[0], ("Commands".to_string(), vec!["add-project".to_string()]));
-        assert_eq!(found[1].0, "In Messages");
+        assert_eq!(found[1].0, "Messages");
     }
 
     #[test]

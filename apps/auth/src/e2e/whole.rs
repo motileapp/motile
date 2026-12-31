@@ -666,13 +666,13 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
     client.handle.send(0, rank("rate limting"));
     client
         .until("the panel finds the title with a typo", |client| {
-            client.panel.2.first() == Some(&("Chats and Threads".to_string(), vec![thread_id.clone()]))
+            client.panel.2.first() == Some(&("Threads and Bots".to_string(), vec![thread_id.clone()]))
         })
         .await;
     client.handle.send(0, rank("rate limiter"));
     client
         .until("the panel finds the message", |client| {
-            !client.panel.1 && client.panel.2 == [("In Messages".to_string(), vec![thread_id.clone()])]
+            !client.panel.1 && client.panel.2 == [("Messages".to_string(), vec![thread_id.clone()])]
         })
         .await;
 
