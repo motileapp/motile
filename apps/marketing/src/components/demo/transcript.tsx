@@ -156,14 +156,14 @@ function Row({
           {item.running ? (
             <Shimmer className="truncate">
               {item.verb}{" "}
-              <span className="font-mono">
+              <span className="font-mono text-[calc(var(--type-md)-1px)]">
                 {item.target}
               </span>
             </Shimmer>
           ) : (
             <span className="truncate">
               {item.verb}{" "}
-              <span className="font-mono text-muted-foreground">
+              <span className="font-mono text-[calc(var(--type-md)-1px)] text-muted-foreground">
                 {item.target}
               </span>
             </span>

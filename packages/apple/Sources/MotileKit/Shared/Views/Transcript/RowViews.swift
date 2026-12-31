@@ -1559,7 +1559,7 @@ final class ToolRowView: RowView {
     private let header = FlippedView()
     private let highlight = SurfaceView()
     static let titleFont = Theme.proseFont
-    private static let targetFont = PlatformFont.uiMono(.md)
+    private static let targetFont = PlatformFont.monospacedSystemFont(ofSize: TextSize.md.points - 1, weight: .regular)
 
     private let icon = SymbolView(tint: Theme.mutedStrongerForeground)
     private let title = TextLabel(font: ToolRowView.titleFont, color: Theme.mutedStrongerForeground)

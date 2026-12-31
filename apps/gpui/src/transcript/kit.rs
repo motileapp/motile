@@ -474,20 +474,23 @@ const SHIMMER_STRIPS: usize = 18;
 #[derive(IntoElement)]
 pub struct Shimmer {
     id: ElementId,
-    text: SharedString,
-    runs: Vec<TextRun>,
+    line: TailLine,
     bright: Hsla,
 }
 
 impl Shimmer {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>, runs: Vec<TextRun>, bright: Hsla) -> Self {
-        Self { id: id.into(), text: text.into(), runs, bright }
+        Self::over(id, TailLine::new(text, runs), bright)
+    }
+
+    pub fn over(id: impl Into<ElementId>, line: TailLine, bright: Hsla) -> Self {
+        Self { id: id.into(), line, bright }
     }
 }
 
 impl RenderOnce for Shimmer {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let line = TailLine::new(self.text, self.runs);
+        let line = self.line;
         if crate::media::native::reduces_motion() {
             return line.into_any_element();
         }
@@ -526,11 +529,11 @@ impl ShimmerGlyphs {
     }
 
     fn paint_band(&self, bounds: Bounds<Pixels>, window: &mut Window) {
-        let Some((line, line_height)) = self.line.shaped.borrow().clone() else { return };
-        let travel = f32::from(line.width.min(bounds.size.width)) + SHIMMER_BAND;
+        let Some(line) = self.line.shaped.borrow().clone() else { return };
+        let travel = f32::from(line.width().min(bounds.size.width)) + SHIMMER_BAND;
         let left = f32::from(bounds.left()) - SHIMMER_BAND + self.phase * travel;
         let strip = SHIMMER_BAND / SHIMMER_STRIPS as f32;
-        let baseline = bounds.top() + (line_height - line.ascent - line.descent) / 2. + line.ascent;
+        let baseline = bounds.top() + line.baseline();
         for index in 0..SHIMMER_STRIPS {
             let alpha = self.alpha_at((index as f32 + 0.5) / SHIMMER_STRIPS as f32);
             if alpha <= 0. {
@@ -544,14 +547,16 @@ impl ShimmerGlyphs {
             }
             let color = self.bright.opacity(self.bright.a * alpha);
             window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                for run in &line.runs {
-                    for glyph in &run.glyphs {
-                        let x = bounds.left() + glyph.position.x;
-                        if glyph.is_emoji || x > mask.right() || x + line.font_size < mask.left() {
-                            continue;
+                for (start, part) in line.placed() {
+                    for run in &part.runs {
+                        for glyph in &run.glyphs {
+                            let x = bounds.left() + start + glyph.position.x;
+                            if glyph.is_emoji || x > mask.right() || x + part.font_size < mask.left() {
+                                continue;
+                            }
+                            let origin = point(x, baseline + glyph.position.y);
+                            let _ = window.paint_glyph(origin, run.font_id, glyph.id, part.font_size, color);
                         }
-                        let origin = point(x, baseline + glyph.position.y);
-                        let _ = window.paint_glyph(origin, run.font_id, glyph.id, line.font_size, color);
                     }
                 }
             });
@@ -618,17 +623,62 @@ impl Element for ShimmerGlyphs {
 /// One line of text in runs of different fonts, cut at its end with an ellipsis where it doesn't
 /// fit, as the Mac's tail truncation does. GPUI's own truncation measures every character in the
 /// element's font, so a line with code in it would overflow its box and lose its end unseen.
+#[derive(Clone)]
 pub struct TailLine {
     text: SharedString,
     runs: Vec<TextRun>,
-    /// The line as it was last fitted, and its height.
-    shaped: Rc<RefCell<Option<(ShapedLine, Pixels)>>>,
+    end: Option<(SharedString, TextRun, Pixels)>,
+    /// The line as it was last fitted.
+    shaped: Rc<RefCell<Option<FittedLine>>>,
 }
 
 impl TailLine {
     pub fn new(text: impl Into<SharedString>, runs: Vec<TextRun>) -> Self {
-        Self { text: text.into(), runs, shaped: Rc::default() }
+        Self { text: text.into(), runs, end: None, shaped: Rc::default() }
     }
+
+    /// Ends the line with `text` in a size of its own, on the same baseline.
+    pub fn ending(mut self, text: impl Into<SharedString>, run: TextRun, size: impl Into<Pixels>) -> Self {
+        self.end = Some((text.into(), run, size.into()));
+        self
+    }
+
+    /// The line in `width`, whose end is cut before its start is.
+    fn fitted(&self, font_size: Pixels, height: Pixels, width: Option<Pixels>, window: &Window) -> FittedLine {
+        let start = fitted(&self.text, &self.runs, font_size, width, window);
+        let end = self.end.as_ref().filter(|_| start.text == self.text).map(|(text, run, size)| {
+            let left = width.map(|width| (width - start.width).max(px(0.)));
+            fitted(text, std::slice::from_ref(run), *size, left, window)
+        });
+        FittedLine { start, end, height }
+    }
+}
+
+#[derive(Clone)]
+struct FittedLine {
+    start: ShapedLine,
+    end: Option<ShapedLine>,
+    height: Pixels,
+}
+
+impl FittedLine {
+    fn width(&self) -> Pixels {
+        self.start.width + self.end.as_ref().map_or(px(0.), |end| end.width)
+    }
+
+    fn baseline(&self) -> Pixels {
+        baseline(&self.start, self.height)
+    }
+
+    /// The line's parts, each with where it starts.
+    fn placed(&self) -> impl Iterator<Item = (Pixels, &ShapedLine)> {
+        std::iter::once((px(0.), &self.start)).chain(self.end.iter().map(|end| (self.start.width, end)))
+    }
+}
+
+/// Where GPUI puts the baseline of a line painted `height` tall, from its top.
+fn baseline(line: &ShapedLine, height: Pixels) -> Pixels {
+    (height - line.ascent - line.descent) / 2. + line.ascent
 }
 
 /// The line shaped whole, or cut to fit in `width` with an ellipsis in the font it is cut in.
@@ -698,15 +748,15 @@ impl Element for TailLine {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.pixel_snap(style.line_height.to_pixels(font_size.into(), window.rem_size()));
-        let (text, runs, shaped) = (self.text.clone(), self.runs.clone(), self.shaped.clone());
+        let words = self.clone();
         let layout = window.request_measured_layout(Style::default(), move |known, available, window, _| {
             let width = known.width.or(match available.width {
                 AvailableSpace::Definite(width) => Some(width),
                 _ => None,
             });
-            let line = fitted(&text, &runs, font_size, width, window);
-            let size = size(line.width.ceil(), line_height);
-            *shaped.borrow_mut() = Some((line, line_height));
+            let line = words.fitted(font_size, line_height, width, window);
+            let size = size(line.width().ceil(), line_height);
+            *words.shaped.borrow_mut() = Some(line);
             size
         });
         (layout, ())
@@ -733,8 +783,12 @@ impl Element for TailLine {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some((line, line_height)) = self.shaped.borrow().clone() else { return };
-        let _ = line.paint(bounds.origin, line_height, TextAlign::Left, None, window, cx);
+        let Some(line) = self.shaped.borrow().clone() else { return };
+        for (start, part) in line.placed() {
+            let down = line.baseline() - baseline(part, line.height);
+            let origin = bounds.origin + point(start, down);
+            let _ = part.paint(origin, line.height, TextAlign::Left, None, window, cx);
+        }
     }
 }
 
@@ -963,7 +1017,7 @@ pub fn paint_corners(bounds: Bounds<Pixels>, radius: f32, color: Hsla, window: &
 mod tests {
     use gpui_kit::{Bounds, point, px, size};
 
-    use super::{SidewaysState, fitted};
+    use super::{SidewaysState, TailLine, fitted};
 
     #[test]
     fn a_right_to_left_line_is_cut_at_its_end() {
@@ -976,6 +1030,26 @@ mod tests {
             let kept = cut.text.strip_suffix('…').expect("an ellipsis");
             assert!(text.starts_with(kept) && kept.starts_with("שלום"), "{kept}");
             assert!(cut.width <= px(100.) && cut.width > px(70.), "{kept}: {:?}", cut.width);
+        })
+        .expect("a window");
+    }
+
+    #[test]
+    fn a_line_ends_in_a_size_of_its_own_on_the_same_baseline() {
+        let shown = crate::ui::rich_text::tests::headless_window(|_| gpui_kit::Empty);
+        let Some((mut cx, window)) = shown else { return };
+        cx.update_window(window.into(), |_, window, _| {
+            let run = |text: &str| window.text_style().to_run(text.len());
+            let (verb, target) = ("Ran ", "cargo test --workspace --all-features");
+            let line = TailLine::new(verb, vec![run(verb)]).ending(target, run(target), px(13.));
+            let whole = line.fitted(px(14.), px(20.), None, window);
+            let end = whole.end.as_ref().expect("an end");
+            assert_eq!((whole.start.font_size, end.font_size), (px(14.), px(13.)));
+            assert_eq!(whole.width(), whole.start.width + end.width);
+            let cut = line.fitted(px(14.), px(20.), Some(px(120.)), window);
+            assert_eq!(cut.start.text, verb);
+            assert!(cut.end.as_ref().is_some_and(|end| end.text.ends_with('…')));
+            assert!(cut.width() <= px(120.), "{:?}", cut.width());
         })
         .expect("a window");
     }
