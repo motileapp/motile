@@ -2131,7 +2131,7 @@ class AppStore(private val context: Context) {
         Preferences.set("drafts", drafts)
     }
 
-    private fun holdsMessage(key: String): Boolean = written(key).isNotBlank() || !attachmentsByKey[key].isNullOrEmpty()
+    fun holdsMessage(key: String): Boolean = written(key).isNotBlank() || !attachmentsByKey[key].isNullOrEmpty()
 
     private fun keepFollowUp(key: String) {
         if (holdsMessage(key)) followUps = followUps + key

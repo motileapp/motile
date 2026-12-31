@@ -34,6 +34,12 @@ pub const COMPOSER_GAP: f32 = 80.;
 /// `COMPOSER_GAP` so that a tall strip has room before it scrolls.
 pub const OVERLAY_GAP: f32 = 16.;
 const COMPOSER_BOTTOM_GAP: f32 = 16.;
+
+/// The room under the composer, which its box doesn't reach.
+pub fn composer_bottom_gap(in_panel: bool) -> f32 {
+    if in_panel { theme::PANEL_COMPOSER_PADDING } else { COMPOSER_BOTTOM_GAP }
+}
+
 /// How far above the middle the start is, as a part of the window's height.
 const START_LIFT: f32 = 0.03;
 const HEADLINE_SIZE: TextSize = TextSize::Xxl;
@@ -711,7 +717,7 @@ impl ThreadPane {
             .bottom_0()
             .px(px(self.composer_padding()))
             .pt(px(COMPOSER_GAP))
-            .pb(px(if self.in_panel { theme::PANEL_COMPOSER_PADDING } else { COMPOSER_BOTTOM_GAP }))
+            .pb(px(composer_bottom_gap(self.in_panel)))
             .flex()
             .justify_center()
             .child(below);

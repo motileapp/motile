@@ -91,7 +91,8 @@ fun PanelScreen(beside: Boolean) {
             Modifier
                 .weight(1f)
                 .onPlaced { contentTop = it.positionInParent().y }
-                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
+                // A side chat goes on under the navigation bar, as the thread does.
+                .then(if (tabs.active is PanelTab.SideChat) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))),
         ) {
             PanelTabContent(tabs.active)
         }

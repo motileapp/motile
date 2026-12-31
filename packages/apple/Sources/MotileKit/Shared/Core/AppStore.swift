@@ -2269,7 +2269,7 @@ final class AppStore {
         knownDrafts[key] = saved
     }
 
-    private func holdsMessage(_ key: String) -> Bool {
+    func holdsMessage(_ key: String) -> Bool {
         !(drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachmentsByKey[key] != nil
     }
 

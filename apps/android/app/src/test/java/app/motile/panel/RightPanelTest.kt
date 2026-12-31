@@ -82,6 +82,17 @@ class RightPanelTest {
     }
 
     @Test
+    fun aSideChatLeftUnsentIsGoneBackToOnceUnlessItWasSentSince() {
+        val tabs = PanelTabs(tabs = listOf(a), active = a).keepingUnsentSideChat("one").keepingUnsentSideChat("two").keepingUnsentSideChat("sent")
+        assertEquals(tabs, PanelTabs.of(jsonOf(tabs.json) as JsonObject))
+        val (last, left) = tabs.takingUnsentSideChat { it != "sent" }
+        assertEquals("two", last)
+        val (first, none) = left.takingUnsentSideChat { true }
+        assertEquals("one", first)
+        assertEquals(PanelTabs(tabs = listOf(a), active = a) to null, none to none.takingUnsentSideChat { true }.first)
+    }
+
+    @Test
     fun everyKindOfTabIsKeptAndComesBackAsItWas() {
         val run = PanelTab.ActionRun(951, "Release #951")
         val tabs = PanelTabs(tabs = listOf(a, PanelTab.SideChat("s1"), Actions, run, Screen, PanelTab.Terminal("t1"), terminal), active = run)

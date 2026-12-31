@@ -5,8 +5,6 @@ import SwiftUI
 struct SideChatSurface: View {
     @Environment(AppStore.self) private var store
     let threadID: String
-    /// How tall the composer is with the room around it, which the list keeps clear of.
-    @State private var composerRoom: CGFloat = 0
 
     var body: some View {
         let sideChat = store.sideChat.flatMap { $0.threadID == threadID ? $0 : nil }
@@ -14,9 +12,6 @@ struct SideChatSurface: View {
         VStack(spacing: 0) {
             SideChatBar(threadID: threadID)
             ZStack(alignment: .bottom) {
-                if !earlier.isEmpty {
-                    SideChatList(sideChats: earlier, draftID: threadID, bottomRoom: composerRoom)
-                }
                 if let sideChat {
                     ComposerView()
                         .environment(\.composerScope, .sideChat(sideChat))
@@ -24,7 +19,6 @@ struct SideChatSurface: View {
                         .padding(.top, TranscriptView.overlayGap)
                         .padding(.bottom, Theme.panelComposerPadding)
                         .frame(maxWidth: .infinity)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerRoom = $0 }
                         .transformAnchorPreference(key: ComposerPlace.self, value: .bounds) { $0.room = $1 }
                 }
             }
@@ -33,10 +27,22 @@ struct SideChatSurface: View {
             .readingKeyboard()
             #endif
             .coordinateSpace(.named(ComposerView.roomSpace))
-            .transcriptBehind(of: store, sideChat: sideChat, shown: sideChat != nil && earlier.isEmpty, under: [])
+            .transcriptBehind(of: store, sideChat: sideChat, shown: sideChat != nil && earlier.isEmpty, under: .bottom)
+            .backgroundPreferenceValue(ComposerPlace.self) { place in
+                if !earlier.isEmpty { list(of: earlier, behind: place) }
+            }
         }
         .task(id: threadID) { store.showSideChat(threadID) }
         .onDisappear { store.leaveSideChat(threadID) }
+    }
+
+    /// The list lies behind the composer and fades out there as the transcript does.
+    private func list(of sideChats: [ThreadInfo], behind place: ComposerPlace.Value) -> some View {
+        GeometryReader { proxy in
+            SideChatList(sideChats: sideChats, draftID: threadID, bottomRoom: place.room.map { proxy.size.height - proxy[$0].minY } ?? 0)
+                .fadesBehindComposer(height: place.box.map { proxy.size.height - proxy[$0].midY } ?? 0)
+        }
+        .ignoresSafeArea(.all, edges: .bottom)
     }
 }
 
@@ -117,6 +123,7 @@ private struct SideChatList: View {
             .padding(.top, 8 - panelRowMargin.top)
             .padding(.bottom, bottomRoom - panelRowMargin.bottom)
         }
+        .contentMargins(.bottom, bottomRoom, for: .scrollIndicators)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }

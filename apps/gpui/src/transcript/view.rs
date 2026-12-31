@@ -32,8 +32,6 @@ use crate::ui::selection_bar::{SelectionAction, SelectionBar};
 
 /// Room above the first row, which the transcript fades out in.
 pub const TOP_PADDING: f32 = 20.;
-/// The room under the composer, which its box doesn't reach.
-const COMPOSER_BOTTOM_GAP: f32 = 16.;
 /// How close to the end the viewport has to be to go to the end when the room under the rows grows.
 const NEAR_END: f32 = 80.;
 /// How long the rows still glide after the user's scroll last moved them: its events come every
@@ -1398,13 +1396,7 @@ impl Render for TranscriptView {
             linear_color_stop(c.background.opacity(0.), 1.),
         ));
         // The rows fade out from the middle of the composer's box down to the view's bottom.
-        let composer_box = (bottom - crate::thread::COMPOSER_GAP - COMPOSER_BOTTOM_GAP).max(0.);
-        let bottom_fade = COMPOSER_BOTTOM_GAP + composer_box / 2.;
-        let fade_bottom = div().absolute().left_0().right_0().bottom_0().h(px(bottom_fade)).bg(linear_gradient(
-            0.,
-            linear_color_stop(c.background, 0.),
-            linear_color_stop(c.background.opacity(0.), 1.),
-        ));
+        let fade_bottom = fade_behind_composer(bottom, self.side_chat || self.in_panel, c.background);
         // Above the composer, which starts `COMPOSER_GAP` into the inset.
         let jump_bottom = bottom - crate::thread::COMPOSER_GAP + JUMP_BUTTON_GAP;
 
@@ -1498,6 +1490,18 @@ struct PlacedFace {
     circle: Bounds<Pixels>,
     hitbox: Hitbox,
     owner: ElementId,
+}
+
+/// Fades what is behind the composer out from the middle of its box down to the area's bottom.
+/// `room` is the composer's, with the gaps around it.
+pub fn fade_behind_composer(room: f32, in_panel: bool, background: Hsla) -> Div {
+    let gap = crate::thread::composer_bottom_gap(in_panel);
+    let composer_box = (room - crate::thread::COMPOSER_GAP - gap).max(0.);
+    div().absolute().left_0().right_0().bottom_0().h(px(gap + composer_box / 2.)).bg(linear_gradient(
+        0.,
+        linear_color_stop(background, 0.),
+        linear_color_stop(background.opacity(0.), 1.),
+    ))
 }
 
 /// The faces of a group chat's members over the rows, each in a circle outlined as its bubbles are,

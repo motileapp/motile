@@ -28,6 +28,7 @@ import app.motile.core.pageChanged
 import app.motile.core.parseJSON
 import app.motile.core.selectedChat
 import app.motile.core.string
+import app.motile.core.strings
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import kotlinx.serialization.json.JsonObject
@@ -303,6 +304,8 @@ data class PanelTabs(
     val visitedAgent: String? = null,
     /** In a chat, the file or the change shown in its Files tab, or a group's Members tab. */
     val detail: PanelDetail? = null,
+    /** The side chats with something written and not sent yet that others took the tabs of, the last one left last. */
+    val unsentSideChats: List<String> = emptyList(),
 ) {
     /** All there is is a blank tab, as before one was opened. */
     val isBlank: Boolean get() = tabs.size == 1 && tabs[0].blankNumber != null
@@ -335,10 +338,19 @@ data class PanelTabs(
         return copy(tabs = list, active = new)
     }
 
+    /** The tabs keeping a side chat that isn't sent yet, for [takingUnsentSideChat] to go back to. */
+    fun keepingUnsentSideChat(id: String): PanelTabs = copy(unsentSideChats = unsentSideChats - id + id)
+
+    /** The side chat left last among those that still are `unsent`, and the tabs without it and those that aren't. */
+    fun takingUnsentSideChat(unsent: (String) -> Boolean): Pair<String?, PanelTabs> {
+        val kept = unsentSideChats.filter(unsent)
+        return kept.lastOrNull() to copy(unsentSideChats = kept.dropLast(1))
+    }
+
     val json: Map<String, Any?>
         get() = mapOf(
             "tabs" to tabs.map { it.json }, "active" to active?.json, "scope" to scope?.request, "maximized" to maximized,
-            "visited_agent" to visitedAgent, "detail" to detail?.json,
+            "visited_agent" to visitedAgent, "detail" to detail?.json, "unsent_side_chats" to unsentSideChats,
         )
 
     companion object {
@@ -349,6 +361,7 @@ data class PanelTabs(
             maximized = json.optionalBool("maximized"),
             visitedAgent = json.optionalString("visited_agent"),
             detail = PanelDetail.of(json.obj("detail")),
+            unsentSideChats = json.strings("unsent_side_chats"),
         )
     }
 }
@@ -599,7 +612,7 @@ class RightPanel {
         val shown = this.tabs.active
         val heldKeyboard = holdsKeyboard
         val tabs = change(this.tabs).let { if (PanelTab.Agents in it.tabs) it else it.copy(visitedAgent = null) }
-        val untouched = tabs.isBlank && tabs.scope == null && tabs.maximized == null
+        val untouched = tabs.isBlank && tabs.scope == null && tabs.maximized == null && tabs.unsentSideChats.isEmpty()
         tabsByKey = if (untouched) tabsByKey - key else tabsByKey + (key to tabs)
         Preferences.set("panel.tabs", jsonOf(tabsByKey.mapValues { it.value.json }).toString())
         val active = this.tabs.active
@@ -736,6 +749,15 @@ class RightPanel {
     fun replace(old: PanelTab, new: PanelTab) {
         change { it.replacing(old, new) }
         content.forget(old)
+    }
+
+    fun keepUnsentSideChat(id: String) = change { it.keepingUnsentSideChat(id) }
+
+    fun takeUnsentSideChat(unsent: (String) -> Boolean): String? {
+        if (tabs.unsentSideChats.isEmpty()) return null
+        val (last, left) = tabs.takingUnsentSideChat(unsent)
+        change { left }
+        return last
     }
 
     /** What else a closed tab lets go of, as the tabs' contents. */

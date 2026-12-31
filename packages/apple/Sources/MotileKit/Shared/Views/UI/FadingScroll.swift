@@ -146,6 +146,18 @@ extension View {
         }
     }
 
+    /// Fades a scroll view's content out from `height` above its bottom down to it, as the
+    /// transcript does behind the composer.
+    func fadesBehindComposer(height: CGFloat) -> some View {
+        mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: max(0, height))
+            }
+        }
+    }
+
     /// Fades a scroll view's content out under the window's top bar, as the transcript does.
     /// `overBackground` draws the page's background over it instead of masking it, for a page on
     /// the background, which a mask would draw again off screen every frame it scrolls.

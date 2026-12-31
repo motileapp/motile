@@ -232,6 +232,8 @@ struct PanelTabs: Equatable, Codable {
     var visitedAgent: String?
     /// In a chat, the file or the change shown in its Files tab, or a group's Members tab.
     var detail: PanelDetail?
+    /// The side chats with something written and not sent yet that others took the tabs of, the last one left last.
+    var unsentSideChats: [String]?
 
     /// All there is is a blank tab, as before one was opened.
     var isBlank: Bool { tabs.count == 1 && tabs[0].blankNumber != nil }
@@ -543,7 +545,7 @@ final class RightPanel {
             if heldKeyboard, tabs.active != shown, !launching { store?.focusComposerBesidePanel() }
         }
         if !tabs.tabs.contains(.agents) { tabs.visitedAgent = nil }
-        let untouched = tabs.isBlank && tabs.scope == nil && tabs.maximized == nil
+        let untouched = tabs.isBlank && tabs.scope == nil && tabs.maximized == nil && tabs.unsentSideChats == nil
         tabsByKey[key] = untouched ? nil : tabs
         saveTabs(of: key)
     }
@@ -689,6 +691,19 @@ final class RightPanel {
             tabs.active = new
         }
         contents[old] = nil
+    }
+
+    /// Keeps a side chat that isn't sent yet, for `takeUnsentSideChat` to go back to.
+    func keepUnsentSideChat(_ threadID: String) {
+        change { $0.unsentSideChats = ($0.unsentSideChats ?? []).filter { $0 != threadID } + [threadID] }
+    }
+
+    /// Gives the side chat left last among those that still are `unsent`, and forgets those that aren't.
+    func takeUnsentSideChat(_ unsent: (String) -> Bool) -> String? {
+        guard var kept = tabs.unsentSideChats?.filter(unsent) else { return nil }
+        let last = kept.popLast()
+        change { $0.unsentSideChats = kept.isEmpty ? nil : kept }
+        return last
     }
 
     /// Moves the tab to `index` among the others.

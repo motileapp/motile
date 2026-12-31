@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import app.motile.core.quote
@@ -420,6 +421,9 @@ object TranscriptView {
     val nearEnd = 80.dp
     /** How many pages above the end the viewport has to be for the thread to open there again. */
     const val keepsPlaceAfterPages = 0.5f
+
+    /** How far up from the bottom the rows fade out behind the composer, from the middle of it, over the `bottom` padding that leaves room for it. */
+    fun bottomFade(bottom: Dp): Dp = max(0f, ((bottom - composerGap) / 2).value).dp
 
     /** Where the jump button stands above the bottom, over the composer's gap. */
     fun jumpButtonBottom(bottom: Dp, gap: Dp = jumpButtonGap): Dp = max(gap.value, (bottom - composerGap + gap).value).dp
@@ -845,7 +849,7 @@ fun TranscriptView(
         val faces = actions.facesColumn
         val faceSpots = remember { FaceSpots() }
         val topFade = if (inPanel) Theme.panelComposerPadding else TranscriptView.topFade
-        val bottomFade = max(0f, ((bottom - TranscriptView.composerGap) / 2).value).dp
+        val bottomFade = TranscriptView.bottomFade(bottom)
         val dropdowns = remember { DropdownColumn() }
         Box(Modifier.fillMaxSize().padding(start = start, end = side + contentPadding.calculateEndPadding(direction)).dropdownColumn(dropdowns))
         CompositionLocalProvider(LocalTranscript provides actions, LocalTranscriptMoves provides moves, LocalDropdownColumn provides dropdowns) {
@@ -1168,16 +1172,28 @@ private fun Modifier.fades(top: Dp, topFade: Dp, bottomFade: Dp): Modifier =
                 size = Size(size.width, end - start),
                 blendMode = BlendMode.DstIn,
             )
-            val fade = bottomFade.toPx()
-            if (fade <= 0f) return@drawWithContent
-            val from = size.height - fade
-            drawRect(
-                Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = from, endY = size.height),
-                topLeft = Offset(0f, from),
-                size = Size(size.width, fade),
-                blendMode = BlendMode.DstIn,
-            )
+            fadeOut(bottomFade)
         }
+
+/** Fades a list out from `height` above its bottom down to it, as the transcript does behind the composer. */
+fun Modifier.fadesBehindComposer(height: Dp): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            fadeOut(height)
+        }
+
+private fun DrawScope.fadeOut(height: Dp) {
+    val fade = height.toPx()
+    if (fade <= 0f) return
+    val from = size.height - fade
+    drawRect(
+        Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = from, endY = size.height),
+        topLeft = Offset(0f, from),
+        size = Size(size.width, fade),
+        blendMode = BlendMode.DstIn,
+    )
+}
 
 /**
  * A round button with an arrow over the rows, which brings the view to the end over the composer, or to the top under the top bar.

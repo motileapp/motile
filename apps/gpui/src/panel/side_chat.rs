@@ -13,11 +13,9 @@ use crate::composer::room::ComposerRoom;
 use crate::models::{ThreadInfo, ago};
 use crate::store::{ComposerScope, Store};
 use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
-use crate::transcript::view::TranscriptView;
+use crate::thread::{COMPOSER_GAP, OVERLAY_GAP, composer_bottom_gap};
+use crate::transcript::view::{TranscriptView, fade_behind_composer};
 use crate::ui::{ActionButton, Highlight, edges, icons};
-
-/// The room above the composer the transcript fades out in.
-const COMPOSER_GAP: f32 = 24.;
 
 pub struct SideChatView {
     store: Entity<Store>,
@@ -226,7 +224,12 @@ impl Render for SideChatView {
                 transcript.update(cx, |transcript, cx| transcript.set_bottom_inset(inset, cx));
                 return div().size_full().child(transcript).into_any_element();
             };
-            previous.pb(px(inset - super::ROW_MARGIN)).into_any_element()
+            div()
+                .size_full()
+                .relative()
+                .child(previous.pb(px(inset - COMPOSER_GAP + OVERLAY_GAP - super::ROW_MARGIN)))
+                .child(fade_behind_composer(inset, true, colors(cx).background))
+                .into_any_element()
         };
         let composer = div()
             .absolute()
@@ -235,7 +238,7 @@ impl Render for SideChatView {
             .bottom_0()
             .px(px(theme::PANEL_COMPOSER_PADDING))
             .pt(px(COMPOSER_GAP))
-            .pb(px(theme::PANEL_COMPOSER_PADDING))
+            .pb(px(composer_bottom_gap(true)))
             .child(self.composer.clone());
         div()
             .size_full()

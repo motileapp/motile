@@ -199,7 +199,7 @@ impl Store {
         self.send_in_thread(false, next, cx);
     }
 
-    fn holds_message(&self, key: &str) -> bool {
+    pub(super) fn holds_message(&self, key: &str) -> bool {
         !self.text(key).trim().is_empty()
             || self.attachments_by_key.get(key).is_some_and(|attached| !attached.is_empty())
     }

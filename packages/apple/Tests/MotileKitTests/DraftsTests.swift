@@ -266,6 +266,26 @@ final class DraftsTests: XCTestCase {
         XCTAssertEqual(first.draft, "", "what the other window sent doesn't come back")
     }
 
+    func testGoingBackFromAnEarlierSideChatShowsTheOneBeingWritten() {
+        let store = launch()
+        connect(store)
+        tell(store, ["type": "threads", "server_id": "studio", "threads": [thread("t"), thread("earlier")]])
+        store.select(.thread("t"))
+        defer { store.rightPanel.forget("t") }
+        store.openSideChat("written")
+        store.setText("Are we using", for: "written")
+        store.switchSideChat(from: "written", to: "earlier")
+        XCTAssertEqual(store.rightPanel.tabs.active, .sideChat("earlier"))
+        store.showSideChats(from: "earlier")
+        XCTAssertEqual(store.rightPanel.tabs.active, .sideChat("written"))
+        XCTAssertEqual(store.drafts["written"], "Are we using")
+
+        store.setText("", for: "written")
+        store.switchSideChat(from: "written", to: "earlier")
+        store.showSideChats(from: "earlier")
+        XCTAssertNotEqual(store.rightPanel.tabs.active, .sideChat("written"), "one with nothing in it isn't kept")
+    }
+
     func testDiscardingADraftLeavesItToTheWindowThatShowsIt() {
         let first = launch()
         let draft = write("Shown", in: first)
