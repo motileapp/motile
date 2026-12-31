@@ -521,6 +521,30 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(shown(app.buttons["Open as a thread"]))
     }
 
+    /// Reply under a side chat's reply answers it in the side chat's own composer, and the panel stays.
+    func testAReplyInASideChatIsAnsweredInItsOwnComposer() {
+        openSidebar()
+        guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
+        thread.tap()
+        let composer = app.textViews.firstMatch
+        composer.tap()
+        type("Why a token bucket?", into: composer)
+        app.buttons["Send"].press(forDuration: 1.2)
+        pick(app.buttons["Send as Side Chat"])
+        let asThread = app.buttons["Open as a thread"]
+        XCTAssertTrue(shown(asThread))
+        _ = app.buttons["Stop"].waitForExistence(timeout: 5)
+        XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 30))
+        guard let reply = lastShown(app.buttons.matching(identifier: "Reply")) else { return XCTFail("no reply") }
+        settle("the reply") { reply.frame.minY }
+        reply.tap()
+        let sends = app.buttons.matching(identifier: "Send")
+        XCTAssertTrue(eventually { sends.allElementsBoundByIndex.contains { $0.isHittable && $0.isEnabled } })
+        XCTAssertTrue(asThread.isHittable)
+        app.buttons["Delete the side chat"].tap()
+        XCTAssertTrue(asThread.waitForNonExistence(timeout: 5))
+    }
+
     func testAHoldOnAPictureInTheMediaTabShowsItInTheChat() {
         let back = app.navigationBars.buttons["Back"]
         openScreenshotInTheMediaTab().press(forDuration: 1.2)

@@ -21,6 +21,8 @@ class SideChats {
     private var opened: String? = null
     /** The side chat whose composer should take the keyboard, until it has. */
     var focusing by mutableStateOf<String?>(null)
+    /** What a chip points at in a side chat the panel is about to show. */
+    private var quoteToReveal: ChipQuote? = null
     /** The settings of the shown side chat while it waits for its first message, by its id. */
     private var draftSettings by mutableStateOf<Pair<String, ThreadInfo>?>(null)
 
@@ -98,6 +100,19 @@ class SideChats {
         opened = id
         store.core.send("open_thread", json("server_id" to thread.serverID, "thread_id" to id))
         store.core.send("mark_seen", json("thread_id" to id))
+        val quote = quoteToReveal?.takeIf { it.threadID == id } ?: return
+        quoteToReveal = null
+        store.revealQuote(quote)
+    }
+
+    /** Brings the message of a side chat of the open thread that the quote points at into sight, in the side chat's tab. */
+    fun reveal(quote: ChipQuote) {
+        if (opened == quote.threadID) {
+            store.revealQuote(quote)
+            return
+        }
+        quoteToReveal = quote
+        store.rightPanel.open(PanelTab.SideChat(quote.threadID))
     }
 
     /** The threads changed: a side chat sent from its tab has arrived, or the shown one has a reply, which is seen at once. */

@@ -800,6 +800,8 @@ final class AppStore {
     var sideChat: SideChat?
     /// The side chat whose composer is to take the keys once the panel shows it.
     @ObservationIgnored var sideChatToFocus: String?
+    /// What a chip points at in a side chat the panel is about to show.
+    @ObservationIgnored var quoteToReveal: QuoteLink?
     /// A fork that is shown as soon as its server told of it.
     @ObservationIgnored var forkToOpen: String?
     @ObservationIgnored private var signInSession: SignInSession?

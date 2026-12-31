@@ -92,7 +92,7 @@ private struct KeyboardTap: UIGestureRecognizerRepresentable {
 
     func handleUIGestureRecognizerAction(_ tap: UITapGestureRecognizer, context: Context) {
         guard tap.state == .ended else { return }
-        Platform.endEditing()
+        Platform.endEditingAfterTap()
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {

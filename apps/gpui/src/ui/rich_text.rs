@@ -29,12 +29,12 @@ pub type OnQuote = Rc<dyn Fn(String, &mut App)>;
 pub type Highlighted = (Range<usize>, SharedString);
 
 /// Quotes the words selected, starts a side chat that quotes them where one can start, or highlights
-/// them, which the menu of a selection offers.
+/// them where they can be, which the menu of a selection offers.
 #[derive(Clone)]
 pub struct Quoting {
     pub quote: OnQuote,
     pub side_chat: Option<OnQuote>,
-    pub highlight: OnHighlight,
+    pub highlight: Option<OnHighlight>,
 }
 
 pub type OnHighlight = Rc<dyn Fn(HighlightChange, &mut App)>;
@@ -1099,7 +1099,7 @@ fn thread_under(
 }
 
 /// What a right click on selected text offers, as the Mac's text views offer it: Copy first, then
-/// Quote, Side Chat and Highlight where the words can be quoted.
+/// Quote, Side Chat and Highlight where the words can be.
 fn text_menu(selected: String, on_quote: Option<Quoting>, change: Option<HighlightChange>) -> crate::ui::menu::Menu {
     let query = search_url(&selected);
     let copied = selected.clone();
@@ -1116,8 +1116,8 @@ fn text_menu(selected: String, on_quote: Option<Quoting>, change: Option<Highlig
                 }
                 None => menu,
             };
-            match change {
-                Some(change) => {
+            match highlight.zip(change) {
+                Some((highlight, change)) => {
                     menu.symbol_item(change.title(), change.symbol(), move |_, cx| highlight(change.clone(), cx))
                 }
                 None => menu,

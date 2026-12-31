@@ -1932,6 +1932,9 @@ class AppStore(private val context: Context) {
     /** The draft the composer starts a thread from. */
     fun composerDraft(scope: ComposerScope): ThreadDraft? = if (scope == ComposerScope.Main) selectedDraft else null
 
+    /** The transcript over the composer. */
+    fun transcript(scope: ComposerScope): TranscriptModel = if (scope is ComposerScope.SideChat) sideChats.transcript else transcript
+
     fun composerActivity(scope: ComposerScope): Activity = if (scope is ComposerScope.SideChat) sideChats.transcript.activity else activity
 
     /** What the composer's text and attachments are kept under. */

@@ -200,6 +200,7 @@ internal fun AppStore.takeReveal(event: JSON): () -> Unit {
     val media = event.optionalString("media")
     val lit = RevealLight.of(event.optionalString("lit")).takeUnless { it == RevealLight.Media && media == null }
     return {
-        if (transcript.threadID == threadID) transcript.reveal(rowID, range, lit, media)
+        val shown = listOf(transcript, sideChats.transcript).firstOrNull { it.threadID == threadID }
+        shown?.reveal(rowID, range, lit, media)
     }
 }

@@ -4,6 +4,7 @@
 
 use std::sync::LazyLock;
 
+use gpui_kit::Entity;
 use gpui_kit::prelude::*;
 use motile_core::limits::ContextFill;
 use motile_core::render::rows::Waiting;
@@ -12,6 +13,7 @@ use motile_protocol::wire::{Access, AgentAccount, ModelContext, ModelInfo};
 use super::side_chats::SideChat;
 use super::{Store, ThreadDraft};
 use crate::models::*;
+use crate::transcript::model::Transcript;
 use crate::ui::GatewayMark;
 
 /// What a side chat that the panel no longer shows does: nothing.
@@ -85,6 +87,23 @@ impl Store {
             ComposerScope::SideChat(_) => {
                 self.scoped_side_chat(scope).map_or((0, 0), |side_chat| (side_chat.version, side_chat.focus))
             }
+        }
+    }
+
+    /// The transcript over the composer.
+    pub(super) fn composer_transcript(&self, scope: &ComposerScope) -> &Entity<Transcript> {
+        match scope {
+            ComposerScope::Main => &self.transcript,
+            ComposerScope::SideChat(_) => &self.side_transcript,
+        }
+    }
+
+    /// Has the composer read its text again, which changed outside it.
+    pub(super) fn composer_text_changed(&mut self, scope: &ComposerScope) {
+        if *scope == ComposerScope::Main {
+            self.draft_version += 1;
+        } else if let Some(side_chat) = self.scoped_side_chat_mut(scope) {
+            side_chat.version += 1;
         }
     }
 

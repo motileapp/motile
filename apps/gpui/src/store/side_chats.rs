@@ -108,12 +108,17 @@ impl Store {
 
     /// Shows the side chat as a tab of the right panel, its composer taking the keys.
     pub fn open_side_chat(&mut self, thread_id: String, cx: &mut Context<Self>) {
-        self.open_tab(PanelTab::SideChat(thread_id));
-        self.follow_side_chat(cx);
+        self.show_side_chat(thread_id, cx);
         if let Some(side_chat) = self.side_chat.as_mut() {
             side_chat.focus += 1;
             self.right_panel.keyboard_asked += 1;
         }
+    }
+
+    /// Shows the side chat as a tab of the right panel.
+    pub(super) fn show_side_chat(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        self.open_tab(PanelTab::SideChat(thread_id));
+        self.follow_side_chat(cx);
     }
 
     /// Opens what a strip or a list of the thread points at: its side chat beside it, or else the

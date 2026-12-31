@@ -52,8 +52,7 @@ protocol RowOwner: AnyObject {
     func openThreadLink(_ link: ThreadLink)
     /// Brings the reply a quote's or an answer's chip in a message points at into sight.
     func openQuoteLink(_ quote: QuoteLink)
-    /// Whether the messages and the replies can be quoted and answered in the draft: not in a side
-    /// chat's or an agent's.
+    /// Whether the messages and the replies can be quoted and answered in the draft: not in an agent's.
     var quotesReplies: Bool { get }
     /// Whether a turn's reply offers to fork the thread after it.
     var forksReplies: Bool { get }

@@ -224,6 +224,17 @@ enum Platform {
         guard let found = KeyboardResponder.found, found.isFirstResponder else { return nil }
         return found
     }
+
+    /// Takes the keyboard away once the tapped view has had its tap: the views move as the keyboard
+    /// goes, and one that moves from under the finger misses it. A field the tap gives the keyboard
+    /// to keeps it.
+    static func endEditingAfterTap() {
+        let editing = firstResponder
+        DispatchQueue.main.async {
+            guard editing === firstResponder else { return }
+            endEditing()
+        }
+    }
     #endif
 
     /// The context that is being drawn into.

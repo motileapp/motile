@@ -53,6 +53,11 @@ extension AppStore {
         scope.sideChat?.threadID ?? draftKey
     }
 
+    /// The transcript over the composer.
+    func transcript(_ scope: ComposerScope) -> TranscriptModel {
+        scope.sideChat?.transcript ?? transcript
+    }
+
     /// The questions the composer's agent asks, which its text answers.
     func asking(_ scope: ComposerScope) -> Approval? {
         guard let sideChat = scope.sideChat else { return asking }

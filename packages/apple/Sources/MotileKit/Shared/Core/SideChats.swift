@@ -110,6 +110,9 @@ extension AppStore {
         sideChat.transcript.setActivity(sideChat.activity)
         core.send("open_thread", ["server_id": thread.serverID, "thread_id": thread.id])
         core.send("mark_seen", ["thread_id": thread.id])
+        guard let quote = quoteToReveal, quote.threadID == thread.id else { return }
+        quoteToReveal = nil
+        revealQuote(quote)
     }
 
     /// The panel no longer shows the side chat, or any.

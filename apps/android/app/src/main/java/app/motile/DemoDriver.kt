@@ -6,11 +6,13 @@ import androidx.compose.ui.layout.boundsInWindow
 import app.motile.core.Access
 import app.motile.core.AgentAccount
 import app.motile.core.Agent
+import app.motile.core.ChipQuote
 import app.motile.core.MentionedModel
 import app.motile.core.ModelMention
 import app.motile.core.ComposerScope
 import app.motile.core.CustomSnooze
 import app.motile.core.DictationModel
+import app.motile.core.TranscriptModel
 import app.motile.core.VoiceTarget
 import app.motile.core.CoreError
 import app.motile.core.AppStore
@@ -210,7 +212,8 @@ object DemoDriver {
     }
 
     /** What is done in the side chat the panel shows: `type <text>`, `send`, `add` to the thread's
-     *  next message, or `open <title>` of one of the thread's side chats. */
+     *  next message, `cite <words>` of its last reply that says them, `reply` to its last reply,
+     *  `follow reply` or `follow quote` as in the thread, or `open <title>` of one of the thread's side chats. */
     private fun sideChatStep(step: String, store: AppStore) {
         val verb = step.substringBefore(' ')
         val rest = step.substringAfter(' ', "")
@@ -224,6 +227,9 @@ object DemoDriver {
         when (verb) {
             "type" -> store.setDraft(rest, scope)
             "send" -> store.send(scope)
+            "cite" -> store.quote(rest, proseRow(rest, store.sideChats.transcript)?.id ?: return, scope)
+            "reply" -> store.reply(lastTurnEnd(store.sideChats.transcript)?.id ?: return, scope)
+            "follow" -> store.openQuote(lastQuote(store.sideChats.transcript, reply = rest == "reply") ?: return)
             "add" -> {
                 val parent = store.anyThread(id)?.parentID ?: return
                 store.sideChats.addToChat(id, parent) {
@@ -232,6 +238,18 @@ object DemoDriver {
                 }
             }
         }
+    }
+
+    /** The last reply that says the words. */
+    private fun proseRow(words: String, transcript: TranscriptModel): RowModel? = transcript.rows.lastOrNull { row ->
+        (row.kind as? RowModel.Kind.Prose)?.content?.source?.text?.contains(words, ignoreCase = true) == true
+    }
+
+    private fun lastTurnEnd(transcript: TranscriptModel): RowModel? = transcript.rows.lastOrNull { it.kind is RowModel.Kind.TurnEnd }
+
+    /** The last quote's chip a message of the user's shows, or the last answer's. */
+    private fun lastQuote(transcript: TranscriptModel, reply: Boolean): ChipQuote? = transcript.rows.asReversed().firstNotNullOfOrNull { row ->
+        (row.kind as? RowModel.Kind.User)?.text?.skills?.firstNotNullOfOrNull { span -> span.quote?.takeIf { it.reply == reply } }
     }
 
     /** What is done on the links canvas: see `links` above. */
@@ -342,16 +360,8 @@ object DemoDriver {
                 val row = store.transcript.rows.firstOrNull { it.kind is RowModel.Kind.Agents } ?: return
                 store.core.send("toggle_row", mapOf("thread_id" to threadID, "row_id" to row.id))
             }
-            "quote" -> {
-                val row = store.transcript.rows.lastOrNull { row ->
-                    (row.kind as? RowModel.Kind.Prose)?.content?.source?.text?.contains(rest, ignoreCase = true) == true
-                } ?: return
-                store.quote(rest, row.id)
-            }
-            "reply" -> {
-                val row = store.transcript.rows.lastOrNull { it.kind is RowModel.Kind.TurnEnd } ?: return
-                store.reply(row.id)
-            }
+            "quote" -> store.quote(rest, proseRow(rest, store.transcript)?.id ?: return)
+            "reply" -> store.reply(lastTurnEnd(store.transcript)?.id ?: return)
             // From the last reply, or from the first one that says the words.
             "fork" -> {
                 if (rest.isEmpty()) return store.selectedThread?.takeIf { it.canFork }?.let { store.forks.fork(it) } ?: Unit
@@ -361,13 +371,8 @@ object DemoDriver {
                 store.forks.fork(store.selectedThread ?: return, end.itemID)
             }
             "merge" -> store.selectedThread?.let { store.forks.mergeBack(it) }
-            "follow" -> {
-                // "follow reply" opens the last answer's chip, "follow quote" the last quote's.
-                val quote = store.transcript.rows.asReversed().firstNotNullOfOrNull { row ->
-                    (row.kind as? RowModel.Kind.User)?.text?.skills?.firstNotNullOfOrNull { span -> span.quote?.takeIf { it.reply == (rest == "reply") } }
-                } ?: return
-                store.openQuote(quote)
-            }
+            // "follow reply" opens the last answer's chip, "follow quote" the last quote's.
+            "follow" -> store.openQuote(lastQuote(store.transcript, reply = rest == "reply") ?: return)
             "panel" -> when (rest) {
                 "diff" -> store.rightPanel.showDiff()
                 "files" -> store.rightPanel.open(PanelTab.Files)

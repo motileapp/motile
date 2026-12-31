@@ -22,10 +22,10 @@ use super::model::{FADE, Item, Revealing, RowModel, Transcript};
 use super::rows::{self, META_FADE, RowContext};
 use super::selection_bar::{Release, WithSelectionBar};
 use super::sender::AVATAR_FACE;
-use crate::store::Store;
 use crate::store::find::LIT_FOR;
 use crate::store::gallery::Finding;
 use crate::store::highlights::HighlightChange;
+use crate::store::{ComposerScope, Store};
 use crate::theme::{self, ControlSize, Radius, colors};
 use crate::ui::jump_button::{JUMP_BUTTON_GAP, jump_button};
 use crate::ui::selection_bar::{SelectionAction, SelectionBar};
@@ -864,9 +864,15 @@ impl TranscriptView {
         self.store.update(cx, |store, cx| store.revealed(&row_id, cx));
     }
 
-    /// Whether the replies can be quoted: not in a side chat's or an agent's transcript.
-    fn quotes_replies(&self) -> bool {
-        !self.agent && !self.side_chat
+    /// The composer whose draft the replies can be quoted in: none in an agent's transcript.
+    fn quotes_in(&self, cx: &App) -> Option<ComposerScope> {
+        if self.agent {
+            return None;
+        }
+        if !self.side_chat {
+            return Some(ComposerScope::Main);
+        }
+        self.model.read(cx).thread_id.clone().map(ComposerScope::SideChat)
     }
 
     /// The pointer let go of a selection in the row `key`: the selection bar shows over the words of
@@ -877,6 +883,9 @@ impl TranscriptView {
 
     /// A click on a highlight shows the bar that removes it.
     fn highlight_clicked(&mut self, key: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.side_chat {
+            return;
+        }
         let Some(clicked) = crate::ui::rich_text::highlight_at(key, at) else { return };
         self.show_selection_bar(key, at, Some(clicked), cx);
     }
@@ -893,7 +902,7 @@ impl TranscriptView {
             rows::row_key(&model.row.id) == key
                 && (matches!(model.row.kind, RowKind::Prose { .. }) || model.is_user() && !model.is_pending())
         });
-        let Some(reply) = reply.filter(|_| self.quotes_replies()) else { return };
+        let Some((reply, scope)) = reply.zip(self.quotes_in(cx)) else { return };
         let (row_id, item_id, thread_id) = (reply.row.id.clone(), reply.row.item.clone(), model.thread_id.clone());
         let view = cx.entity().downgrade();
         let escape = cx.intercept_keystrokes(move |event, _, cx| {
@@ -911,7 +920,7 @@ impl TranscriptView {
         let (words, highlight) =
             (words.unwrap_or_default(), clicked.as_ref().map(|id| HighlightChange::Remove(vec![id.to_string()])));
         self.selection_bar =
-            Some(Selected { row_id, release, item_id, thread_id, words, highlight, clicked, _escape: escape });
+            Some(Selected { row_id, release, item_id, thread_id, scope, words, highlight, clicked, _escape: escape });
         cx.notify();
     }
 
@@ -961,7 +970,8 @@ impl TranscriptView {
         }
         if !clicked {
             let words = TextSelection::selected_text(window, cx);
-            let change = crate::ui::rich_text::highlight_change(&words, cx);
+            let change =
+                crate::ui::rich_text::highlight_change(&words, cx).filter(|_| selected.scope == ComposerScope::Main);
             let selected = self.selection_bar.as_mut()?;
             (selected.words, selected.highlight) = (words, change);
         }
@@ -976,9 +986,9 @@ impl TranscriptView {
         let mut actions = vec![SelectionAction::new(
             "quote",
             "Quote",
-            press(|store, selected, cx| store.quote(selected.words, &selected.item_id, cx)),
+            press(|store, selected, cx| store.quote(selected.words, &selected.item_id, selected.scope, cx)),
         )];
-        if self.store.read(cx).starts_side_chats() {
+        if selected.scope == ComposerScope::Main && self.store.read(cx).starts_side_chats() {
             actions.push(SelectionAction::new(
                 "messages-square",
                 "Side Chat",
@@ -1084,6 +1094,8 @@ struct Selected {
     release: Rc<Cell<Release>>,
     item_id: String,
     thread_id: Option<String>,
+    /// The composer whose draft quotes them.
+    scope: ComposerScope,
     words: String,
     highlight: Option<HighlightChange>,
     /// The highlight that was clicked, with nothing selected.
@@ -1230,7 +1242,7 @@ impl Render for TranscriptView {
         let placed = self.selection_bar_placed.clone();
         let view = cx.entity().downgrade().into();
         let lets_revealed_go = cx.listener(|this, _, _, cx| this.let_revealed_go(cx));
-        let watch = self.quotes_replies().then(|| self.watch_around_selection_bar(cx));
+        let watch = self.quotes_in(cx).map(|_| self.watch_around_selection_bar(cx));
 
         let list = list(list_state.clone(), move |index, window, cx| {
             let Some(item) = items.get(index).cloned() else { return div().into_any_element() };

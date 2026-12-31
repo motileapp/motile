@@ -39,24 +39,32 @@ fun linkAddress(written: String): String? {
     return written.substring(open + 2, written.length - 1)
 }
 
-/** Brings the reply a quote's or an answer's chip points at into sight, its thread opened first, with the words quoted or the reply lit for a while. */
+/** Brings the reply a quote's or an answer's chip points at into sight, its thread opened first, with the words quoted or the reply lit for a while. A side chat of the open thread shows it in its tab. */
 fun AppStore.openQuote(quote: ChipQuote) {
     val thread = anyThread(quote.threadID) ?: return run { errorMessage = "That reply's thread isn't on any of your servers." }
+    if (thread.sideChatOf != null && thread.sideChatOf == selectedThread?.id) {
+        closeRoute()
+        return sideChats.reveal(quote)
+    }
     if (transcript.threadID != thread.id) {
         closeRoute()
         reveal(thread.id)
     }
     if (Platform.panelCoversThread || rightPanel.isMaximized) rightPanel.isOpen = false
-    core.send("reveal_quote", mapOf("thread_id" to thread.id, "written" to quote.written))
+    revealQuote(quote)
 }
 
-/** Quotes `words` of the message or the reply the row shows in the open thread's draft, for its agent to read. */
-fun AppStore.quote(words: String, rowID: String) = quoteLink(words, rowID, ::appendToDraft)
+internal fun AppStore.revealQuote(quote: ChipQuote) =
+    core.send("reveal_quote", mapOf("thread_id" to quote.threadID, "written" to quote.written))
+
+/** Quotes `words` of the message or the reply the row shows in the draft beside it, for its agent to read. */
+fun AppStore.quote(words: String, rowID: String, scope: ComposerScope = ComposerScope.Main) =
+    quoteLink(words, rowID, scope) { appendToDraft(it, scope) }
 
 /** Opens a new side chat of the open thread with `words` of the message the row shows quoted in its composer, for the user to ask about. */
 fun AppStore.sideChat(quoting: String, rowID: String) {
     if (selectedThread?.let(::canHaveSideChats) != true) return
-    quoteLink(quoting, rowID) { result ->
+    quoteLink(quoting, rowID, ComposerScope.Main) { result ->
         val answer = result.getOrNull() ?: return@quoteLink alert(result)
         val id = UUID.randomUUID().toString()
         val text = "${answer.string("link")} "
@@ -68,7 +76,8 @@ fun AppStore.sideChat(quoting: String, rowID: String) {
     }
 }
 
-private fun AppStore.quoteLink(words: String, rowID: String, then: (Result<JSON>) -> Unit) {
+private fun AppStore.quoteLink(words: String, rowID: String, scope: ComposerScope, then: (Result<JSON>) -> Unit) {
+    val transcript = transcript(scope)
     val threadID = transcript.threadID ?: return
     val thread = anyThread(threadID) ?: return
     val row = transcript.rows.lastOrNull { it.id == rowID } ?: return
@@ -76,22 +85,22 @@ private fun AppStore.quoteLink(words: String, rowID: String, then: (Result<JSON>
     core.send("quote_link", fields, then)
 }
 
-/** Answers the message the row shows, or the reply of the turn it ends, in the open thread's draft. */
-fun AppStore.reply(toRow: String) {
-    val threadID = transcript.threadID ?: return
-    core.send("reply_link", mapOf("thread_id" to threadID, "row_id" to toRow), ::appendToDraft)
+/** Answers the message the row shows, or the reply of the turn it ends, in the draft beside it. */
+fun AppStore.reply(toRow: String, scope: ComposerScope = ComposerScope.Main) {
+    val threadID = transcript(scope).threadID ?: return
+    core.send("reply_link", mapOf("thread_id" to threadID, "row_id" to toRow)) { appendToDraft(it, scope) }
 }
 
-internal fun AppStore.appendToDraft(result: Result<JSON>) {
+internal fun AppStore.appendToDraft(result: Result<JSON>, scope: ComposerScope = ComposerScope.Main) {
     val answer = result.getOrNull() ?: return alert(result)
-    val key = composerKey(ComposerScope.Main)
+    val key = composerKey(scope)
     val draft = written(key)
     val space = if (draft.isEmpty() || draft.last().isWhitespace()) "" else " "
     val text = "$draft$space${answer.string("link")} "
-    readSkillSpans(text) { spans, _ ->
+    readSkillSpans(text, scope) { spans, _ ->
         chippedDraft = text to spans
         setText(text, key)
-        if (Platform.panelCoversThread) rightPanel.isOpen = false
-        focusComposer()
+        if (scope == ComposerScope.Main && Platform.panelCoversThread) rightPanel.isOpen = false
+        focusComposer(scope)
     }
 }
