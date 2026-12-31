@@ -187,7 +187,7 @@ private fun ChatStatus(card: ChatCard) {
     val palette = Theme.colors
     when {
         card.needsYou && !card.deleting -> StatusLabel("Needs you", palette.warning) { Icon(Symbol.Hand, statusSymbol) }
-        card.deleting || card.chat.working || card.chat.interruption != null -> ThreadStatus(card.chat)
+        card.deleting || card.chat.working || card.chat.monitoring || card.chat.interruption != null -> ThreadStatus(card.chat)
         else -> CompositionLocalProvider(LocalForeground provides palette.mutedStrongerForeground) {
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (card.muted) Icon(Symbol.BellOff, statusSymbol, Modifier.semantics { contentDescription = "Muted" })

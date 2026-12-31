@@ -257,7 +257,7 @@ data class BotInfo(
         get() = when {
             isAsleep -> FaceMood.Still
             needsYou -> FaceMood.NeedsYou
-            running -> FaceMood.Working
+            chat.busy -> FaceMood.Working
             else -> FaceMood.Idle
         }
 
@@ -265,7 +265,7 @@ data class BotInfo(
     fun resting(at: Double?, keepPlace: Boolean = false): BotInfo {
         val section = when {
             at != null -> ChatSection.Asleep
-            running && !needsYou && !outOfReach -> ChatSection.Working
+            chat.busy && !needsYou && !outOfReach -> ChatSection.Working
             else -> ChatSection.Active
         }
         val position = if (at == null && !keepPlace) maxOf(position, Time.now()) else position

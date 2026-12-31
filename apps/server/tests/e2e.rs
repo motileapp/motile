@@ -12227,6 +12227,28 @@ async fn a_sleeping_bot_wakes_when_written_to_and_a_muted_one_never_alerts() {
 }
 
 #[tokio::test]
+async fn a_bot_that_monitors_is_told_apart_from_one_that_works() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let bot = create_bot(&connection, "Juniper").await;
+    let greeted = bot_rested_after(&mut list, None).await;
+    assert!(!greeted.monitoring);
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Watch the deploy").await;
+    let working = bot_where(&mut list, |bot| bot.running).await;
+    assert!(!working.monitoring);
+    let monitoring = bot_where(&mut list, |bot| bot.monitoring).await;
+    assert!(!monitoring.running && monitoring.turn_ended_at > greeted.turn_ended_at);
+    assert!(monitoring.chat().monitoring);
+    let woken = bot_where(&mut list, |bot| bot.running).await;
+    assert!(!woken.monitoring);
+    let rested = bot_rested_after(&mut list, monitoring.turn_ended_at).await;
+    assert!(!rested.monitoring);
+}
+
+#[tokio::test]
 async fn a_bot_whose_context_fills_saves_its_memory_and_goes_on_in_a_new_session() {
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;

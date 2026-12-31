@@ -39,6 +39,7 @@ reply made up on the spot instead:
   `AGENTS.md`, "fill your context" answers with its context nearly full, the prompt to save its
   memory adds a line to `MEMORY.md`, "which color" asks its question as a thread's agent does,
   "… every morning at 9" makes a routine with `create_routine`, "work for a while" takes two seconds,
+  "watch the deploy" monitors as a thread's agent does,
   "ask a background agent" starts an agent in the background and ends its turn, and once the agent
   reports wakes by itself and says what it found ("and check again" starts another agent first),
   "where are your instructions" answers with links to `AGENTS.md` and `MEMORY.md`, in a group chat
@@ -1497,9 +1498,7 @@ def huge_transcript():
     turn.done()
 
 
-def watch_the_deploy():
-    session_id = "00000000-0000-4000-8000-00000000d00d"
-
+def watch_the_deploy(session_id="00000000-0000-4000-8000-00000000d00d"):
     def background(tasks):
         emit({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks})
 
@@ -3823,6 +3822,8 @@ def answer_as_bot(message):
     elif "work for a while" in said:
         time.sleep(2)
         turn.text("Done working.")
+    elif "watch the deploy" in said:
+        return watch_the_deploy(BOT_TURN)
     elif "ask a background agent" in said:
         return ask_a_background_agent_as_bot(turn, said)
     elif "ask another server" in said or "ask an agent" in said:

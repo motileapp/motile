@@ -1,5 +1,6 @@
 package app.motile.core
 
+import app.motile.bot.BotFacts
 import app.motile.composer.ChipRange
 import app.motile.composer.SkillChip
 import app.motile.platform.Symbol
@@ -265,6 +266,14 @@ class ModelsTest {
         assertEquals("Show 1 earlier entry", MemoryFile.showEarlier(1))
         assertEquals("Show 37 earlier entries", MemoryFile.showEarlier(37))
         assertEquals("Show 100 earlier entries", MemoryFile.showEarlier(250))
+    }
+
+    @Test
+    fun aBotThatMonitorsIsBusyButNotRunning() {
+        val bot = BotInfo.of(json("id" to "b", "running" to false, "monitoring" to true))
+        assertEquals("Monitoring", BotFacts.state(bot))
+        assertEquals(ChatSection.Working, bot.resting(null).section)
+        assertEquals("Idle", BotFacts.state(BotInfo.of(json("id" to "b"))))
     }
 
     @Test

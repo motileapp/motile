@@ -239,7 +239,7 @@ struct BotInfo: Equatable, Identifiable {
     var widgetState: WidgetBot.State {
         if isAsleep { return .resting }
         if needsYou { return .needsYou }
-        return running ? .working : .idle
+        return chat.busy ? .working : .idle
     }
     #endif
 
@@ -248,7 +248,7 @@ struct BotInfo: Equatable, Identifiable {
     func resting(at: Double?, keepPlace: Bool = false) -> BotInfo {
         var bot = self
         bot.asleepAt = at
-        bot.section = at != nil ? .asleep : running && !needsYou && !outOfReach ? .working : .active
+        bot.section = at != nil ? .asleep : chat.busy && !needsYou && !outOfReach ? .working : .active
         if at == nil, !keepPlace {
             bot.position = max(position, Date().timeIntervalSince1970)
             bot.chat.position = bot.position
@@ -757,7 +757,7 @@ extension BotInfo {
     var mood: FaceMood {
         guard !isAsleep else { return .still }
         if needsYou { return .needsYou }
-        return running ? .working : .idle
+        return chat.busy ? .working : .idle
     }
 }
 

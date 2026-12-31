@@ -129,6 +129,7 @@ mod tests {
             position: 1.0,
             working_position: 1.0,
             running: false,
+            monitoring: false,
             needs_approval: false,
             asking: None,
             turn_ended_at: None,

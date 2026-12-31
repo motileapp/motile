@@ -133,13 +133,13 @@ fn view_at<Tz: chrono::TimeZone>(
     hour12: bool,
 ) -> BotView {
     let needs_you = needs_you(bot);
-    let works = bot.running && !needs_you && !out_of_reach;
+    let works = bot.busy() && !needs_you && !out_of_reach;
     let section = match () {
         _ if bot.asleep_at.is_some() => BotSection::Asleep,
         _ if works => BotSection::Working,
         _ => BotSection::Active,
     };
-    let unread = !bot.running && matches!((bot.turn_ended_at, seen_at), (Some(at), Some(seen)) if at > seen);
+    let unread = !bot.busy() && matches!((bot.turn_ended_at, seen_at), (Some(at), Some(seen)) if at > seen);
     let preview = bot.latest.as_ref().map_or_else(|| bot.description.clone(), |latest| latest.text.clone());
     let running = bot.running_routine.as_deref().filter(|_| bot.running);
     let routines = bot
@@ -200,6 +200,7 @@ mod tests {
             position: 1.0,
             working_position: 1.0,
             running: false,
+            monitoring: false,
             needs_approval: false,
             asking: None,
             turn_ended_at: Some(10.0),
@@ -224,6 +225,7 @@ mod tests {
         let section = |bot: &Bot, out_of_reach| view("s", bot, None, out_of_reach, None).section;
         assert_eq!(section(&bot(), false), BotSection::Active);
         assert_eq!(section(&Bot { running: true, ..bot() }, false), BotSection::Working);
+        assert_eq!(section(&Bot { monitoring: true, ..bot() }, false), BotSection::Working);
         assert_eq!(section(&Bot { running: true, needs_approval: true, ..bot() }, false), BotSection::Active);
         assert_eq!(section(&Bot { running: true, ..bot() }, true), BotSection::Active);
         assert_eq!(section(&Bot { running: true, asleep_at: Some(2.0), ..bot() }, false), BotSection::Asleep);
@@ -244,6 +246,7 @@ mod tests {
         assert!(!view("s", &bot(), Some(15.0), false, None).unread);
         assert!(!view("s", &bot(), None, false, None).unread);
         assert!(!view("s", &Bot { running: true, ..bot() }, Some(5.0), false, None).unread);
+        assert!(!view("s", &Bot { monitoring: true, ..bot() }, Some(5.0), false, None).unread);
 
         assert_eq!(view("s", &bot(), None, false, None).preview, "Watches the deploys");
         let said = Bot { latest: Some(BotMessage { text: "All green.".into(), at: 9.0 }), ..bot() };

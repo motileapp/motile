@@ -143,7 +143,7 @@ fn chat_status(look: &ChatLook, chat: &ThreadInfo, cx: &App) -> AnyElement {
             .child(div().text_size(TextSize::Xs).font_weight(FontWeight::MEDIUM).whitespace_nowrap().child("Needs you"))
             .into_any_element();
     }
-    if look.deleting || chat.working() || chat.interruption.is_some() {
+    if look.deleting || chat.working() || chat.monitoring || chat.interruption.is_some() {
         return thread_status(chat, false, cx);
     }
     div()

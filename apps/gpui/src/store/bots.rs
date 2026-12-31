@@ -158,7 +158,7 @@ fn resting_bot(mut view: BotView, at: Option<f64>, keep_place: bool) -> BotView 
     view.bot.asleep_at = at;
     view.section = match at {
         Some(_) => BotSection::Asleep,
-        None if view.bot.running && !view.needs_you && !view.out_of_reach => BotSection::Working,
+        None if view.bot.busy() && !view.needs_you && !view.out_of_reach => BotSection::Working,
         None => BotSection::Active,
     };
     if at.is_none() && !keep_place {
@@ -1032,6 +1032,7 @@ mod tests {
             position: 3.,
             working_position: 3.,
             running: false,
+            monitoring: false,
             agents: 0,
             memory_changed_at: 0.,
             needs_approval: false,
