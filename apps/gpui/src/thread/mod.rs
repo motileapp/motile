@@ -37,6 +37,8 @@ const COMPOSER_BOTTOM_GAP: f32 = 16.;
 /// How far above the middle the start is, as a part of the window's height.
 const START_LIFT: f32 = 0.03;
 const HEADLINE_SIZE: TextSize = TextSize::Xxl;
+/// The room over the headline's project where it goes under the words.
+const HEADLINE_LINE_SPACE: f32 = 6.;
 const TOAST_FADE: Duration = Duration::from_millis(150);
 /// How far the thread's corner is from the pane's right side.
 const CORNER_INSET: f32 = 14.;
@@ -469,17 +471,23 @@ impl ThreadPane {
         let handle = self.store.clone();
         let (lead, name) = Project::headline(selected.as_ref());
         div()
+            .w_full()
+            .px(px(theme::COMPOSER_PADDING))
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(px(word_space))
+            .justify_center()
+            .gap_x(px(word_space))
+            .gap_y(px(HEADLINE_LINE_SPACE))
             .text_size(HEADLINE_SIZE)
             .text_color(c.foreground)
-            .child(lead)
+            .child(div().flex_none().whitespace_nowrap().child(lead))
             .child(
                 div()
                     .id("headline-project")
                     .group("headline-project")
                     .relative()
+                    .max_w_full()
                     .rounded(px(Radius::LG))
                     .border_1()
                     .border_color(c.border)
@@ -494,7 +502,7 @@ impl ThreadPane {
                             .items_center()
                             .gap(px(8.))
                             .child(logos::project_icon(selected.as_ref(), IconSize::text(HEADLINE_SIZE), cx))
-                            .child(name)
+                            .child(div().min_w_0().truncate().child(name))
                             .child(icons::symbol("chevron-down", IconSize::Md).text_color(c.muted_stronger_foreground)),
                     )
                     .on_click(move |_, _, cx| {
