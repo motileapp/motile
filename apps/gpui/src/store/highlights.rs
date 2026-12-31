@@ -6,7 +6,7 @@ use gpui_kit::*;
 use motile_core::api::Command;
 use motile_core::highlights::HighlightView;
 
-use super::Store;
+use super::{ComposerScope, Store};
 use crate::transcript::prose::{self, PreparedProse};
 
 /// A highlight with its words ready to draw.
@@ -114,7 +114,7 @@ impl Store {
     pub fn reply_to_highlight(&mut self, highlight: &HighlightView, thread_id: &str) {
         let (thread_id, item_id) = (thread_id.to_string(), highlight.item_id.clone());
         let command = Command::HighlightLink { thread_id, item_id, highlight_id: highlight.id.clone() };
-        self.ask(command, |store, answer, cx| store.append_to_draft(answer, cx));
+        self.ask(command, |store, answer, cx| store.append_to_draft(answer, ComposerScope::Main, cx));
     }
 
     fn ask_or_fail(&mut self, command: Command) {

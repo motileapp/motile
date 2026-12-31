@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
 import app.motile.LocalStore
 import app.motile.core.AppStore
+import app.motile.core.ComposerScope
 import app.motile.core.FindFrom
 import app.motile.core.TranscriptModel
 import app.motile.core.TranscriptPlace
@@ -257,9 +258,19 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Takes the queued message back into the composer it was written in. */
     fun takeBack(itemID: String) = store.takeBack(itemID, model)
 
-    /** Quotes `words` of the reply the row shows in the thread's draft. Only the open thread's replies are quoted and answered, not a side chat's or an agent's. */
+    /** The composer whose draft the replies are quoted and answered in: the open thread's or the side chat's, none in an agent's. */
+    private val composer: ComposerScope?
+        get() = when {
+            ofThread -> ComposerScope.Main
+            model === store.sideChats.transcript -> model.threadID?.let(ComposerScope::SideChat)
+            else -> null
+        }
+
+    val quotes: Boolean get() = composer != null
+
+    /** Quotes `words` of the reply the row shows in the draft beside it. */
     fun quote(words: String, rowID: String) {
-        if (ofThread) store.quote(words, rowID)
+        store.quote(words, rowID, composer ?: return)
     }
 
     /** Highlights `words` of the message or the reply the row shows, which start about at `start` in its text. */
@@ -279,7 +290,6 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
         if (ofThread) store.sideChat(quoting = words, rowID = rowID)
     }
 
-    /** Answers the message the row shows, or the reply of the turn it ends, in the thread's draft. */
     /** Whether a turn's reply offers to fork the thread after it. */
     val forks: Boolean get() = !ofAgent && store.forks.offered(model.threadID)
 
@@ -289,8 +299,9 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
 
     fun openLinkedThread(url: String) = store.openLinkedThread(url)
 
+    /** Answers the message the row shows, or the reply of the turn it ends, in the draft beside it. */
     fun reply(rowID: String) {
-        if (ofThread) store.reply(rowID)
+        store.reply(rowID, composer ?: return)
     }
 
     /** Copies the reply that ends at the row: every stretch of prose and code back to the user's message. */

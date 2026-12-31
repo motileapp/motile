@@ -109,7 +109,7 @@ fun AppStore.showInChat(highlight: ThreadHighlight, threadID: String) {
 }
 
 /** Answers the highlight in the open thread's draft. */
-fun AppStore.reply(to: ThreadHighlight, threadID: String) = core.send("highlight_link", fields(to, threadID), ::appendToDraft)
+fun AppStore.reply(to: ThreadHighlight, threadID: String) = core.send("highlight_link", fields(to, threadID)) { appendToDraft(it) }
 
 private fun fields(highlight: ThreadHighlight, threadID: String): JSON =
     json("thread_id" to threadID, "item_id" to highlight.itemID, "highlight_id" to highlight.id)

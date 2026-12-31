@@ -123,17 +123,36 @@ enum DemoDriver {
     }
 
     /// The last reply that says the words.
-    private static func proseRow(saying words: String, store: AppStore) -> RowModel? {
-        store.transcript.rows.last { row in
+    private static func proseRow(saying words: String, in transcript: TranscriptModel) -> RowModel? {
+        transcript.rows.last { row in
             guard case .prose(let text, _) = row.kind else { return false }
             return text.string.localizedCaseInsensitiveContains(words)
         }
     }
 
+    /// The last quote's chip the rows show, or the last answer's.
+    private static func lastQuote(in rows: [RowModel], isReply: Bool) -> QuoteLink? {
+        rows.reversed().lazy.compactMap { row -> QuoteLink? in
+            let text: NSAttributedString
+            switch row.kind {
+            case .user(let words, _, _, _, _, _), .prose(let words, _): text = words
+            default: return nil
+            }
+            var found: QuoteLink?
+            text.enumerateAttribute(.motileQuoteLink, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+                guard let quote = (value as? String).flatMap(QuoteLink.init(written:)), quote.isReply == isReply else { return }
+                found = quote
+                stop.pointee = true
+            }
+            return found
+        }.first
+    }
+
     /// What is done in the side chat the panel shows: `type <text>`, `send`, `add` to the thread's
     /// next message, `back` to the list, `thread` to open it as a thread, `open <title>` of one
-    /// of the thread's side chats, from the list when it shows, or `quote <words>` of the last
-    /// reply that says them in a new one.
+    /// of the thread's side chats, from the list when it shows, `quote <words>` of the thread's
+    /// last reply that says them in a new one, `cite <words>` of the side chat's own last reply
+    /// that says them, `reply` to its last reply, or `follow reply` or `follow quote` as in the thread.
     private static func sideChatStep(_ step: String, store: AppStore) {
         let parts = step.split(separator: " ", maxSplits: 1).map(String.init)
         let rest = parts.count > 1 ? parts[1] : ""
@@ -143,11 +162,19 @@ enum DemoDriver {
             return store.switchSideChat(from: draft.threadID, to: sideChat.id)
         }
         if parts.first == "quote" {
-            guard let row = proseRow(saying: rest, store: store) else { return }
+            guard let row = proseRow(saying: rest, in: store.transcript) else { return }
             return store.sideChat(quoting: rest, ofRow: row.id)
         }
         guard let sideChat = store.sideChat else { return }
+        let rows = sideChat.transcript.rows
         switch parts.first {
+        case "cite":
+            guard let row = proseRow(saying: rest, in: sideChat.transcript) else { return }
+            store.quote(rest, ofRow: row.id, in: .sideChat(sideChat))
+        case "reply":
+            guard let row = rows.last(where: { if case .turnEnd = $0.kind { true } else { false } }) else { return }
+            store.reply(to: row.id, in: .sideChat(sideChat))
+        case "follow": lastQuote(in: rows, isReply: rest == "reply").map(store.openQuote)
         case "type": store.setDraft(rest, in: .sideChat(sideChat))
         case "send": store.send(in: .sideChat(sideChat))
         case "add": store.addToChat(sideChat.threadID)
@@ -296,7 +323,7 @@ enum DemoDriver {
         case "open":
             views(ToolRowView.self).last { $0.words.contains(rest) }?.press()
         case "quote":
-            guard let row = proseRow(saying: rest, store: store) else { return }
+            guard let row = proseRow(saying: rest, in: store.transcript) else { return }
             store.quote(rest, ofRow: row.id)
         case "reply":
             guard let row = store.transcript.rows.last(where: { if case .turnEnd = $0.kind { true } else { false } }) else { return }
@@ -314,23 +341,7 @@ enum DemoDriver {
         case "merge":
             guard let thread = store.selectedThread else { return }
             store.mergeBack(thread)
-        case "follow":
-            let links = store.transcript.rows.reversed().lazy.compactMap { row -> QuoteLink? in
-                let text: NSAttributedString
-                switch row.kind {
-                case .user(let words, _, _, _, _, _), .prose(let words, _): text = words
-                default: return nil
-                }
-                var found: QuoteLink?
-                text.enumerateAttribute(.motileQuoteLink, in: NSRange(location: 0, length: text.length)) { value, _, stop in
-                    guard let quote = (value as? String).flatMap(QuoteLink.init(written:)), quote.isReply == (rest == "reply") else { return }
-                    found = quote
-                    stop.pointee = true
-                }
-                return found
-            }
-            guard let quote = links.first else { return }
-            store.openQuote(quote)
+        case "follow": lastQuote(in: store.transcript.rows, isReply: rest == "reply").map(store.openQuote)
         case "parent":
             if store.shownAgent != nil { return store.rightPanel.showAgents() }
             guard let parent = store.parentThread else { return }
@@ -602,7 +613,7 @@ enum DemoDriver {
             default: store.view(threadMedia: threadID, shown.id)
             }
         case "highlight":
-            guard let row = proseRow(saying: rest, store: store) else { return }
+            guard let row = proseRow(saying: rest, in: store.transcript) else { return }
             store.highlight(.add(words: rest, start: 0), ofRow: row.id)
         case "highlights":
             let words = rest.split(separator: " ").map(String.init)

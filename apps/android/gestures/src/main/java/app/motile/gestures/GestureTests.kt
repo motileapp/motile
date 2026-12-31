@@ -652,6 +652,25 @@ class GestureTests {
         }
     }
 
+    /** Reply under a side chat's reply answers it in the side chat's own composer, and the panel stays. */
+    @Test
+    fun aReplyInASideChatIsAnsweredInItsOwnComposer() {
+        openThread("Add API Rate Limiting")
+        press(By.clazz("android.widget.EditText"))
+        type("Why a token bucket?")
+        device.wait(Until.findObject(By.desc("Send")), 3_000)?.longClick() ?: return fail("no send")
+        press(By.text("Send as Side Chat"))
+        val asThread = By.desc("Open as a thread")
+        assertTrue(shown(asThread, 5_000))
+        shown(By.desc("Stop"), 5_000)
+        assertTrue(gone(By.desc("Stop"), 30_000))
+        press("Reply") { lastShown(By.desc("Reply")) }
+        assertTrue(within(5_000) { device.findObject(By.clazz("android.widget.EditText"))?.text?.isNotBlank() == true })
+        assertTrue(device.hasObject(asThread))
+        press(By.desc("Delete the side chat"))
+        assertTrue(gone(asThread, 5_000))
+    }
+
     @Test
     fun aTapOnTheGoalOpensAllOfItAndClearStopsTheAgent() {
         val goal = By.descStartsWith("Pursuing goal")

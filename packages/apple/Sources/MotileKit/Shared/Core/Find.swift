@@ -201,7 +201,9 @@ extension AppStore {
         let range = (event["range"] as? [NSNumber]).flatMap { $0.count == 2 ? NSRange(location: $0[0].intValue, length: $0[1].intValue) : nil }
         let lit = RevealLight(event.optionalString("lit"), media: event.optionalString("media"))
         return { [weak self] in
-            guard let self, self.transcript.threadID == threadID else { return }
+            guard let self else { return }
+            if let sideChat, sideChat.threadID == threadID { sideChat.transcript.reveal(rowID: rowID, range: range, lit: lit) }
+            guard self.transcript.threadID == threadID else { return }
             self.transcript.reveal(rowID: rowID, range: range, lit: lit)
         }
     }

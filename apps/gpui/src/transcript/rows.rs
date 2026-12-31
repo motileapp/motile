@@ -27,10 +27,10 @@ use super::tool_parts::{PartContext, tool_part};
 use super::view::{LitMedia, TranscriptView, bubble_outline};
 use crate::models::{AttachedFile, ShownIn, duration, elapsed};
 use crate::panel::state::PanelTab;
-use crate::store::Store;
 use crate::store::highlights::HighlightChange;
+use crate::store::{ComposerScope, Store};
 use crate::theme::{self, Colors, ControlSize, IconSize, Opacity, Radius, Surface, TextSize, colors};
-use crate::ui::rich_text::{Highlighted, OnQuote, Quoting, Sent};
+use crate::ui::rich_text::{Highlighted, OnHighlight, OnQuote, Quoting, Sent};
 use crate::ui::skill_chip::{Kind, Lead};
 use crate::ui::{ActionButton, GatewayMark, Highlight, edges, icons};
 
@@ -150,9 +150,9 @@ impl RowContext {
         self.meta_row.as_deref() == Some(row_id)
     }
 
-    /// Whether the replies can be quoted and answered in the draft: not in a side chat's or an agent's.
-    fn quotes_replies(&self) -> bool {
-        !self.agent && self.side_chat.is_none()
+    /// The composer whose draft the replies can be quoted and answered in: none in an agent's.
+    fn quotes_in(&self) -> Option<ComposerScope> {
+        (!self.agent).then(|| self.side_chat.clone().map_or(ComposerScope::Main, ComposerScope::SideChat))
     }
 
     /// The thread, where its replies offer to fork it after them.
@@ -825,22 +825,24 @@ pub fn code_box(
 /// Quoting the words selected of the message or the reply the row shows, starting a side chat with
 /// them and highlighting them, where the transcript quotes.
 fn quoting(model: &RowModel, ctx: &RowContext, cx: &App) -> Option<Quoting> {
-    ctx.quotes_replies().then(|| {
+    ctx.quotes_in().map(|scope| {
         let (store, item_id) = (ctx.store.clone(), model.row.item.clone());
-        let side_chat = ctx.store.read(cx).starts_side_chats().then(|| {
+        let main = scope == ComposerScope::Main;
+        let side_chat = (main && ctx.store.read(cx).starts_side_chats()).then(|| {
             let (store, item_id) = (store.clone(), item_id.clone());
             Rc::new(move |words: String, cx: &mut App| {
                 store.update(cx, |store, cx| store.side_chat_quoting(words, &item_id, cx))
             }) as OnQuote
         });
-        let highlight = {
+        let highlight = main.then(|| {
             let (store, item_id, row_id) = (store.clone(), item_id.clone(), model.row.id.clone());
             Rc::new(move |change: HighlightChange, cx: &mut App| {
                 store.update(cx, |store, cx| store.highlight(change, &row_id, &item_id, cx))
-            })
-        };
-        let quote =
-            Rc::new(move |words: String, cx: &mut App| store.update(cx, |store, cx| store.quote(words, &item_id, cx)));
+            }) as OnHighlight
+        });
+        let quote = Rc::new(move |words: String, cx: &mut App| {
+            store.update(cx, |store, cx| store.quote(words, &item_id, scope.clone(), cx))
+        });
         Quoting { quote, side_chat, highlight }
     })
 }
@@ -3115,14 +3117,13 @@ fn turn_end_row(
     div().h(px(TURN_END_HEIGHT)).child(message_meta(&model.row.id, stamp, false, buttons, ctx, cx)).into_any_element()
 }
 
-/// The button that answers the message the row shows, or the reply of the turn it ends, in the
-/// thread's own transcript.
+/// The button that answers the message the row shows, or the reply of the turn it ends.
 fn reply_button(model: &RowModel, ctx: &RowContext) -> Option<ActionButton> {
-    ctx.quotes_replies().then(|| {
+    ctx.quotes_in().map(|scope| {
         let (store, row_id) = (ctx.store.clone(), model.row.id.clone());
         ActionButton::icon(SharedString::from(format!("reply-{row_id}")), "reply", "Reply")
             .surface(Surface::Background)
-            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.reply_to(&row_id, cx)))
+            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.reply_to(&row_id, scope.clone(), cx)))
     })
 }
 

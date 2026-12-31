@@ -82,9 +82,12 @@ struct TranscriptRepresentable {
         view.onOpenThreadLink = { link in store.openLinked(link) }
         view.onOpenPage = { slug, botID in store.openPage(slug, ofChat: model.threadID, botID: botID) }
         view.onOpenQuoteLink = { quote in store.openQuote(quote) }
+        if ofThread || sideChat != nil {
+            let scope = sideChat.map(ComposerScope.sideChat) ?? .main
+            view.onQuote = { words, rowID in store.quote(words, ofRow: rowID, in: scope) }
+            view.onReply = { rowID in store.reply(to: rowID, in: scope) }
+        }
         if ofThread {
-            view.onQuote = { words, rowID in store.quote(words, ofRow: rowID) }
-            view.onReply = { rowID in store.reply(to: rowID) }
             view.onSideChat = { words, rowID in store.sideChat(quoting: words, ofRow: rowID) }
             view.startsSideChats = { store.startsSideChats }
             view.onHighlight = { change, rowID in store.highlight(change, ofRow: rowID) }

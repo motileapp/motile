@@ -175,17 +175,18 @@ impl Store {
         media: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id) {
-            return;
-        }
-        let lights = self.transcript.update(cx, |transcript, cx| {
+        let shown = [&self.transcript, &self.side_transcript]
+            .into_iter()
+            .find(|shown| shown.read(cx).thread_id.as_deref() == Some(&thread_id));
+        let Some(shown) = shown.cloned() else { return };
+        let lights = shown.update(cx, |transcript, cx| {
             cx.notify();
             transcript.reveal(row_id, range, lit, media)
         });
         if lit != Some(Lit::Range) {
             return;
         }
-        let transcript = self.transcript.downgrade();
+        let transcript = shown.downgrade();
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(LIT_FOR).await;
             let _ = transcript.update(cx, |transcript, cx| {

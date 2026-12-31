@@ -452,7 +452,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                 }
             }
             if (!chat) {
-                val reply = if (actions.ofThread && !pending) ({ actions.reply(row.id) }) else null
+                val reply = if (actions.quotes && !pending) ({ actions.reply(row.id) }) else null
                 MessageMeta(Time.stamp(user.at), trailing = true, help = "Copy message", Modifier.padding(top = 4.dp, bottom = 25.dp), reply = reply) {
                     Platform.copy(user.text.text)
                 }
@@ -716,7 +716,7 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
 private fun MessageSelection(modifier: Modifier = Modifier, quotes: String? = null, content: @Composable () -> Unit) =
     QuotableSelection(quotes, "\n\n", modifier, content)
 
-/** Text to select, whose pieces copy joined by `separator`, with what can be done to words of the row's message where it is given and its thread open. */
+/** Text to select, whose pieces copy joined by `separator`, with what can be done to words of the row's message where it is given and can be quoted. */
 @Composable
 private fun QuotableSelection(rowID: String?, separator: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val actions = LocalTranscript.current
@@ -724,7 +724,7 @@ private fun QuotableSelection(rowID: String?, separator: String, modifier: Modif
     val selection = rememberSelectionState()
     val place = remember { SelectionPlace() }
     val copies = modifier.copiesWritten(selection, separator)
-    val row = rowID.takeIf { actions.ofThread } ?: return QuoteFirst(place) { SelectionContainer(selection, copies, content) }
+    val row = rowID.takeIf { actions.quotes } ?: return QuoteFirst(place) { SelectionContainer(selection, copies, content) }
     val acts = copies.appendTextContextMenuComponents {
         for (act in WordsAct.of(selection.selectedTexts, separator, row, actions, start = { texts?.start(place.bounds) ?: 0 })) {
             item(act.key, act.title) {
@@ -734,6 +734,7 @@ private fun QuotableSelection(rowID: String?, separator: String, modifier: Modif
             }
         }
     }
+    if (!actions.ofThread) return QuoteFirst(place) { SelectionContainer(selection, acts, content) }
     QuoteFirst(place) {
         HighlightMenuArea(menu = { id -> WordsAct.of(texts?.highlighted(id).orEmpty(), separator, row, actions, start = { 0 }) }) {
             SelectionContainer(selection, acts, content)
@@ -756,6 +757,7 @@ private class WordsAct(val key: Any, val title: String, val symbol: Symbol, val 
             val quote = WordsAct(QuoteFirstMenu.key, "Quote", Symbol.Quote) { actions.quote(words, rowID) }
             val sideChat = WordsAct(QuoteFirstMenu.sideChatKey, "Side Chat", Symbol.MessagesSquare) { actions.sideChat(words, rowID) }
                 .takeIf { actions.startsSideChats }
+            if (!actions.ofThread) return listOf(quote)
             return when (change) {
                 is HighlightChange.Add -> listOfNotNull(
                     quote, sideChat, WordsAct(QuoteFirstMenu.highlightKey, change.title, change.symbol) { actions.highlight(words, start(), rowID) },
@@ -1434,11 +1436,11 @@ object ChangesRow {
     val entryHeight = ControlSize.Regular.height
 }
 
-/** Closes a turn: a way to copy the reply, in the open thread one to answer it, one to fork the thread after it, and when it ended. */
+/** Closes a turn: a way to copy the reply, one to answer it where it can be, one to fork the thread after it, and when it ended. */
 @Composable
 private fun TurnEndRow(row: RowModel, end: TurnEndContent) {
     val actions = LocalTranscript.current
-    val reply = if (actions.ofThread) ({ actions.reply(row.id) }) else null
+    val reply = if (actions.quotes) ({ actions.reply(row.id) }) else null
     val fork = if (actions.forks) ({ actions.fork(row.itemID) }) else null
     MessageMeta(end.stamp, trailing = false, help = "Copy reply", Modifier.padding(bottom = MessageMeta.roomBelow), reply = reply, fork = fork) { actions.copyReply(row.id) }
 }

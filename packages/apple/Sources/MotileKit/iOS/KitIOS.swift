@@ -1111,7 +1111,7 @@ final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognize
         scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(scrollView)
         scrollView.addSubview(document)
-        // A tap on the transcript puts the keyboard away at once, whatever else the tap does.
+        // A tap on the transcript puts the keyboard away, whatever else the tap does.
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.cancelsTouchesInView = false
         tap.delegate = self
@@ -1135,10 +1135,11 @@ final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognize
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
         var view = scrollView.hitTest(tap.location(in: scrollView), with: nil)
         while let current = view, current !== scrollView {
+            if current is KeepsKeyboard { return }
             if let text = current as? UITextView, !text.isEditable, text.isFirstResponder { return }
             view = current.superview
         }
-        Platform.endEditing()
+        Platform.endEditingAfterTap()
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
