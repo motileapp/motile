@@ -258,46 +258,55 @@ struct ThreadPane: View {
                     .padding(.top, 8)
                 }
             } else {
-                headline
-                ComposerView()
-                    .padding(.horizontal, Theme.composerPadding)
+                Group {
+                    headline
+                    ComposerView()
+                }
+                .padding(.horizontal, Theme.composerPadding)
             }
         }
     }
 
+    /// On one line where it fits, with the project under the words otherwise.
     private var headline: some View {
-        let selected = store.project(store.selectedDraft?.projectID)
-        let headline = Project.headline(selected)
-        return HStack(spacing: Self.headlineWordSpace) {
-            Text(headline.lead)
-                .foregroundStyle(Color.themeForeground)
-            Button {
-                store.openPanel(.draftProject)
-            } label: {
-                HStack(spacing: 8) {
-                    ProjectIcon(project: selected, size: Self.headlineIcon)
-                    Text(headline.name)
-                    Image(.chevronDown, size: .md)
-                        .foregroundStyle(Color.themeMutedStrongerForeground)
-                }
-                .padding(.leading, 9)
-                .padding(.trailing, 11)
-                .padding(.vertical, 3)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .hoverHighlight(radius: Radius.lg)
-            .overlay {
-                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous).stroke(Color.themeBorder, lineWidth: 1)
-            }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Self.headlineWordSpace) { headlineParts }
+            VStack(spacing: Self.headlineLineSpace) { headlineParts }
         }
         .font(.ui(Self.headlineSize))
+        .lineLimit(1)
+    }
+
+    @ViewBuilder private var headlineParts: some View {
+        let selected = store.project(store.selectedDraft?.projectID)
+        let headline = Project.headline(selected)
+        Text(headline.lead)
+            .foregroundStyle(Color.themeForeground)
+        Button {
+            store.openPanel(.draftProject)
+        } label: {
+            HStack(spacing: 8) {
+                ProjectIcon(project: selected, size: Self.headlineIcon)
+                Text(headline.name)
+                Image(.chevronDown, size: .md)
+                    .foregroundStyle(Color.themeMutedStrongerForeground)
+            }
+            .padding(.leading, 9)
+            .padding(.trailing, 11)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverHighlight(radius: Radius.lg)
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous).stroke(Color.themeBorder, lineWidth: 1)
+        }
     }
 
     private static let headlineSize = TextSize.xxl
     private static let headlineIcon = IconSize(text: headlineSize)
     private static let headlineWordSpace = (" " as NSString).size(withAttributes: [.font: NSFont.ui(headlineSize)]).width
+    private static let headlineLineSpace: CGFloat = 6
 }
 
 /// Opens a menu on a right click, or a click with control held, and leaves every other click to
