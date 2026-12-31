@@ -110,7 +110,7 @@ pub fn sections(plan: &Plan, items: &[Item], found: &[Found], chats: &[Chat]) ->
         .filter_map(|sighting| Some(found_row(chat(sighting)?, sighting, plan.look_in, &searches)))
         .collect();
     let title = match plan.look_in {
-        LookIn::App | LookIn::Threads => "Chats and Threads",
+        LookIn::App | LookIn::Threads => "Threads and Bots",
         LookIn::Messages => "Messages",
         LookIn::Quotes => "Quotes",
         LookIn::Highlights => "Highlights",

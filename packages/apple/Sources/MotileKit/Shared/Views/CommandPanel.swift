@@ -987,7 +987,7 @@ struct CommandPanel: View {
 
     /// What the page offers before the core has ranked it: its commands, or every chat.
     private func unranked(_ page: PanelPage) -> [PanelSection] {
-        guard page == .commands else { return [PanelSection(title: "Chats and Threads", items: botItems + groupItems + threadItems)] }
+        guard page == .commands else { return [PanelSection(title: "Threads and Bots", items: botItems + groupItems + threadItems)] }
         let offered = offered(page).filter { $0.offer.kind == .command }
         var sections: [PanelSection] = []
         for entry in offered {
