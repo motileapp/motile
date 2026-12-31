@@ -36,8 +36,13 @@ class SideChats {
     fun start() {
         val parent = store.selectedThread ?: return
         if (!store.canHaveSideChats(parent)) return
-        open(UUID.randomUUID().toString())
+        open(unsent())
     }
+
+    /** The side chat left with something written in it, or else an empty one. */
+    private fun unsent(): String = store.rightPanel.takeUnsentSideChat(::isUnsent) ?: UUID.randomUUID().toString()
+
+    private fun isUnsent(id: String): Boolean = store.anyThread(id) == null && store.holdsMessage(id)
 
     /** Shows the side chat's tab in the open thread's panel, with its composer ready to write in. */
     fun open(id: String) {
@@ -45,15 +50,16 @@ class SideChats {
         store.rightPanel.open(PanelTab.SideChat(id))
     }
 
-    /** Shows a new side chat, over the list of the others, in the side chat's tab. */
+    /** Shows the side chat that waits for its first message, over the list of the others, in the side chat's tab. */
     fun showAll(from: String) {
-        val id = UUID.randomUUID().toString()
+        val id = unsent()
         focus(id)
         store.rightPanel.replace(PanelTab.SideChat(from), PanelTab.SideChat(id))
     }
 
     /** Shows an earlier side chat in the tab of the one that waits for its first message. */
     fun switch(from: String, to: String) {
+        if (isUnsent(from)) store.rightPanel.keepUnsentSideChat(from)
         focus(to)
         store.rightPanel.replace(PanelTab.SideChat(from), PanelTab.SideChat(to))
     }

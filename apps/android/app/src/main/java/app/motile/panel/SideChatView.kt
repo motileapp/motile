@@ -6,11 +6,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,7 +36,7 @@ import app.motile.core.ComposerScope
 import app.motile.core.LocalComposerScope
 import app.motile.core.ThreadInfo
 import app.motile.core.Time
-import app.motile.layout.keyboardPadding
+import app.motile.layout.keyboard
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.sidebar.lineHeight
@@ -39,6 +45,7 @@ import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.theme.iconSize
 import app.motile.transcript.TranscriptView
+import app.motile.transcript.fadesBehindComposer
 import app.motile.ui.ActionButton
 import app.motile.ui.ButtonVariant
 import app.motile.ui.HighlightButton
@@ -60,20 +67,23 @@ fun SideChatSurface(id: String) {
         sideChats.show(id)
         onDispose { sideChats.hide(id) }
     }
+    val below = WindowInsets.keyboard.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
     val previous = if (thread == null && sideChats.transcript.pending.isEmpty()) store.sideChatsOf(parent.id) else emptyList()
     Column(Modifier.fillMaxSize()) {
         SideChatBar(id, parent, thread)
         ComposerOver(
             composer = {
                 CompositionLocalProvider(LocalComposerScope provides ComposerScope.SideChat(id)) {
+                    // The composer's height counts the keyboard or the navigation bar under it, so what is behind leaves room for both.
                     ComposerView(
                         Modifier
                             .fillMaxWidth()
+                            .windowInsetsPadding(below)
                             .padding(start = Theme.panelComposerPadding, end = Theme.panelComposerPadding, top = TranscriptView.overlayGap, bottom = Theme.panelComposerPadding),
                     )
                 }
             },
-            Modifier.weight(1f).fillMaxWidth().keyboardPadding(),
+            Modifier.weight(1f).fillMaxWidth(),
         ) { composerHeight ->
             val bottom = composerHeight + TranscriptView.composerGap - TranscriptView.overlayGap
             if (previous.isEmpty()) {
@@ -119,7 +129,7 @@ private val sideChatRowHeight = lineHeight - panelRowMargin.calculateTopPadding(
 @Composable
 private fun PreviousSideChats(sideChats: List<ThreadInfo>, draft: String, bottom: Dp) {
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().fadesBehindComposer(TranscriptView.bottomFade(bottom)),
         contentPadding = PaddingValues(
             start = 8.dp, end = 8.dp,
             top = 8.dp - panelRowMargin.calculateTopPadding(),

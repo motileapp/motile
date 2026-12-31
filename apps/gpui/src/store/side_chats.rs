@@ -88,12 +88,22 @@ impl Store {
         side_chats
     }
 
-    /// Opens an empty side chat of the open thread in the right panel.
+    /// Opens a side chat of the open thread that waits for its first message in the right panel.
     pub fn start_side_chat(&mut self, cx: &mut Context<Self>) {
         if !self.starts_side_chats() {
             return;
         }
-        self.open_side_chat(uuid::Uuid::new_v4().to_string(), cx);
+        let thread_id = self.side_chat_to_write();
+        self.open_side_chat(thread_id, cx);
+    }
+
+    /// The side chat left with something written in it, or else an empty one.
+    fn side_chat_to_write(&mut self) -> String {
+        self.take_unsent_side_chat().unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+    }
+
+    pub(crate) fn is_unsent_side_chat(&self, thread_id: &str) -> bool {
+        !self.threads.contains_key(thread_id) && self.holds_message(thread_id)
     }
 
     /// Shows the side chat as a tab of the right panel, its composer taking the keys.
@@ -424,13 +434,22 @@ impl Store {
         self.open_started_thread(thread_id, cx);
     }
 
-    /// Shows a new side chat, over the list of the others, in the side chat's tab.
+    /// Shows the side chat that waits for its first message, over the list of the others, in the
+    /// side chat's tab.
     pub fn show_side_chats(&mut self, thread_id: &str, cx: &mut Context<Self>) {
-        self.switch_side_chat(thread_id, uuid::Uuid::new_v4().to_string(), cx);
+        let unsent = self.side_chat_to_write();
+        self.replace_side_chat(thread_id, unsent, cx);
     }
 
-    /// Shows another side chat in the tab of this one.
+    /// Shows an earlier side chat in the tab of the one that waits for its first message.
     pub fn switch_side_chat(&mut self, from: &str, to: String, cx: &mut Context<Self>) {
+        if self.is_unsent_side_chat(from) {
+            self.keep_unsent_side_chat(from);
+        }
+        self.replace_side_chat(from, to, cx);
+    }
+
+    fn replace_side_chat(&mut self, from: &str, to: String, cx: &mut Context<Self>) {
         self.replace_tab(&PanelTab::SideChat(from.to_string()), PanelTab::SideChat(to));
         self.follow_side_chat(cx);
         if let Some(side_chat) = self.side_chat.as_mut() {
@@ -438,11 +457,14 @@ impl Store {
         }
     }
 
-    /// A side chat that never started is dropped with its tab.
+    /// A side chat that never started is dropped with its tab, unless it is kept to go back to.
     pub(crate) fn drop_side_chat_draft(&mut self, tab: &PanelTab) {
         let Some(thread_id) = tab.side_chat().filter(|thread_id| !self.threads.contains_key(*thread_id)) else {
             return;
         };
+        if self.panel_tabs().unsent_side_chats.iter().any(|kept| kept == thread_id) {
+            return;
+        }
         let thread_id = thread_id.to_string();
         self.set_text(String::new(), &thread_id);
         self.attachments_by_key.remove(&thread_id);

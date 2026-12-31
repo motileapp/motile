@@ -3,7 +3,7 @@
 use core::prelude::v1::test;
 
 use gpui_kit::gpui::{AppContext as _, Entity, TestAppContext};
-use motile_core::api::{Event, Section, ThreadView};
+use motile_core::api::{Event, ProjectView, Section, ThreadView};
 use motile_core::outbox::Outgoing;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -111,6 +111,17 @@ fn threads() -> Event {
     Event::Threads { server_id: "studio".into(), threads: vec![thread("one"), thread("two")] }
 }
 
+fn projects() -> Event {
+    let project = ProjectView {
+        project: read(json!({ "id": "api", "path": "/api", "name": "api", "branch": null, "created_at": 1.0 })),
+        key: "api".into(),
+        icon_path: None,
+        git_control: None,
+        worktree_controls: Default::default(),
+    };
+    Event::Projects { server_id: "studio".into(), projects: vec![project] }
+}
+
 fn message(thread_id: &str, starts: bool) -> Outgoing {
     let new_thread = json!({ "id": thread_id, "project_id": "api", "agent": "claude", "model": null, "effort": null,
         "access": "full" });
@@ -159,6 +170,30 @@ fn a_side_chat_says_what_another_window_wrote_in_it() {
         store.set_draft(&side, "beside it".into());
     });
     first.update(&mut app.cx, |store, _| assert_eq!(store.draft(&side), "beside it"));
+}
+
+#[test]
+fn going_back_from_an_earlier_side_chat_shows_the_one_being_written() {
+    let mut app = App::launch();
+    let window = app.window(true, None);
+    app.apply(&window, projects());
+    app.open(&window, "one");
+    window.update(&mut app.cx, |store, cx| {
+        let shown = |store: &Store| store.panel_tabs().active.unwrap().side_chat().unwrap().to_string();
+        store.open_side_chat("written".into(), cx);
+        store.set_text("Are we using".into(), "written");
+        store.switch_side_chat("written", "two".into(), cx);
+        assert_eq!(shown(store), "two");
+        store.show_side_chats("two", cx);
+        assert_eq!(shown(store), "written");
+        assert_eq!(store.text("written"), "Are we using");
+
+        // One with nothing in it isn't kept.
+        store.set_text(String::new(), "written");
+        store.switch_side_chat("written", "two".into(), cx);
+        store.show_side_chats("two", cx);
+        assert_ne!(shown(store), "written");
+    });
 }
 
 #[test]

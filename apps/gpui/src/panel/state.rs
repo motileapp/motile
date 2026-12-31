@@ -258,6 +258,10 @@ pub struct PanelTabs {
     pub visited_agent: Option<String>,
     /// In a chat, the file or the change shown in its Files tab, or a group's Members tab.
     pub detail: Option<PanelDetail>,
+    /// The side chats with something written and not sent yet that others took the tabs of, the
+    /// last one left last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsent_side_chats: Vec<String>,
 }
 
 impl PanelTabs {
@@ -884,7 +888,8 @@ impl Store {
         if !tabs.tabs.contains(&PanelTab::Agents) {
             tabs.visited_agent = None;
         }
-        let untouched = tabs.is_blank() && tabs.scope.is_none() && tabs.maximized.is_none();
+        let untouched =
+            tabs.is_blank() && tabs.scope.is_none() && tabs.maximized.is_none() && tabs.unsent_side_chats.is_empty();
         if untouched {
             self.right_panel.tabs_by_key.remove(&key);
         } else {
@@ -1155,6 +1160,27 @@ impl Store {
         });
         self.right_panel.contents.remove(old);
         self.drop_side_chat_draft(old);
+    }
+
+    /// Keeps a side chat that isn't sent yet, for `take_unsent_side_chat` to go back to.
+    pub(crate) fn keep_unsent_side_chat(&mut self, thread_id: &str) {
+        self.change_tabs(|tabs| {
+            tabs.unsent_side_chats.retain(|kept| kept != thread_id);
+            tabs.unsent_side_chats.push(thread_id.to_string());
+        });
+    }
+
+    /// Gives the side chat left last among those that still aren't sent, and forgets the others
+    /// that were.
+    pub(crate) fn take_unsent_side_chat(&mut self) -> Option<String> {
+        let mut kept = self.panel_tabs().unsent_side_chats;
+        if kept.is_empty() {
+            return None;
+        }
+        kept.retain(|thread_id| self.is_unsent_side_chat(thread_id));
+        let last = kept.pop();
+        self.change_tabs(|tabs| tabs.unsent_side_chats = kept);
+        last
     }
 
     pub fn close_other_tabs(&mut self, tab: &PanelTab) {

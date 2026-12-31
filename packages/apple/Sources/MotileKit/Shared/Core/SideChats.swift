@@ -47,10 +47,19 @@ extension AppStore {
         text.range(of: #"^\s*[/$](side|btw)(\s|$)"#, options: .regularExpression) != nil
     }
 
-    /// Opens an empty side chat of the open thread in the right panel.
+    /// Opens a side chat of the open thread that waits for its first message in the right panel.
     func startSideChat() {
         guard startsSideChats else { return }
-        openSideChat(UUID().uuidString.lowercased())
+        openSideChat(unsentSideChat())
+    }
+
+    /// The side chat left with something written in it, or else an empty one.
+    private func unsentSideChat() -> String {
+        rightPanel.takeUnsentSideChat(isUnsentSideChat) ?? UUID().uuidString.lowercased()
+    }
+
+    private func isUnsentSideChat(_ threadID: String) -> Bool {
+        anyThread(threadID) == nil && holdsMessage(threadID)
     }
 
     /// Shows the side chat as a tab of the right panel, its composer taking the keys.
@@ -194,15 +203,16 @@ extension AppStore {
         openStartedThread(threadID)
     }
 
-    /// Shows a new side chat, over the list of the others, in the side chat's tab.
+    /// Shows the side chat that waits for its first message, over the list of the others, in the side chat's tab.
     func showSideChats(from threadID: String) {
-        let draftID = UUID().uuidString.lowercased()
+        let draftID = unsentSideChat()
         rightPanel.replace(.sideChat(threadID), with: .sideChat(draftID))
         focusSideChat(draftID)
     }
 
     /// Shows an earlier side chat in the tab of the one that waits for its first message.
     func switchSideChat(from draftID: String, to threadID: String) {
+        if isUnsentSideChat(draftID) { rightPanel.keepUnsentSideChat(draftID) }
         rightPanel.replace(.sideChat(draftID), with: .sideChat(threadID))
         focusSideChat(threadID)
     }
