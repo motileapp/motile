@@ -1292,11 +1292,8 @@ data class ThreadInfo(
     /** It works, or an agent it started does. */
     val working: Boolean get() = running || (children?.running ?: 0) > 0
 
-    /** How long it has worked, after "Goal" while it works towards one. */
-    fun workedFor(now: Double): String {
-        val elapsed = Time.elapsed(updatedAt, now)
-        return if (goal?.state == ThreadGoal.State.Active) "Goal $elapsed" else elapsed
-    }
+    /** Its goal is neither met nor given up. */
+    val pursuesGoal: Boolean get() = goal?.state == ThreadGoal.State.Active
 
     /** Its agent ended its turn, and the agents it started work on. */
     val waitsOnAgents: Boolean get() = !running && (children?.running ?: 0) > 0
@@ -1523,6 +1520,8 @@ data class ThreadGoal(
     val detail: String,
     val action: String,
     val actionHelp: String,
+    /** What clearing it does, which the user is asked about first. Null once it ended. */
+    val consequence: String?,
 ) {
     enum class State(val raw: String) { Active("active"), Met("met"), Failed("failed") }
 
@@ -1531,7 +1530,7 @@ data class ThreadGoal(
             val state = State.entries.find { it.raw == json.string("state") } ?: return null
             return ThreadGoal(
                 state, title = json.string("title"), text = json.string("text"), detail = json.string("detail"),
-                action = json.string("action"), actionHelp = json.string("action_help"),
+                action = json.string("action"), actionHelp = json.string("action_help"), consequence = json.optionalString("consequence"),
             )
         }
     }
@@ -1757,6 +1756,9 @@ data class AgentRelease(
 
 /** A stop that asks first, since it ends the agents the thread started. */
 data class StopQuestion(val threadID: String, val question: String)
+
+/** Clearing a goal the agent hasn't reached, which asks first. */
+data class ClearGoalQuestion(val threadID: String, val consequence: String)
 
 /** A program asks to run `command` in its thread's folder. */
 data class UiConfirm(val threadID: String, val rowID: String, val callID: Long, val command: String)

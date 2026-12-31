@@ -1395,6 +1395,14 @@ final class GestureTests: XCTestCase {
         goal.tap()
         XCTAssertTrue(shown(reason))
         app.buttons["Clear"].tap()
+        let question = app.alerts["Clear the Goal?"]
+        XCTAssertTrue(shown(question))
+        question.buttons["Cancel"].tap()
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(goal.exists)
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(shown(question))
+        question.buttons["Clear"].tap()
         XCTAssertTrue(goal.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 10))
     }

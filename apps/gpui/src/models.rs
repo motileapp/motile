@@ -1182,13 +1182,9 @@ impl ThreadInfo {
         self.running || self.children.as_ref().is_some_and(|children| children.running > 0)
     }
 
-    /// How long it has worked, after "Goal" while it works towards one.
-    pub fn worked_for(&self) -> String {
-        let elapsed = elapsed(self.updated_at);
-        match self.goal_shown.as_ref().is_some_and(|goal| goal.state == GoalState::Active) {
-            true => format!("Goal {elapsed}"),
-            false => elapsed,
-        }
+    /// Its goal is neither met nor given up.
+    pub fn pursues_goal(&self) -> bool {
+        self.goal_shown.as_ref().is_some_and(|goal| goal.state == GoalState::Active)
     }
 
     /// Its agent ended its turn, and the agents it started work on.

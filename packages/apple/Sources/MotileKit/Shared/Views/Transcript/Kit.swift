@@ -117,7 +117,16 @@ final class RowButton: FlippedView {
     private let insets: PlatformEdgeInsets
     private let hover: PlatformColor
     private let rest: PlatformColor
+    private var lit = false
     private static let titleHeight = scaled(16)
+
+    /// What it does can't be taken back: lit, its words are red on a wash of red.
+    var danger = false {
+        didSet {
+            guard danger != oldValue else { return }
+            light(lit)
+        }
+    }
 
     /// The room between the words and the highlight's sides, without a border.
     static let padding: CGFloat = 8
@@ -190,8 +199,9 @@ final class RowButton: FlippedView {
     }
 
     private func light(_ lit: Bool) {
-        highlight.fill = lit ? hover : rest
-        title.color = solid ? onFill : lit || bordered ? Theme.foreground : Theme.mutedForeground
+        self.lit = lit
+        highlight.fill = lit ? danger ? Theme.destructiveTint : hover : rest
+        title.color = solid ? onFill : lit && danger ? Theme.destructive : lit || bordered ? Theme.foreground : Theme.mutedForeground
     }
 }
 

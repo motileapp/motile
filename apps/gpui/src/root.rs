@@ -219,6 +219,7 @@ impl Render for Root {
         let first_server = store.account.signed_in && store.servers.is_empty();
         let error = store.error_message.clone();
         let stopping = store.stopping.clone();
+        let clearing_goal = store.clearing_goal.clone();
         let moving = store.moving.clone();
         let ui_confirm = store.ui_confirm.clone();
         let closing_terminal = store.terminals.closing.clone();
@@ -229,6 +230,7 @@ impl Render for Root {
         let explaining_gateway_update = store.gateway.explaining_update.clone();
         let error = crate::ui::modal::presented("error", error, window, cx);
         let stopping = crate::ui::modal::presented("stop", stopping, window, cx);
+        let clearing_goal = crate::ui::modal::presented("clear-goal", clearing_goal, window, cx);
         let moving = crate::ui::modal::presented("move-thread", moving, window, cx);
         let ui_confirm = crate::ui::modal::presented("ui-confirm", ui_confirm, window, cx);
         let closing_terminal = crate::ui::modal::presented("close-terminal", closing_terminal, window, cx);
@@ -417,6 +419,25 @@ impl Render for Root {
                     })
                 };
                 root.child(confirmation("stop", shown, close, cx).leaving(leaving))
+            })
+            .when_some(clearing_goal, |root, (clearing, leaving)| {
+                let (clears, closes) = (self.store.clone(), self.store.clone());
+                let shown = Confirmation::new("Clear the Goal?").message(clearing.consequence).answer(
+                    Answer::new("Clear", move |_, cx| {
+                        clears.update(cx, |store, cx| {
+                            store.clear_goal_now(&clearing.thread_id);
+                            cx.notify();
+                        })
+                    })
+                    .danger(),
+                );
+                let close = move |_: &mut Window, cx: &mut App| {
+                    closes.update(cx, |store, cx| {
+                        store.clearing_goal = None;
+                        cx.notify();
+                    })
+                };
+                root.child(confirmation("clear-goal", shown, close, cx).leaving(leaving))
             })
             .when_some(moving, |root, (moving, leaving)| {
                 let (moves, closes) = (self.store.clone(), self.store.clone());

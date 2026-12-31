@@ -119,6 +119,8 @@ enum class ButtonVariant {
     Waiting,
     /** Nothing until it is pressed: the buttons of bars and rows. */
     Ghost,
+    /** A ghost button for what can't be taken back: red on a wash of red once it is pressed. */
+    DangerGhost,
     /** In the colour of a link. */
     Link,
     /** A link's colour on a wash of it: a choice that is on. */
@@ -193,6 +195,7 @@ data class ControlLook(
                 quiet -> palette.mutedStrongerForeground
                 else -> palette.mutedForeground
             }
+            ButtonVariant.DangerGhost -> if (lit) palette.destructive else palette.mutedForeground
             ButtonVariant.Link, ButtonVariant.Accent -> palette.primary
             ButtonVariant.Overlay -> palette.foreground
             ButtonVariant.Solid -> palette.background
@@ -207,7 +210,7 @@ data class ControlLook(
 
     /** A button filled with a colour of its own lights by that colour at opacity lit. */
     /** Whether it has a colour before the pointer is over it. */
-    val fillsAtRest: Boolean get() = !(variant == ButtonVariant.Ghost && !selected) && variant != ButtonVariant.Link && variant != ButtonVariant.Choice
+    val fillsAtRest: Boolean get() = !(variant == ButtonVariant.Ghost && !selected) && variant != ButtonVariant.DangerGhost && variant != ButtonVariant.Link && variant != ButtonVariant.Choice
 
     fun fill(palette: Palette, dark: Boolean): Color {
         fun filled(color: Color) = if (lit) color.at(Opacity.Lit, dark) else color
@@ -225,6 +228,7 @@ data class ControlLook(
                 else -> Color.Transparent
             }
             ButtonVariant.Choice -> if (lit) ghostLit(palette) else Color.Transparent
+            ButtonVariant.DangerGhost -> if (lit) palette.destructive.at(Opacity.ColorTint, dark) else Color.Transparent
             ButtonVariant.Link -> if (lit) palette.primary.at(Opacity.ColorTint, dark) else Color.Transparent
             ButtonVariant.Accent -> palette.primary.at(if (lit) Opacity.ColorTintStronger else Opacity.ColorTint, dark)
             ButtonVariant.Overlay -> if (lit) palette.overlayButtonAccent else palette.overlayButton

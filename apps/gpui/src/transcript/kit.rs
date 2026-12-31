@@ -27,6 +27,7 @@ pub struct RowButton {
     radius: f32,
     bordered: bool,
     solid: bool,
+    danger: bool,
     fill: Option<(Hsla, Hsla)>,
     hover: Option<Hsla>,
     rest: Option<Hsla>,
@@ -48,6 +49,7 @@ impl RowButton {
             radius: Self::METRICS.radius(),
             bordered: false,
             solid: false,
+            danger: false,
             fill: None,
             hover: None,
             rest: None,
@@ -69,6 +71,12 @@ impl RowButton {
 
     pub fn solid(mut self) -> Self {
         self.solid = true;
+        self
+    }
+
+    /// What it does can't be taken back: lit, its words are red on a wash of red.
+    pub fn danger(mut self, danger: bool) -> Self {
+        self.danger = danger;
         self
     }
 
@@ -118,6 +126,8 @@ impl RenderOnce for RowButton {
         let (fill, text) = if solid {
             let (fill, on_fill) = self.fill.unwrap_or((c.foreground, c.background));
             (Some(if lit { c.at(fill, Opacity::Lit) } else { fill }), on_fill)
+        } else if lit && self.danger {
+            (Some(c.destructive_tint), c.destructive)
         } else if lit {
             let unsaid = if bordered { c.border } else { c.background_secondary };
             (Some(self.hover.unwrap_or(unsaid)), c.foreground)

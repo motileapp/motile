@@ -54,6 +54,7 @@ final class GoalLineView: FlippedView {
         title.attributed = Self.title(goal)
         title.breaks = .byTruncatingTail
         clear.rename(goal.action, tip: goal.actionHelp)
+        clear.danger = goal.state == .active
         detail.content = Self.detail(goal)
         detailHeight = nil
         header.describe("\(goal.title). \(goal.detail)", button: true)

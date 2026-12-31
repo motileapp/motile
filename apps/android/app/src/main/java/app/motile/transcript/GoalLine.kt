@@ -66,7 +66,7 @@ fun GoalLine(goal: ThreadGoal, open: Boolean, inset: Dp, modifier: Modifier = Mo
                     Icon(if (open) Symbol.ChevronDown else Symbol.ChevronRight, IconSize.Xs, Modifier.padding(start = 2.dp), color = palette.mutedStrongerForeground)
                 }
             }
-            RowButton(goal.action, goal.actionHelp, onClick = onClear)
+            RowButton(goal.action, goal.actionHelp, danger = goal.state == ThreadGoal.State.Active, onClick = onClear)
         }
         if (open) {
             val shape = RoundedCornerShape(Radius.md)

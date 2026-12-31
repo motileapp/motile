@@ -19,9 +19,11 @@ pub struct GoalView {
     /// The button that clears it or puts it away.
     pub action: &'static str,
     pub action_help: &'static str,
+    /// What clearing it does, which the user is asked about first. `None` once it ended.
+    pub consequence: Option<&'static str>,
 }
 
-pub fn view(goal: &Goal, named: &Named, running: bool) -> GoalView {
+pub fn view(goal: &Goal, named: &Named, running: bool, monitoring: bool) -> GoalView {
     let whole = with_names(&goal.text, named);
     let reason = goal.reason.as_deref().map(str::trim).filter(|reason| !reason.is_empty());
     let title = match (goal.state, running) {
@@ -30,18 +32,23 @@ pub fn view(goal: &Goal, named: &Named, running: bool) -> GoalView {
         (GoalState::Met, _) => "Goal met",
         (GoalState::Failed, _) => "Goal can't be met",
     };
-    let (action, action_help) = match (goal.is_active(), running) {
+    let (action, action_help) = match (goal.is_active(), running || monitoring) {
         (true, true) => ("Clear", "Clear the goal and stop the agent"),
         (true, false) => ("Clear", "Clear the goal"),
         (false, _) => ("Dismiss", "Put the goal away"),
     };
+    let consequence = goal.is_active().then_some(match (running, monitoring) {
+        (true, _) => "The agent stops what it is doing. What it did so far stays.",
+        (false, true) => "The agent stops monitoring. What it did so far stays.",
+        (false, false) => "The agent no longer works towards it. What it did so far stays.",
+    });
     let detail = match reason {
         Some(reason) => format!("{whole}\n\n{reason}"),
         None => whole.clone(),
     };
     let shown = reason.filter(|_| goal.state == GoalState::Failed).unwrap_or(&whole);
     let text = shown.split_whitespace().collect::<Vec<_>>().join(" ");
-    GoalView { state: goal.state, title, text, detail, action, action_help }
+    GoalView { state: goal.state, title, text, detail, action, action_help, consequence }
 }
 
 /// `text` with its chips as the words they show.
@@ -87,15 +94,20 @@ mod tests {
             state: GoalState::Active,
             reason: None,
         };
-        let shown = view(&goal, &named, true);
+        let shown = view(&goal, &named, true, false);
         assert_eq!((shown.title, shown.text.as_str()), ("Pursuing goal", "é is clear to GPT-6.3-Astra, too"));
         assert_eq!((shown.action, shown.action_help), ("Clear", "Clear the goal and stop the agent"));
-        let shown = view(&goal, &named, false);
+        assert_eq!(shown.consequence, Some("The agent stops what it is doing. What it did so far stays."));
+        let shown = view(&goal, &named, false, true);
+        assert_eq!(shown.action_help, "Clear the goal and stop the agent");
+        assert_eq!(shown.consequence, Some("The agent stops monitoring. What it did so far stays."));
+        let shown = view(&goal, &named, false, false);
         assert_eq!((shown.title, shown.action_help), ("Goal set", "Clear the goal"));
+        assert_eq!(shown.consequence, Some("The agent no longer works towards it. What it did so far stays."));
 
         goal = Goal { state: GoalState::Failed, reason: Some("It never will be.".into()), ..goal };
-        let shown = view(&goal, &named, false);
-        assert_eq!((shown.title, shown.action), ("Goal can't be met", "Dismiss"));
+        let shown = view(&goal, &named, false, false);
+        assert_eq!((shown.title, shown.action, shown.consequence), ("Goal can't be met", "Dismiss", None));
         assert_eq!(shown.text, "It never will be.");
         assert_eq!(shown.detail, "é is clear to\nGPT-6.3-Astra, too\n\nIt never will be.");
     }

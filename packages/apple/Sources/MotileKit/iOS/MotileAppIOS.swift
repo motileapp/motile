@@ -407,6 +407,7 @@ struct RootView: View {
         }
         .asking(Binding { store.programConfirm } set: { if $0 == nil { store.closeProgramConfirm() } }) { $0.confirmation(store) }
         .asking(Binding { store.stopping } set: { store.stopping = $0 }) { $0.confirmation(store) }
+        .asking(Binding { store.clearingGoal } set: { store.clearingGoal = $0 }) { $0.confirmation(store) }
         .asking(Binding { store.deletingBot } set: { store.deletingBot = $0 }) { $0.deletion(store) }
         .asking(Binding { store.deletingGroup } set: { store.deletingGroup = $0 }) { $0.deletion(store) }
     }

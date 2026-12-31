@@ -331,6 +331,12 @@ fun Root(store: AppStore) {
                 listOf(Answer("Stop", ButtonVariant.Danger) { store.stopNow(stopping.threadID) }),
             )
         }
+        Asking(store.clearingGoal, onDismiss = { store.clearingGoal = null }) { clearing ->
+            Confirmation(
+                "Clear the Goal?", clearing.consequence,
+                listOf(Answer("Clear", ButtonVariant.Danger) { store.clearGoalNow(clearing.threadID) }),
+            )
+        }
     }
 }
 

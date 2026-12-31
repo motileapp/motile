@@ -18,8 +18,8 @@ use super::git::Toast;
 use super::sidebar::UNDO_FOR;
 use super::thread_lists::following;
 use super::{
-    ComposerScope, Continuation, PanelPage, Reply, Selection, SendingDraft, StopQuestion, Store, ThreadDraft, UndoKind,
-    UndoNotice, shown_files,
+    ClearGoalQuestion, ComposerScope, Continuation, PanelPage, Reply, Selection, SendingDraft, StopQuestion, Store,
+    ThreadDraft, UndoKind, UndoNotice, shown_files,
 };
 use crate::models::*;
 use crate::panel::state::PanelTab;
@@ -1231,8 +1231,15 @@ impl Store {
         }
     }
 
-    /// Clears the thread's goal, which stops its agent while it works towards it, or puts away one that ended.
+    /// Clears the thread's goal, asking first, or puts away one that ended.
     pub fn clear_goal(&mut self, thread_id: &str) {
+        let goal = self.threads.get(thread_id).and_then(|thread| thread.goal_shown.as_ref());
+        let Some(consequence) = goal.and_then(|goal| goal.consequence) else { return self.clear_goal_now(thread_id) };
+        self.clearing_goal = Some(ClearGoalQuestion { thread_id: thread_id.to_string(), consequence });
+    }
+
+    /// Stops the agent too, while it works towards the goal.
+    pub fn clear_goal_now(&mut self, thread_id: &str) {
         let Some(thread) = self.threads.get(thread_id).cloned() else { return };
         let change = ThreadChange { clear_goal: true, ..Default::default() };
         self.update_thread(&thread, change, |thread| {

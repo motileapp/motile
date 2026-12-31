@@ -672,6 +672,8 @@ final class AppStore {
     var errorMessage: String?
     /// The stop that waits for the user to say it may end the agents a thread started.
     var stopping: StopQuestion?
+    /// The goal that waits for the user to say it may be cleared.
+    var clearingGoal: ClearGoalQuestion?
     /// What the user is asked before the thread is deleted, with what it takes with it. A long one
     /// asks for words to be typed.
     func deletion(_ thread: ThreadInfo) -> Confirmation {
@@ -1995,8 +1997,15 @@ final class AppStore {
         }
     }
 
-    /// Clears the thread's goal, which stops its agent while it works towards it, or puts away one that ended.
+    /// Clears the thread's goal, asking first, or puts away one that ended.
     func clearGoal(of thread: ThreadInfo) {
+        guard let consequence = thread.goal?.consequence else { return clearGoalNow(threadID: thread.id) }
+        clearingGoal = ClearGoalQuestion(threadID: thread.id, consequence: consequence)
+    }
+
+    /// Stops the agent too, while it works towards the goal.
+    func clearGoalNow(threadID: String) {
+        guard let thread = anyThread(threadID) else { return }
         update(thread, ["clear_goal": true]) { $0.goal = nil }
     }
 

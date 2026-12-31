@@ -613,6 +613,9 @@ class AppStore(private val context: Context) {
     /** The stop that waits for the user to say it may end the agents a thread started. */
     var stopping by mutableStateOf<StopQuestion?>(null)
 
+    /** The goal that waits for the user to say it may be cleared. */
+    var clearingGoal by mutableStateOf<ClearGoalQuestion?>(null)
+
     /** The command a program asks to run, which waits for the user to allow it. */
     var uiConfirm by mutableStateOf<UiConfirm?>(null)
 
@@ -3642,7 +3645,16 @@ class AppStore(private val context: Context) {
     }
 
     /** Clears the thread's goal, which stops its agent while it works towards it, or puts away one that ended. */
-    fun clearGoal(thread: ThreadInfo) = update(thread, mapOf("clear_goal" to true)) { it.copy(goal = null) }
+    fun clearGoal(thread: ThreadInfo) {
+        val consequence = thread.goal?.consequence ?: return clearGoalNow(thread.id)
+        clearingGoal = ClearGoalQuestion(thread.id, consequence)
+    }
+
+    /** Stops the agent too, while it works towards the goal. */
+    fun clearGoalNow(threadID: String) {
+        val thread = anyThread(threadID) ?: return
+        update(thread, mapOf("clear_goal" to true)) { it.copy(goal = null) }
+    }
 
     /** Takes back the move that waits for the thread's turn to end. */
     fun keepHere(thread: ThreadInfo) = update(thread, mapOf("keep_here" to true)) { it.copy(moving = null) }

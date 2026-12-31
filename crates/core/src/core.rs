@@ -4079,7 +4079,7 @@ impl Core {
     }
 
     fn goal_shown(&self, thread: &Thread) -> Option<GoalView> {
-        thread.goal.as_ref().map(|goal| goals::view(goal, &self.named(), thread.running))
+        thread.goal.as_ref().map(|goal| goals::view(goal, &self.named(), thread.running, thread.monitoring))
     }
 
     /// Keeps what the user picked for the thread's next message, and shows it.
