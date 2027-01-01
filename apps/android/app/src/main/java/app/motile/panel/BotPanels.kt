@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
@@ -110,12 +111,13 @@ import app.motile.ui.HoverHighlight
  * the pointer lights one. A hold lifts a bot's tab to move it, and every bot takes the order.
  */
 @Composable
-fun ChatTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
+fun ChatTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier, edge: Dp = PanelTabStrip.edge) {
+    val inset = edge - PanelTabChip.margin
     val strip = rememberLazyListState()
     val reorder = rememberReorder(strip)
     ReorderScrolling(reorder, strip)
     SubcomposeLayout(modifier.fillMaxHeight()) { constraints ->
-        val room = constraints.maxWidth - ChatTab.inset.roundToPx() * 2
+        val room = constraints.maxWidth - inset.roundToPx() * 2
         fun ideals(stacked: Boolean) = subcompose(stacked) {
             for (tab in tabs.tabs) ChatTab(tab, tab == tabs.active, stacked, Modifier)
         }.map { it.maxIntrinsicWidth(constraints.maxHeight) }
@@ -126,7 +128,7 @@ fun ChatTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
             stacked.sum() <= room -> ChatTabFit(stacked = true, widths = sharing(tabs.tabs, stacked, room))
             else -> ChatTabFit(stacked = true, widths = null)
         }
-        val placeable = subcompose(STRIP) { ChatTabRow(tabs, fit, strip, reorder) }.first().measure(constraints.copy(minWidth = 0))
+        val placeable = subcompose(STRIP) { ChatTabRow(tabs, fit, strip, reorder, inset) }.first().measure(constraints.copy(minWidth = 0))
         layout(constraints.constrainWidth(placeable.width), placeable.height) { placeable.place(0, 0) }
     }
 }
@@ -152,7 +154,7 @@ private fun sharing(tabs: List<PanelTab>, ideals: List<Int>, width: Int): Map<Pa
 
 /** The tabs in a row, which scrolls so that the open one is in the middle where they don't share the strip. */
 @Composable
-private fun ChatTabRow(tabs: PanelTabs, fit: ChatTabFit, strip: LazyListState, reorder: Reorder) {
+private fun ChatTabRow(tabs: PanelTabs, fit: ChatTabFit, strip: LazyListState, reorder: Reorder, inset: Dp) {
     val store = LocalStore.current
     val moves = store.selectedGroup == null && tabs.tabs.size > 1
     val scrolls = fit.widths == null
@@ -165,7 +167,7 @@ private fun ChatTabRow(tabs: PanelTabs, fit: ChatTabFit, strip: LazyListState, r
             if (scrolls) Modifier.fadesHiddenSides(strip, ChatTab.fade, overhang = PanelLine.thickness, ramp = ChatTab.fadeRamp) else Modifier,
         ),
         state = strip,
-        contentPadding = PaddingValues(horizontal = ChatTab.inset),
+        contentPadding = PaddingValues(horizontal = inset),
         verticalAlignment = Alignment.CenterVertically,
         userScrollEnabled = scrolls,
     ) {
@@ -250,8 +252,6 @@ private fun ChatTab(
 }
 
 internal object ChatTab {
-    /** How far the tabs keep from the strip's ends. */
-    val inset get() = PanelTabStrip.edge - PanelTabChip.margin
     /** The line under the tab that is open. */
     val underline = 2.dp
     /** How far the scrolling tabs fade out at an end with more behind them. */

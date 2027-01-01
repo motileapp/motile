@@ -78,7 +78,8 @@ fun PanelScreen(beside: Boolean) {
                 GlassButton(Symbol.ChevronLeft, "Back", onClick = { panel.isOpen = false }, modifier = Modifier.padding(start = ThreadBar.padding))
             }
             val strip = Modifier.weight(1f).then(if (tabs.isBlank) Modifier else Modifier.keepsSwipes())
-            if (store.selectedChat) ChatTabStrip(tabs, strip) else PanelTabStrip(tabs, strip)
+            val edge = PanelTabStrip.edgeIn(barHeight)
+            if (store.selectedChat) ChatTabStrip(tabs, strip, edge) else PanelTabStrip(tabs, strip, edge)
             if (beside) PaneButtons()
         }
         PanelLine()
