@@ -500,11 +500,9 @@ struct MainScreen: View {
             .environment(drawer)
             .foregroundStyle(Color.themeForeground)
         } panel: {
-            NavigationStack {
-                PanelScreen()
-            }
-            .environment(store)
-            .foregroundStyle(Color.themeForeground)
+            PanelScreen()
+                .environment(store)
+                .foregroundStyle(Color.themeForeground)
         }
         .ignoresSafeArea()
         .onAppear { store.rightPanel.coversThread = true }

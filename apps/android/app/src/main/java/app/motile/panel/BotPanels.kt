@@ -1,7 +1,6 @@
 package app.motile.panel
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,7 +32,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -159,15 +157,7 @@ private fun ChatTabRow(tabs: PanelTabs, fit: ChatTabFit, strip: LazyListState, r
     val moves = store.selectedGroup == null && tabs.tabs.size > 1
     val scrolls = fit.widths == null
     LaunchedEffect(tabs.active, fit) {
-        if (!scrolls) return@LaunchedEffect
-        val index = tabs.tabs.indexOf(tabs.active)
-        if (index < 0) return@LaunchedEffect
-        withFrameNanos {}
-        val key = tabs.active?.id
-        if (strip.layoutInfo.visibleItemsInfo.none { it.key == key }) strip.scrollToItem(index)
-        val info = strip.layoutInfo
-        val item = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return@LaunchedEffect
-        strip.animateScrollBy(item.offset + item.size / 2f - (info.viewportStartOffset + info.viewportEndOffset) / 2f)
+        if (scrolls) strip.scrollToMiddle(tabs.tabs.indexOf(tabs.active))
     }
     val shown = reorder.arranged(tabs.tabs) { it.id }
     LazyRow(

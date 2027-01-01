@@ -212,7 +212,7 @@ final class GestureTests: XCTestCase {
     }
 
     func testASwipeToTheLeftShowsThePanelAndOneBackHidesItWithoutTheSidebar() {
-        let back = app.navigationBars.buttons["Back"]
+        let back = panelBack
         swipeLeftAcrossTheTitle()
         XCTAssertTrue(shown(back))
         app.swipeRight()
@@ -221,14 +221,14 @@ final class GestureTests: XCTestCase {
         XCTAssertFalse(newThread.exists && newThread.isHittable)
     }
 
-    /// A terminal's keyboard goes away on a tap on the bar above the panel, on the key bar's
+    /// A terminal's keyboard goes away on a tap on the bar beside the panel's tabs, on the key bar's
     /// button and with the back button.
     func testTheTerminalsKeyboardGoesOnATapOnTheBarAboveTheKeyBarsButtonAndBack() {
         app.swipeRight()
         guard let thread = row("Screenshot of the Landing Page") else { return XCTFail("no row") }
         thread.tap()
         app.buttons["Files and changes"].tap()
-        let back = app.navigationBars.buttons["Back"]
+        let back = panelBack
         XCTAssertTrue(shown(back))
         guard let terminal = panelButton("Terminal") else { return XCTFail("no terminal") }
         terminal.tap()
@@ -238,7 +238,7 @@ final class GestureTests: XCTestCase {
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         }
         typeIn()
-        back.coordinate(withNormalizedOffset: CGVector(dx: 4, dy: 0.5)).tap()
+        back.coordinate(withNormalizedOffset: CGVector(dx: 7, dy: 0.5)).tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 3))
         typeIn()
         app.buttons["Hide the keyboard"].tap()
@@ -254,7 +254,7 @@ final class GestureTests: XCTestCase {
         guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
         thread.tap()
         app.buttons["Files and changes"].tap()
-        XCTAssertTrue(shown(app.navigationBars.buttons["Back"]))
+        XCTAssertTrue(shown(panelBack))
         let linear = app.buttons["Linear"].firstMatch
         XCTAssertTrue(linear.waitForExistence(timeout: 5))
         linear.tap()
@@ -265,7 +265,7 @@ final class GestureTests: XCTestCase {
         issue.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Work on Issue"].waitForExistence(timeout: 10))
-        app.navigationBars.buttons["Back"].tap()
+        panelBack.tap()
     }
 
     func testReturnInANewIssuesTitleGoesOnToItsDescription() {
@@ -348,7 +348,7 @@ final class GestureTests: XCTestCase {
     func testASwipeToTheRightOnARowOfTheBlankTabHidesThePanel() {
         openBlankPanel()
         guard let agents = panelButton("Agents") else { return XCTFail("no row") }
-        let back = app.navigationBars.buttons["Back"]
+        let back = panelBack
         let start = agents.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 300, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertTrue(back.waitForNonExistence(timeout: 3))
@@ -378,10 +378,12 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(panelOrdered("Files", before: "Agents", along: .horizontal))
     }
 
+    private var panelBack: XCUIElement { app.buttons["Back"].firstMatch }
+
     /// Opens the panel on its blank tab.
     private func openBlankPanel() {
         app.buttons["Files and changes"].tap()
-        XCTAssertTrue(shown(app.navigationBars.buttons["Back"]))
+        XCTAssertTrue(shown(panelBack))
     }
 
     /// The button on the screen with the title, once it is still: the panel slides in with its buttons.
@@ -546,7 +548,7 @@ final class GestureTests: XCTestCase {
     }
 
     func testAHoldOnAPictureInTheMediaTabShowsItInTheChat() {
-        let back = app.navigationBars.buttons["Back"]
+        let back = panelBack
         openScreenshotInTheMediaTab().press(forDuration: 1.2)
         let showInChat = app.buttons["Show in Chat"]
         XCTAssertTrue(shown(showInChat))
@@ -557,7 +559,7 @@ final class GestureTests: XCTestCase {
     }
 
     func testAPictureOpenedFromTheMediaTabShowsItInTheChatFromTheViewersMenu() {
-        let back = app.navigationBars.buttons["Back"]
+        let back = panelBack
         openScreenshotInTheMediaTab().tap()
         let more = app.buttons["More"]
         XCTAssertTrue(shown(more))
@@ -576,7 +578,7 @@ final class GestureTests: XCTestCase {
         newThread.tap()
         send("show the icons")
         swipeLeftAcrossTheTitle()
-        let back = app.navigationBars.buttons["Back"]
+        let back = panelBack
         XCTAssertTrue(shown(back))
         let media = app.buttons["Media"].firstMatch
         XCTAssertTrue(media.waitForExistence(timeout: 5))
@@ -618,7 +620,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["6 of 6"].waitForNonExistence(timeout: 3))
 
         swipeLeftAcrossTheTitle()
-        let back = app.navigationBars.buttons["Back"]
+        let back = panelBack
         XCTAssertTrue(shown(back))
         let media = app.buttons["Media"].firstMatch
         XCTAssertTrue(media.waitForExistence(timeout: 5))
@@ -644,7 +646,7 @@ final class GestureTests: XCTestCase {
         }
         thread.tap()
         app.buttons["Files and changes"].tap()
-        XCTAssertTrue(shown(app.navigationBars.buttons["Back"]))
+        XCTAssertTrue(shown(panelBack))
         // A terminal an earlier test left running opens as the thread's tab, in place of the blank one.
         let newTab = app.buttons["New tab"].firstMatch
         if newTab.waitForExistence(timeout: 1) { newTab.tap() }
@@ -1107,7 +1109,7 @@ final class GestureTests: XCTestCase {
         _ = eventually { firstLine(of: code).map { $0 != before } ?? false }
         guard let after = settle("the code after the swipe", { firstLine(of: code) }) else { return }
         XCTAssertNotEqual(after, before, "the code scrolls")
-        XCTAssertFalse(app.navigationBars.buttons["Back"].exists)
+        XCTAssertFalse(panelBack.exists)
     }
 
     /// A long command opens from its button, and a finger inside a long output scrolls the output, not the transcript.
@@ -1458,7 +1460,7 @@ final class GestureTests: XCTestCase {
         guard let chip = lastShown(app.links.matching(NSPredicate(format: "label CONTAINS %@", "greeting.py"))) else {
             return XCTFail("no chip")
         }
-        let back = app.navigationBars.buttons["Back"]
+        let back = panelBack
         chip.tap()
         XCTAssertTrue(shown(back))
         back.tap()
