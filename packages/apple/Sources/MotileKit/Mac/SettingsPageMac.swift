@@ -817,7 +817,7 @@ struct SettingsPage: View {
                     more("What to do with \(project.name)") {
                         MenuItem("Choose Icon", symbol: .image) { store.openPanel(.icon(project.id)) }
                         if (store.server(project.serverID)?.protocolVersion ?? 0) >= 6 {
-                            MenuItem("Worktree Setup", symbol: .terminal) { setupProject = project }
+                            MenuItem("Worktree Setup", symbol: .squareTerminal) { setupProject = project }
                         }
                         MenuItem("Dictation Dictionary", symbol: .mic) { wordsProject = project }
                         Divider()

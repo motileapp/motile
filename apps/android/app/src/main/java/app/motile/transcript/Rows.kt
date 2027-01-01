@@ -603,7 +603,7 @@ class ToolContent(json: JSON) {
 
     companion object {
         fun symbol(icon: String): Symbol = when (icon) {
-            "terminal" -> Symbol.Terminal
+            "terminal" -> Symbol.SquareTerminal
             "file" -> Symbol.FileText
             "edit" -> Symbol.Pencil
             "search" -> Symbol.Search

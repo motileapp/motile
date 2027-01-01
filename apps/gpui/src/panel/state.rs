@@ -1749,7 +1749,7 @@ pub fn file_symbol(path: &str) -> &'static str {
         "mp4" | "mov" | "m4v" | "webm" => "circle-play",
         "md" | "markdown" | "txt" | "rst" => "file-text",
         "json" | "yaml" | "yml" | "toml" | "xml" | "plist" | "lock" => "braces",
-        "sh" | "bash" | "zsh" | "fish" => "terminal",
+        "sh" | "bash" | "zsh" | "fish" => "square-terminal",
         "" => "file",
         _ => "code",
     }

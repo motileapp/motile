@@ -2161,7 +2161,7 @@ data class Approval(
 
 /** The symbol of a tool, by the icon the core names. */
 fun toolSymbol(icon: String): Symbol = when (icon) {
-    "terminal" -> Symbol.Terminal
+    "terminal" -> Symbol.SquareTerminal
     "file" -> Symbol.FileText
     "edit" -> Symbol.Pencil
     "search" -> Symbol.Search

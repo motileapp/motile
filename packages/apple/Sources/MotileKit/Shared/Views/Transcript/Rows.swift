@@ -558,7 +558,7 @@ struct ToolContent {
 
     static func symbol(for icon: String) -> Symbol {
         switch icon {
-        case "terminal": .terminal
+        case "terminal": .squareTerminal
         case "file": .fileText
         case "edit": .pencil
         case "search": .search
