@@ -31,6 +31,7 @@ pub struct RowButton {
     fill: Option<(Hsla, Hsla)>,
     hover: Option<Hsla>,
     rest: Option<Hsla>,
+    edge: Option<Hsla>,
     insets: Edges<f32>,
     height: f32,
     on_click: Option<OnClick>,
@@ -53,6 +54,7 @@ impl RowButton {
             fill: None,
             hover: None,
             rest: None,
+            edge: None,
             insets: edges(0., 0., 0., 0.),
             height: Self::METRICS.height(),
             on_click: None,
@@ -98,6 +100,12 @@ impl RowButton {
         self
     }
 
+    /// The line around a bordered one.
+    pub fn edge(mut self, edge: Hsla) -> Self {
+        self.edge = Some(edge);
+        self
+    }
+
     pub fn insets(mut self, insets: Edges<f32>) -> Self {
         self.insets = insets;
         self
@@ -122,6 +130,7 @@ impl RenderOnce for RowButton {
         let c = colors(cx);
         let insets = self.insets;
         let (bordered, solid) = (self.bordered, self.solid);
+        let edge = self.edge.unwrap_or(c.border);
         let padding = if bordered || solid { Self::METRICS.padding() } else { Self::PADDING };
         let (fill, text) = if solid {
             let (fill, on_fill) = self.fill.unwrap_or((c.foreground, c.background));
@@ -129,7 +138,7 @@ impl RenderOnce for RowButton {
         } else if lit && self.danger {
             (Some(c.destructive_tint), c.destructive)
         } else if lit {
-            let unsaid = if bordered { c.border } else { c.background_secondary };
+            let unsaid = if bordered { edge } else { c.background_secondary };
             (Some(self.hover.unwrap_or(unsaid)), c.foreground)
         } else {
             (self.rest, if bordered { c.foreground } else { c.muted_foreground })
@@ -151,7 +160,7 @@ impl RenderOnce for RowButton {
                     .items_center()
                     .justify_center()
                     .rounded(px(self.radius))
-                    .when(bordered, |light| light.border_1().border_color(c.border).px(px(padding - 1.)))
+                    .when(bordered, |light| light.border_1().border_color(edge).px(px(padding - 1.)))
                     .when_some(fill, |light, fill| light.bg(fill))
                     .text_size(Self::METRICS.text_size())
                     .when(bordered || solid, |light| light.font_weight(FontWeight::MEDIUM))

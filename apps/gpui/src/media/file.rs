@@ -539,6 +539,7 @@ fn file_card(
                             .bordered()
                             .hover(surface.layer(Layer::Control, c))
                             .rest(c.background)
+                            .edge(surface.border(c))
                             .on_click(move |_, _, cx| cx.reveal_path(&revealed)),
                     ),
             )
