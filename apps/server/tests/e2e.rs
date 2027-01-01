@@ -3154,7 +3154,7 @@ async fn a_limit_reset_refills_the_account_and_ends_its_threads_wait() {
     let continuing = limited(true).await;
 
     let reset = Request::UseLimitReset { account_id: "codex".into(), reset: "credit-1".into() };
-    let Message::Limits { agents } = connection.request(&reset).await.unwrap() else {
+    let Message::Limits { agents, .. } = connection.request(&reset).await.unwrap() else {
         panic!("the limits, read again")
     };
     let codex = agents.iter().find(|limits| limits.agent == Agent::Codex).unwrap();
@@ -7154,7 +7154,7 @@ async fn written(connection: &Connection, agent: Agent) -> Vec<UsageBucket> {
 async fn the_agents_say_what_their_accounts_have_used_of_their_plans() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
-    let Message::Limits { agents } = connection.request(&Request::Limits).await.unwrap() else {
+    let Message::Limits { agents, .. } = connection.request(&Request::Limits).await.unwrap() else {
         panic!("no limits came")
     };
     let [claude, codex] = &agents[..] else { panic!("both agents answered") };
@@ -9524,7 +9524,7 @@ fn reach(endpoint: &iroh::Endpoint, gateway: &iroh::Endpoint) {
 async fn limits_until(connection: &Connection, done: impl Fn(&[AgentLimits]) -> bool) -> Vec<AgentLimits> {
     let read = async {
         loop {
-            let Message::Limits { agents } = connection.request(&Request::Limits).await.unwrap() else {
+            let Message::Limits { agents, .. } = connection.request(&Request::Limits).await.unwrap() else {
                 panic!("no limits came")
             };
             if done(&agents) {
@@ -9556,7 +9556,7 @@ async fn a_restarted_server_reads_what_the_gateways_accounts_used_once_the_gatew
     harness.address.direct = None;
     harness.restart().await;
     let connection = harness.connect().await;
-    let Message::Limits { agents } = connection.request(&Request::Limits).await.unwrap() else {
+    let Message::Limits { agents, .. } = connection.request(&Request::Limits).await.unwrap() else {
         panic!("no limits came")
     };
     assert!(!pinned(&agents), "the gateway's accounts aren't listed yet: {agents:?}");
@@ -9573,7 +9573,7 @@ async fn a_restarted_server_reads_what_the_gateways_accounts_used_once_the_gatew
     };
     let before = used(&agents).expect("the pinned account says what it has used");
     harness.hub.follow_gateway().await;
-    let Message::Limits { agents } = connection.request(&Request::Limits).await.unwrap() else {
+    let Message::Limits { agents, .. } = connection.request(&Request::Limits).await.unwrap() else {
         panic!("no limits came")
     };
     assert!(used(&agents).is_some_and(|now| now > before), "{before} then {agents:?}");

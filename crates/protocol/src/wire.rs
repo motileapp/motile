@@ -5786,6 +5786,9 @@ pub enum Message {
     },
     Limits {
         agents: Vec<AgentLimits>,
+        /// How long ago the server read them.
+        #[serde(default)]
+        age_secs: f64,
     },
     ThreadMatches {
         matches: Vec<ThreadMatch>,

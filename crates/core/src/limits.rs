@@ -246,14 +246,15 @@ fn note(server: &str, limits: &AgentLimits) -> Option<String> {
 }
 
 pub(crate) fn row(window: &LimitWindow, now: f64) -> Row {
-    let used_percent = window.used_percent.clamp(0.0, 100.0);
+    let started_over = window.resets_at.is_some_and(|at| at <= now);
+    let used_percent = if started_over { 0.0 } else { window.used_percent.clamp(0.0, 100.0) };
     Row {
         label: window.label.clone(),
         used_percent,
         used: format!("{}%", used_percent.round()),
-        resets_in: window.resets_at.map(|at| duration(at - now)),
+        resets_in: window.resets_at.filter(|_| !started_over).map(|at| duration(at - now)),
         pace: pace(used_percent, window, now),
-        tone: tone(used_percent, window.warning),
+        tone: tone(used_percent, window.warning && !started_over),
     }
 }
 
@@ -428,6 +429,45 @@ pub(crate) fn duration(seconds: f64) -> String {
     }
 }
 
+/// What a server `read`, with what the gateway says of its own accounts for the Gateway accounts.
+pub fn with_gateway(read: &[AgentLimits], accounts: &[AgentAccount], gateway: &[GatewayAccount]) -> Vec<AgentLimits> {
+    let (pooled, own): (Vec<_>, Vec<_>) = accounts.iter().partition(|account| account.gateway);
+    let of = |limits: &AgentLimits, account: &AgentAccount| {
+        limits.agent == account.agent && limits.account_name == account.name
+    };
+    let kept = read.iter().filter(|limits| own.iter().any(|account| of(limits, account))).cloned();
+    kept.chain(pooled.into_iter().filter_map(|account| gateway_limits(account, gateway))).collect()
+}
+
+/// What a Gateway account has used: the gateway's account it is pinned to, or else the one a new thread
+/// would start on. While none takes threads, the one that rests the shortest, with an error.
+fn gateway_limits(account: &AgentAccount, gateway: &[GatewayAccount]) -> Option<AgentLimits> {
+    let of_agent = || gateway.iter().filter(|pooled| pooled.agent == account.agent);
+    let limits = |pooled: &GatewayAccount, error: Option<String>| AgentLimits {
+        agent: account.agent,
+        account_name: account.name.clone(),
+        account: pooled.email.clone(),
+        plan: pooled.plan.clone(),
+        windows: pooled.windows.clone(),
+        resets: pooled.resets.clone(),
+        error,
+        next_account: account.pin.is_none().then(|| pooled.name.clone()),
+    };
+    if let Some(pin) = &account.pin {
+        return of_agent().find(|pooled| pooled.id == *pin).map(|pooled| limits(pooled, None));
+    }
+    if let Some(next) = of_agent().find(|pooled| pooled.next) {
+        return Some(limits(next, None));
+    }
+    let rests_until = |pooled: &GatewayAccount| match pooled.status {
+        AccountStatus::Ready => 0.0,
+        AccountStatus::Resting { until } => until.unwrap_or(0.0),
+        AccountStatus::SignInAgain => f64::INFINITY,
+    };
+    let first = of_agent().filter(|pooled| pooled.enabled).min_by(|a, b| rests_until(a).total_cmp(&rests_until(b)))?;
+    Some(limits(first, Some("Every account of your gateway is at its limit or signed out.".to_string())))
+}
+
 /// The windows of each account of a server, by account id, for the model picker.
 pub fn by_account(accounts: &[AgentAccount], limits: &[AgentLimits], now: f64) -> HashMap<String, Vec<Row>> {
     accounts
@@ -551,6 +591,15 @@ mod tests {
                 ("100%", Some("1h 30m"), Some(Pace::Limited), Tone::Warning),
             ]
         );
+    }
+
+    #[test]
+    fn a_window_past_its_reset_has_started_over() {
+        let mut ended = window("Session", 100.0, -1.0, 18000);
+        ended.warning = true;
+        let row = row(&ended, 1000.0);
+        assert_eq!((row.used.as_str(), row.resets_in, row.pace), ("0%", None, Some(Pace::Under)));
+        assert_eq!((row.used_percent, row.tone), (0.0, Tone::Success));
     }
 
     fn reset(id: &str, kind: ResetKind, left: u32, expires_in: Option<f64>, usable: bool) -> LimitReset {
@@ -749,6 +798,40 @@ mod tests {
             next_accounts(&accounts, &limits),
             HashMap::from([("Gateway".to_string(), "Stablecog".to_string())])
         );
+    }
+
+    #[test]
+    fn the_gateway_says_what_its_accounts_have_used_and_the_server_its_own() {
+        let placing = AgentAccount { gateway: true, ..account("Gateway", Agent::Claude) };
+        let pinned = AgentAccount { gateway: true, pin: Some("work".into()), ..account("Work", Agent::Claude) };
+        let accounts = [account("yekta", Agent::Claude), placing, pinned];
+        let used = |name: &str, percent| used_by(name, Agent::Claude, vec![window("Session", percent, 60.0, 18000)]);
+        let read = [used("yekta", 10.0), used("Gateway", 100.0), used("Work", 100.0)];
+        let pooled = |id: &str, percent, next| GatewayAccount {
+            id: id.into(),
+            agent: Agent::Claude,
+            name: id.into(),
+            email: None,
+            plan: None,
+            priority: 0,
+            enabled: true,
+            status: AccountStatus::Ready,
+            windows: vec![window("Session", percent, 60.0, 18000)],
+            reset_credits: 0,
+            resets: vec![],
+            threads: 0,
+            next,
+        };
+        let shown = |gateway: &[GatewayAccount]| {
+            let windows = by_account(&accounts, &with_gateway(&read, &accounts, gateway), 1000.0);
+            ["yekta", "Gateway", "Work"].map(|id| windows.get(id).map(|rows| rows[0].used.clone()))
+        };
+        let percents = |used: [Option<&str>; 3]| used.map(|used| used.map(String::from));
+
+        let gateway = [pooled("work", 40.0, false), pooled("unbind", 5.0, true)];
+        assert_eq!(shown(&gateway), percents([Some("10%"), Some("5%"), Some("40%")]));
+        let none_next = [pooled("work", 40.0, false)];
+        assert_eq!(shown(&none_next), percents([Some("10%"), None, Some("40%")]));
     }
 
     const HOUR: f64 = 3600.0;
