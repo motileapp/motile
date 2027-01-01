@@ -38,6 +38,17 @@ struct SettingsSections: View {
 
     @ViewBuilder private var sections: some View {
         if store.settingsQuery.isEmpty {
+            if !store.signIns.isEmpty {
+                Section {
+                    ForEach(store.signIns) { signIn in
+                        if selected == nil {
+                            NavigationLink(value: SettingsStep.signIn(signIn)) { row(signIn) }
+                        } else {
+                            Button { store.open(signIn) } label: { row(signIn) }
+                        }
+                    }
+                }
+            }
             ForEach(Self.groups, id: \.self) { group in
                 Section {
                     ForEach(group) { section in
@@ -46,13 +57,29 @@ struct SettingsSections: View {
                                 .foregroundStyle(Color.themeForeground)
                                 .listRowBackground(selected == section ? Surface.card.color(.rowSelected) : Surface.card.color)
                         } else {
-                            NavigationLink(value: section) { row(section) }
+                            NavigationLink(value: SettingsStep.section(section)) { row(section) }
                         }
                     }
                 }
             }
         } else {
             results
+        }
+    }
+
+    private func row(_ signIn: NeededSignIn) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(signIn.title)
+                    .foregroundStyle(Color.themeForeground)
+                Text(dotted: signIn.detail)
+                    .font(.footnote)
+                    .foregroundStyle(Color.themeMutedForeground)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        } icon: {
+            SettingsTile(symbol: .triangleAlert, color: .themeWarning)
         }
     }
 
@@ -116,7 +143,7 @@ struct SettingsPage: View {
                 }
             })
             .onChange(of: store.settingsTarget, initial: true) {
-                guard let target = store.settingsTarget, store.settings == section else { return }
+                guard let target = store.settingsTarget, store.settings == section, store.settingsTargetAccount == nil else { return }
                 // A lazy list guesses the rows it hasn't built yet, so the scroll is set right once they are.
                 withAnimation {
                     proxy.scrollTo(target, anchor: .center)
@@ -568,16 +595,13 @@ struct SettingsPage: View {
     /// A row for each agent: who it signs in as and its version. Its accounts and update are on its page.
     @ViewBuilder private func agentAccounts(of server: Server) -> some View {
         ForEach(server.agentReleases) { release in
-            NavigationLink {
-                AgentSettingsPage(serverID: server.id, agent: release.agent).glassBackButton()
-            } label: {
+            NavigationLink(value: SettingsStep.agent(serverID: server.id, agent: release.agent)) {
                 HStack(spacing: 12) {
-                    let account = server.accounts(of: release.agent).first
+                    let accounts = server.accounts(of: release.agent)
+                    let account = accounts.first(where: \.signInAgain) ?? accounts.first
                     let summary = release.version == nil || server.accountsUnavailable != nil ? nil : server.accountsSummary(of: release.agent)
-                    SettingsItem(
-                        release.agent.name, description: summary ?? release.settingsDescription,
-                        warning: release.failureWarning ?? (summary == nil ? nil : account?.signInWarning)
-                    ) {
+                    let warning = release.failureWarning ?? (summary == nil ? nil : account?.signInWarning)
+                    SettingsItem(release.agent.name, description: summary ?? release.settingsDescription, warning: warning) {
                         AgentIcon(agent: release.agent, size: SettingsTile.symbolSize, muted: release.version == nil)
                             .frame(width: SettingsTile.size, height: SettingsTile.size)
                     }
@@ -585,6 +609,9 @@ struct SettingsPage: View {
                     if release.updating {
                         Spinner()
                             .foregroundStyle(Color.themeMutedForeground)
+                    } else if warning != nil {
+                        // The chip needs the room. Its page says the version.
+                        EmptyView()
                     } else if release.behind, release.updateCommand != nil {
                         Chip("Update", tone: .themePrimary, compact: true)
                             .fixedSize()
@@ -912,7 +939,7 @@ private struct AddServerPage: View {
 }
 
 /// An agent's page on a server: the accounts it signs in with, and its version.
-private struct AgentSettingsPage: View {
+struct AgentSettingsPage: View {
     @Environment(AppStore.self) private var store
     let serverID: String
     let agent: Agent
@@ -920,12 +947,19 @@ private struct AgentSettingsPage: View {
     @State private var removal: Removal?
 
     var body: some View {
-        SettingsList {
-            if let server = store.server(serverID), let release = server.agentReleases.first(where: { $0.agent == agent }) {
-                if release.version != nil {
-                    accounts(on: server)
+        ScrollViewReader { proxy in
+            SettingsList {
+                if let server = store.server(serverID), let release = server.agentReleases.first(where: { $0.agent == agent }) {
+                    if release.version != nil {
+                        accounts(on: server)
+                    }
+                    version(release, on: server)
                 }
-                version(release, on: server)
+            }
+            .onChange(of: store.settingsTarget, initial: true) {
+                guard let account = store.settingsTargetAccount, account.serverID == serverID, account.agent == agent else { return }
+                withAnimation { proxy.scrollTo(account.id, anchor: .center) }
+                store.settingsTarget = nil
             }
         }
         .navigationTitle(agent.name)
@@ -945,6 +979,7 @@ private struct AgentSettingsPage: View {
             } else {
                 ForEach(server.accounts(of: agent)) { account in
                     accountRow(account, on: server)
+                        .settingsItem(account.settingsID(on: server))
                 }
                 Button {
                     editedAccount = EditedAccount(server: server, account: AgentAccount(agent: agent))
@@ -1315,10 +1350,11 @@ struct SettingsTile: View {
     static let size: CGFloat = 30
     static let symbolSize = IconSize.lg
     let symbol: Symbol
+    var color = Color.themeForeground
 
     var body: some View {
         Image(symbol, size: Self.symbolSize)
-            .foregroundStyle(Color.themeForeground)
+            .foregroundStyle(color)
             .frame(width: Self.size, height: Self.size)
     }
 }
@@ -1403,6 +1439,7 @@ private struct SettingsRowStyle: ButtonStyle {
 
 /// A row that names something, with what it is under it and its picture before it.
 struct SettingsItem<Picture: View, Footer: View>: View {
+    @Environment(\.settingsItemLit) private var lit
     let title: String
     let description: String?
     /// Cuts the description on one line, or wraps it when `nil`.
@@ -1435,7 +1472,7 @@ struct SettingsItem<Picture: View, Footer: View>: View {
                 HStack(spacing: 6) {
                     Text(verbatim: title)
                         .gatewayMarked(proxied, fontSize: .lg)
-                        .foregroundStyle(.primary)
+                        .foundTitle(lit)
                     if let warning {
                         Chip(warning, tone: .themeWarning, compact: true)
                             .fixedSize()

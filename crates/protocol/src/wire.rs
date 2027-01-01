@@ -3559,6 +3559,10 @@ pub struct AgentAccount {
     pub email: Option<String>,
     #[serde(default)]
     pub plan: Option<String>,
+    /// Its sign-in stopped working: nothing runs on it until someone signs in again. The gateway says
+    /// it of its own accounts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_in_again: bool,
     /// The account's gateway serves this account's turns from its pool of logins. The server makes it
     /// while the account has a gateway; it can't be edited or removed.
     #[serde(default, alias = "proxy")]

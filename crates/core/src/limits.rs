@@ -683,6 +683,7 @@ mod tests {
             variables: vec![],
             email: None,
             plan: None,
+            sign_in_again: false,
             gateway: false,
             pin: None,
         }

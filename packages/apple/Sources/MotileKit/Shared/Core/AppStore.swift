@@ -236,6 +236,8 @@ final class AppStore {
     private(set) var enrollTokenPending = false
     /// The account's gateway, as the core last said.
     private(set) var gateway = GatewayState()
+    /// What has to be signed in again.
+    private(set) var signIns: [NeededSignIn] = []
     /// How many views show the gateway, which the core stays connected to while any does.
     @ObservationIgnored var gatewayWatchers = 0
     /// The agent whose account's sign-in the gateway is asked to start, until it answers.
@@ -1344,6 +1346,9 @@ final class AppStore {
                 guard let self, self.gateway != gateway else { return }
                 self.gateway = gateway
             }
+        case "sign_ins":
+            let signIns = event.objects("sign_ins").map(NeededSignIn.init)
+            return { [weak self] in self?.signIns = signIns }
         case "notifications":
             let settings = NotificationSettings(json: event.object("settings") ?? [:])
             return { [weak self] in

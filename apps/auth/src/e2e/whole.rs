@@ -212,6 +212,7 @@ impl Client {
             | Event::Sent { .. }
             | Event::Found { .. }
             | Event::Gateway { .. }
+            | Event::SignIns { .. }
             | Event::Preferences { .. }
             | Event::ServerStats { .. }
             | Event::SkillsChanged { .. }

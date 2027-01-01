@@ -292,6 +292,8 @@ struct ControlLabel: View {
     /// between the two as it changes. Where there is too little room its title is cut short first,
     /// then its place, and its symbols always stay.
     var compact: Bool?
+    /// The colour of the dot on its symbol, while there is something to see behind it.
+    var dot: Color?
 
     private static let detailMarkGap: CGFloat = 3
     private static let roundEndRoom: CGFloat = 2
@@ -436,7 +438,7 @@ struct ControlLabel: View {
 
     @ViewBuilder private func mark(_ icon: ControlIcon) -> some View {
         switch icon {
-        case .symbol(let symbol): Image(symbol, size: markSize)
+        case .symbol(let symbol): Image(symbol, size: markSize).notificationDot(dot, center: .symbolCorner)
         case .picture(let picture):
             let side = PlatformImage.symbolSide(markSize)
             picture.frame(width: side, height: side)
@@ -791,6 +793,7 @@ struct ActionButton: View {
     /// It does what it does again and again while held, as a keyboard's keys do.
     private var repeats = false
     private var compact: Bool?
+    private var dot: Color?
     private let action: () -> Void
     @State private var presses = 0
     @Environment(\.isEnabled) private var enabled
@@ -837,9 +840,11 @@ struct ActionButton: View {
     init(
         icon: Symbol, help: String, variant: ButtonVariant = .ghost, size: ControlSize = .regular, symbolSize: IconSize? = nil,
         pending: Bool = false, selected: Bool = false, round: Bool = false, joined: HorizontalEdge.Set = [], signals: Bool = false,
-        tint: Color? = nil, glass: Bool = false, margin: EdgeInsets = EdgeInsets(), inline: Bool = false, action: @escaping () -> Void
+        tint: Color? = nil, dot: Color? = nil, glass: Bool = false, margin: EdgeInsets = EdgeInsets(), inline: Bool = false,
+        action: @escaping () -> Void
     ) {
         title = nil
+        self.dot = dot
         self.signals = signals
         self.inline = inline
         self.icon = .symbol(icon)
@@ -895,7 +900,7 @@ struct ActionButton: View {
             pendingTitle: pendingTitle, fills: fills,
             alignment: alignment, symbolSize: symbolSize, gap: gap, padding: padding, height: height, detail: detail, detailMark: detailMark, place: place,
             tinted: look.tint.flatMap { tint in tinted.map { (words: $0, color: tint) } }, proxied: proxied,
-            pinned: pinned, round: look.round, compact: compact
+            pinned: pinned, round: look.round, compact: compact, dot: dot
         )
         let style = ControlButtonStyle(look: look, pending: pending, signals: signals, margin: light, repeats: repeats ? action : nil)
         return pressable(label, room: reach.around, style: style)

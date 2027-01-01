@@ -18,6 +18,7 @@ use motile_core::media_list::Listed;
 use motile_core::render::agents::AgentView;
 use motile_core::render::rows::{HandoffLabel, Waiting};
 use motile_core::server_stats::MachineView;
+use motile_core::sign_ins::{SignIn, SignInPage};
 use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, server_icon};
 use motile_protocol::screen::ScreenState;
 use motile_protocol::server_groups::GROUP_ICON;
@@ -27,6 +28,8 @@ use motile_protocol::wire::{
     WorktreeCleanup, WriterPick, WriterPurpose,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::store::settings::SettingsSection;
 
 /// How an agent's CLI stands on a server: its version (none when it isn't installed), its newest
 /// release, what updates or installs it, and the update the server runs or the last that failed.
@@ -288,6 +291,7 @@ fn default_account(agent: Agent) -> AgentAccount {
         plan: None,
         gateway: false,
         pin: None,
+        sign_in_again: false,
     }
 }
 
@@ -314,6 +318,7 @@ pub fn new_account(agent: Agent) -> AgentAccount {
         plan: None,
         gateway: false,
         pin: None,
+        sign_in_again: false,
     }
 }
 
@@ -324,8 +329,8 @@ pub trait AgentAccountExt {
     fn settings_description(&self) -> Option<String>;
     /// What its chip says beside its name while nothing works until it is signed in.
     fn sign_in_warning(&self) -> Option<&'static str>;
-    /// It signs in with no sign-in and no variables, so nothing works until it is signed in.
-    /// OpenCode's free models work without one.
+    /// Nothing works until it is signed in: its sign-in stopped working, or it has none and no
+    /// variables. OpenCode's free models work without one.
     fn needs_sign_in(&self) -> bool;
     /// "loop@gmail.com · Max", or the providers OpenCode is signed in to.
     fn signed_in_as(&self) -> Option<String>;
@@ -342,6 +347,30 @@ pub trait AgentAccountExt {
     fn sign_in_command(&self) -> String;
 }
 
+/// What the app asks of a sign-in that stopped working.
+pub trait SignInExt {
+    /// The settings' page that signs it in.
+    fn section(&self) -> SettingsSection;
+}
+
+impl SignInExt for SignIn {
+    fn section(&self) -> SettingsSection {
+        match self.page {
+            SignInPage::Providers => SettingsSection::Accounts,
+            SignInPage::AgentGateway => SettingsSection::AgentGateway,
+            SignInPage::McpGateway => SettingsSection::McpGateway,
+        }
+    }
+}
+
+/// "1 sign-in stopped working".
+pub fn sign_ins_summary(sign_ins: &[SignIn]) -> String {
+    match sign_ins.len() {
+        1 => "1 sign-in stopped working".to_string(),
+        count => format!("{count} sign-ins stopped working"),
+    }
+}
+
 /// Who is signed in, with the plan where it has one.
 pub fn signed_in_as(email: Option<&str>, plan: Option<&str>) -> Option<String> {
     let email = email.filter(|email| !email.is_empty())?;
@@ -353,7 +382,9 @@ pub fn signed_in_as(email: Option<&str>, plan: Option<&str>) -> Option<String> {
 
 impl AgentAccountExt for AgentAccount {
     fn needs_sign_in(&self) -> bool {
-        !self.gateway && self.email.is_none() && self.variables.is_empty() && self.agent != Agent::OpenCode
+        let signed_out =
+            !self.gateway && self.email.is_none() && self.variables.is_empty() && self.agent != Agent::OpenCode;
+        self.sign_in_again || signed_out
     }
 
     fn signed_in_as(&self) -> Option<String> {
@@ -367,7 +398,8 @@ impl AgentAccountExt for AgentAccount {
         if self.agent == Agent::OpenCode {
             return Some("Add a Provider");
         }
-        Some(if self.email.is_none() { "Sign In" } else { "Sign In Again" })
+        let never_signed_in = self.email.is_none() && !self.sign_in_again;
+        Some(if never_signed_in { "Sign In" } else { "Sign In Again" })
     }
 
     fn settings_description(&self) -> Option<String> {
@@ -382,6 +414,9 @@ impl AgentAccountExt for AgentAccount {
     }
 
     fn sign_in_warning(&self) -> Option<&'static str> {
+        if self.sign_in_again {
+            return Some("Sign in again");
+        }
         self.needs_sign_in().then_some("Not signed in")
     }
 
@@ -1935,6 +1970,17 @@ pub(crate) mod tests {
         assert_eq!(account.sign_in_label(), Some("Sign In Again"));
         account.gateway = true;
         assert_eq!(account.sign_in_label(), None);
+    }
+
+    #[test]
+    fn an_account_whose_sign_in_stopped_working_asks_to_sign_in_again() {
+        let mut account = AgentAccount { sign_in_again: true, ..new_account(Agent::Claude) };
+        for email in [None, Some("a@b.c".to_string())] {
+            account.email = email;
+            assert!(account.needs_sign_in());
+            assert_eq!(account.sign_in_warning(), Some("Sign in again"));
+            assert_eq!(account.sign_in_label(), Some("Sign In Again"));
+        }
     }
 
     #[test]

@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -110,14 +109,15 @@ import app.motile.theme.ControlSize
 import app.motile.theme.Palette
 import app.motile.theme.Radius
 import app.motile.theme.Theme
-import app.motile.theme.symbolSide
 import app.motile.transcript.TranscriptView
 import app.motile.ui.FileDrop
 import app.motile.ui.ActionButton
 import app.motile.ui.ButtonVariant
 import app.motile.ui.DimButton
 import app.motile.ui.GlassButton
+import app.motile.ui.DotPlace
 import app.motile.ui.Icon
+import app.motile.ui.notificationDot
 import app.motile.ui.Menu
 import app.motile.ui.ProjectIcon
 import app.motile.ui.Text
@@ -423,23 +423,7 @@ private fun AppStore.attention(palette: Palette): Color? {
 /** The menu icon, with a dot on its top right corner, cut out of the icon, when another thread needs attention, works or monitors, in the colour of its status. */
 @Composable
 private fun MenuIcon(attention: Color?) {
-    if (attention == null) {
-        Icon(Symbol.Menu, IconSize.Lg)
-        return
-    }
-    val side = symbolSide(IconSize.Lg)
-    Icon(
-        Symbol.Menu, IconSize.Lg,
-        Modifier
-            .size(side)
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val dot = Offset(size.width * 20 / 24, size.height * 5 / 24)
-                drawCircle(Color.Black, radius = 6.dp.toPx(), center = dot, blendMode = BlendMode.Clear)
-                drawCircle(attention, radius = 4.dp.toPx(), center = dot)
-            },
-    )
+    Icon(Symbol.Menu, IconSize.Lg, Modifier.notificationDot(attention, DotPlace.Symbol))
 }
 
 /**

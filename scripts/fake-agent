@@ -335,6 +335,11 @@ def signed_out_file():
     return folder and os.path.join(folder, SIGNED_OUT_FILE)
 
 
+def lost_sign_in():
+    kept = signed_out_file()
+    return bool(kept) and os.path.exists(kept)
+
+
 def keep_login(folder, prefix):
     """Signs the folder in as its name at motile.app, and lets it sign out again."""
     name = os.path.basename(folder.rstrip("/")).removeprefix(prefix).strip(".") or "demo"
@@ -786,6 +791,10 @@ def answer_control(message):
     if subtype == "initialize":
         hold_skills("claude")
         answer = {"account": {"email": signed_in_email(), "subscriptionType": "Claude Max"}, "commands": claude_commands()}
+    elif subtype == "get_usage" and lost_sign_in():
+        error = "OAuth session expired and could not be refreshed"
+        emit({"type": "control_response", "response": {"subtype": "error", "request_id": message["request_id"], "error": error}})
+        return
     elif subtype == "get_usage":
         limits = [claude_limit("session", 100 if limited("claude") else 34, 3.5), claude_limit("weekly", 61, 98),
                   claude_limit("weekly", 82, 98, "Fable")]
@@ -2725,7 +2734,9 @@ class Codex:
             if method == "account/read":
                 account = {"type": "chatgpt", "email": signed_in_email(), "planType": "pro"}
                 emit({"id": message["id"], "result": {"account": account, "requiresOpenaiAuth": True}})
-            if method == "account/rateLimits/read":
+            if method == "account/rateLimits/read" and lost_sign_in():
+                emit({"id": message["id"], "error": {"code": -32600, "message": "Your access token could not be refreshed."}})
+            elif method == "account/rateLimits/read":
                 emit({"id": message["id"], "result": self.limits()})
             if method == "account/rateLimitResetCredit/consume":
                 record({method: params})
@@ -3075,7 +3086,7 @@ class Codex:
         names = {skill["name"] for skill in codex_skills(os.getcwd())}
         started = [name for name in re.findall(r"(?:^|\s)\$([\w:-]+)", said) if name in names]
         script = next((script for words, script in self.SCRIPTED.items() if words in said), Codex.replay_fixture)
-        if signed_out_file() and os.path.exists(signed_out_file()):
+        if lost_sign_in():
             script = Codex.refused_signed_out
         if started:
             script = lambda codex, params: codex.text(f"I followed the `{started[-1]}` skill.")
@@ -3946,7 +3957,7 @@ def answer(prompt):
     refusal, gateway_refusal[0] = gateway_refusal[0], None
     if refusal is not None:
         return refused_by_gateway(refusal)
-    if signed_out_file() and os.path.exists(signed_out_file()):
+    if lost_sign_in():
         return refused_signed_out()
     if prompt.strip() == "/compact":
         return compact()

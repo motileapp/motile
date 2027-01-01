@@ -17,8 +17,8 @@ use serde_json::{Map, Value};
 
 use super::agent_gateway::{GatewayHeader, MCP_CAPTION, large};
 use super::layout::{
-    Cut, END_ROOM, FOLD_INDENT, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, ROW_HEIGHT, column, group, label, more, row,
-    row_outset, row_with,
+    Cut, END_ROOM, FOLD_INDENT, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, ROW_HEIGHT, column, found_title, group,
+    label, more, row, row_outset, row_with,
 };
 use crate::panel::code_view::{CodeActions, CodeSnapshot, CodeView};
 use crate::panel::state::{CodeDocument, CodeMarks, Loaded};
@@ -334,7 +334,7 @@ pub struct McpGatewayPage {
     items: Vec<Item>,
     listed: Vec<String>,
     mcp_servers: Vec<McpServerRow>,
-    /// What a search picked, to reveal once the page is drawn.
+    /// What was picked, to reveal once the page is drawn.
     revealing: Option<String>,
     _subscription: Subscription,
 }
@@ -371,6 +371,11 @@ impl Item {
     }
 }
 
+/// What a sign-in names the MCP server's card by.
+fn mcp_server_target(id: &str) -> String {
+    format!("mcp-server/{id}")
+}
+
 impl McpGatewayPage {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.observe(&store, |_, _, cx| cx.notify());
@@ -393,7 +398,7 @@ impl McpGatewayPage {
         }
     }
 
-    /// Shows what a search picked in the middle of the page: the MCP servers or the activity.
+    /// Shows what was picked in the middle of the page: the MCP servers, one of them or the activity.
     pub fn reveal(&mut self, target: String) {
         self.revealing = Some(target);
     }
@@ -550,6 +555,7 @@ impl McpGatewayPage {
         let menu = self.menu(mcp_server, cx).margin(beside(half, 0.));
         let trailing = div().flex().items_center().children(sign_in_again).child(switch).child(menu);
         let warns = matches!(mcp_server.state, McpServerState::SignInAgain | McpServerState::Failing);
+        let name = found_title(&mcp_server_target(&mcp_server.id), mcp_server.name.clone(), cx);
         let label = div()
             .flex_1()
             .min_w_0()
@@ -557,7 +563,7 @@ impl McpGatewayPage {
             .flex_col()
             .gap(px(2.))
             .py(px(4.))
-            .child(div().text_size(TextSize::Sm).font_weight(FontWeight::MEDIUM).child(mcp_server.name.clone()))
+            .child(div().flex().text_size(TextSize::Sm).font_weight(FontWeight::MEDIUM).child(name))
             .child(
                 div()
                     .text_size(TextSize::Xs)
@@ -806,7 +812,10 @@ impl Render for McpGatewayPage {
         self.mcp_servers = listed(view.as_ref()).cloned().unwrap_or_default();
         self.items = self.items(view.as_ref(), cx);
         let keys: Vec<String> = self.items.iter().map(|item| item.key(&self.mcp_servers)).collect();
-        let revealed = self.revealing.take().and_then(|target| keys.iter().position(|key| *key == target));
+        let revealed = self.revealing.take().and_then(|target| {
+            let card = |item: &Item| matches!(item, Item::Card { server, .. } if mcp_server_target(&self.mcp_servers[*server].id) == target);
+            keys.iter().position(|key| *key == target).or_else(|| self.items.iter().position(card))
+        });
         crate::ui::relist(&self.list, &mut self.listed, keys);
         if let Some(index) = revealed {
             self.scroll_to_item(index, window, cx);

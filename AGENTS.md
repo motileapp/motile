@@ -272,6 +272,8 @@ for tests. `api.rs` is the JSON the client and the core exchange.
   are away through another's copies.
 - `voice.rs`: the voice settings and the dictations, on this device or a server; `voice/polish.rs`
   the dictionaries and the fillers every engine's text goes through.
+- `sign_ins.rs`: the sign-ins that stopped working, of the servers' and the gateway's accounts and its
+  MCP servers, which the clients put a dot on the way to the settings for and list at their top.
 - `goals.rs`: the goal a thread's agent works towards, as the line at the end of its transcript shows it.
 - `highlights.rs`: the words of messages the user highlighted, or an agent with `highlight_for_user`:
   where the rows show them, what a selection in a row is of the message, and a thread's, for the panel's

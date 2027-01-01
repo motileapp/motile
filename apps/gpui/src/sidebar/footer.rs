@@ -13,6 +13,7 @@ use super::{BUTTON_OUTSET, SIDEBAR_EDGE};
 const FOOTER_EDGE: f32 = 16.;
 /// The room over and under what an update's row says, which makes it as tall as the servers' lines.
 const UPDATE_INSET: f32 = (LINE_HEIGHT - ControlSize::Small.height()) / 2.;
+use crate::models::sign_ins_summary;
 use crate::store::Store;
 use crate::theme::{ControlSize, IconSize, TextSize, colors};
 use crate::ui::control::Alignment;
@@ -114,7 +115,12 @@ impl Render for SidebarFooter {
         let checking = store.updater.checking;
         let route_open = store.shows_usage || store.settings.section.is_some();
         let gateway_update = GatewayUpdateRow::shows(store);
-        let settings_help = store.shortcuts.help("Settings", "settings.open");
+        let needs_sign_in = !store.sign_ins.is_empty();
+        let settings_help = if needs_sign_in {
+            sign_ins_summary(&store.sign_ins)
+        } else {
+            store.shortcuts.help("Settings", "settings.open")
+        };
         let handle = self.store.clone();
         let account = self.account_menu(cx);
         let buttons = div()
@@ -146,14 +152,17 @@ impl Render for SidebarFooter {
             })
             .when(!route_open, |row| {
                 let (settings, usage) = (handle.clone(), handle.clone());
-                row.child(ActionButton::icon("settings", "settings", settings_help).margin(reach()).on_click(
-                    move |_, _, cx| {
-                        settings.update(cx, |store, cx| {
-                            store.open_settings(Default::default(), None);
-                            cx.notify();
-                        })
-                    },
-                ))
+                row.child(
+                    ActionButton::icon("settings", "settings", settings_help)
+                        .margin(reach())
+                        .when(needs_sign_in, |button| button.dot(colors(cx).warning))
+                        .on_click(move |_, _, cx| {
+                            settings.update(cx, |store, cx| {
+                                store.open_settings(Default::default(), None);
+                                cx.notify();
+                            })
+                        }),
+                )
                 .child(
                     ActionButton::icon(
                         "usage",

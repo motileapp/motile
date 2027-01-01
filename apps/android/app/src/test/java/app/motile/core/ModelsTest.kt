@@ -6,7 +6,10 @@ import app.motile.composer.SkillChip
 import app.motile.platform.Symbol
 import app.motile.settings.actionTitle
 import app.motile.settings.failureWarning
+import app.motile.settings.needsSignIn
 import app.motile.settings.settingsDescription
+import app.motile.settings.signInLabel
+import app.motile.settings.signInWarning
 import app.motile.settings.versionText
 import app.motile.transcript.AgentContent
 import app.motile.transcript.MessageAvatar
@@ -173,6 +176,25 @@ class ModelsTest {
         assertEquals("XDG_DATA_HOME=~/.opencode-personal opencode auth login", account.copy(folder = "~/.opencode-personal").signInCommand)
         val server = { protocol: Int -> Server(json("id" to "s", "name" to "studio", "state" to "connected", "info" to mapOf("protocol" to protocol))) }
         assertEquals(listOf(true, false), listOf(65, 64).map { server(it).signsIn(Agent.OpenCode) })
+    }
+
+    @Test
+    fun anAccountWhoseSignInStoppedWorkingAsksToSignInAgain() {
+        val account = AgentAccount(json("id" to "work", "agent" to "claude", "name" to "Work", "folder" to "", "email" to "a@b.c"))
+        assertEquals(listOf(false, null, "Sign In Again"), listOf(account.needsSignIn, account.signInWarning, account.signInLabel))
+        for (email in listOf("a@b.c", null)) {
+            val stopped = account.copy(email = email, signInAgain = true)
+            assertEquals(listOf(true, "Sign in again", "Sign In Again"), listOf(stopped.needsSignIn, stopped.signInWarning, stopped.signInLabel))
+        }
+        val never = account.copy(email = null)
+        assertEquals(listOf(true, "Not signed in", "Sign In"), listOf(never.needsSignIn, never.signInWarning, never.signInLabel))
+    }
+
+    @Test
+    fun aSignInOpensItsPage() {
+        val signIns = listOf("providers", "agent_gateway", "mcp_gateway").map { NeededSignIn(json("id" to it, "page" to it)) }
+        assertEquals(listOf(SettingsSection.Accounts, SettingsSection.AgentGateway, SettingsSection.McpGateway), signIns.map { it.section })
+        assertEquals(listOf(null, "1 sign-in stopped working", "2 sign-ins stopped working"), (0..2).map { signIns.take(it).summary })
     }
 
     @Test

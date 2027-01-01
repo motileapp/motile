@@ -644,6 +644,8 @@ pub struct Store {
     pub all_servers: AllServersView,
     /// Which servers command which, where they sit on the links canvas and what goes on over each link.
     server_links: motile_core::server_links::LinksView,
+    /// The sign-ins that stopped working, of the accounts and the gateway's MCP servers.
+    pub sign_ins: Vec<motile_core::sign_ins::SignIn>,
     /// The thread the user picked a server to move to, while they are asked.
     pub moving: Option<links::MoveQuestion>,
     /// A thread of another server to open once the client has it: its server and its id.
@@ -870,6 +872,7 @@ impl Store {
             backup: None,
             all_servers: AllServersView::default(),
             server_links: Default::default(),
+            sign_ins: Vec::new(),
             moving: None,
             opening: None,
             pending_link: None,
@@ -1371,6 +1374,7 @@ impl Store {
             Event::Backup { backup } => self.backup = Some(backup),
             Event::AllServers { all_servers } => self.all_servers = all_servers,
             Event::ServerLinks { links } => self.server_links = links,
+            Event::SignIns { sign_ins } => self.sign_ins = sign_ins,
             Event::Notifications { settings } => self.notifications = settings,
             Event::Alert { alert, server_name, shown } => self.present_alert(alert, server_name, shown, cx),
             Event::Badge { count } if self.primary => self.notifier.badge(count),

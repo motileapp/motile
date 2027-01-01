@@ -48,6 +48,8 @@ const OWN: &[(&str, &[u8])] = &[
     ("icons/chevron-down-trimmed.svg", include_bytes!("../assets/icons/chevron-down-trimmed.svg")),
     ("icons/chevron-right-trimmed.svg", include_bytes!("../assets/icons/chevron-right-trimmed.svg")),
     ("icons/undo-2-trimmed.svg", include_bytes!("../assets/icons/undo-2-trimmed.svg")),
+    // Lucide's settings, with the dot at its corner cut out of it.
+    ("icons/settings-dotted.svg", include_bytes!("../assets/icons/settings-dotted.svg")),
     // A bot's round face, and a group chat's two: the Mac app's `botFace` and `botGroup`.
     ("icons/bot-face.svg", include_bytes!("../assets/icons/bot-face.svg")),
     ("icons/bot-group.svg", include_bytes!("../assets/icons/bot-group.svg")),

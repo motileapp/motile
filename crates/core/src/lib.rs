@@ -55,6 +55,7 @@ pub mod server_links;
 pub mod server_map;
 pub mod server_mentions;
 pub mod server_stats;
+pub mod sign_ins;
 pub mod skills;
 pub mod snooze;
 pub mod svg;

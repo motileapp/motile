@@ -83,6 +83,8 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder private var general: some View {
+        if !store.signIns.isEmpty { SignInGroup() }
+
         SettingsGroup("account", "Account") {
             SettingsRow {
                 SettingsLabel("Signed in as", description: store.account.signedIn ? store.account.email : "Not signed in", truncates: .middle)
@@ -673,6 +675,7 @@ struct SettingsPage: View {
                 .padding(.leading, account.id == accounts.first?.id ? 0 : settingsNestedInset)
             accountRow(account, on: server)
                 .padding(.leading, settingsNestedInset - settingsInset)
+                .settingsItem(account.settingsID(on: server))
         }
     }
 
@@ -728,7 +731,7 @@ struct SettingsPage: View {
         } controls: { half in
             HStack(spacing: 0) {
                 if account.needsSignIn {
-                    ActionButton("Sign In", variant: .outline, size: .large, margin: .beside(trailing: half)) {
+                    ActionButton(account.signInLabel ?? "Sign In", variant: .outline, size: .large, margin: .beside(trailing: half)) {
                         editedAccount = EditedAccount(server: server, account: account, signsIn: true)
                     }
                 }

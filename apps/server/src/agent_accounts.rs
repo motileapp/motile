@@ -51,6 +51,7 @@ pub fn usual_account(agent: Agent) -> AgentAccount {
         variables: vec![],
         email: None,
         plan: None,
+        sign_in_again: false,
         gateway: false,
         pin: None,
     }
@@ -78,6 +79,7 @@ pub fn gateway_account(agent: Agent, folder: &Path) -> AgentAccount {
         variables: vec![],
         email: None,
         plan: None,
+        sign_in_again: false,
         gateway: true,
         pin: None,
     }
@@ -118,6 +120,15 @@ pub fn with_gateway(mut accounts: Vec<AgentAccount>, gateway: Option<(&Path, &[G
         }
     }
     in_agent_order(accounts)
+}
+
+/// Notes who is signed in to the account now. One its agent no longer names anyone for has to be signed in
+/// again, but for OpenCode's, whose providers the user signs out of one by one.
+pub fn note_who(account: &mut AgentAccount, email: Option<String>, plan: Option<String>) {
+    if account.email != email {
+        account.sign_in_again = email.is_none() && plan.is_none() && account.agent != Agent::OpenCode;
+    }
+    (account.email, account.plan) = (email, plan);
 }
 
 /// Whether the account is the CLI's usual one, as the server started with it.
@@ -659,6 +670,7 @@ mod tests {
             variables: vec![],
             email: None,
             plan: None,
+            sign_in_again: false,
             gateway: false,
             pin: None,
         }
@@ -762,6 +774,24 @@ mod tests {
             ids(&with_gateway(accounts, Some((folder, &pool[..1])))),
             ["claude", "gateway-claude", "gateway-claude:org-1", "codex", "gateway-codex", "antigravity", "opencode"]
         );
+    }
+
+    #[test]
+    fn an_account_no_one_is_signed_in_to_any_more_has_to_be_signed_in_again() {
+        let mut claude = account("claude", Agent::Claude, "Default", "");
+        note_who(&mut claude, None, None);
+        assert!(!claude.sign_in_again, "no one ever signed in to it");
+        note_who(&mut claude, Some("a@b.c".into()), Some("Max".into()));
+        assert!(!claude.sign_in_again);
+        note_who(&mut claude, None, None);
+        assert!(claude.sign_in_again);
+        note_who(&mut claude, Some("a@b.c".into()), Some("Max".into()));
+        assert!(!claude.sign_in_again);
+
+        let mut opencode = account("opencode", Agent::OpenCode, "Default", "");
+        note_who(&mut opencode, Some("OpenRouter".into()), None);
+        note_who(&mut opencode, None, None);
+        assert!(!opencode.sign_in_again, "its free models work without one");
     }
 
     #[test]

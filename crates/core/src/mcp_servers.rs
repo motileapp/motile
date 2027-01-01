@@ -233,7 +233,7 @@ pub fn tint(name: &str) -> String {
     TINTS[sum % TINTS.len()].to_string()
 }
 
-fn host(url: &str) -> String {
+pub(crate) fn host(url: &str) -> String {
     url::Url::parse(url).ok().and_then(|url| url.host_str().map(String::from)).unwrap_or_else(|| url.to_string())
 }
 
