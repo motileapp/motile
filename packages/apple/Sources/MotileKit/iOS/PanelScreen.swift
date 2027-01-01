@@ -3,24 +3,34 @@ import SwiftUI
 
 /// What the Mac has in the panel beside the thread: the changes in the folder the thread works
 /// in, its files, the files opened from either, and the agents the thread started. On a phone it
-/// is under the thread, which a swipe to the left slides aside; in a wide window it is beside it.
+/// is under the thread, which a swipe to the left slides aside, with a button back to the thread
+/// before its tabs; in a wide window it is beside it.
 struct PanelScreen: View {
+    /// The back button and the room above and under it.
+    private static let barHeight = GlassButtonStyle.side + 10
+    /// How far the bar reaches into the status bar's room, so that its button is level with the thread's.
+    private static let barLift: CGFloat = 7
     @Environment(AppStore.self) private var store
     /// The panel is a pane beside the thread, with its own buttons to cover the thread and to close.
     var beside = false
     /// The side chat's composer, in the window, where a tap keeps the keyboard up.
     @State private var composer: CGRect?
+    @State private var topInset: CGFloat = 0
 
     var body: some View {
         let tabs = store.rightPanel.tabs
         VStack(spacing: 0) {
             HStack(spacing: 0) {
+                if !beside {
+                    backButton
+                }
                 PanelTabStrip(tabs: tabs)
                 if beside {
                     paneButtons
                 }
             }
-            .frame(height: PanelTabStrip.height)
+            .frame(height: beside ? PanelTabStrip.height : Self.barHeight)
+            .padding(.top, beside ? 0 : -min(Self.barLift, topInset))
             // A chat's open tab is underlined on the line under the strip.
             .zIndex(1)
             PanelLine()
@@ -36,24 +46,22 @@ struct PanelScreen: View {
             }
         }
         .gesture(KeyboardTap(sparing: composer))
-        .background { if !beside { NavigationBarKeyboardTap() } }
         .scrollDismissesKeyboard(.immediately)
         .background(Color.themeBackground.ignoresSafeArea())
-        .navigationTitle(store.panelTarget?.name ?? "Files")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if !beside {
-                GlassToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        Platform.endEditing()
-                        store.rightPanel.isOpen = false
-                    } label: {
-                        Image(.chevronLeft, size: .lg)
-                    }
-                    .accessibilityLabel("Back")
-                }
-            }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
+    }
+
+    private var backButton: some View {
+        Button {
+            Platform.endEditing()
+            store.rightPanel.isOpen = false
+        } label: {
+            Image(.chevronLeft, size: .lg)
         }
+        .buttonStyle(.glassSymbol)
+        .glassButton(in: Circle())
+        .accessibilityLabel("Back")
+        .scenePadding(.leading)
     }
 
     private var paneButtons: some View {
@@ -106,42 +114,6 @@ private struct KeyboardTap: UIGestureRecognizerRepresentable {
             }
             guard let sparing else { return true }
             return !sparing.contains(touch.location(in: nil))
-        }
-    }
-}
-/// Puts the keyboard away on a tap on the navigation bar above the panel, whose buttons still take
-/// the tap as it happens.
-private struct NavigationBarKeyboardTap: UIViewRepresentable {
-    func makeUIView(context: Context) -> Finder { Finder() }
-
-    func updateUIView(_ view: Finder, context: Context) {}
-
-    final class Finder: UIView {
-        private lazy var tap: UITapGestureRecognizer = {
-            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
-            tap.cancelsTouchesInView = false
-            tap.delaysTouchesEnded = false
-            return tap
-        }()
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            guard window != nil else {
-                tap.view?.removeGestureRecognizer(tap)
-                return
-            }
-            guard tap.view == nil else { return }
-            var responder = next
-            while let found = responder {
-                if let bar = (found as? UIViewController)?.navigationController?.navigationBar {
-                    return bar.addGestureRecognizer(tap)
-                }
-                responder = found.next
-            }
-        }
-
-        @objc private func tapped() {
-            Platform.endEditing()
         }
     }
 }

@@ -293,7 +293,7 @@ struct PanelTabStrip: View {
 
     /// The line under a chat's tab that is open.
     static let underline: CGFloat = 2
-    /// How far a chat's scrolling tabs fade out at an end with more behind it.
+    /// How far scrolling tabs fade out at an end with more behind it.
     static let fade: CGFloat = scaled(56)
     /// How much has to be hidden at an end before its fade is at its strongest, so a sliver past it shows too.
     static let fadeRamp: CGFloat = scaled(12)
@@ -397,9 +397,16 @@ struct PanelTabStrip: View {
             }
             .barTintHidden()
             .scrollDisabled(reorder.dragged != nil)
+            #if os(iOS)
+            .fadesHiddenEdges(.horizontal, length: Self.fade, ramp: Self.fadeRamp)
+            #endif
             .onChange(of: tabs.active, initial: true) {
                 guard let active = tabs.active else { return }
+                #if os(iOS)
+                withAnimation { strip.scrollTo(active.id, anchor: .center) }
+                #else
                 strip.scrollTo(active.id)
+                #endif
             }
         }
     }

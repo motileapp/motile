@@ -2,6 +2,7 @@ package app.motile.panel
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -92,6 +95,7 @@ import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.lined
 import app.motile.ui.beside
+import app.motile.ui.fadesHiddenSides
 import app.motile.ui.onEscape
 import app.motile.ui.pressPosition
 import app.motile.ui.pressable
@@ -295,6 +299,16 @@ object PanelTabStrip {
     val height get() = ControlSize.Regular.height + edge * 2
 }
 
+/** Scrolls so that the item is in the middle, as far as the row goes. */
+internal suspend fun LazyListState.scrollToMiddle(index: Int) {
+    if (index < 0) return
+    withFrameNanos {}
+    if (layoutInfo.visibleItemsInfo.none { it.index == index }) scrollToItem(index)
+    val info = layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    animateScrollBy(item.offset + item.size / 2f - (info.viewportStartOffset + info.viewportEndOffset) / 2f)
+}
+
 /** The open tabs, side by side and scrolled sideways when they don't fit, and the button that adds one. A hold lifts a tab to move it. */
 @Composable
 fun PanelTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
@@ -302,11 +316,11 @@ fun PanelTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
     val strip = rememberLazyListState()
     val reorder = rememberReorder(strip)
     val index = tabs.tabs.indexOf(tabs.active)
-    LaunchedEffect(tabs.active) { if (index >= 0 && !tabs.isBlank) strip.animateScrollToItem(index) }
+    LaunchedEffect(tabs.active) { if (!tabs.isBlank) strip.scrollToMiddle(index) }
     ReorderScrolling(reorder, strip)
     val shown = reorder.arranged(tabs.tabs) { it.id }
     LazyRow(
-        modifier.fillMaxHeight(),
+        modifier.fillMaxHeight().fadesHiddenSides(strip, ChatTab.fade, ramp = ChatTab.fadeRamp),
         state = strip,
         contentPadding = PaddingValues(start = PanelTabStrip.edge - PanelTabChip.margin, end = PanelTabStrip.edge - PanelTabChip.margin),
         verticalAlignment = Alignment.CenterVertically,

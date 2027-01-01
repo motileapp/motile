@@ -132,8 +132,12 @@ import app.motile.core.listedBots
 import app.motile.core.listedWorking
 
 private val composerBottomGap = 8.dp
-private val barPadding = 12.dp
-private val barHeight = GlassButton.side + 10.dp
+
+/** The bar over the thread, and over the panel under it, whose buttons are level with each other. */
+internal object ThreadBar {
+    val padding = 12.dp
+    val height = GlassButton.side + 10.dp
+}
 
 /**
  * The open thread with the composer over its end, or the start of a new one, under a top bar with
@@ -153,7 +157,7 @@ fun ThreadScreen(overSidebar: Boolean = true) {
     // A thread that moved on to another server is only read here, with a bar that opens it there.
     val movedOn = store.selectedThread?.takeIf { it.readOnly && agent == null }?.moved?.takeIf { it.to }
     val below = WindowInsets.keyboard.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + barHeight
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + ThreadBar.height
     FileDrop(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Theme.colors.background)) {
             ComposerOver(
@@ -192,7 +196,7 @@ fun ThreadScreen(overSidebar: Boolean = true) {
                     }
                 }
                 Column(Modifier.fillMaxSize()) {
-                    Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(barHeight))
+                    Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(ThreadBar.height))
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         if (isStart) Start(composerHeight)
                         if (store.selectedChat && store.transcriptIsEmpty && agent == null) {
@@ -359,8 +363,8 @@ private fun TopBar(overSidebar: Boolean, rename: (ThreadInfo) -> Unit, delete: (
         Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.statusBars)
-            .height(barHeight)
-            .padding(horizontal = barPadding),
+            .height(ThreadBar.height)
+            .padding(horizontal = ThreadBar.padding),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

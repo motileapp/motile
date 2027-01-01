@@ -35,7 +35,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.selectedChat
@@ -43,16 +42,15 @@ import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
-import app.motile.theme.TextSize
+import app.motile.thread.ThreadBar
 import app.motile.ui.ActionButton
 import app.motile.ui.GlassButton
-import app.motile.ui.Text
 
 /**
  * What the Mac has in the panel beside the thread: the changes in the folder the thread works in,
  * its files, the files opened from either, and the agents the thread started. On a phone it is
- * under the thread, which a swipe to the left slides aside, with a button back to the thread; on
- * a tablet, `beside` it, with its own buttons to cover the thread and to close.
+ * under the thread, which a swipe to the left slides aside, with a button back to the thread before
+ * its tabs; on a tablet, `beside` it, with its own buttons to cover the thread and to close.
  */
 @Composable
 fun PanelScreen(beside: Boolean) {
@@ -72,17 +70,12 @@ fun PanelScreen(beside: Boolean) {
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .keyboardTap { at -> at.y >= contentTop && store.terminals.keys != null && panel.tabs.active is PanelTab.Terminal },
     ) {
-        if (!beside) {
-            Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
-                GlassButton(Symbol.ChevronLeft, "Back", onClick = { panel.isOpen = false }, modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
-                Text(
-                    store.panelTarget?.name ?: "Files", Modifier.padding(horizontal = 64.dp), size = TextSize.Lg, weight = FontWeight.SemiBold,
-                    color = palette.foreground, maxLines = 1,
-                )
-            }
-        }
         // Over the line under it, where a chat's open tab has its underline.
-        Row(Modifier.fillMaxWidth().height(PanelTabStrip.height).zIndex(1f), verticalAlignment = Alignment.CenterVertically) {
+        val barHeight = if (beside) PanelTabStrip.height else ThreadBar.height
+        Row(Modifier.fillMaxWidth().height(barHeight).zIndex(1f), verticalAlignment = Alignment.CenterVertically) {
+            if (!beside) {
+                GlassButton(Symbol.ChevronLeft, "Back", onClick = { panel.isOpen = false }, modifier = Modifier.padding(start = ThreadBar.padding))
+            }
             if (store.selectedChat) ChatTabStrip(tabs, Modifier.weight(1f)) else PanelTabStrip(tabs, Modifier.weight(1f))
             if (beside) PaneButtons()
         }
