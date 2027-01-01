@@ -132,7 +132,7 @@ final class RowButton: FlippedView {
     static let padding: CGFloat = 8
 
     /// `hover` lights the button, a step above the surface it sits on, or in its border's colour
-    /// unless said, and `rest` fills it unlit. A
+    /// unless said, `rest` fills it unlit, and `edge` is a bordered one's line. A
     /// `solid` one is filled with `fill`, the text's colour unless said, with its words in `onFill`.
     init(
         title: String,
@@ -144,11 +144,12 @@ final class RowButton: FlippedView {
         onFill: PlatformColor = Theme.background,
         hover: PlatformColor? = nil,
         rest: PlatformColor = .clear,
+        edge: PlatformColor = Theme.border,
         insets: PlatformEdgeInsets,
         action: @escaping () -> Void
     ) {
         self.insets = insets
-        self.hover = solid ? Theme.thinned(fill, .lit) : hover ?? (bordered ? Theme.border : Theme.backgroundSecondary)
+        self.hover = solid ? Theme.thinned(fill, .lit) : hover ?? (bordered ? edge : Theme.backgroundSecondary)
         self.rest = solid ? fill : rest
         self.bordered = bordered
         self.solid = solid
@@ -158,7 +159,7 @@ final class RowButton: FlippedView {
         self.title = TextLabel(font: font, color: solid ? onFill : bordered ? Theme.foreground : Theme.mutedForeground)
         super.init(frame: .zero)
         highlight.radius = radius
-        if bordered { highlight.stroke = Theme.border }
+        if bordered { highlight.stroke = edge }
         addSubview(highlight)
         self.title.string = title
         self.title.centered = true

@@ -625,7 +625,7 @@ final class UserRowView: RowView {
     /// The row it shows, which keeps how its message fits its bubble.
     private weak var row: RowModel?
     private var more: ExpandButton!
-    private let attachments = AttachedFilesView(surface: .bubble)
+    private let attachments = AttachedFilesView(surface: .bubbleBox)
     private let meta = MessageMeta(trailing: true, tooltip: "Copy message")
     /// In a chat, when it was sent, at the bubble's bottom end.
     private let stamp = TextLabel(font: BubbleStamp.font, color: Theme.mutedStrongerForeground)

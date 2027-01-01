@@ -20,7 +20,7 @@ final class AttachedFilesView: FlippedView {
     private var shownIn: ShownIn?
     private var tiles: [TileView] = []
     private var cards: [FileCard] = []
-    /// What they lie on: a sent message's bubble, or the page under a queued one's outline.
+    /// What each is: a box in a sent message's bubble, or one on the page under a queued one's outline.
     private let surface: Surface
     private var connectionWatch: NSObjectProtocol?
 

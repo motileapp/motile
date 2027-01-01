@@ -335,7 +335,10 @@ enum class Surface {
     Background, Secondary, Card, Popover, ComposerBox,
 
     /** A message's bubble. */
-    Bubble;
+    Bubble,
+
+    /** A box in a message's bubble, like an attached file's card. */
+    BubbleBox;
 
     /** What is drawn on a surface, each in the surface's own accent. */
     enum class Layer {
@@ -362,6 +365,7 @@ enum class Surface {
         Popover -> palette.popover
         ComposerBox -> palette.composerAccentWeaker
         Bubble -> palette.bubble
+        BubbleBox -> palette.bubbleAccent
     }
 
     /** The surface's edge, which the lines across it share. */
@@ -370,7 +374,7 @@ enum class Surface {
         Card -> palette.borderCard
         Popover -> palette.borderPopover
         ComposerBox -> palette.composerAccent
-        Bubble -> palette.borderBubble
+        Bubble, BubbleBox -> palette.borderBubble
     }
 
     fun color(layer: Layer, palette: Palette): Color = when (this) {
@@ -399,13 +403,21 @@ enum class Surface {
             Layer.Control, Layer.Row, Layer.Box, Layer.Chip -> palette.bubbleAccent
             Layer.ControlLit, Layer.ControlLitOnSelected, Layer.RowSelected -> palette.bubbleAccentStronger
         }
+        BubbleBox -> when (layer) {
+            Layer.Control, Layer.Row, Layer.Box, Layer.Chip -> palette.bubbleAccentStronger
+            Layer.ControlLit, Layer.ControlLitOnSelected, Layer.RowSelected -> palette.bubbleAccentStrongest
+        }
     }
 
     /** Whether a secondary button on it is edged, in its lit control's colour. */
     val edgesControls: Boolean get() = this == ComposerBox
 
     /** What lies in a box on it. */
-    val inBox: Surface get() = if (this == Background) Secondary else this
+    val inBox: Surface get() = when (this) {
+        Background -> Secondary
+        Bubble -> BubbleBox
+        else -> this
+    }
 
     val color: Color @Composable @ReadOnlyComposable get() = color(LocalPalette.current)
 

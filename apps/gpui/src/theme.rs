@@ -187,6 +187,8 @@ pub enum Surface {
     ComposerBox,
     /// A message's bubble.
     Bubble,
+    /// A box in a message's bubble, like an attached file's card.
+    BubbleBox,
 }
 
 /// What is drawn on a surface, each in the surface's own accent.
@@ -218,6 +220,7 @@ impl Surface {
             Surface::Composer => c.composer,
             Surface::ComposerBox => c.composer_accent_weaker,
             Surface::Bubble => c.bubble,
+            Surface::BubbleBox => c.bubble_accent,
         }
     }
 
@@ -229,7 +232,7 @@ impl Surface {
             Surface::Popover => c.border_popover,
             Surface::Composer => c.border_composer,
             Surface::ComposerBox => c.composer_accent,
-            Surface::Bubble => c.border_bubble,
+            Surface::Bubble | Surface::BubbleBox => c.border_bubble,
         }
     }
 
@@ -266,6 +269,10 @@ impl Surface {
                 Layer::Control | Layer::Row | Layer::Box | Layer::Chip => c.bubble_accent,
                 Layer::ControlLit | Layer::ControlLitOnSelected | Layer::RowSelected => c.bubble_accent_stronger,
             },
+            Surface::BubbleBox => match layer {
+                Layer::Control | Layer::Row | Layer::Box | Layer::Chip => c.bubble_accent_stronger,
+                Layer::ControlLit | Layer::ControlLitOnSelected | Layer::RowSelected => c.bubble_accent_strongest,
+            },
         }
     }
 
@@ -276,7 +283,11 @@ impl Surface {
 
     /// What lies in a box on it.
     pub fn in_box(self) -> Surface {
-        if self == Surface::Background { Surface::Secondary } else { self }
+        match self {
+            Surface::Background => Surface::Secondary,
+            Surface::Bubble => Surface::BubbleBox,
+            _ => self,
+        }
     }
 }
 

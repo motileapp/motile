@@ -1667,7 +1667,7 @@ fn bubble_content(
                 ctx,
                 attachments,
                 widest,
-                surface,
+                surface.in_box(),
                 window,
                 cx,
             ))

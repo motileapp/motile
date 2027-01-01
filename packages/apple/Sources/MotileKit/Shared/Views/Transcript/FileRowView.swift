@@ -298,6 +298,7 @@ final class FileCard: FlippedView {
             bordered: true,
             hover: surface.platform(.control),
             rest: Theme.background,
+            edge: surface.platformBorder,
             insets: PlatformEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
         ) { [weak self] in self?.reveal() }
         revealButton.takesFirstClick = true

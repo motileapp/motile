@@ -15,6 +15,7 @@
   --bubble: #eaecf0;
   --bubble-accent: #dfe2e8;
   --bubble-accent-stronger: #d4d8e0;
+  --bubble-accent-strongest: #c9ced8;
   --checker-light: #f6f7f9;
   --checker-light-alternate: #e2e3e5;
   --checker-dark: #191a1e;
@@ -66,7 +67,7 @@
   --find-current-foreground: #22242b;
   --border: #e2e3e5;
   --border-card: #e9ebf0;
-  --border-bubble: #e2e3e5;
+  --border-bubble: #ced2da;
   --border-input: #eaecf0;
   --border-popover: #e6e8eb;
   --border-overlay-button: #d9dce5;
@@ -200,6 +201,7 @@
   --bubble: #16171c;
   --bubble-accent: #1e1f24;
   --bubble-accent-stronger: #26272c;
+  --bubble-accent-strongest: #2e2f34;
   --checker-light: #f6f7f9;
   --checker-light-alternate: #e2e3e5;
   --checker-dark: #191a1e;
@@ -251,7 +253,7 @@
   --find-current-foreground: #17140c;
   --border: #191a1e;
   --border-card: #1e1f25;
-  --border-bubble: #1f2025;
+  --border-bubble: #2b2c32;
   --border-input: #1a1b21;
   --border-popover: #222228;
   --border-overlay-button: #2b2c32;
