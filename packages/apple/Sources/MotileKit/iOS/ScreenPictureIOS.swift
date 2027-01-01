@@ -298,13 +298,9 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     private func move(by travel: CGPoint) {
         let zoomed = zoomed
         guard zoomed.width > 0, zoomed.height > 0 else { return }
-        let seen = seen(in: zoomed)
-        if !seen.contains(pointer) {
-            let inside = seen.insetBy(dx: min(Self.edgeReach / zoomed.width, seen.width / 2), dy: min(Self.edgeReach / zoomed.height, seen.height / 2))
-            pointer = CGPoint(x: min(max(pointer.x, inside.minX), inside.maxX), y: min(max(pointer.y, inside.minY), inside.maxY))
-        }
-        pointer.x = min(max(pointer.x + travel.x / zoomed.width, 0), 1)
-        pointer.y = min(max(pointer.y + travel.y / zoomed.height, 0), 1)
+        pointer = ScreenPointer.moved(
+            pointer, by: CGSize(width: travel.x / zoomed.width, height: travel.y / zoomed.height), seen: seen(in: zoomed),
+            reach: CGSize(width: Self.edgeReach / zoomed.width, height: Self.edgeReach / zoomed.height))
         followPointer(in: zoomed)
         pointedAt = Date()
         setNeedsLayout()

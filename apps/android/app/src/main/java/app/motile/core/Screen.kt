@@ -8,10 +8,12 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.IntSize
 import app.motile.platform.Platform
 import kotlin.math.max
+import kotlin.math.min
 
 /** A screen a client watches: its server's, named by the server, or a bot's own, `<server>/<bot>`. */
 object ScreenID {
@@ -76,6 +78,25 @@ class ScreenFocus(val area: ScreenArea)
 
 /** Where a server's screen is shown in the client. */
 enum class ScreenPlace { Tab, PictureInPicture, FullScreen }
+
+/** The pointer a finger moves over a server's screen as on a trackpad, in parts of the screen. */
+object ScreenPointer {
+    /** How far past the part shown still counts as on its edge, where the pointer rests at the screen's. */
+    private const val SLACK = 0.001f
+
+    /** `pointer` moved by `travel`, from `reach` inside the part `seen` when it was out of sight. */
+    fun moved(pointer: Offset, travel: Offset, seen: Rect, reach: Offset): Offset {
+        val start = inSight(pointer, seen, reach)
+        return Offset((start.x + travel.x).coerceIn(0f, 1f), (start.y + travel.y).coerceIn(0f, 1f))
+    }
+
+    private fun inSight(pointer: Offset, seen: Rect, reach: Offset): Offset {
+        val edges = seen.inflate(SLACK)
+        if (pointer.x in edges.left..edges.right && pointer.y in edges.top..edges.bottom) return pointer
+        val (x, y) = Offset(min(reach.x, seen.width / 2), min(reach.y, seen.height / 2))
+        return Offset(pointer.x.coerceIn(seen.left + x, seen.right - x), pointer.y.coerceIn(seen.top + y, seen.bottom - y))
+    }
+}
 
 /**
  * The servers' screens the views show: what the core says of each, which views watch them and at

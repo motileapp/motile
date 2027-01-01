@@ -73,6 +73,7 @@ import app.motile.LocalStore
 import app.motile.core.ScreenFocus
 import app.motile.core.ScreenDecoder
 import app.motile.core.ScreenKeys
+import app.motile.core.ScreenPointer
 import app.motile.core.ScreenStreams
 import app.motile.platform.Symbol
 import app.motile.theme.IconSize
@@ -348,12 +349,9 @@ private class Trackpad(private val pointers: MutableMap<String, Offset>) {
         if (zoomed.width <= 0 || zoomed.height <= 0) return
         val shown = bounds.toRect().intersect(zoomed)
         val seen = Rect(screenPoint(shown.topLeft), screenPoint(shown.bottomRight))
-        var at = pointer
-        if (at.x !in seen.left..seen.right || at.y !in seen.top..seen.bottom) {
-            val reach = Offset(min(edgeReach / zoomed.width, seen.width / 2), min(edgeReach / zoomed.height, seen.height / 2))
-            at = Offset(at.x.coerceIn(seen.left + reach.x, seen.right - reach.x), at.y.coerceIn(seen.top + reach.y, seen.bottom - reach.y))
-        }
-        pointer = Offset((at.x + by.x / zoomed.width).coerceIn(0f, 1f), (at.y + by.y / zoomed.height).coerceIn(0f, 1f))
+        pointer = ScreenPointer.moved(
+            pointer, Offset(by.x / zoomed.width, by.y / zoomed.height), seen, Offset(edgeReach / zoomed.width, edgeReach / zoomed.height),
+        )
         followPointer(zoomed)
         pointedAt = SystemClock.uptimeMillis()
         sendPointer()

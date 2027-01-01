@@ -17,6 +17,23 @@ final class ScreenTests: XCTestCase {
         XCTAssertNil(ScreenKeys.code(hidUsage: 0x46))
     }
 
+    func testAPointerPushedAgainstTheScreensEdgesStaysThere() {
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let reach = CGSize(width: 0.1, height: 0.2)
+        let corner = ScreenPointer.moved(CGPoint(x: 0.9, y: 0.9), by: CGSize(width: 0.3, height: 0.3), seen: whole, reach: reach)
+        XCTAssertEqual(corner, CGPoint(x: 1, y: 1))
+        XCTAssertEqual(ScreenPointer.moved(corner, by: CGSize(width: 0.01, height: 0.01), seen: whole, reach: reach), corner)
+        XCTAssertEqual(ScreenPointer.moved(corner, by: CGSize(width: -0.5, height: 0), seen: whole, reach: reach), CGPoint(x: 0.5, y: 1))
+        let roundedDown = CGRect(x: 0.5, y: 0.5, width: 0.4999999, height: 0.4999999)
+        XCTAssertEqual(ScreenPointer.moved(corner, by: .zero, seen: roundedDown, reach: reach), corner)
+    }
+
+    func testAPointerOutOfSightMovesFromInsideThePartShown() {
+        let seen = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+        let moved = ScreenPointer.moved(CGPoint(x: 0.5, y: 1), by: .zero, seen: seen, reach: CGSize(width: 0.125, height: 0.125))
+        XCTAssertEqual(moved, CGPoint(x: 0.5, y: 0.625))
+    }
+
     private let room = CGRect(x: 12, y: 12, width: 800, height: 500)
 
     func testABoxStartsInTheRoomsBottomRightCorner() {
