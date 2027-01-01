@@ -3395,7 +3395,7 @@ final class WorkingView: FlippedView {
 
     private func refresh() {
         let verb = activity.compacting ? "Compacting" : activity.thinking ? "Thinking" : "Working"
-        guard let started = activity.startedAt else {
+        guard let started = activity.workingSince else {
             show("\(verb)…")
             return
         }

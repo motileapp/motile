@@ -51,6 +51,16 @@ class ModelsTest {
         assertEquals("2d", Time.ago(0.0, now = 2 * 86400.0 + 5))
     }
 
+    @Test
+    fun theWorkingLineCountsFromTheCompactionWhileOneRuns() {
+        val since = { more: Array<Pair<String, Any?>> ->
+            Activity.of(json("running" to true, "started_at" to 10.0, *more), emptyList()).workingSince
+        }
+        assertEquals(10.0, since(arrayOf()))
+        assertEquals(50.0, since(arrayOf("compacting" to true, "compacting_since" to 50.0)))
+        assertNull("the turn's time isn't the compaction's on a server too old to say", since(arrayOf("compacting" to true)))
+    }
+
     /** Opus 5.6 took the place of Opus 5.5 in Claude Code, while Antigravity still lists it. */
     private val renewed = Server(
         json(

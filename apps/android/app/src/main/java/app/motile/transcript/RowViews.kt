@@ -1690,7 +1690,7 @@ fun WorkingWords(activity: Activity, modifier: Modifier = Modifier) {
         asking != null -> asking.waiting
         else -> {
             val verb = if (activity.compacting) "Compacting" else if (activity.thinking) "Thinking" else "Working"
-            activity.startedAt?.let { "$verb for ${Time.elapsed(it, now)}" } ?: "$verb…"
+            activity.workingSince?.let { "$verb for ${Time.elapsed(it, now)}" } ?: "$verb…"
         }
     }
     ShimmerText(
