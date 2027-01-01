@@ -54,6 +54,7 @@ import app.motile.core.autoArchiveChoices
 import app.motile.core.autoArchiveDescription
 import app.motile.core.autoArchiveLabel
 import app.motile.core.pullDefaultBranchCaption
+import app.motile.core.settingsID
 import app.motile.core.randomBranchSuffixCaption
 import app.motile.onboarding.ConnectServerView
 import app.motile.platform.Platform
@@ -284,7 +285,7 @@ private fun SettingsGroups.agentAccounts(store: AppStore, edit: (Server, AgentAc
                     SettingsActionLabel("Add Account", Symbol.Plus)
                 }
             }
-            for (account in server.agentAccounts.filter { it.agent in installed && it.pin == null }) row {
+            for (account in server.agentAccounts.filter { it.agent in installed && it.pin == null }) row(account.settingsID(server)) {
                 AccountRow(
                     account, isDefault = server.isDefault(account),
                     edit = { if (account.gateway) store.openSettings(SettingsSection.AgentGateway) else edit(server, account, account.needsSignIn) },

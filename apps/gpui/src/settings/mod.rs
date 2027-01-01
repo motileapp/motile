@@ -17,6 +17,7 @@ mod relay_sheet;
 mod server_icon_sheet;
 mod sidebar;
 pub mod sign_in_again;
+mod sign_in_group;
 pub mod sign_in_steps;
 mod voice;
 mod voice_key_sheet;

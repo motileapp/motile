@@ -338,7 +338,7 @@ pub fn label(
 /// that sets it apart from the rows beside it, as "Default", and one with the `warning` that says what
 /// keeps it from working.
 pub fn chipped_label(
-    title: String,
+    title: impl IntoElement,
     description: Option<String>,
     mark: Option<&'static str>,
     warning: Option<&'static str>,

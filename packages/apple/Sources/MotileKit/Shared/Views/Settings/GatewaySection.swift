@@ -59,6 +59,7 @@ extension GatewayState {
 /// An account's agent and name, and under it how it stands, who is signed in, its plan and the threads
 /// on it.
 struct GatewayAccountLabel: View {
+    @Environment(\.settingsItemLit) private var lit
     let account: GatewayAccount
 
     /// The badges stand beside the name and keep their width: the name is cut short instead.
@@ -78,7 +79,7 @@ struct GatewayAccountLabel: View {
     private var name: some View {
         Text(account.name)
             .font(Self.titleFont)
-            .foregroundStyle(Color.themeForeground)
+            .foundTitle(lit)
             .lineLimit(1)
     }
 

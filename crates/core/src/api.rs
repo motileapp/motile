@@ -36,6 +36,7 @@ use crate::render::rows::HandoffLabel;
 pub use crate::render::rows::{Moved, MovingTo};
 use crate::render::rows::{Row, Waiting};
 use crate::search::MatchView;
+use crate::sign_ins::SignIn;
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Config {
@@ -1750,6 +1751,11 @@ pub enum Event {
     /// The account's gateway, as the Gateway page shows it, whenever that changes.
     Gateway {
         gateway: Box<gateway::View>,
+    },
+    /// The sign-ins that stopped working, of the servers' and the gateway's accounts and its MCP
+    /// servers, at start and whenever that changes.
+    SignIns {
+        sign_ins: Vec<SignIn>,
     },
     /// The messages on their way to their servers, oldest first, at start and whenever that
     /// changes. One that couldn't be sent yet says why in `error`.

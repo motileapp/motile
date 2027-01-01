@@ -23,6 +23,7 @@ struct AccountMenu: View {
         Menu { items } label: {
             AccountPicture(account: store.account, initialSize: .lg)
                 .frame(width: Self.glassPicture, height: Self.glassPicture)
+                .notificationDot(store.signIns.isEmpty ? nil : .themeWarning, center: .circleCorner)
                 .frame(width: GlassButtonStyle.side, height: GlassButtonStyle.side)
                 .contentShape(Circle())
         }
@@ -30,13 +31,20 @@ struct AccountMenu: View {
         .menuOrder(.fixed)
         .buttonStyle(.plain)
         .glassButton(in: Circle())
-        .accessibilityLabel("Account")
+        .accessibilityLabel(store.signIns.isEmpty ? "Account" : "Account, \(signInsNeeded)")
         #endif
     }
 
+    private var signInsNeeded: String { NeededSignIn.summary(of: store.signIns) }
+
     @ViewBuilder private var items: some View {
         Section(store.account.email) {
-            Button("Settings") { store.openSettings() }
+            Button { store.openSettings() } label: {
+                Text("Settings")
+                #if os(iOS)
+                if !store.signIns.isEmpty { Text(signInsNeeded) }
+                #endif
+            }
             Button("Usage") { store.openUsage() }
         }
         Divider()

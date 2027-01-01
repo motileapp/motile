@@ -46,6 +46,7 @@ import app.motile.core.PanelPage
 import app.motile.core.SettingsEntry
 import app.motile.core.SettingsSection
 import app.motile.core.WriterPurpose
+import app.motile.core.open
 import app.motile.layout.KeyboardFocus
 import app.motile.layout.SIDEBAR_WIDTH
 import app.motile.platform.Symbol
@@ -314,6 +315,7 @@ private fun SettingsSections(selected: SettingsSection?, choose: (SettingsSectio
             )
             if (query.isEmpty()) {
                 SettingsList(Modifier.weight(1f)) {
+                    signIns(store.signIns, store::open)
                     for (sections in sectionGroups) group {
                         for (section in sections) row { SectionRow(section, selected, choose) }
                     }

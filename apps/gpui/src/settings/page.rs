@@ -23,13 +23,14 @@ use super::backup_sheet::BackupSheet;
 use super::keybindings::KeybindingsPage;
 use super::layout::{
     Cut, END_ROOM, FOLD_INDENT, GROUP_GAP, HALF_GAP, INSET, Lit, PAGE_PADDING, ROW_GAP, Targets, chipped_label, column,
-    fold_row, footed_label, found_label, group, item_group, label, large_outset, more, note, row, row_outset, row_with,
-    switch_row, target,
+    fold_row, footed_label, found_label, found_title, group, item_group, label, large_outset, more, note, row,
+    row_outset, row_with, switch_row, target,
 };
 use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
 use super::relay_sheet::RelaySheet;
 use super::server_icon_sheet::ServerIconSheet;
+use super::sign_in_group::sign_in_group;
 use super::voice::{ProjectWordsSheet, VoicePage};
 use super::voice_key_sheet::VoiceKeySheet;
 use crate::composer::{effort_label, effort_symbol};
@@ -269,7 +270,7 @@ impl SettingsPage {
     }
 
     fn general(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![
+        let groups = vec![
             self.account(cx),
             self.updates(cx),
             self.appearance(cx),
@@ -280,7 +281,8 @@ impl SettingsPage {
             self.transcript(cx),
             self.storage(cx),
             self.log(cx),
-        ]
+        ];
+        sign_in_group(&self.store, cx).into_iter().chain(groups).collect()
     }
 
     fn account(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1230,8 +1232,9 @@ impl SettingsPage {
         for (number, account) in accounts.enumerate() {
             let line_inset = if number == 0 { 0. } else { nested };
             rows.push(divider_on(Surface::Card, cx).ml(px(line_inset)).w_auto().into_any_element());
+            let place = target(account_target(&server.id, &account.id));
             let account = self.account_row(key * 1000 + number, account, server, cx);
-            rows.push(div().pl(px(nested - INSET)).child(account).into_any_element());
+            rows.push(div().relative().child(place).pl(px(nested - INSET)).child(account).into_any_element());
         }
         rows
     }
@@ -1314,9 +1317,9 @@ impl SettingsPage {
         let edit = self.edit_account(server, account.clone(), false, cx);
         let sign_in_label = account.sign_in_label();
         let start_sign_in = self.edit_account(server, account.clone(), true, cx);
-        let sign_in = account.needs_sign_in().then(|| {
+        let sign_in = sign_in_label.filter(|_| account.needs_sign_in()).map(|label| {
             let start = start_sign_in.clone();
-            large(("account-sign-in", key), "Sign In").on_click(move |_, window, cx| start(window, cx))
+            large(("account-sign-in", key), label).on_click(move |_, window, cx| start(window, cx))
         });
         let is_default = server.is_default_account(account);
         let make_default = (!is_default).then(|| self.make_default(server, account));
@@ -1342,6 +1345,7 @@ impl SettingsPage {
         let mark = (is_default && account.name != "Default").then_some("Default");
         let description = account.settings_description();
         let title = if account.gateway { "Gateway".to_string() } else { account.name.clone() };
+        let title = found_title(&account_target(&server.id, &account.id), title, cx);
         let label = chipped_label(title, description, mark, account.sign_in_warning(), None, cx);
         let leading = vec![label];
         let trailing = match (sign_in, menu) {
@@ -1857,6 +1861,11 @@ pub fn top_fade(background: Hsla) -> Div {
         linear_color_stop(background, 0.),
         linear_color_stop(background.opacity(0.), 1.),
     ))
+}
+
+/// What a sign-in names a server's account's row by.
+fn account_target(server_id: &str, account_id: &str) -> String {
+    format!("account/{server_id}/{account_id}")
 }
 
 /// An integration's logo on a tile of its own, as an app's icon sits.

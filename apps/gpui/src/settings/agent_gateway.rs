@@ -14,7 +14,9 @@ use motile_core::gateway::{AccountRow, AccountState, View};
 use motile_protocol::gateway_wire::{AccountChange, Capture};
 use motile_protocol::wire::Agent;
 
-use super::layout::{CONTENT_WIDTH, Cut, HALF_GAP, INSET, PAGE_PADDING, footed_label, group, label, more, row};
+use super::layout::{
+    CONTENT_WIDTH, Cut, HALF_GAP, INSET, PAGE_PADDING, footed_label, found_title, group, label, more, row, target,
+};
 use crate::models::{agent_name, now};
 use crate::panel::code_view::{CodeActions, CodeSnapshot, CodeView};
 use crate::panel::state::{CodeDocument, CodeMarks, Loaded};
@@ -180,7 +182,10 @@ impl AgentGatewayPage {
                     .into_any_element(),
             );
         }
-        card_default(div().flex().flex_col(), cx).children(rows).into_any_element()
+        card_default(div().relative().flex().flex_col(), cx)
+            .child(target(account_target(&account.id)))
+            .children(rows)
+            .into_any_element()
     }
 
     fn account_menu(&self, index: usize, account: &AccountRow, count: usize, cx: &mut Context<Self>) -> ActionMenu {
@@ -544,6 +549,11 @@ impl Render for AgentGatewayPage {
     }
 }
 
+/// What a sign-in names the account's card by.
+fn account_target(account_id: &str) -> String {
+    format!("gateway-account/{account_id}")
+}
+
 /// An account's agent and name, and under it its state, who is signed in, the plan and the threads on it.
 fn account_label(account: &AccountRow, cx: &App) -> AnyElement {
     let c = colors(cx);
@@ -583,7 +593,7 @@ fn account_label(account: &AccountRow, cx: &App) -> AnyElement {
                         .truncate()
                         .text_size(TextSize::Sm)
                         .font_weight(FontWeight::MEDIUM)
-                        .child(account.name.clone()),
+                        .child(found_title(&account_target(&account.id), account.name.clone(), cx)),
                 )
                 .child(chips),
         )

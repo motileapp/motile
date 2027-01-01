@@ -346,6 +346,9 @@ pub struct ControlLabel {
     pub chevron_up: bool,
     /// How far its chevron has turned over, from 0 to 1, as what it opens opens.
     pub chevron_turn: f32,
+    /// A dot on its symbol's corner, for something that needs the user. The symbol is then the one
+    /// named `-dotted`, which has the dot cut out of it.
+    pub dot: Option<Hsla>,
     /// The chevron's colour where it isn't a step quieter than the words.
     pub chevron_color: Option<Hsla>,
 }
@@ -388,6 +391,7 @@ impl ControlLabel {
             prose: false,
             chevron_up: false,
             chevron_turn: 0.,
+            dot: None,
             chevron_color: None,
         }
     }
@@ -505,6 +509,7 @@ impl ControlLabel {
         let symbol_after = self.symbol_after;
         let (text_size, weight) = (self.text_size(), self.weight());
         let prose = self.prose;
+        let dot = self.dot;
         let (words_shift, chevron_shift) = if prose { self.prose_shifts(cx) } else { (0., 0.) };
         let line = size.height();
         let words = |title: Option<SharedString>,
@@ -524,7 +529,10 @@ impl ControlLabel {
                         ControlIcon::Symbol(name) if turning => {
                             row.child(turning_symbol(name, mark_size, spins).presses(presses))
                         }
-                        ControlIcon::Symbol(name) => row.child(icons::symbol(name, mark_size)),
+                        ControlIcon::Symbol(name) => match dot {
+                            Some(dot) => row.child(dotted_symbol(&name, mark_size, dot)),
+                            None => row.child(icons::symbol(name, mark_size)),
+                        },
                         ControlIcon::Picture(picture) => row.child(
                             div()
                                 .size(px(mark_size.side()))
@@ -617,6 +625,18 @@ impl ControlLabel {
                 )
             })
     }
+}
+
+const DOT: f32 = 6.;
+
+/// The symbol with a dot on its corner, where the Mac app has it.
+fn dotted_symbol(name: &str, size: IconSize, dot: Hsla) -> Div {
+    let at = |part: f32| px(size.side() * part / 24. - DOT / 2.);
+    div()
+        .relative()
+        .flex_shrink_0()
+        .child(icons::symbol(format!("icons/{name}-dotted.svg"), size))
+        .child(div().absolute().left(at(20.)).top(at(5.)).size(px(DOT)).rounded_full().bg(dot))
 }
 
 /// A symbol that turns while `turning`, as an arrow that goes round does in place of the spinner,
@@ -831,6 +851,12 @@ impl ActionButton {
 
     pub fn help(mut self, help: impl Into<SharedString>) -> Self {
         self.help = Some(help.into());
+        self
+    }
+
+    /// A dot in `color` on its symbol's corner, for something that needs the user.
+    pub fn dot(mut self, color: Hsla) -> Self {
+        self.label.dot = Some(color);
         self
     }
 

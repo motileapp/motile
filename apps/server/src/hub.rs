@@ -1687,12 +1687,12 @@ impl Hub {
         agent_accounts::prepare(&account, &self.environment)?;
         let before = accounts.iter().find(|kept| kept.id == account.id);
         // Who is signed in is known again once the agent has said, unless it signs in as before.
-        (account.email, account.plan) = match (signed_in_as, before) {
-            (Some(signed_in_as), _) => signed_in_as,
+        (account.email, account.plan, account.sign_in_again) = match (signed_in_as, before) {
+            (Some((email, plan)), _) => (email, plan, false),
             (None, Some(before)) if before.folder == account.folder && before.variables == account.variables => {
-                (before.email.clone(), before.plan.clone())
+                (before.email.clone(), before.plan.clone(), before.sign_in_again)
             }
-            _ => (None, None),
+            _ => (None, None, false),
         };
         let moves_sessions = before.is_some_and(|before| !self.shares_sessions(before, &account));
         if moves_sessions {
@@ -1799,6 +1799,7 @@ impl Hub {
             .ok()
             .map(|(email, plan)| (email.or(said), plan));
         let account = self.keep_agent_account(account, signed_in_as.clone()).await?;
+        self.note_sign_in(&account, true);
         let (email, plan) = signed_in_as.unwrap_or_default();
         Ok(Message::SignedIn { account, email, plan })
     }
@@ -1883,41 +1884,58 @@ impl Hub {
     /// Notes who is signed in to each account, as its read said, and tells the clients when that
     /// changed. A read that failed before it said who is signed in changes nothing.
     fn note_signed_in(&self, read: &[AgentLimits]) {
-        let signed_in = self
-            .agent_accounts()
-            .into_iter()
-            .filter(|account| !account.gateway)
-            .filter_map(|account| {
-                let limits =
-                    read.iter().find(|limits| limits.agent == account.agent && limits.account_name == account.name)?;
-                if limits.error.is_some() && limits.account.is_none() {
-                    return None;
-                }
-                Some((account.id, limits.account.clone(), limits.plan.clone()))
-            })
-            .collect();
+        let mut signed_in = Vec::new();
+        let mut working = Vec::new();
+        for account in self.agent_accounts().into_iter().filter(|account| !account.gateway) {
+            let of_account =
+                |limits: &&AgentLimits| limits.agent == account.agent && limits.account_name == account.name;
+            let Some(limits) = read.iter().find(of_account) else { continue };
+            if limits.error.is_some() && limits.account.is_none() {
+                continue;
+            }
+            if limits.error.is_none() && !limits.windows.is_empty() {
+                working.push(account.id.clone());
+            }
+            signed_in.push((account.id, limits.account.clone(), limits.plan.clone()));
+        }
         self.note_who_signed_in(signed_in);
+        for account in working {
+            self.note_sign_in(&account, true);
+        }
     }
 
     /// Notes who is signed in to the accounts of these ids, and their plans, and tells the clients
     /// when that changed.
     fn note_who_signed_in(&self, signed_in: Vec<(String, Option<String>, Option<String>)>) {
-        if signed_in.is_empty() {
-            return;
-        }
-        let kept = {
-            let mut accounts = self.lock_agent_accounts();
+        self.note_of_accounts(|accounts| {
             let mut changed = false;
             for (id, email, plan) in signed_in {
                 let Some(account) = accounts.iter_mut().find(|account| account.id == id && !account.gateway) else {
                     continue;
                 };
                 if (&account.email, &account.plan) != (&email, &plan) {
-                    (account.email, account.plan) = (email, plan);
+                    agent_accounts::note_who(account, email, plan);
                     changed = true;
                 }
             }
-            changed.then(|| serde_json::to_string(&*accounts))
+            changed
+        });
+    }
+
+    /// Notes whether the account's sign-in works, as a turn or a read on it has just shown.
+    fn note_sign_in(&self, id: &str, works: bool) {
+        self.note_of_accounts(|accounts| {
+            let noted = |account: &&mut AgentAccount| account.id == id && !account.gateway;
+            let Some(account) = accounts.iter_mut().find(noted) else { return false };
+            std::mem::replace(&mut account.sign_in_again, !works) == works
+        });
+    }
+
+    /// Keeps what `note` changed of the accounts and tells the clients, when it says that it did.
+    fn note_of_accounts(&self, note: impl FnOnce(&mut Vec<AgentAccount>) -> bool) {
+        let kept = {
+            let mut accounts = self.lock_agent_accounts();
+            note(&mut accounts).then(|| serde_json::to_string(&*accounts))
         };
         let Some(Ok(kept)) = kept else { return };
         if let Err(error) = self.store.set_setting(AGENT_ACCOUNTS, Some(&kept)) {
@@ -7377,6 +7395,9 @@ impl Hub {
                         summary.stopped = true;
                         summary.is_error = false;
                     }
+                }
+                if signed_out || !(summary.is_error || summary.stopped) {
+                    self.note_sign_in(&self.account_of(&live.stored.thread).id, !signed_out);
                 }
                 if summary.is_error {
                     wake(&mut live.stored.thread, true);

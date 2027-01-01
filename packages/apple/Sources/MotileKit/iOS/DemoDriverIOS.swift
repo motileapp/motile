@@ -44,7 +44,7 @@ import UserNotifications
 ///     code find [text]|next|previous|close  opens the code view's find with the text, or moves through what it found, or closes it
 ///     sheet commands|projects|threads|files|contents|appearance|settings|usage|server|thread|update|close
 ///     relay <url>|off                   sets the account's relay, or goes back to Motile's
-///     settings <section>|search <text>|pick <group>|close
+///     settings <section>|search <text>|pick <group>|sign-in <number>|close
 ///     appearance light|dark|system
 ///     rotate left|right|portrait        turns the phone to the left, its island then on the left, or the right
 ///     usage activity|cost|tokens|limits  picks a tab of the usage sheet: cost and tokens are Spend
@@ -507,6 +507,9 @@ enum DemoDriver {
             case "pick":
                 guard let entry = SettingsEntry.all.first(where: { $0.id == text }) else { return }
                 store.openSettingsFound(entry)
+            case "sign-in":
+                guard let number = Int(text), store.signIns.indices.contains(number - 1) else { return }
+                store.open(store.signIns[number - 1])
             default:
                 guard let section = SettingsSection(rawValue: verb) else { return }
                 store.openSettings(section)

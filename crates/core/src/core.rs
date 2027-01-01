@@ -89,6 +89,7 @@ use crate::server_groups;
 use crate::server_links::{self, LinksView};
 use crate::server_mentions::KnownServer;
 use crate::server_stats;
+use crate::sign_ins::{self, SignIn};
 use crate::skills::{self, Named, Offered};
 use crate::sync::{self as relay, Origin, SYNC_PROTOCOL};
 use crate::terminal::{self, TerminalStatus, TerminalView};
@@ -1072,6 +1073,8 @@ struct Core {
     preferences_shown: Option<BTreeMap<String, Value>>,
     /// What every window has been told of the servers, once they were.
     servers_shown: Option<ShownServers>,
+    /// What every window has been told has to be signed in again, once they were.
+    sign_ins_shown: Option<Vec<SignIn>>,
 }
 
 /// What `emit_servers` tells of the servers.
@@ -1287,6 +1290,7 @@ fn load(
         preferences: own,
         preferences_shown: None,
         servers_shown: None,
+        sign_ins_shown: None,
     })
 }
 
@@ -1710,9 +1714,10 @@ impl Core {
         self.emit_account();
         self.preferences_shown = None;
         // The other windows aren't told of these, so what they were told stays.
-        let shown = self.servers_shown.take();
+        let (shown, sign_ins_shown) = (self.servers_shown.take(), self.sign_ins_shown.take());
         self.emit_servers();
         self.servers_shown = shown;
+        self.sign_ins_shown = sign_ins_shown;
         let server_ids: Vec<String> = self.servers.iter().map(|server| server.device.public_key.clone()).collect();
         for server_id in &server_ids {
             let projects = self.cache.projects(server_id);
@@ -2681,9 +2686,7 @@ impl Core {
         self.me.devices.iter().find(|device| device.kind == DeviceKind::Gateway)
     }
 
-    /// Connects to the account's gateway while a view shows it or while the version kept of it is
-    /// behind the newest release, so the update the sidebar offers goes as soon as the gateway runs
-    /// it, and lets go of it otherwise or once it is another.
+    /// Connects to the account's gateway, and lets go of it once it is another.
     fn sync_gateway(&mut self) {
         let key = self.gateway_device().map(|device| device.public_key.clone());
         if self.gateway.state.is_none() {
@@ -2693,14 +2696,13 @@ impl Core {
             self.gateway.state = None;
             self.gateway.sign_in = None;
         }
-        let wanted = key.filter(|_| self.gateway.watching || self.gateway_behind());
         let linked = self.gateway.link.as_ref().map(|link| link.key.clone());
-        if wanted != linked || self.gateway.link.is_some() && self.endpoint.is_none() {
+        if key != linked || self.gateway.link.is_some() && self.endpoint.is_none() {
             if let Some(link) = self.gateway.link.take() {
                 link.shutdown();
             }
             self.gateway.status = gateway::Status::default();
-            if let (Some(key), Some(endpoint)) = (wanted, self.endpoint.clone()) {
+            if let (Some(key), Some(endpoint)) = (key, self.endpoint.clone()) {
                 let direct = self.config.direct_addrs.get(&key).or(self.config.direct_addr.as_ref());
                 let address = ServerAddr { key: key.clone(), direct: direct.and_then(|address| address.parse().ok()) };
                 let inputs = self.inputs.clone();
@@ -2720,12 +2722,7 @@ impl Core {
         self.emit_gateway();
     }
 
-    fn gateway_behind(&self) -> bool {
-        let kept = self.gateway.state.as_ref().map(|(_, state)| state.version.as_str());
-        gateway::behind(kept, self.latest_release.as_deref())
-    }
-
-    fn emit_gateway(&self) {
+    fn emit_gateway(&mut self) {
         let shown = gateway::Shown {
             device: self.gateway_device(),
             status: self.gateway.link.as_ref().map(|_| &self.gateway.status),
@@ -2736,6 +2733,26 @@ impl Core {
         };
         let view = gateway::view(shown, &Names(&self.servers));
         self.emit(Event::Gateway { gateway: Box::new(view) });
+        self.emit_sign_ins();
+    }
+
+    /// Tells what has to be signed in again, when that changed.
+    fn emit_sign_ins(&mut self) {
+        let on_servers = self
+            .servers
+            .iter()
+            .filter(|server| !server.removed && !server.out_of_reach)
+            .filter(|server| !self.deleting_servers.contains(&server.device.public_key))
+            .filter_map(|server| Some((&server.device, server.info.as_ref()?.agent_accounts.as_slice())));
+        let state = self.gateway.state.as_ref().map(|(_, state)| state);
+        let accounts = state.map(|state| state.accounts.as_slice()).unwrap_or_default();
+        let mcp_servers = state.and_then(|state| state.mcp_servers.as_deref()).unwrap_or_default();
+        let sign_ins = sign_ins::needed(on_servers, accounts, mcp_servers);
+        if self.sign_ins_shown.as_ref() == Some(&sign_ins) {
+            return;
+        }
+        self.sign_ins_shown = Some(sign_ins.clone());
+        self.emit(Event::SignIns { sign_ins });
     }
 
     fn gateway_event(&mut self, key: &str, event: GatewayEvent) {
@@ -2751,10 +2768,6 @@ impl Core {
                 let kept = (key.to_string(), state);
                 self.cache.keep("gateway", &kept);
                 self.gateway.state = Some(kept);
-                if !self.gateway.watching && !self.gateway_behind() {
-                    // It caught up: the link was only kept for that.
-                    return self.sync_gateway();
-                }
             }
         }
         self.emit_gateway();
@@ -3045,6 +3058,7 @@ impl Core {
         self.emit(Event::Backup { backup });
         self.emit(Event::AllServers { all_servers });
         self.emit(Event::ServerLinks { links });
+        self.emit_sign_ins();
     }
 
     /// Shows the servers after a status of this one's link. While the link stays up, most statuses
@@ -7738,7 +7752,6 @@ impl Core {
             Command::ReleaseFound { version } => {
                 self.latest_release = Some(version);
                 self.tell_of_release();
-                self.sync_gateway();
                 self.reply(id, Ok(json!({})));
             }
             Command::SetBranchInstructions { server_id, instructions } => {

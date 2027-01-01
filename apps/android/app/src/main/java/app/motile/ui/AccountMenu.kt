@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.Account
+import app.motile.core.summary
 import app.motile.platform.Platform
 import app.motile.theme.LocalPalette
 import app.motile.theme.Theme
@@ -39,18 +40,22 @@ object AccountMenu {
 @Composable
 fun AccountMenu(modifier: Modifier = Modifier) {
     val store = LocalStore.current
+    val signInsNeeded = store.signIns.summary
     Menu(
         items = {
             section(store.account.email) {
-                item("Settings") { store.openSettings() }
+                item("Settings", detail = signInsNeeded) { store.openSettings() }
                 item("Usage") { store.openUsage() }
             }
             divider()
             item("Sign Out") { store.signOut() }
         },
-        modifier = modifier.size(GlassButton.side).glassButton(CircleShape).semantics(mergeDescendants = true) { contentDescription = "Account" },
+        modifier = modifier.size(GlassButton.side).glassButton(CircleShape).semantics(mergeDescendants = true) {
+            contentDescription = listOfNotNull("Account", signInsNeeded).joinToString()
+        },
     ) {
-        AccountPicture(store.account, Modifier.size(AccountMenu.side))
+        val dot = LocalPalette.current.warning.takeIf { signInsNeeded != null }
+        AccountPicture(store.account, Modifier.size(AccountMenu.side).notificationDot(dot, DotPlace.Circle))
     }
 }
 

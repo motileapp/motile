@@ -51,6 +51,7 @@ struct AgentGatewaySettings: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             ForEach(accounts) { account in
                 card(account, count: accounts.count)
+                    .settingsItem(account.settingsID)
             }
         }
     }

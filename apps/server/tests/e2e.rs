@@ -3059,6 +3059,35 @@ async fn an_error_from_a_sign_in_that_stopped_working_names_the_account_to_sign_
     }
 }
 
+/// The accounts the server says have to be signed in again.
+async fn to_sign_in_again(connection: &Connection) -> Vec<String> {
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    server.agent_accounts.into_iter().filter(|account| account.sign_in_again).map(|account| account.id).collect()
+}
+
+#[tokio::test]
+async fn an_account_has_to_be_signed_in_again_until_a_turn_on_it_works() {
+    for agent in [Agent::Claude, Agent::Codex] {
+        let harness = Harness::start(fixture(agent), "0").await;
+        let connection = harness.connect().await;
+        let new_thread = harness.new_thread(&connection, agent).await;
+        let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+        let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+        let account = server.agent_accounts.iter().find(|account| account.agent == agent && !account.gateway).unwrap();
+        assert!(to_sign_in_again(&connection).await.is_empty());
+
+        let thread_id = send(&connection, None, new_thread, "Lose the sign-in").await;
+        finished_transcript(&connection, &thread_id).await;
+        assert_eq!(to_sign_in_again(&connection).await, [account.id.as_str()], "{agent:?}");
+
+        // The usual account's stand-in works again at once, as one signed in to in a terminal does.
+        send(&connection, Some(thread_id.clone()), None, "Edit the file").await;
+        finished_transcript(&connection, &thread_id).await;
+        assert!(to_sign_in_again(&connection).await.is_empty(), "{agent:?}");
+    }
+}
+
 #[tokio::test]
 async fn an_exhausted_workflow_stops_retrying_without_stopping_a_healthy_sibling() {
     let harness = Harness::start_with(fixture(Agent::Claude), "0", &[("FAKE_AGENT_RESET", "600")]).await;
@@ -3213,6 +3242,7 @@ async fn a_thread_at_its_accounts_limit_goes_on_with_another_account_that_has_ro
         variables: vec![Variable { name: "FAKE_AGENT_LIMIT_FILE".into(), value: work_limit, sensitive: false }],
         email: None,
         plan: None,
+        sign_in_again: false,
         gateway: false,
         pin: None,
     };
@@ -4282,6 +4312,7 @@ async fn a_thread_works_with_the_account_it_was_started_with_and_moves_to_anothe
         variables: vec![Variable { name: "FAKE_AGENT_ARGUMENTS_FILE".into(), value: recorded, sensitive: true }],
         email: None,
         plan: None,
+        sign_in_again: false,
         gateway: false,
         pin: None,
     };
@@ -4378,6 +4409,7 @@ async fn an_account_signs_in_with_the_code_its_page_showed_and_is_saved() {
         variables: vec![],
         email: None,
         plan: None,
+        sign_in_again: false,
         gateway: false,
         pin: None,
     };
@@ -4497,6 +4529,7 @@ async fn an_antigravity_account_shows_who_is_signed_in_until_someone_else_is() {
         variables: vec![],
         email: None,
         plan: None,
+        sign_in_again: false,
         gateway: false,
         pin: None,
     };
@@ -13550,6 +13583,7 @@ async fn the_commands_of_opencode_see_neither_its_password_nor_the_accounts_fold
         variables: vec![],
         email: None,
         plan: None,
+        sign_in_again: false,
         gateway: false,
         pin: None,
     };

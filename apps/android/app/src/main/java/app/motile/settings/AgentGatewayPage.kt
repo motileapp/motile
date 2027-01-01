@@ -39,6 +39,7 @@ import app.motile.core.GatewayAccount
 import app.motile.core.GatewaySignIn
 import app.motile.core.GatewayView
 import app.motile.core.SettingsSection
+import app.motile.core.settingsID
 import app.motile.core.ThreadInfo
 import app.motile.core.Time
 import app.motile.layout.KeyboardFocus
@@ -193,7 +194,7 @@ private fun SettingsGroups.accounts(agent: Agent, view: GatewayView, gateway: Ga
         row { SignInRow("Add ${agent.title} Account", agent, gateway, Symbol.Plus) }
     }
     accounts.forEach { account ->
-        group("gateway-account/${account.id}") {
+        group(account.settingsID) {
             row { AccountRow(account, accounts.size, gateway, rename = { rename(account) }) { remove(account) } }
             row { SwitchRow(account, gateway) }
             if (account.status == GatewayAccount.Status.SignInAgain) row { SignInRow("Sign In Again", agent, gateway, Symbol.CircleUser, again = account.id) }
@@ -261,7 +262,7 @@ private fun AccountLines(account: GatewayAccount, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             AgentIcon(account.agent, size = iconSize(text = ROW_TEXT))
-            RowText(account.name, Modifier.weight(1f, fill = false), color = palette.foreground, maxLines = 1)
+            RowTitle(account.name, Modifier.weight(1f, fill = false), maxLines = 1)
             account.statusText?.let { Chip(it, Modifier.standingPastLine(), tone = tone, compact = true) }
             Chip("Next", Modifier.standingPastLine().alpha(if (account.next) 1f else 0f), tone = palette.primary, compact = true)
         }

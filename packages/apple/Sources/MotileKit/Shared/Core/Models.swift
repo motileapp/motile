@@ -198,6 +198,8 @@ struct AgentAccount: Equatable, Identifiable {
     /// Who is signed in, as the agent's CLI last said.
     let email: String?
     let plan: String?
+    /// Its sign-in stopped working.
+    let signInAgain: Bool
     /// The server's account for its account's gateway, which serves its turns from the gateway's
     /// accounts. It can't be changed, removed or signed in.
     let gateway: Bool
@@ -215,6 +217,7 @@ struct AgentAccount: Equatable, Identifiable {
         }
         email = json.optionalString("email")
         plan = json.optionalString("plan")
+        signInAgain = json.bool("sign_in_again")
         gateway = json.bool("gateway")
         pin = json.optionalString("pin")
     }
@@ -229,6 +232,7 @@ struct AgentAccount: Equatable, Identifiable {
         variables = []
         email = nil
         plan = nil
+        signInAgain = false
         gateway = false
         pin = nil
     }
