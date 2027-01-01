@@ -206,6 +206,20 @@ class GestureTests {
         assertFalse(device.hasObject(newThread))
     }
 
+    /** The panel's tabs keep a swipe that starts on them, with nothing more to scroll to either. */
+    @Test
+    fun aSwipeToTheRightOnThePanelsTabsLeavesThePanel() {
+        openThread("Use an F-String in Greet")
+        openPanel("Agents")
+        assertTrue(shown(By.desc("New tab")))
+        repeat(2) {
+            device.swipe(device.displayWidth * 3 / 10, swipeY, device.displayWidth * 9 / 10, swipeY, 20)
+            assertFalse(gone(back, 1_000))
+        }
+        press(back)
+        assertTrue(gone(back))
+    }
+
     @Test
     fun thePanelsBackButtonHidesIt() {
         openThread("Use an F-String in Greet")

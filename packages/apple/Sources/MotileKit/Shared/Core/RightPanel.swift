@@ -412,6 +412,8 @@ final class RightPanel {
     }
     /// Where the panel is in the window, with the origin at its top left.
     @ObservationIgnored var frame: CGRect = .zero
+    /// Where its tabs are in the window, whose swipes are theirs even once they scroll no further.
+    @ObservationIgnored var tabStripFrame: CGRect = .zero
     @ObservationIgnored private var keyboardWasHere = false
 
     /// Something in the panel has the keyboard. On iOS only a keyboard's keys count: the composer

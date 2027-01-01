@@ -26,6 +26,7 @@ struct DrawerView<Sidebar: View, Content: View, Panel: View>: UIViewControllerRe
             if drawer.isOpen != (side == .sidebar) { drawer.isOpen = side == .sidebar }
             if rightPanel.isOpen != (side == .panel) { rightPanel.isOpen = side == .panel }
         }
+        controller.isOnPanelTabs = { [rightPanel] in !rightPanel.tabs.isBlank && rightPanel.tabStripFrame.contains($0) }
         controller.onPanelShown = { [rightPanel] in rightPanel.showPullRequestIfBlank() }
         return controller
     }
@@ -59,6 +60,8 @@ final class DrawerController: UIViewController, UIGestureRecognizerDelegate {
     var onChange: ((Side?) -> Void)?
     /// The panel comes into view, as a swipe starts to uncover it.
     var onPanelShown: (() -> Void)?
+    /// Whether a point of the window is on the panel's tabs.
+    var isOnPanelTabs: ((CGPoint) -> Bool)?
 
     private let panel = UIHostingController(rootView: AnyView(EmptyView()))
     private var panelShown = false
@@ -320,7 +323,9 @@ final class DrawerController: UIViewController, UIGestureRecognizerDelegate {
         switch open {
         // Only the swipe back is the drawer's: one to the right is the sidebar's rows'.
         case .sidebar: return !rightwards
-        case .panel: return rightwards && !scrollsSideways(under: point, rightwards: true)
+        case .panel:
+            guard rightwards, isOnPanelTabs?(pan.location(in: nil)) != true else { return false }
+            return !scrollsSideways(under: point, rightwards: true)
         case nil: return !scrollsSideways(under: point, rightwards: rightwards)
         }
     }

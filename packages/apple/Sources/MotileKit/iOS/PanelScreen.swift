@@ -25,6 +25,7 @@ struct PanelScreen: View {
                     backButton
                 }
                 PanelTabStrip(tabs: tabs)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { store.rightPanel.tabStripFrame = $0 }
                 if beside {
                     paneButtons
                 }
