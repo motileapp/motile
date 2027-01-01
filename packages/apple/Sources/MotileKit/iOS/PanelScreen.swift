@@ -19,17 +19,20 @@ struct PanelScreen: View {
 
     var body: some View {
         let tabs = store.rightPanel.tabs
+        let barHeight = beside ? PanelTabStrip.height : Self.barHeight
+        let edge = PanelTabStrip.edge(in: barHeight)
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 if !beside {
                     backButton
                 }
-                PanelTabStrip(tabs: tabs)
+                PanelTabStrip(tabs: tabs, edge: edge, leading: edge)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { store.rightPanel.tabStripFrame = $0 }
                 if beside {
                     paneButtons
                 }
             }
-            .frame(height: beside ? PanelTabStrip.height : Self.barHeight)
+            .frame(height: barHeight)
             .padding(.top, beside ? 0 : -min(Self.barLift, topInset))
             // A chat's open tab is underlined on the line under the strip.
             .zIndex(1)

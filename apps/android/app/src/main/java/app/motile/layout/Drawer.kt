@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
@@ -54,6 +55,8 @@ import kotlin.math.roundToInt
 /** Whether the sidebar is shown beside the thread, which a swipe to the right does on a phone. */
 class Drawer {
     var isOpen by mutableStateOf(false)
+    /** The finger landed on what keeps its swipes. */
+    internal var swipeKept = false
 }
 
 val LocalDrawer = compositionLocalOf { Drawer() }
@@ -61,6 +64,18 @@ val LocalDrawer = compositionLocalOf { Drawer() }
 /** The drawer of the screen shown, for what drives the client from outside its views. */
 object LocalDrawerHolder {
     var drawer: Drawer? = null
+}
+
+/** Keeps the swipes that start here from the drawer, even once what is here scrolls no further. */
+@Composable
+fun Modifier.keepsSwipes(): Modifier {
+    val drawer = LocalDrawer.current
+    return pointerInput(drawer) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            drawer.swipeKept = true
+        }
+    }
 }
 
 private enum class Side { Sidebar, Panel }
@@ -103,10 +118,13 @@ private class DrawerCard(private val scope: CoroutineScope, private val drawer: 
     }
 
     /** Only the swipe back is the drawer's while a side is open. */
-    fun takes(rightwards: Boolean): Boolean = when (open) {
-        Side.Sidebar -> !rightwards
-        Side.Panel -> rightwards
-        null -> true
+    fun takes(rightwards: Boolean): Boolean {
+        if (drawer.swipeKept) return false
+        return when (open) {
+            Side.Sidebar -> !rightwards
+            Side.Panel -> rightwards
+            null -> true
+        }
     }
 
     /** A finger starts moving the card, the way it set out. One swipe moves it over one side only. */
@@ -216,6 +234,13 @@ fun DrawerView(
             Modifier
                 .fillMaxSize()
                 .nestedScroll(leftOver)
+                .pointerInput(drawer) {
+                    awaitEachGesture {
+                        // Before what is under the finger hears of it, which may keep the swipe.
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        drawer.swipeKept = false
+                    }
+                }
                 .pointerInput(card) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)

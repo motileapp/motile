@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.selectedChat
+import app.motile.layout.keepsSwipes
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -76,7 +77,9 @@ fun PanelScreen(beside: Boolean) {
             if (!beside) {
                 GlassButton(Symbol.ChevronLeft, "Back", onClick = { panel.isOpen = false }, modifier = Modifier.padding(start = ThreadBar.padding))
             }
-            if (store.selectedChat) ChatTabStrip(tabs, Modifier.weight(1f)) else PanelTabStrip(tabs, Modifier.weight(1f))
+            val strip = Modifier.weight(1f).then(if (tabs.isBlank) Modifier else Modifier.keepsSwipes())
+            val edge = PanelTabStrip.edgeIn(barHeight)
+            if (store.selectedChat) ChatTabStrip(tabs, strip, edge) else PanelTabStrip(tabs, strip, edge)
             if (beside) PaneButtons()
         }
         PanelLine()

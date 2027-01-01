@@ -297,6 +297,9 @@ object PanelTabStrip {
     /** How far the tabs keep from the strip's ends, as far as from its top and bottom. */
     val edge = 8.dp
     val height get() = ControlSize.Regular.height + edge * 2
+
+    /** The edge in a bar of that height, which the tabs are centred in. */
+    fun edgeIn(height: Dp) = (height - ControlSize.Regular.height) / 2
 }
 
 /** Scrolls so that the item is in the middle, as far as the row goes. */
@@ -311,7 +314,7 @@ internal suspend fun LazyListState.scrollToMiddle(index: Int) {
 
 /** The open tabs, side by side and scrolled sideways when they don't fit, and the button that adds one. A hold lifts a tab to move it. */
 @Composable
-fun PanelTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
+fun PanelTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier, edge: Dp = PanelTabStrip.edge) {
     val store = LocalStore.current
     val strip = rememberLazyListState()
     val reorder = rememberReorder(strip)
@@ -322,7 +325,7 @@ fun PanelTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
     LazyRow(
         modifier.fillMaxHeight().fadesHiddenSides(strip, ChatTab.fade, ramp = ChatTab.fadeRamp),
         state = strip,
-        contentPadding = PaddingValues(start = PanelTabStrip.edge - PanelTabChip.margin, end = PanelTabStrip.edge - PanelTabChip.margin),
+        contentPadding = PaddingValues(horizontal = edge - PanelTabChip.margin),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!tabs.isBlank) {
