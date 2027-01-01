@@ -16,6 +16,7 @@ import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -62,6 +63,16 @@ class GestureTests {
         instrumentation.context.startActivity(intent)
         assertNotNull(device.wait(Until.findObject(By.desc("Threads")), 30_000))
     }
+
+    private val cleanups = mutableListOf<() -> Unit>()
+
+    /** Cleans up once the test ends, however it ends. JUnit then tells of both when the test and its cleanup fail. */
+    private fun afterwards(cleanup: () -> Unit) {
+        cleanups += cleanup
+    }
+
+    @After
+    fun cleanUp() = cleanups.forEach { it() }
 
     /** The client's, as the keyboard has a button of the same name. */
     private val back = By.desc("Back").pkg(packageName)
@@ -306,53 +317,47 @@ class GestureTests {
 
     @Test
     fun swipesInTheViewerGoThroughTheMediaTabsPicturesInItsOrder() {
-        try {
-            openSidebar()
-            press(newThread)
-            assertTrue(gone(newThread))
-            send("show the icons")
-            openPanel("Media")
-            val newest = By.desc("mark-white.svg")
-            assertTrue(shown(newest, 10_000))
-            press(newest)
-            assertTrue(shown(By.text("5 of 5"), 10_000))
-            val (left, right, y) = Triple(device.displayWidth / 10, device.displayWidth * 9 / 10, device.displayHeight / 2)
-            device.swipe(right, y, left, y, 20)
-            assertTrue(shown(By.text("4 of 5")))
-            assertTrue(shown(By.text("mark-black.svg")))
-            device.swipe(left, y, right, y, 20)
-            assertTrue(shown(By.text("5 of 5")))
-            assertTrue(shown(By.text("mark-white.svg")))
-            device.pressBack()
-            press(back)
-        } finally {
-            deleteThread("Effort Level Icons")
-        }
+        afterwards { deleteThread("Effort Level Icons") }
+        openSidebar()
+        press(newThread)
+        assertTrue(gone(newThread))
+        send("show the icons")
+        openPanel("Media")
+        val newest = By.desc("mark-white.svg")
+        assertTrue(shown(newest, 10_000))
+        press(newest)
+        assertTrue(viewerOpen("5 of 5"))
+        val (left, right, y) = Triple(device.displayWidth / 10, device.displayWidth * 9 / 10, device.displayHeight / 2)
+        device.swipe(right, y, left, y, 20)
+        assertTrue(shown(By.text("4 of 5")))
+        assertTrue(shown(By.text("mark-black.svg")))
+        device.swipe(left, y, right, y, 20)
+        assertTrue(shown(By.text("5 of 5")))
+        assertTrue(shown(By.text("mark-white.svg")))
+        device.pressBack()
+        press(back)
     }
 
     @Test
     fun swipesFromAPictureTheAgentSentGoThroughAllOfTheThreadsPictures() {
-        try {
-            openSidebar()
-            press(newThread)
-            assertTrue(gone(newThread))
-            send("show the icons")
-            send("send the screenshot along the way")
-            val sent = By.desc("The landing page")
-            assertTrue(shown(sent, 10_000))
-            press(sent)
-            assertTrue(shown(By.text("6 of 6"), 10_000))
-            val (left, right, y) = Triple(device.displayWidth / 10, device.displayWidth * 9 / 10, device.displayHeight / 2)
-            device.swipe(left, y, right, y, 20)
-            assertTrue(shown(By.text("5 of 6")))
-            assertTrue(shown(By.text("mark-white.svg")))
-            device.swipe(right, y, left, y, 20)
-            assertTrue(shown(By.text("6 of 6")))
-            assertTrue(shown(By.text("screenshot.png")))
-            device.pressBack()
-        } finally {
-            deleteThread("Effort Level Icons")
-        }
+        afterwards { deleteThread("Effort Level Icons") }
+        openSidebar()
+        press(newThread)
+        assertTrue(gone(newThread))
+        send("show the icons")
+        send("send the screenshot along the way")
+        val sent = By.desc("The landing page")
+        assertTrue(shown(sent, 10_000))
+        press(sent)
+        assertTrue(viewerOpen("6 of 6"))
+        val (left, right, y) = Triple(device.displayWidth / 10, device.displayWidth * 9 / 10, device.displayHeight / 2)
+        device.swipe(left, y, right, y, 20)
+        assertTrue(shown(By.text("5 of 6")))
+        assertTrue(shown(By.text("mark-white.svg")))
+        device.swipe(right, y, left, y, 20)
+        assertTrue(shown(By.text("6 of 6")))
+        assertTrue(shown(By.text("screenshot.png")))
+        device.pressBack()
     }
 
     @Test
@@ -641,29 +646,28 @@ class GestureTests {
      */
     @Test
     fun aHoldOnSendWhileTheAgentWorksQueuesTheMessageAndEditTakesItBack() {
-        try {
-            openSidebar()
-            press(newThread)
-            assertTrue(gone(newThread))
-            press(By.clazz("android.widget.EditText"))
-            type("look over greet.py slowly")
-            press(By.desc("Send"))
-            assertTrue(shown(By.desc("Stop"), 5_000))
-            type("then the README")
-            device.wait(Until.findObject(By.desc("Send")), 3_000)?.longClick() ?: return fail("no send")
-            press(By.text("Queue"))
-            assertTrue(shown(By.text("Queued"), 5_000))
-            device.pressBack()
-            assertTrue(waitForKeyboard(false))
-            press(By.text("Edit"))
-            assertTrue(waitForKeyboard(true))
-            assertTrue(within(3_000) { device.findObject(By.clazz("android.widget.EditText"))?.text.equals("then the README", ignoreCase = true) })
-            if (device.hasObject(By.desc("Stop"))) press(By.desc("Stop"))
-            assertTrue(gone(By.desc("Stop"), 10_000))
-        } finally {
+        afterwards {
             device.pressBack()
             deleteThread("Look Over greet.py")
         }
+        openSidebar()
+        press(newThread)
+        assertTrue(gone(newThread))
+        press(By.clazz("android.widget.EditText"))
+        type("look over greet.py slowly")
+        press(By.desc("Send"))
+        assertTrue(shown(By.desc("Stop"), 5_000))
+        type("then the README")
+        device.wait(Until.findObject(By.desc("Send")), 3_000)?.longClick() ?: return fail("no send")
+        press(By.text("Queue"))
+        assertTrue(shown(By.text("Queued"), 5_000))
+        device.pressBack()
+        assertTrue(waitForKeyboard(false))
+        press(By.text("Edit"))
+        assertTrue(waitForKeyboard(true))
+        assertTrue(within(3_000) { device.findObject(By.clazz("android.widget.EditText"))?.text.equals("then the README", ignoreCase = true) })
+        if (device.hasObject(By.desc("Stop"))) press(By.desc("Stop"))
+        assertTrue(gone(By.desc("Stop"), 10_000))
     }
 
     /** Reply under a side chat's reply answers it in the side chat's own composer, and the panel stays. */
@@ -689,69 +693,63 @@ class GestureTests {
     fun aTapOnTheGoalOpensAllOfItAndClearStopsTheAgent() {
         val goal = By.descStartsWith("Pursuing goal")
         val reason = By.textContains("test_greet still fails")
-        try {
-            openSidebar()
-            press(newThread)
-            assertTrue(gone(newThread))
-            press(By.clazz("android.widget.EditText"))
-            type("\$goal look over greet.py slowly until I stop you", shown = " look over greet.py slowly until I stop you")
-            press(By.desc("Send"))
-            assertTrue(shown(By.desc("Stop"), 5_000))
-            device.pressBack()
-            assertTrue(waitForKeyboard(false))
-            assertTrue(shown(By.desc(Pattern.compile("Pursuing goal.*test_greet still fails.*", Pattern.DOTALL)), 10_000))
-            assertFalse(device.hasObject(reason))
-            press(goal)
-            assertTrue(shown(reason))
-            val question = By.text("Clear the Goal?")
-            press(By.text("Clear"))
-            assertTrue(shown(question))
-            press(By.text("Cancel"))
-            assertTrue(gone(question))
-            assertTrue(device.hasObject(goal))
-            press(By.text("Clear"))
-            assertTrue(shown(question))
-            press(By.text("Clear"))
-            assertTrue(gone(goal, 10_000))
-            assertTrue(gone(By.desc("Stop"), 10_000))
-        } finally {
-            deleteThread("Look Over greet.py")
-        }
+        afterwards { deleteThread("Look Over greet.py") }
+        openSidebar()
+        press(newThread)
+        assertTrue(gone(newThread))
+        press(By.clazz("android.widget.EditText"))
+        type("\$goal look over greet.py slowly until I stop you", shown = " look over greet.py slowly until I stop you")
+        press(By.desc("Send"))
+        assertTrue(shown(By.desc("Stop"), 5_000))
+        device.pressBack()
+        assertTrue(waitForKeyboard(false))
+        assertTrue(shown(By.desc(Pattern.compile("Pursuing goal.*test_greet still fails.*", Pattern.DOTALL)), 10_000))
+        assertFalse(device.hasObject(reason))
+        press(goal)
+        assertTrue(shown(reason))
+        val question = By.text("Clear the Goal?")
+        press(By.text("Clear"))
+        assertTrue(shown(question))
+        press(By.text("Cancel"))
+        assertTrue(gone(question))
+        assertTrue(device.hasObject(goal))
+        press(By.text("Clear"))
+        assertTrue(shown(question))
+        press(By.text("Clear"))
+        assertTrue(gone(goal, 10_000))
+        assertTrue(gone(By.desc("Stop"), 10_000))
     }
 
     /** A finger dragged on a map pans it: the transcript stays where it is and the sidebar doesn't come in. */
     @Test
     fun aFingerDraggedOnAMapPansItAndLeavesTheTranscript() {
-        try {
-            openSidebar()
-            press(newThread)
-            assertTrue(gone(newThread))
-            send("show the ui map")
-            send("show the ui map")
-            val map = lastShown(By.desc("Map")) ?: return fail("no map")
-            val title = lastShown(By.text("San Francisco, your way")) ?: return fail("no title")
-            val top = title.visibleBounds.top
-            val before = lastShown(By.desc("Coit Tower"))?.visibleBounds?.centerY() ?: return fail("no pin")
-            val bounds = map.visibleBounds
-            val x = bounds.centerX()
-            val y = bounds.top + bounds.height() * 2 / 5
-            device.swipe(x, y, x, y + bounds.height() / 4, 40)
-            val pan = bounds.height() / 8
-            assertTrue(
-                within(5_000) {
-                    val pin = device.findObjects(By.desc("Coit Tower")).lastOrNull { it.visibleBounds.height() > 0 }
-                    (pin?.visibleBounds?.centerY() ?: before) > before + pan
-                },
-            )
-            // Once the map has stopped, the transcript is where it was and the pin stayed moved.
-            assertEquals(top, settled(title))
-            val pin = device.findObjects(By.desc("Coit Tower")).lastOrNull { it.visibleBounds.height() > 0 }
-            assertTrue((pin?.visibleBounds?.centerY() ?: before) > before + pan)
-            device.swipe(bounds.left + bounds.width() / 10, y, bounds.right - bounds.width() / 10, y, 40)
-            assertFalse(shown(newThread, 1_000))
-        } finally {
-            deleteThread("San Francisco, Your Way")
-        }
+        afterwards { deleteThread("San Francisco, Your Way") }
+        openSidebar()
+        press(newThread)
+        assertTrue(gone(newThread))
+        send("show the ui map")
+        send("show the ui map")
+        val map = lastShown(By.desc("Map")) ?: return fail("no map")
+        val title = lastShown(By.text("San Francisco, your way")) ?: return fail("no title")
+        val top = title.visibleBounds.top
+        val before = lastShown(By.desc("Coit Tower"))?.visibleBounds?.centerY() ?: return fail("no pin")
+        val bounds = map.visibleBounds
+        val x = bounds.centerX()
+        val y = bounds.top + bounds.height() * 2 / 5
+        device.swipe(x, y, x, y + bounds.height() / 4, 40)
+        val pan = bounds.height() / 8
+        assertTrue(
+            within(5_000) {
+                val pin = device.findObjects(By.desc("Coit Tower")).lastOrNull { it.visibleBounds.height() > 0 }
+                (pin?.visibleBounds?.centerY() ?: before) > before + pan
+            },
+        )
+        // Once the map has stopped, the transcript is where it was and the pin stayed moved.
+        assertEquals(top, settled(title))
+        val pin = device.findObjects(By.desc("Coit Tower")).lastOrNull { it.visibleBounds.height() > 0 }
+        assertTrue((pin?.visibleBounds?.centerY() ?: before) > before + pan)
+        device.swipe(bounds.left + bounds.width() / 10, y, bounds.right - bounds.width() / 10, y, 40)
+        assertFalse(shown(newThread, 1_000))
     }
 
     /**
@@ -760,32 +758,29 @@ class GestureTests {
      */
     @Test
     fun aDragOnAProgramsCanvasWhileTheTranscriptFlingsScrollsTheTranscript() {
-        try {
-            openSidebar()
-            press(newThread)
-            assertTrue(gone(newThread))
-            send("show the ui html")
-            send("show the ui html")
-            val page = lastShown(By.clazz("android.webkit.WebView"))?.visibleBounds ?: return fail("no page")
-            val title = lastShown(By.text("Take a little break")) ?: return fail("no title")
-            val dp = instrumentation.context.resources.displayMetrics.density
-            val top = settled(title)
-            val x = page.centerX()
-            val start = title.visibleBounds.centerY()
-            val fling = (0..10).map { Touch(x, start + (it * 6 * dp).toInt(), it * 15L) }
-            drag(fling)
-            assertTrue(settled(title) > top + 60 * dp)
-            val besideX = page.left - (8 * dp).toInt()
-            val besideY = page.bottom + (40 * dp).toInt()
-            drag((0..50).map { Touch(besideX, besideY - (it * 10 * dp).toInt(), it * 20L) } + Touch(besideX, besideY - (500 * dp).toInt(), 1_200))
-            assertEquals(top, settled(title))
-            val canvasY = page.top + (250 * dp).toInt()
-            drag(fling)
-            drag(listOf(Touch(x, canvasY, 50)) + (1..30).map { Touch(x, canvasY - (it * 13 * dp).toInt(), 50 + it * 20L) } + Touch(x, canvasY - (390 * dp).toInt(), 850))
-            assertEquals(top, settled(title))
-        } finally {
-            deleteThread("Catch the Dot")
-        }
+        afterwards { deleteThread("Catch the Dot") }
+        openSidebar()
+        press(newThread)
+        assertTrue(gone(newThread))
+        send("show the ui html")
+        send("show the ui html")
+        val page = lastShown(By.clazz("android.webkit.WebView"))?.visibleBounds ?: return fail("no page")
+        val title = lastShown(By.text("Take a little break")) ?: return fail("no title")
+        val dp = instrumentation.context.resources.displayMetrics.density
+        val top = settled(title)
+        val x = page.centerX()
+        val start = title.visibleBounds.centerY()
+        val fling = (0..10).map { Touch(x, start + (it * 6 * dp).toInt(), it * 15L) }
+        drag(fling)
+        assertTrue(settled(title) > top + 60 * dp)
+        val besideX = page.left - (8 * dp).toInt()
+        val besideY = page.bottom + (40 * dp).toInt()
+        drag((0..50).map { Touch(besideX, besideY - (it * 10 * dp).toInt(), it * 20L) } + Touch(besideX, besideY - (500 * dp).toInt(), 1_200))
+        assertEquals(top, settled(title))
+        val canvasY = page.top + (250 * dp).toInt()
+        drag(fling)
+        drag(listOf(Touch(x, canvasY, 50)) + (1..30).map { Touch(x, canvasY - (it * 13 * dp).toInt(), 50 + it * 20L) } + Touch(x, canvasY - (390 * dp).toInt(), 850))
+        assertEquals(top, settled(title))
     }
 
     private data class Touch(val x: Int, val y: Int, val at: Long)
@@ -892,6 +887,12 @@ class GestureTests {
         fail("$title stays")
     }
 
+    /** Whether the viewer opens at the `place` with its pages there to swipe, which it only makes once the picture has flown in. */
+    private fun viewerOpen(place: String): Boolean = within(10_000) {
+        val label = device.findObject(By.text(place)) ?: return@within false
+        generateSequence(label) { it.parent }.last().hasObject(By.scrollable(true))
+    }
+
     private fun searchField(): UiObject2 =
         device.wait(Until.findObject(By.desc("Search")), 3_000) ?: device.wait(Until.findObject(By.text("Search")), 3_000)
 
@@ -908,6 +909,8 @@ class GestureTests {
         assertTrue(shown(copy))
         Thread.sleep(1_000)
         assertTrue(device.hasObject(copy))
+        val starts = listOf("Copy", "Quote", "Side Chat").map { device.findObject(By.text(it))?.visibleBounds?.left ?: return fail("no $it") }
+        assertEquals("they come in this order", starts.sorted(), starts)
     }
 
     /**
@@ -949,25 +952,22 @@ class GestureTests {
      */
     @Test
     fun aHoldOnAProgramsTextSelectsAWordAndADragOnItStillScrolls() {
-        try {
-            openSidebar()
-            press(newThread)
-            assertTrue(gone(newThread))
-            send("show the ui drones")
-            val caption = lastShown(By.textStartsWith("Illustrative. Fixed costs cover")) ?: return fail("no program")
-            settled(caption)
-            val bounds = caption.visibleBounds
-            val (x, y) = bounds.left + bounds.width() / 10 to bounds.centerY()
-            device.swipe(x, y, x, y, 160)
-            assertTrue(shown(By.text("Copy")))
-            val dp = instrumentation.context.resources.displayMetrics.density
-            val top = settled(caption)
-            val dragX = bounds.left + bounds.width() * 7 / 10
-            dragAndRest(dragX, y, dragX, y + (160 * dp).toInt())
-            assertTrue(settled(caption) > top + 100 * dp)
-        } finally {
-            deleteThread("The Drone Photography Market")
-        }
+        afterwards { deleteThread("The Drone Photography Market") }
+        openSidebar()
+        press(newThread)
+        assertTrue(gone(newThread))
+        send("show the ui drones")
+        val caption = lastShown(By.textStartsWith("Illustrative. Fixed costs cover")) ?: return fail("no program")
+        settled(caption)
+        val bounds = caption.visibleBounds
+        val (x, y) = bounds.left + bounds.width() / 10 to bounds.centerY()
+        device.swipe(x, y, x, y, 160)
+        assertTrue(shown(By.text("Copy")))
+        val dp = instrumentation.context.resources.displayMetrics.density
+        val top = settled(caption)
+        val dragX = bounds.left + bounds.width() * 7 / 10
+        dragAndRest(dragX, y, dragX, y + (160 * dp).toInt())
+        assertTrue(settled(caption) > top + 100 * dp)
     }
 
     private fun fail(message: String) {

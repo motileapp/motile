@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -809,6 +810,21 @@ private fun Modifier.copiesWritten(selection: SelectionState, separator: String)
             val copying = event.type == KeyEventType.KeyDown && event.key == Key.C && (event.isCtrlPressed || event.isMetaPressed)
             copying && copy()
         }
+}
+
+/** The system's toolbar and menu of selected text, which a transcript's selections share and put their own items first in. */
+class SystemTextMenus {
+    var toolbar by mutableStateOf<TextContextMenuProvider?>(null)
+    var dropdown by mutableStateOf<TextContextMenuProvider?>(null)
+}
+
+/** Fills in the `menus`. Compose makes them only inside a selection container, so they are an empty one's. */
+@Composable
+fun MakesTextMenus(menus: SystemTextMenus) {
+    SelectionContainer(Modifier.size(0.dp).focusProperties { canFocus = false }) {
+        menus.toolbar = LocalTextContextMenuToolbarProvider.current
+        menus.dropdown = LocalTextContextMenuDropdownProvider.current
+    }
 }
 
 /** Has a selection's toolbar and its menu start with Copy, Quote, Side Chat and Highlight, or with Remove Highlight, which the text's own items would otherwise come before. */
