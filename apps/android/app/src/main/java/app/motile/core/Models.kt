@@ -1619,6 +1619,8 @@ data class Activity(
     val thinking: Boolean = false,
     /** The agent is making its conversation shorter to go on with it. */
     val compacting: Boolean = false,
+    /** When the compaction that runs began. Null from a server too old to say. */
+    val compactingSince: Double? = null,
     /** How many agents it has started that still work. */
     val agents: Int = 0,
     val startedAt: Double? = null,
@@ -1632,6 +1634,9 @@ data class Activity(
 ) {
     val busy: Boolean get() = running || monitoring
 
+    /** When what the working line names began: the compaction while one runs, and otherwise the turn. */
+    val workingSince: Double? get() = if (compacting) compactingSince else startedAt
+
     companion object {
         /** What the thread list says the agent does, until the thread's server says more. */
         fun of(thread: ThreadInfo) = Activity(running = thread.running, monitoring = thread.monitoring, outOfReach = thread.outOfReach)
@@ -1642,6 +1647,7 @@ data class Activity(
             monitoring = json.bool("monitoring"),
             thinking = json.bool("thinking"),
             compacting = json.bool("compacting"),
+            compactingSince = json.optionalDouble("compacting_since"),
             agents = json.int("agents"),
             startedAt = json.optionalDouble("started_at"),
             approvals = waiting.map(::Approval),

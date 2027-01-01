@@ -31,6 +31,9 @@ reply made up on the spot instead:
   `--fork-session`, and so does this, in `CLAUDE_CONFIG_DIR` or the home folder a test gives it.
 - "/compact": compacts the conversation as Claude Code does, from 21,438 tokens to 2,856; Codex
   compacts when asked with `thread/compact/start`.
+- "compact along the way": a turn that compacts twice, the first time at the second try, each for two
+  steps of FAKE_AGENT_CHILD_STEP seconds. "compact until I write" compacts until a message sent now
+  cuts it off.
 - "ask a few questions": a turn that asks three questions at once, one with a recommended option and
   one that takes several, and says what it was told.
 - "plan the hello": a turn that presents a plan and, once that is approved, carries it out.
@@ -1486,6 +1489,41 @@ def think_it_over():
     turn.thinking(0.3, THOUGHTS[1])
     turn.text("`greet()` can take a name with a default, so nothing that calls it has to change.")
     turn.done()
+
+
+def say_status(status, **more):
+    emit({"type": "system", "subtype": "status", "status": status, **more})
+
+
+def compact_along_the_way():
+    """Compacts twice in its turn, the first time at the second try. It says that it compacts more than once."""
+    turn = Turn("00000000-0000-4000-8000-0000000c0de1")
+    turn.text("My context is nearly full, so I'll make it shorter first.")
+    for result in ("failed", "success", "success"):
+        say_status("compacting")
+        time.sleep(CHILD_STEP)
+        say_status(None, permissionMode="bypassPermissions")
+        say_status("compacting")
+        time.sleep(CHILD_STEP)
+        say_status(None, compact_result=result)
+        if result == "success":
+            metadata = {"trigger": "auto", "pre_tokens": 168000, "post_tokens": 9400}
+            emit({"type": "system", "subtype": "compact_boundary", "compact_metadata": metadata})
+        turn.thinking(CHILD_STEP)
+    turn.text("My context has room again.")
+    turn.done()
+
+
+def compact_until_written_to():
+    """Compacts until a message sent now cuts it off, and doesn't say that the compaction ended."""
+    turn = Turn("00000000-0000-4000-8000-0000000c0de2")
+    say_status("compacting")
+    while True:
+        steer = steer_waiting()
+        if steer:
+            turn.done(terminal_reason="aborted_streaming")
+            raise Preempted(steer, turn.session_id)
+        time.sleep(0.01)
 
 
 def huge_transcript():
@@ -3484,6 +3522,8 @@ SCRIPTED = {
     "long reply with a lot of code": long_reply,
     "rate limiter": rate_limiter,
     "think it over": think_it_over,
+    "compact along the way": compact_along_the_way,
+    "compact until i write": compact_until_written_to,
     "agents hit the limit": agents_hit_the_limit,
     "hit the limit": hit_the_limit,
     "lose the sign-in": lose_the_sign_in,

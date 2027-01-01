@@ -3310,7 +3310,7 @@ fn working_words_in(line: Div, activity: &crate::models::Activity, cx: &App) -> 
         } else {
             "Working"
         };
-        match activity.started_at {
+        match activity.working_since() {
             Some(started) => format!("{verb} for {}", elapsed(started)),
             None => format!("{verb}…"),
         }

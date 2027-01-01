@@ -589,6 +589,8 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "which color" | Asks the user a question |
 | "$goal <text>" | Sets the goal and works towards it: a check finds a test that fails, which it fixes, and the next finds the goal met. With "never" in the goal the check finds that it can't be met, and with "until I stop you" it goes on, a step every `FAKE_AGENT_CHILD_STEP` seconds (Claude Code) |
 | "$compact", "/compact" | Compacts its context in a turn of its own, as Claude Code and Codex do |
+| "compact along the way" | Compacts twice in its turn, the first time at the second try, each for two steps of `FAKE_AGENT_CHILD_STEP` seconds (Claude Code) |
+| "compact until I write" | Compacts until a message sent now cuts it off (Claude Code) |
 | "ask a few questions" | Asks three questions at once, one with a recommended option and one that takes several (Claude Code) |
 | "plan the hello" | Presents a plan to approve |
 | "hit the limit" | Is stopped by the usage limit, which resets `FAKE_AGENT_RESET` seconds later |

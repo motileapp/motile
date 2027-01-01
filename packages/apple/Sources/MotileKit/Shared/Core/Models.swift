@@ -1768,6 +1768,8 @@ struct Activity: Equatable {
     var thinking = false
     /// The agent is making its conversation shorter to go on with it.
     var compacting = false
+    /// When the compaction that runs began. Nil from a server too old to say.
+    var compactingSince: Double?
     /// How many agents it has started that still work.
     var agents = 0
     var startedAt: Double?
@@ -1780,6 +1782,9 @@ struct Activity: Equatable {
     var outOfReach = false
 
     var busy: Bool { running || monitoring }
+
+    /// When what the working line names began: the compaction while one runs, and otherwise the turn.
+    var workingSince: Double? { compacting ? compactingSince : startedAt }
 
     init() {}
 
@@ -1797,6 +1802,7 @@ struct Activity: Equatable {
         monitoring = json.bool("monitoring")
         thinking = json.bool("thinking")
         compacting = json.bool("compacting")
+        compactingSince = json.optionalDouble("compacting_since")
         agents = json.int("agents")
         startedAt = json.optionalDouble("started_at")
         approvals = waiting.map { Approval(json: $0) }

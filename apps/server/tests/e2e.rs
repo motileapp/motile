@@ -25,17 +25,17 @@ use motile_protocol::link::{
 use motile_protocol::paths;
 use motile_protocol::voice::{ModelStatus, Provider, VoiceEngine, VoiceModels, VoiceWord};
 use motile_protocol::wire::{
-    Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
-    BotColor, BotFace, BotFile, BotShape, CONTINUE_PROMPT, Change, CheckStatus, ClientForm, ClientInfo, ClientKind,
-    ComputerUse, ComputerUseState, ContextUsed, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind,
-    EveryServerSetting, FileKind, ForkPoint, GitAction, GitHubState, GitStage, GitStatus, Goal, GoalState, GroupChat,
-    Highlight, HighlightAt, Interruption, Item, ItemKind, LimitWindow, LineComment, MemoryVersion, MergeMethod,
-    Mergeable, Message, MissedRuns, Moving, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference,
-    Preferences, Project, ProviderSignIn, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState,
-    Queued, ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunSettings, RunState,
-    ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention, SkillSource, Thread, ThreadChange,
-    Tokens, ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable,
-    WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
+    Access as AgentAccess, Activity, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot,
+    BotChange, BotColor, BotFace, BotFile, BotShape, CONTINUE_PROMPT, Change, CheckStatus, ClientForm, ClientInfo,
+    ClientKind, ComputerUse, ComputerUseState, ContextUsed, CopiedThread, DialogKind, DiffScope, EngagedRecord,
+    EventKind, EveryServerSetting, FileKind, ForkPoint, GitAction, GitHubState, GitStage, GitStatus, Goal, GoalState,
+    GroupChat, Highlight, HighlightAt, Interruption, Item, ItemKind, LimitWindow, LineComment, MemoryVersion,
+    MergeMethod, Mergeable, Message, MissedRuns, Moving, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree,
+    Preference, Preferences, Project, ProviderSignIn, PullRequestAction, PullRequestDetail, PullRequestEdit,
+    PullRequestState, Queued, ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome,
+    RunSettings, RunState, ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention, SkillSource,
+    Thread, ThreadChange, Tokens, ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary,
+    UsageBucket, Variable, WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -1065,6 +1065,81 @@ async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
         let transcript = turn(&connection, &thread_id, "Use an f-string in greet.py").await;
         assert_eq!(transcript.compactions(), [(before, next)], "{agent:?}: the next request says what it left");
     }
+}
+
+/// The activities a thread sends, up to the first that `done` wants, which comes last.
+async fn activities_until(follow: &mut Follow, done: impl Fn(&Activity) -> bool) -> Vec<Activity> {
+    let mut activities = Vec::new();
+    loop {
+        let (Message::Activity { activity } | Message::Opened { activity, .. }) = next(follow).await else { continue };
+        activities.push(activity);
+        if activities.last().is_some_and(&done) {
+            return activities;
+        }
+    }
+}
+
+/// When each compaction among `activities` began, in order.
+fn compactions_began(activities: &[Activity]) -> Vec<f64> {
+    for activity in activities {
+        assert_eq!(activity.compacting, activity.compacting_since.is_some(), "{activity:?}");
+    }
+    let mut began: Vec<f64> = activities.iter().filter_map(|activity| activity.compacting_since).collect();
+    began.dedup();
+    began
+}
+
+#[tokio::test]
+async fn each_compaction_counts_from_its_own_start_and_the_turn_from_its_own() {
+    let harness = Harness::start_with(fixture(Agent::Claude), "0", &[("FAKE_AGENT_CHILD_STEP", "0.3")]).await;
+    let (connection, other) = (harness.connect().await, harness.connect().await);
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "Compact along the way").await;
+    let mut follow = open(&connection, &thread_id, 0).await;
+
+    let mut activities = activities_until(&mut follow, |activity| activity.compacting).await;
+    let joined = activities_until(&mut open(&other, &thread_id, 0).await, |_| true).await;
+    assert_eq!(joined.last(), activities.last(), "a client that connects midway is told the same start");
+    activities.extend(activities_until(&mut follow, |activity| !activity.running).await);
+
+    let began = compactions_began(&activities);
+    assert_eq!(began.len(), 3, "the try that failed, the one after it and the second compaction: {began:?}");
+    assert!(began.is_sorted(), "{began:?}");
+    let ended = activities.pop().unwrap();
+    assert_eq!((ended.started_at, ended.compacting_since), (None, None));
+    let started = activities[0].started_at.unwrap();
+    assert!(started < began[0]);
+    assert!(activities.iter().all(|activity| activity.started_at == Some(started)), "the turn's time goes on");
+}
+
+#[tokio::test]
+async fn a_compaction_cut_off_by_a_message_or_a_stop_leaves_no_start_behind() {
+    let harness = Harness::start_with(fixture(Agent::Claude), "0", &[("FAKE_AGENT_CHILD_STEP", "0.05")]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "Compact until I write").await;
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let compacting = activities_until(&mut follow, |activity| activity.compacting).await.pop().unwrap();
+
+    steer(&connection, &thread_id, "Say pineapple").await;
+    let after = activities_until(&mut follow, |activity| !activity.compacting).await.pop().unwrap();
+    assert!(after.running);
+    assert_eq!((after.started_at, after.compacting_since), (compacting.started_at, None));
+    let rest = activities_until(&mut follow, |activity| !activity.running).await;
+    assert!(compactions_began(&rest).is_empty());
+
+    // The same process compacts again, which counts from then.
+    send(&connection, Some(thread_id.clone()), None, "Compact until I write").await;
+    let again = activities_until(&mut follow, |activity| activity.compacting).await.pop().unwrap();
+    assert!(again.compacting_since > compacting.compacting_since);
+
+    assert_eq!(connection.request(&Request::Stop { thread_id: thread_id.clone() }).await.unwrap(), Message::Ok);
+    let stopped = activities_until(&mut follow, |activity| !activity.running).await.pop().unwrap();
+    assert_eq!((stopped.compacting, stopped.compacting_since), (false, None));
+    send(&connection, Some(thread_id), None, "Use an f-string in greet.py").await;
+    activities_until(&mut follow, |activity| activity.running).await;
+    let next_turn = activities_until(&mut follow, |activity| !activity.running).await;
+    assert!(compactions_began(&next_turn).is_empty());
 }
 
 /// What Claude Code was given, prompt by prompt: the text of each block.

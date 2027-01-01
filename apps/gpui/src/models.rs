@@ -1391,6 +1391,8 @@ pub struct Activity {
     pub thinking: bool,
     /// The agent is making its conversation shorter to go on with it.
     pub compacting: bool,
+    /// When the compaction that runs began. None from a server too old to say.
+    pub compacting_since: Option<f64>,
     /// How many agents it has started that still work.
     pub agents: u32,
     pub started_at: Option<f64>,
@@ -1410,6 +1412,7 @@ impl Activity {
             monitoring: activity.monitoring,
             thinking: activity.thinking,
             compacting: activity.compacting,
+            compacting_since: activity.compacting_since,
             agents: activity.agents,
             started_at: activity.started_at,
             approvals: waiting,
@@ -1420,6 +1423,11 @@ impl Activity {
 
     pub fn busy(&self) -> bool {
         self.running || self.monitoring
+    }
+
+    /// When what the working line names began: the compaction while one runs, and otherwise the turn.
+    pub fn working_since(&self) -> Option<f64> {
+        if self.compacting { self.compacting_since } else { self.started_at }
     }
 
     /// What is shown between sending a first message and the server saying the turn runs.
@@ -1888,6 +1896,16 @@ pub fn path_folder(path: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn the_working_line_counts_from_the_compaction_while_one_runs() {
+        let turn = Activity { running: true, started_at: Some(10.), ..Activity::default() };
+        assert_eq!(turn.working_since(), Some(10.));
+        let compacting = Activity { compacting: true, compacting_since: Some(50.), ..turn.clone() };
+        assert_eq!(compacting.working_since(), Some(50.));
+        let on_an_old_server = Activity { compacting: true, ..turn };
+        assert_eq!(on_an_old_server.working_since(), None, "the turn's time isn't the compaction's");
+    }
 
     #[test]
     fn a_new_account_suggests_a_folder_from_its_name() {

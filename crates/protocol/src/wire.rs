@@ -5395,6 +5395,9 @@ pub struct Activity {
     /// The agent is making its conversation shorter to go on with it.
     #[serde(default)]
     pub compacting: bool,
+    /// When the compaction that runs began. None from a server too old to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacting_since: Option<f64>,
     /// How many agents it has started that still work.
     #[serde(default)]
     pub agents: u32,

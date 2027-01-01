@@ -7315,12 +7315,7 @@ impl Hub {
                 live.update_subagent(store, &tool_id, agent)?;
                 self.count_agents(live);
             }
-            AgentEvent::Compacting { active } => {
-                if live.activity.compacting != active {
-                    live.activity.compacting = active;
-                    live.send_activity();
-                }
-            }
+            AgentEvent::Compacting { active } => live.set_compacting(active),
             AgentEvent::Compacted { before, after } => {
                 let thread = &live.stored.thread;
                 let session = self.store.session(&thread.id, &self.continuation(thread))?;
@@ -7365,6 +7360,8 @@ impl Hub {
             }
             AgentEvent::Completed { mut summary, result_text, preempted } => {
                 live.set_thinking(false);
+                // A compaction that failed or was cut off doesn't always say so before its turn ends.
+                live.set_compacting(false);
                 if preempted && live.goes_on_with_given() && !live.moves_next() {
                     return Ok(());
                 }
@@ -8528,6 +8525,16 @@ impl Live {
             return;
         }
         self.activity.thinking = thinking;
+        self.send_activity();
+    }
+
+    /// An agent may say several times that it still compacts, which goes on counting from the first.
+    fn set_compacting(&mut self, compacting: bool) {
+        if self.activity.compacting == compacting {
+            return;
+        }
+        self.activity.compacting = compacting;
+        self.activity.compacting_since = compacting.then(now);
         self.send_activity();
     }
 

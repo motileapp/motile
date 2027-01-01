@@ -430,6 +430,7 @@ impl Parser {
             }
             Some("result") if missing_session(&object) => vec![AgentEvent::SessionMissing],
             Some("result") => {
+                self.compacting = false;
                 self.ended = true;
                 self.ended_in_error = object["is_error"] == true;
                 self.local_command = false;
@@ -639,6 +640,8 @@ impl Parser {
                 events.extend(self.woken_by_task(object));
                 events
             }
+            // A new permission mode comes with no status, and ends no compaction.
+            Some("status") if is_only_a_new_mode(object) => vec![],
             Some("status") => self.set_compacting(object["status"] == "compacting"),
             Some("compact_boundary") => self.compacted(&object["compact_metadata"]),
             Some("init") => {
@@ -758,6 +761,10 @@ impl Parser {
 /// A result that ends no turn of the model's.
 fn ran_nothing(result: &Value) -> bool {
     result["num_turns"] == 0 && result["is_error"] == false
+}
+
+fn is_only_a_new_mode(status: &Value) -> bool {
+    status["status"].is_null() && status["compact_result"].is_null() && status["permissionMode"].is_string()
 }
 
 /// Whether Claude Code says this itself, in place of its model.
@@ -1489,6 +1496,31 @@ mod tests {
         );
         let ended = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}"#;
         assert!(matches!(parser.parse(ended)[..], [AgentEvent::Completed { .. }]));
+    }
+
+    #[test]
+    fn a_compaction_begins_once_and_ends_as_it_fails_or_its_turn_ends() {
+        let mut parser = Parser::default();
+        let mut compacts = |line: &str| {
+            let events = parser.parse(line).into_iter();
+            let said = events.filter_map(|event| match event {
+                AgentEvent::Compacting { active } => Some(active),
+                _ => None,
+            });
+            said.collect::<Vec<_>>()
+        };
+        let begins = r#"{"type":"system","subtype":"status","status":"compacting"}"#;
+        let new_mode = r#"{"type":"system","subtype":"status","status":null,"permissionMode":"plan"}"#;
+        let fails = r#"{"type":"system","subtype":"status","status":null,"compact_result":"failed","compact_error":"API Error: 502"}"#;
+        let cut_off = r#"{"type":"result","subtype":"error_during_execution","is_error":false,"num_turns":1,"terminal_reason":"aborted_streaming"}"#;
+
+        assert_eq!(compacts(begins), [true]);
+        assert_eq!(compacts(new_mode), [false; 0], "a new permission mode doesn't end it");
+        assert_eq!(compacts(begins), [false; 0], "it still runs");
+        assert_eq!(compacts(fails), [false]);
+        assert_eq!(compacts(begins), [true], "it is tried again");
+        compacts(cut_off);
+        assert_eq!(compacts(begins), [true], "the one cut off with its turn isn't taken for the next");
     }
 
     #[test]
