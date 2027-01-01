@@ -233,9 +233,9 @@ extension AgentAccount {
         gateway ? "Gateway" : name
     }
 
-    /// It signs in with no sign-in and no variables, so nothing works until it is signed in.
-    /// OpenCode's free models work without one.
-    var needsSignIn: Bool { !gateway && email == nil && variables.isEmpty && agent != .opencode }
+    /// Nothing works until it is signed in: its sign-in stopped working, or it has none and no
+    /// variables. OpenCode's free models work without one.
+    var needsSignIn: Bool { signInAgain || (!gateway && email == nil && variables.isEmpty && agent != .opencode) }
 
     /// "loop@gmail.com · Max", or the providers OpenCode is signed in to.
     var signedInAs: String? { Self.who(email: email, plan: plan) }
@@ -249,11 +249,11 @@ extension AgentAccount {
     var signInLabel: String? {
         guard !gateway else { return nil }
         guard agent != .opencode else { return "Add a Provider" }
-        return email == nil ? "Sign In" : "Sign In Again"
+        return email == nil && !signInAgain ? "Sign In" : "Sign In Again"
     }
 
     /// What its chip says beside its name while nothing works until it is signed in.
-    var signInWarning: String? { needsSignIn ? "Not signed in" : nil }
+    var signInWarning: String? { signInAgain ? "Sign in again" : needsSignIn ? "Not signed in" : nil }
 
     /// Nil when there is nothing to say: a default account that isn't signed in says so in its chip.
     func settingsDescription(isDefault: Bool) -> String? {

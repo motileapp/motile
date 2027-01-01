@@ -33,6 +33,8 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 const RECONNECT_WAIT: Duration = Duration::from_secs(15);
 /// How often the gateway's state is asked for while a client shows it.
 const POLL_EVERY: Duration = Duration::from_secs(3);
+/// How often it is asked for while none does.
+const POLL_UNSEEN_EVERY: Duration = Duration::from_secs(60);
 /// How many entries of the log a page has.
 pub const LOG_PAGE: u32 = 50;
 /// How much of a failed response's body the log shows.
@@ -60,8 +62,8 @@ pub struct Status {
 }
 
 /// Keeps a connection to the gateway, dialing again when the connection drops, and asks it for its
-/// state each time it connects: every few seconds too while a view shows it, and otherwise not until
-/// the next connection, as a gateway that runs another version is one that restarted.
+/// state each time it connects, then every few seconds while a view shows it and every minute
+/// otherwise, which is how the client hears of a sign-in that stopped working.
 pub struct GatewayLink {
     pub key: String,
     /// What the link dials on; none while the core replaces it, when what is on the old one ends
@@ -74,7 +76,7 @@ pub struct GatewayLink {
     wake: Notify,
     restart: Notify,
     attached: Notify,
-    /// Whether to ask for the state every few seconds rather than once a connection.
+    /// Whether to ask for the state every few seconds rather than every minute.
     polling: AtomicBool,
     polling_on: Notify,
     tools: KnownTools,
@@ -148,8 +150,7 @@ impl GatewayLink {
         self.restart.notify_one();
     }
 
-    /// Asks for the state every few seconds from now on, at once when it wasn't, or only when it
-    /// connects.
+    /// Asks for the state every few seconds from now on, at once when it wasn't, or every minute.
     pub fn set_polling(&self, on: bool) {
         if !self.polling.swap(on, Ordering::Relaxed) && on {
             self.polling_on.notify_one();
@@ -245,9 +246,8 @@ impl GatewayLink {
         connection.closed().await
     }
 
-    /// Asks for the state until the connection closes, once and then while polling. It counts as
-    /// connected once the gateway answers, since a gateway that turns the device away completes the
-    /// handshake first.
+    /// Asks for the state until the connection closes. It counts as connected once the gateway answers,
+    /// since a gateway that turns the device away completes the handshake first.
     async fn poll(self: Arc<Self>, connection: Connection) {
         loop {
             match self.ask(&connection, Manage::State).await {
@@ -261,7 +261,10 @@ impl GatewayLink {
             }
             match self.polling.load(Ordering::Relaxed) {
                 true => tokio::time::sleep(POLL_EVERY).await,
-                false => self.polling_on.notified().await,
+                false => tokio::select! {
+                    _ = tokio::time::sleep(POLL_UNSEEN_EVERY) => {}
+                    _ = self.polling_on.notified() => {}
+                },
             }
         }
     }
@@ -396,7 +399,7 @@ pub struct View {
     pub known: Vec<Known>,
 }
 
-/// How the client stands with its gateway. `Off` while no client view watches it.
+/// How the client stands with its gateway. `Off` while the account has none.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Reach {
@@ -471,14 +474,8 @@ pub struct SignInView {
     pub error: Option<String>,
 }
 
-/// Whether the version kept of the gateway is older than the newest release, which the sidebar
-/// offers as an update.
-pub fn behind(kept: Option<&str>, latest: Option<&str>) -> bool {
-    kept.zip(latest).is_some_and(|(kept, latest)| crate::releases::is_older(kept, latest))
-}
-
-/// What the Gateway page shows, from what is known of the gateway. `status` is None while no client
-/// view watches it.
+/// What the Gateway page shows, from what is known of the gateway. `status` is None while there is no
+/// link to it.
 pub struct Shown<'a> {
     pub device: Option<&'a Device>,
     pub status: Option<&'a Status>,
@@ -1145,16 +1142,6 @@ mod tests {
             }
         });
         (endpoint, address)
-    }
-
-    #[test]
-    fn a_gateway_is_behind_only_while_its_kept_version_is_older_than_the_newest_release() {
-        let latest = Some("0.1.1298");
-        assert!(behind(Some("0.1.267"), latest));
-        assert!(!behind(Some("0.1.1298"), latest), "it has the release");
-        assert!(!behind(Some("0.1.1299"), latest), "it is past it");
-        assert!(!behind(None, latest), "nothing is kept of it, so no update shows");
-        assert!(!behind(Some("0.1.267"), None), "no release is known");
     }
 
     /// Waits for the link's next state, past its statuses.

@@ -200,20 +200,8 @@ struct ThreadScreen: View {
 
     /// The menu icon, with a dot on its top right corner, cut out of the icon, when another
     /// thread needs attention, works or monitors, in the colour of its status.
-    @ViewBuilder private var menuIcon: some View {
-        let side = PlatformImage.symbolSide(.lg)
-        let dot = CGPoint(x: side * 20 / 24, y: side * 5 / 24)
-        if let attention {
-            Image(.menu, size: .lg)
-                .mask {
-                    Rectangle()
-                        .overlay { Circle().frame(width: 12, height: 12).position(dot).blendMode(.destinationOut) }
-                        .compositingGroup()
-                }
-                .overlay { Circle().fill(attention).frame(width: 8, height: 8).position(dot) }
-        } else {
-            Image(.menu, size: .lg)
-        }
+    private var menuIcon: some View {
+        Image(.menu, size: .lg).notificationDot(attention, center: .symbolCorner)
     }
 
     /// The title opens what can be done with the thread, all of it as one button that dims under a

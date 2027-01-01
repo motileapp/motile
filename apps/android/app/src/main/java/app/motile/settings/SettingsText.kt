@@ -157,22 +157,26 @@ val AgentRelease.failureWarning: String?
 val AgentAccount.settingsTitle: String
     get() = if (gateway) agent.title else "${agent.title} · $name"
 
-/** It signs in with no sign-in and no variables, so nothing works until it is signed in. OpenCode's free models work without one. */
+/** Nothing works until it is signed in: its sign-in stopped working, or it has none and no variables. OpenCode's free models work without one. */
 val AgentAccount.needsSignIn: Boolean
-    get() = !gateway && email == null && variables.isEmpty() && !agent.signsInToProviders
+    get() = signInAgain || (!gateway && email == null && variables.isEmpty() && !agent.signsInToProviders)
 
 /** What signing it in is called, or null for the gateway's, which signs in on the gateway. */
 val AgentAccount.signInLabel: String?
     get() = when {
         gateway -> null
         agent.signsInToProviders -> "Add a Provider"
-        email == null -> "Sign In"
+        email == null && !signInAgain -> "Sign In"
         else -> "Sign In Again"
     }
 
 /** What its chip says beside its name while nothing works until it is signed in. */
 val AgentAccount.signInWarning: String?
-    get() = if (needsSignIn) "Not signed in" else null
+    get() = when {
+        signInAgain -> "Sign in again"
+        needsSignIn -> "Not signed in"
+        else -> null
+    }
 
 /** Null when there is nothing to say: a default account that isn't signed in says so in its chip. */
 fun AgentAccount.settingsDescription(isDefault: Boolean): String? {

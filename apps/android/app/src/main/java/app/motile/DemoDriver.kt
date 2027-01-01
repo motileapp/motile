@@ -58,6 +58,7 @@ import app.motile.core.groupableBots
 import app.motile.core.openRoutineForm
 import app.motile.core.closeRoutineForm
 import app.motile.core.highlight
+import app.motile.core.open
 import app.motile.core.remove
 
 /**
@@ -99,7 +100,7 @@ import app.motile.core.remove
  *     change <path>                     opens what the latest turn changed in a file
  *     code find [text]|next|previous|close   opens the code view's find with the text, or moves through what it found, or closes it
  *     sheet commands|projects|settings|usage|server|thread|new bot|new group|bot|group|routine|close
- *     settings <section>|search <text>|pick <group>|close
+ *     settings <section>|search <text>|pick <group>|sign-in <number>|close
  *     appearance light|dark|system
  *     usage activity|cost|tokens|limits  picks a tab of the usage sheet: cost and tokens are Spend
  *     answer <allow|refuse>             answers the first approval
@@ -526,6 +527,7 @@ object DemoDriver {
                         val entry = SettingsEntry.all.firstOrNull { it.id == text } ?: return
                         store.openFoundSetting(entry)
                     }
+                    "sign-in" -> store.open(store.signIns.getOrNull((text.toIntOrNull() ?: return) - 1) ?: return)
                     else -> store.openSettings(SettingsSection.entries.firstOrNull { it.raw == action } ?: return)
                 }
             }

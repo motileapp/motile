@@ -432,6 +432,9 @@ class AppStore(private val context: Context) {
     /** Which servers' agents command which, where the servers sit on the links canvas, and what is done over each link. */
     var serverLinks by mutableStateOf(ServerLinks())
         private set
+    /** The accounts whose sign-in stopped working, on the servers and the gateway. */
+    var signIns by mutableStateOf(listOf<NeededSignIn>())
+        private set
     /** The thread whose sheet that moves it to another server is open, and the server picked in it. */
     var movingThread by mutableStateOf<MoveChoice?>(null)
     /** The thread a move went on as, opened once the client has it. */
@@ -955,6 +958,10 @@ class AppStore(private val context: Context) {
             "server_links" -> {
                 val links = ServerLinks.of(event.obj("links") ?: EmptyJSON)
                 return { if (serverLinks != links) serverLinks = links }
+            }
+            "sign_ins" -> {
+                val signIns = event.objects("sign_ins").map { NeededSignIn(it) }
+                return { this.signIns = signIns }
             }
             "threads" -> {
                 val serverID = event.string("server_id")

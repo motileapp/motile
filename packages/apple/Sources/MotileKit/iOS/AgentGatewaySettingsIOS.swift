@@ -83,7 +83,7 @@ struct AgentGatewaySettings: View {
             Section {
                 rows(of: account, count: accounts.count)
             }
-            .id("gateway-account/\(account.id)")
+            .settingsItem(account.settingsID)
         }
     }
 

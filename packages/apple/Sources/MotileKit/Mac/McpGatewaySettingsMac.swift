@@ -86,7 +86,7 @@ struct McpGatewaySettings: View {
     /// of the groups that are unfolded.
     private static func items(of mcpServers: [McpServerRow], unfolded: Set<String>) -> [McpCardItem] {
         mcpServers.flatMap { mcpServer in
-            var items = [McpCardItem(id: mcpServer.id, mcpServer: mcpServer, kind: .header)]
+            var items = [McpCardItem(id: mcpServer.settingsID, mcpServer: mcpServer, kind: .header)]
             for group in mcpServer.groups {
                 let key = "\(mcpServer.id)/\(group.id)"
                 let open = unfolded.contains(key)
@@ -112,6 +112,7 @@ struct McpGatewaySettings: View {
         switch item.kind {
         case .header:
             header(mcpServer)
+                .settingsLight(mcpServer.settingsID, item: true)
         case .group(let group, let open):
             VStack(spacing: 0) {
                 ThemeDivider()
@@ -139,9 +140,8 @@ struct McpGatewaySettings: View {
             HStack(spacing: 10) {
                 McpServerTile(monogram: mcpServer.monogram, tint: mcpServer.tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(mcpServer.name)
+                    SettingsItemTitle(mcpServer.name)
                         .font(.ui(.sm, weight: .medium))
-                        .foregroundStyle(Color.themeForeground)
                     Text(mcpServer.statusText)
                         .font(.ui(.xs))
                         .foregroundStyle(mcpServer.troubled ? Color.themeWarning : Color.themeMutedForeground)

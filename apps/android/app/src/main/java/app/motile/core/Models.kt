@@ -154,6 +154,8 @@ data class AgentAccount(
     val gateway: Boolean = false,
     /** The one of the gateway's accounts its threads are pinned to, which only agents pick. */
     val pin: String? = null,
+    /** Its sign-in stopped working, and nothing works until it is signed in again. */
+    val signInAgain: Boolean = false,
 ) {
     data class Variable(
         val name: String,
@@ -173,6 +175,7 @@ data class AgentAccount(
         plan = json.optionalString("plan"),
         gateway = json.bool("gateway"),
         pin = json.optionalString("pin"),
+        signInAgain = json.bool("sign_in_again"),
     )
 
     val json: Map<String, Any?>

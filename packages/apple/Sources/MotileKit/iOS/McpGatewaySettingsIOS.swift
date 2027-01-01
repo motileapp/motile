@@ -127,8 +127,7 @@ struct McpGatewaySettings: View {
             HStack(spacing: 12) {
                 McpServerTile(monogram: mcpServer.monogram, tint: mcpServer.tint, size: SettingsTile.size)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(mcpServer.name)
-                        .foregroundStyle(Color.themeForeground)
+                    SettingsItemTitle(mcpServer.name)
                     Text(mcpServer.statusText)
                         .font(.footnote)
                         .foregroundStyle(mcpServer.troubled ? Color.themeWarning : Color.themeMutedForeground)
@@ -189,7 +188,7 @@ struct McpGatewaySettings: View {
                 }
             }
         }
-        .id("mcp-server/\(mcpServer.id)")
+        .settingsItem(mcpServer.settingsID)
     }
 }
 

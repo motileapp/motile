@@ -1,6 +1,8 @@
 package app.motile.core
 
 import android.view.KeyEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -24,6 +26,23 @@ class ScreenTest {
         // Back and the volume keys stay the phone's.
         assertEquals(null, ScreenKeys.code(158, KeyEvent.KEYCODE_BACK))
         assertEquals(null, ScreenKeys.code(115, KeyEvent.KEYCODE_VOLUME_UP))
+    }
+
+    @Test
+    fun aPointerPushedAgainstTheScreensEdgesStaysThere() {
+        val whole = Rect(0f, 0f, 1f, 1f)
+        val reach = Offset(0.1f, 0.2f)
+        val corner = ScreenPointer.moved(Offset(0.9f, 0.9f), Offset(0.3f, 0.3f), whole, reach)
+        assertEquals(Offset(1f, 1f), corner)
+        assertEquals(corner, ScreenPointer.moved(corner, Offset(0.01f, 0.01f), whole, reach))
+        assertEquals(Offset(0.5f, 1f), ScreenPointer.moved(corner, Offset(-0.5f, 0f), whole, reach))
+        assertEquals(corner, ScreenPointer.moved(corner, Offset.Zero, Rect(0.5f, 0.5f, 0.9999999f, 0.9999999f), reach))
+    }
+
+    @Test
+    fun aPointerOutOfSightMovesFromInsideThePartShown() {
+        val moved = ScreenPointer.moved(Offset(0.5f, 1f), Offset.Zero, Rect(0.25f, 0.25f, 0.75f, 0.75f), Offset(0.125f, 0.125f))
+        assertEquals(Offset(0.5f, 0.625f), moved)
     }
 
     @Test

@@ -81,6 +81,24 @@ struct ScreenFocus: Equatable {
     let id = UUID()
 }
 
+/// The pointer a finger moves over a server's screen as on a trackpad, in parts of the screen.
+enum ScreenPointer {
+    /// How far past the part shown still counts as on its edge, where the pointer rests at the screen's.
+    private static let slack: CGFloat = 0.001
+
+    /// `pointer` moved by `travel`, from `reach` inside the part `seen` when it was out of sight.
+    static func moved(_ pointer: CGPoint, by travel: CGSize, seen: CGRect, reach: CGSize) -> CGPoint {
+        let start = inSight(pointer, seen: seen, reach: reach)
+        return CGPoint(x: min(max(start.x + travel.width, 0), 1), y: min(max(start.y + travel.height, 0), 1))
+    }
+
+    private static func inSight(_ pointer: CGPoint, seen: CGRect, reach: CGSize) -> CGPoint {
+        guard !seen.insetBy(dx: -slack, dy: -slack).contains(pointer) else { return pointer }
+        let inside = seen.insetBy(dx: min(reach.width, seen.width / 2), dy: min(reach.height, seen.height / 2))
+        return CGPoint(x: min(max(pointer.x, inside.minX), inside.maxX), y: min(max(pointer.y, inside.minY), inside.maxY))
+    }
+}
+
 /// The servers' screens the views show: what the core says of each, which views watch them and
 /// at what size, the threads with the screen floating over them, and what goes to the servers.
 @Observable

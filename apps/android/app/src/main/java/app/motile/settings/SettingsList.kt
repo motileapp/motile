@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +36,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -107,9 +110,9 @@ private val LocalRowTitle = compositionLocalOf<Color?> { null }
 
 /** A group's rows, each a tile of its own on the card's colour, their titles in the colour `title` gives its index. */
 @Composable
-fun SettingsTiles(rows: List<@Composable () -> Unit>, title: @Composable (Int) -> Color? = { null }) {
+fun SettingsTiles(rows: List<@Composable () -> Unit>, place: (Int) -> Modifier = { Modifier }, title: @Composable (Int) -> Color? = { null }) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(tileGap)) {
-        rows.forEachIndexed { index, row -> RowTile(first = index == 0, last = index == rows.lastIndex, title = title(index), content = row) }
+        rows.forEachIndexed { index, row -> RowTile(first = index == 0, last = index == rows.lastIndex, place(index), title = title(index), content = row) }
     }
 }
 
@@ -202,13 +205,15 @@ fun SettingsList(
 ) {
     val groups = SettingsGroups().apply(build).groups
     val lit = LocalStore.current.settingsLight.id
+    val targetRow = remember { BringIntoViewRequester() }
     LaunchedEffect(target) {
         val index = groups.indexOfFirst { it.names(target) }.takeIf { target != null && it >= 0 } ?: return@LaunchedEffect
         state.animateScrollToItem(index)
         val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
         if (item != null) {
-            val viewport = state.layoutInfo.viewportEndOffset - state.layoutInfo.viewportStartOffset
-            state.animateScrollBy(-(viewport - item.size) / 2f)
+            val centred = (state.layoutInfo.viewportStartOffset + state.layoutInfo.viewportEndOffset - item.size) / 2f
+            state.animateScrollBy(item.offset - centred)
+            if (target in groups[index].rowIDs) targetRow.bringIntoView()
         }
         reached()
     }
@@ -218,7 +223,7 @@ fun SettingsList(
         contentPadding = listPadding,
     ) {
         items(groups.size, key = { groups[it].id ?: "#$it" }) { index ->
-            Group(groups[index], lit, if (index == 0) 0.dp else spacing)
+            Group(groups[index], lit, target, targetRow, if (index == 0) 0.dp else spacing)
         }
     }
 }
@@ -243,7 +248,7 @@ private fun foundColor(lit: Boolean, color: Color): Color {
 }
 
 @Composable
-private fun Group(group: SettingsGroup, lit: String?, spacing: Dp) {
+private fun Group(group: SettingsGroup, lit: String?, target: String?, targetRow: BringIntoViewRequester, spacing: Dp) {
     val palette = LocalPalette.current
     Column(Modifier.fillMaxWidth().padding(top = spacing)) {
         group.header?.let {
@@ -254,7 +259,8 @@ private fun Group(group: SettingsGroup, lit: String?, spacing: Dp) {
         if (group.bare) {
             Column(Modifier.fillMaxWidth()) { group.rows.forEach { it() } }
         } else if (group.rows.isNotEmpty()) {
-            SettingsTiles(group.rows) { index -> foundColor(group.rowLit(index, lit), palette.foreground) }
+            val place = { index: Int -> if (target != null && group.rowIDs[index] == target) Modifier.bringIntoViewRequester(targetRow) else Modifier }
+            SettingsTiles(group.rows, place) { index -> foundColor(group.rowLit(index, lit), palette.foreground) }
         }
         val footerContent = group.footerContent
         if (group.failure == null && footerContent != null) {
@@ -354,8 +360,8 @@ object SettingsTile {
 }
 
 @Composable
-fun SettingsTile(symbol: Symbol) {
-    Box(Modifier.size(SettingsTile.size.dp), contentAlignment = Alignment.Center) { Icon(symbol, SettingsTile.symbolSize, color = LocalPalette.current.foreground) }
+fun SettingsTile(symbol: Symbol, color: Color = LocalPalette.current.foreground) {
+    Box(Modifier.size(SettingsTile.size.dp), contentAlignment = Alignment.Center) { Icon(symbol, SettingsTile.symbolSize, color = color) }
 }
 
 /** What names something, with what it is under it, in as many lines as `lines`, and its picture before it. */

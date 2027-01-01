@@ -70,6 +70,24 @@ final class ServerModelsTests: XCTestCase {
         XCTAssertFalse(accounts([nil])[0].namesProviders)
     }
 
+    func testAnAccountWhoseSignInStoppedWorkingAsksToSignInAgain() {
+        let account = { (email: String?, again: Bool) in
+            AgentAccount(json: ["id": "work", "agent": "claude", "name": "Work", "email": email as Any, "sign_in_again": again])
+        }
+        let asks = { (account: AgentAccount) in [account.needsSignIn ? "needed" : nil, account.signInWarning, account.signInLabel] }
+        XCTAssertEqual(asks(account("a@b.c", false)), [nil, nil, "Sign In Again"])
+        XCTAssertEqual(asks(account("a@b.c", true)), ["needed", "Sign in again", "Sign In Again"])
+        XCTAssertEqual(asks(account(nil, true)), ["needed", "Sign in again", "Sign In Again"])
+        XCTAssertEqual(asks(account(nil, false)), ["needed", "Not signed in", "Sign In"])
+    }
+
+    func testASignInOpensItsPage() {
+        let signIns = ["providers", "agent_gateway", "mcp_gateway"].map { NeededSignIn(json: ["id": $0, "page": $0]) }
+        XCTAssertEqual(signIns.map(\.section), [.accounts, .agentGateway, .mcpGateway])
+        XCTAssertEqual(NeededSignIn.summary(of: [signIns[0]]), "1 sign-in stopped working")
+        XCTAssertEqual(NeededSignIn.summary(of: signIns), "3 sign-ins stopped working")
+    }
+
     func testWhatSignsAnOpenCodeAccountIn() {
         var account = AgentAccount(agent: .opencode)
         XCTAssertEqual(account.usualFolder, "~/.local/share")

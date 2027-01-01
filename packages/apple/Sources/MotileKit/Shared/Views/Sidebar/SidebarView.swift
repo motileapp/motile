@@ -1691,7 +1691,10 @@ struct SidebarFooter: View {
                         store.closeRoute()
                     }
                 } else {
-                    ActionButton(icon: .settings, help: store.shortcuts.help("Settings", "settings.open"), margin: Self.reach) { store.openSettings() }
+                    ActionButton(
+                        icon: .settings, help: store.signIns.isEmpty ? store.shortcuts.help("Settings", "settings.open") : NeededSignIn.summary(of: store.signIns),
+                        dot: store.signIns.isEmpty ? nil : .themeWarning, margin: Self.reach
+                    ) { store.openSettings() }
                     ActionButton(icon: .chartColumn, help: "Usage: what the agents spent and what is left of their plans",
                         margin: Self.reach
                     ) {

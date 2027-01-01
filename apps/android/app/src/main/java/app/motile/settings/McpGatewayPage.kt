@@ -39,6 +39,7 @@ import app.motile.core.McpServerTool
 import app.motile.core.McpToolGroup
 import app.motile.core.ToolPermission
 import app.motile.core.McpServers
+import app.motile.core.settingsID
 import app.motile.core.GatewayView
 import app.motile.core.mcpServerTint
 import app.motile.platform.Platform
@@ -195,13 +196,13 @@ private fun SettingsGroups.mcpServerGroup(
     ask: (McpServerSheet.Kind) -> Unit,
     remove: () -> Unit,
 ) {
-    group("mcp-server/${mcpServer.id}") {
+    group(mcpServer.settingsID) {
         row {
             SettingsRow {
                 McpServerTile(mcpServer.monogram, mcpServer.tint, SettingsTile.size)
                 Column(Modifier.weight(1f).padding(vertical = 6.dp).opacity(Opacity.Disabled, on = !mcpServer.enabled), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     val palette = LocalPalette.current
-                    RowText(mcpServer.name, color = palette.foreground, maxLines = 1)
+                    RowTitle(mcpServer.name, maxLines = 1)
                     Text(mcpServer.statusText, size = NOTE_TEXT, color = if (mcpServer.troubled) palette.warning else palette.mutedForeground)
                 }
                 ActionMenu(icon = Symbol.Ellipsis, help = "What to do with ${mcpServer.name}") {
