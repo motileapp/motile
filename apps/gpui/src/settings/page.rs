@@ -1413,7 +1413,7 @@ impl SettingsPage {
                         })
                     })
                     .when(names_setup, |menu| {
-                        menu.symbol_item("Worktree Setup", "terminal", move |window, cx| {
+                        menu.symbol_item("Worktree Setup", "square-terminal", move |window, cx| {
                             let project = setup_project.clone();
                             let _ = setup_page.update(cx, |page, cx| page.open_setup(project, window, cx));
                         })

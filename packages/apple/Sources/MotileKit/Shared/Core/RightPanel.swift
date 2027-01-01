@@ -1401,7 +1401,7 @@ enum FileSymbol {
         case "mp4", "mov", "m4v", "webm": .circlePlay
         case "md", "markdown", "txt", "rst": .fileText
         case "json", "yaml", "yml", "toml", "xml", "plist", "lock": .braces
-        case "sh", "bash", "zsh", "fish": .terminal
+        case "sh", "bash", "zsh", "fish": .squareTerminal
         case "": .file
         default: .code
         }

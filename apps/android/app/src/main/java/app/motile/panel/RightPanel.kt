@@ -478,7 +478,7 @@ object FileSymbol {
         "mp4", "mov", "m4v", "webm" -> Symbol.CirclePlay
         "md", "markdown", "txt", "rst" -> Symbol.FileText
         "json", "yaml", "yml", "toml", "xml", "plist", "lock" -> Symbol.Braces
-        "sh", "bash", "zsh", "fish" -> Symbol.Terminal
+        "sh", "bash", "zsh", "fish" -> Symbol.SquareTerminal
         "" -> Symbol.File
         else -> Symbol.Code
     }

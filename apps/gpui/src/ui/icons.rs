@@ -98,7 +98,6 @@ pub fn path(symbol: &str) -> SharedString {
         "square.and.pencil" => "square-pen",
         "stop.circle" => "circle-stop",
         "stop.fill" => "square",
-        "terminal" => "terminal",
         "text.bubble" => "message-square-text",
         "wrench.and.screwdriver" => "wrench",
         "xmark" => "x",
@@ -206,7 +205,7 @@ impl RenderOnce for Symbol {
 /// The icon a tool call is drawn with, by the core's name for it.
 pub fn tool_symbol(icon: &str) -> &'static str {
     match icon {
-        "terminal" => "terminal",
+        "terminal" => "square-terminal",
         "file" => "doc.text",
         "edit" => "pencil",
         "search" => "magnifyingglass",
