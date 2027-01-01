@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -27,7 +28,9 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AppStore
@@ -43,6 +46,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -174,6 +178,23 @@ class HeldTextTest {
         assertEquals("sixty", copied())
         hold("a thousand")
         assertEquals("a", copied())
+    }
+
+    /** With the system's own menu, which a right click opens where the tests can read it. */
+    @Test
+    fun aSelectionsMenuStartsWithCopy() {
+        val prose = RowModel.parse(Json.parseToJsonElement("""{"id": "a", "item": "a", "kind": "prose", "text": "All tests pass\n", "paras": [{"start": 0, "len": 15, "kind": "text"}]}""").jsonObject)!!
+        compose.setContent {
+            val menus = remember { SystemTextMenus() }
+            MakesTextMenus(menus)
+            CompositionLocalProvider(
+                LocalStore provides store, LocalTranscript provides TranscriptActions(store, TranscriptModel(), ofAgent = false),
+                LocalTextContextMenuToolbarProvider provides menus.toolbar, LocalTextContextMenuDropdownProvider provides menus.dropdown,
+            ) { Box(Modifier.width(380.dp)) { TranscriptRow(prose) } }
+        }
+        compose.onNodeWithText("All tests pass", useUnmergedTree = true).performMouseInput { rightClick(Offset(8f, centerY)) }
+        val (copy, selectAll) = listOf("Copy", "Select all").map { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
+        assertTrue("Copy is at $copy, Select all at $selectAll", copy < selectAll)
     }
 
     private val mapProgram = UiNode.from(Json.parseToJsonElement(File("../../../crates/core/fixtures/openui/map.json").readText()).jsonObject)!!

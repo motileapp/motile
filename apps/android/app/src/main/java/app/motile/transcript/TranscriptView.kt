@@ -46,6 +46,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuDropdownProvider
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -863,7 +865,12 @@ fun TranscriptView(
         val bottomFade = TranscriptView.bottomFade(bottom)
         val dropdowns = remember { DropdownColumn() }
         Box(Modifier.fillMaxSize().padding(start = start, end = side + contentPadding.calculateEndPadding(direction)).dropdownColumn(dropdowns))
-        CompositionLocalProvider(LocalTranscript provides actions, LocalTranscriptMoves provides moves, LocalDropdownColumn provides dropdowns) {
+        val textMenus = remember { SystemTextMenus() }
+        MakesTextMenus(textMenus)
+        CompositionLocalProvider(
+            LocalTranscript provides actions, LocalTranscriptMoves provides moves, LocalDropdownColumn provides dropdowns,
+            LocalTextContextMenuToolbarProvider provides textMenus.toolbar, LocalTextContextMenuDropdownProvider provides textMenus.dropdown,
+        ) {
             LazyColumn(
                 Modifier
                     .fillMaxSize()
