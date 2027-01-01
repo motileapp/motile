@@ -622,10 +622,11 @@ impl Server {
             }
             Request::Limits => Ok(hub.limits().await),
             Request::UseLimitReset { account_id, reset } => {
-                hub.use_limit_reset(&account_id, &reset).await.map(|agents| Message::Limits { agents })
+                hub.use_limit_reset(&account_id, &reset).await.map(|agents| Message::Limits { agents, age_secs: 0.0 })
             }
             Request::GatewayLimitReset { agent, account } => {
-                Ok(Message::Limits { agents: hub.gateway_limit_reset(agent, account.as_deref()).await })
+                let agents = hub.gateway_limit_reset(agent, account.as_deref()).await;
+                Ok(Message::Limits { agents, age_secs: 0.0 })
             }
             Request::RefreshModels => {
                 hub.refresh_models_soon();

@@ -5019,7 +5019,9 @@ impl Hub {
 
     /// What the agents' accounts have used of their plans now: read again unless they just were.
     pub async fn limits(&self) -> Message {
-        Message::Limits { agents: self.read_limits(LIMITS_ANSWER_WITHIN).await }
+        let agents = self.read_limits(LIMITS_ANSWER_WITHIN).await;
+        let age_secs = self.limits.lock().await.as_ref().map_or(0.0, |(at, _)| at.elapsed().as_secs_f64());
+        Message::Limits { agents, age_secs }
     }
 
     /// Spends one of the account's limit resets, which ends the wait of its threads its limit stopped.

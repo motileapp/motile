@@ -1104,6 +1104,8 @@ struct Gateway {
     status: gateway::Status,
     /// Its last state, with its key.
     state: Option<(String, GatewayState)>,
+    /// When it last said its state.
+    heard_at: Option<f64>,
     sign_in: Option<gateway::SignIn>,
     /// The account the sign-in being started signs in again.
     signing_in_again: Option<String>,
@@ -2056,6 +2058,7 @@ impl Core {
                     for server_id in servers {
                         self.read_limits(&server_id);
                     }
+                    self.emit_changed_servers();
                 }
                 if self.ticks.is_multiple_of(AUTO_ARCHIVE_TICKS) {
                     self.auto_archive();
@@ -2691,6 +2694,7 @@ impl Core {
         let key = self.gateway_device().map(|device| device.public_key.clone());
         if self.gateway.state.is_none() {
             self.gateway.state = self.cache.kept::<(String, GatewayState)>("gateway");
+            self.gateway.heard_at = self.cache.kept("gateway_heard_at");
         }
         if self.gateway.state.as_ref().is_some_and(|(kept, _)| Some(kept) != key.as_ref()) {
             self.gateway.state = None;
@@ -2762,12 +2766,15 @@ impl Core {
         match event {
             GatewayEvent::Status(status) => self.gateway.status = status,
             GatewayEvent::State(state) => {
+                self.gateway.heard_at = Some(now());
+                self.cache.keep("gateway_heard_at", &self.gateway.heard_at);
                 if self.gateway.state.as_ref().is_some_and(|(_, known)| *known == state) {
-                    return;
+                    return self.emit_changed_servers();
                 }
                 let kept = (key.to_string(), state);
                 self.cache.keep("gateway", &kept);
                 self.gateway.state = Some(kept);
+                self.emit_changed_servers();
             }
         }
         self.emit_gateway();
@@ -2857,8 +2864,8 @@ impl Core {
                 let request = Request::UseLimitReset { account_id, reset };
                 tokio::spawn(async move {
                     let answer = match link.request(&request).await {
-                        Ok(Message::Limits { agents }) => {
-                            let _ = inputs.send(keep_limits(&server_id, &agents));
+                        Ok(Message::Limits { agents, age_secs }) => {
+                            let _ = inputs.send(keep_limits(&server_id, &agents, age_secs));
                             Ok(json!({}))
                         }
                         Ok(other) => Err(unexpected(&other)),
@@ -3051,6 +3058,28 @@ impl Core {
         self.show_servers(shown);
     }
 
+    /// Shows the servers if anything of them changed since they were last shown.
+    fn emit_changed_servers(&mut self) {
+        let account = self.account_preferences();
+        let now = self.servers_as_shown(&account);
+        if self.servers_shown.as_ref() != Some(&now) {
+            self.show_preferences(&account);
+            self.show_servers(now);
+        }
+    }
+
+    /// What the server's agents' accounts have used, as the newest word has it: the gateway's own for
+    /// its accounts, unless the server read them since.
+    fn newest_limits(&self, server: &Server) -> Vec<AgentLimits> {
+        let (Some(info), Some((_, gateway))) = (server.info.as_ref(), self.gateway.state.as_ref()) else {
+            return server.limits.clone();
+        };
+        if self.gateway.heard_at < server.limits_read_at {
+            return server.limits.clone();
+        }
+        limits::with_gateway(&server.limits, &info.agent_accounts, &gateway.accounts)
+    }
+
     fn show_servers(&mut self, shown: ShownServers) {
         let ShownServers { servers, backup, all_servers, links } = shown.clone();
         self.servers_shown = Some(shown);
@@ -3098,7 +3127,7 @@ impl Core {
         };
         let groups = self.account_groups();
         let links = server_groups::with_members_linked(self.current_links(), &groups);
-        let view = |server: &Server| ServerView {
+        let view = |server: &Server, known: Vec<AgentLimits>| ServerView {
             id: server.device.public_key.clone(),
             name: server.device.name.clone(),
             short_name: short_name(&server.device.name),
@@ -3120,29 +3149,27 @@ impl Core {
             roomier_accounts: server
                 .info
                 .as_ref()
-                .map(|info| accounts(server, info, &working(server, info)).roomier(&info.models, now()))
+                .map(|info| accounts(server, info, &known, &working(server, info)).roomier(&info.models, now()))
                 .unwrap_or_default(),
             account_limits: server
                 .info
                 .as_ref()
-                .map(|info| limits::by_account(&info.agent_accounts, &server.limits, now()))
+                .map(|info| limits::by_account(&info.agent_accounts, &known, now()))
                 .unwrap_or_default(),
             account_resets: server
                 .info
                 .as_ref()
-                .map(|info| {
-                    limits::resets_by_account(&server.device.public_key, &info.agent_accounts, &server.limits, now())
-                })
+                .map(|info| limits::resets_by_account(&server.device.public_key, &info.agent_accounts, &known, now()))
                 .unwrap_or_default(),
             next_accounts: server
                 .info
                 .as_ref()
-                .map(|info| limits::next_accounts(&info.agent_accounts, &server.limits))
+                .map(|info| limits::next_accounts(&info.agent_accounts, &known))
                 .unwrap_or_default(),
             accounts_by_room: server
                 .info
                 .as_ref()
-                .map(|info| accounts(server, info, &working(server, info)).by_room(now()))
+                .map(|info| accounts(server, info, &known, &working(server, info)).by_room(now()))
                 .unwrap_or_default(),
             sync: self.sync_view(server),
             computer_use: crate::computer_use::view(
@@ -3167,7 +3194,8 @@ impl Core {
         };
         let infos = self.infos();
         let all = all_servers::newest(infos.clone());
-        let mut servers: Vec<ServerView> = self.servers.iter().map(view).collect();
+        let mut servers: Vec<ServerView> =
+            self.servers.iter().map(|server| view(server, self.newest_limits(server))).collect();
         preferences::arrange(&mut servers, account, |server| &server.id);
         ShownServers {
             servers,
@@ -5188,10 +5216,10 @@ impl Core {
         }
         let (inputs, server_id) = (self.inputs.clone(), server_id.to_string());
         tokio::spawn(async move {
-            let Ok(Message::Limits { agents }) = link.request(&Request::Limits).await else {
+            let Ok(Message::Limits { agents, age_secs }) = link.request(&Request::Limits).await else {
                 return;
             };
-            let _ = inputs.send(keep_limits(&server_id, &agents));
+            let _ = inputs.send(keep_limits(&server_id, &agents, age_secs));
         });
     }
 
@@ -8353,8 +8381,8 @@ impl Core {
                 tokio::spawn(async move {
                     while let Some(Ok((server_id, server, answer))) = asked.join_next().await {
                         let shown = short_name(&server);
-                        let agents = match answer {
-                            Ok(Message::Limits { agents }) => agents,
+                        let (agents, age_secs) = match answer {
+                            Ok(Message::Limits { agents, age_secs }) => (agents, age_secs),
                             Ok(other) => {
                                 notes.push(format!("Couldn't read the limits on {shown}. {}", unexpected(&other)));
                                 continue;
@@ -8368,7 +8396,7 @@ impl Core {
                                 continue;
                             }
                         };
-                        let _ = inputs.send(keep_limits(&server_id, &agents));
+                        let _ = inputs.send(keep_limits(&server_id, &agents, age_secs));
                         reads.extend(agents.into_iter().map(|limits| (server_id.clone(), server.clone(), limits)));
                     }
                     let accounts = asked_gateway.await.ok().flatten().unwrap_or(kept_accounts);
@@ -10194,8 +10222,13 @@ fn save_streamed(cache: &Cache, thread_id: &str, open: &mut OpenThread) {
 
 /// The server's agents' accounts with what is known of their limits, for choosing where a new
 /// thread starts.
-fn accounts<'a>(server: &'a Server, info: &'a ServerInfo, working: &'a HashMap<String, u32>) -> limits::Accounts<'a> {
-    limits::Accounts { accounts: &info.agent_accounts, limits: &server.limits, read_at: server.limits_read_at, working }
+fn accounts<'a>(
+    server: &Server,
+    info: &'a ServerInfo,
+    limits: &'a [AgentLimits],
+    working: &'a HashMap<String, u32>,
+) -> limits::Accounts<'a> {
+    limits::Accounts { accounts: &info.agent_accounts, limits, read_at: server.limits_read_at, working }
 }
 
 /// How many of the server's threads work now on each of its agents' accounts, by account id. A
@@ -10244,8 +10277,8 @@ async fn tell_gateway_reset(
     let request = Request::GatewayLimitReset { agent, account };
     for (server_id, link) in servers {
         match link.request(&request).await {
-            Ok(Message::Limits { agents }) => {
-                let _ = inputs.send(keep_limits(&server_id, &agents));
+            Ok(Message::Limits { agents, age_secs }) => {
+                let _ = inputs.send(keep_limits(&server_id, &agents, age_secs));
             }
             Ok(_) => {}
             Err(error) => tracing::debug!(server = server_id, "couldn't tell a server of a gateway reset: {error:#}"),
@@ -10253,8 +10286,8 @@ async fn tell_gateway_reset(
     }
 }
 
-fn keep_limits(server_id: &str, agents: &[AgentLimits]) -> Input {
-    Input::Keep { key: format!("limits:{server_id}"), value: json!([now(), agents]) }
+fn keep_limits(server_id: &str, agents: &[AgentLimits], age_secs: f64) -> Input {
+    Input::Keep { key: format!("limits:{server_id}"), value: json!([now() - age_secs, agents]) }
 }
 
 /// Where the usage of a period and of some servers, or all of them, is kept.
@@ -10871,6 +10904,32 @@ mod tests {
             let told = client.hears("studio", State::Connected, Some(PathKind::Direct), Some(rtt_ms + 1));
             assert_eq!(told, ["server_path"]);
         }
+    }
+
+    #[tokio::test]
+    async fn a_gateway_accounts_limits_are_the_newest_the_gateway_or_the_server_said() {
+        let mut client = Client::of(&["studio"]);
+        client.server("studio").info.as_mut().unwrap().agent_accounts[0].gateway = true;
+        let read_at = client.server("studio").limits_read_at.unwrap();
+        let gateway = json!({
+            "version": "1", "capture": { "type": "off" }, "capture_until": null,
+            "accounts": [{
+                "id": "org", "agent": "claude", "name": "Unbind", "email": null, "plan": "Team", "priority": 0,
+                "enabled": true, "status": { "type": "ready" }, "reset_credits": 0, "threads": 0, "next": true,
+                "windows": [{ "label": "Session", "used_percent": 0.0, "resets_at": null, "window_secs": 18000 }],
+            }],
+        });
+        client.core.gateway.state = Some(("gateway".into(), serde_json::from_value(gateway).unwrap()));
+        let mut shown = |heard_at: f64| {
+            client.core.gateway.heard_at = Some(heard_at);
+            client.core.emit_changed_servers();
+            client.told();
+            let server = &client.kept.servers[0];
+            ["work", "home"].map(|id| server["account_limits"][id][0]["used"].as_str().unwrap().to_string())
+        };
+
+        assert_eq!(shown(read_at + 1.0), ["0%", "30%"]);
+        assert_eq!(shown(read_at - 1.0), ["20%", "30%"]);
     }
 
     #[tokio::test]

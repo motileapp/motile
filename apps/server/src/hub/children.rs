@@ -306,7 +306,7 @@ impl Hub {
         let own = self.own_thread(caller).await?;
         let own = self.account_of(&own).id;
         let limits = match self.limits().await {
-            Message::Limits { agents } => agents,
+            Message::Limits { agents, .. } => agents,
             _ => Vec::new(),
         };
         let models = self.models();
@@ -370,7 +370,7 @@ impl Hub {
             Some(reset) => reset.to_string(),
             None => {
                 let agents = match self.limits().await {
-                    Message::Limits { agents } => agents,
+                    Message::Limits { agents, .. } => agents,
                     _ => Vec::new(),
                 };
                 let usable = held(&agents).into_iter().find(|reset| reset.usable && reset.left > 0);
