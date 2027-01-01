@@ -941,7 +941,7 @@ impl Render for Sidebar {
                 |row, delta| row.opacity(delta),
             )
         });
-        let servers = has_servers.then(|| self.servers_shelf(room * 0.25, window, cx));
+        let servers = has_servers.then(|| self.servers_shelf(room * 0.35, window, cx));
         let pulling = self.pulling.is_some();
         div()
             .id("sidebar")

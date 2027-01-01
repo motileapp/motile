@@ -224,7 +224,7 @@ struct SidebarView: View {
                     .appearing()
             }
             if !store.servers.isEmpty {
-                ServersShelf(maxHeight: sidebarHeight * 0.25)
+                ServersShelf(maxHeight: sidebarHeight * 0.35)
             }
             if !store.servers.isEmpty {
                 ThemeDivider()
