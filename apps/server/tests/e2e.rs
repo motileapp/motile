@@ -1839,12 +1839,7 @@ async fn a_client_that_comes_back_to_the_list_is_sent_only_the_threads_that_chan
         finished_transcript(&connection, thread_id).await;
     }
     // Titled from the transcript once its turn ends, which would be a change after the cursor.
-    let titled = || {
-        let stored = harness.hub.store().load_threads().unwrap();
-        let ours = stored.iter().filter(|stored| [&kept, &gone, &untouched].contains(&&stored.thread.id));
-        ours.map(|stored| stored.title_source).eq([TitleSource::Generated; 3])
-    };
-    assert!(eventually(titled).await, "the titles weren't written");
+    titles_written(&harness, &[&kept, &gone, &untouched]).await;
     let stored = harness.hub.store().load_threads().unwrap();
     let titles: HashMap<String, String> =
         stored.into_iter().map(|stored| (stored.thread.id, stored.thread.title)).collect();
@@ -6025,6 +6020,16 @@ async fn eventually(holds: impl Fn() -> bool) -> bool {
     holds()
 }
 
+/// Waits until the threads have their generated titles, which come behind their turns.
+async fn titles_written(harness: &Harness, thread_ids: &[&str]) {
+    let written = || {
+        let stored = harness.hub.store().load_threads().unwrap();
+        let ours = stored.iter().filter(|stored| thread_ids.contains(&stored.thread.id.as_str()));
+        ours.filter(|stored| stored.title_source == TitleSource::Generated).count() == thread_ids.len()
+    };
+    assert!(eventually(written).await, "the titles weren't written");
+}
+
 /// Changes what `scripts/fake-gh` in `bin` says of the first pull request it opened.
 fn change_pull_request(bin: &Path, change: serde_json::Value) {
     let file = bin.join("fake-gh.json");
@@ -8599,12 +8604,7 @@ async fn a_servers_threads_are_copied_to_the_accounts_other_servers_and_their_de
     let transcript = finished_transcript(&on_a, &kept).await;
     finished_transcript(&on_a, &deleted).await;
     // Titled from the transcript once its turn ends, which would be a change after the last round.
-    let titled = || {
-        let stored = a.hub.store().load_threads().unwrap();
-        let ours = stored.iter().filter(|stored| [&kept, &deleted].contains(&&stored.thread.id));
-        ours.map(|stored| stored.title_source).eq([TitleSource::Generated; 2])
-    };
-    assert!(eventually(titled).await, "the titles weren't written");
+    titles_written(&a, &[&kept, &deleted]).await;
 
     let round = relay::round(peers(&[&a, &b]).await, named(&[&a, &b]), false, |_| {}).await;
     assert!(round.changed.contains(&a.server_key.public()));
@@ -10481,6 +10481,7 @@ async fn a_fork_shows_the_conversation_up_to_its_reply_and_goes_on_from_the_sess
     let (source, said) = thread_that_said(&harness, &connection, Agent::Claude, &["First", "Second"]).await;
     let turns = harness.recorded_turns().len();
     let source_session = session_of(&harness, &source);
+    titles_written(&harness, &[&source]).await;
 
     let earlier = fork(&connection, &source, Some(turn_end_ids(&said)[0].clone())).await;
     let transcript = finished_transcript(&connection, &earlier).await;
