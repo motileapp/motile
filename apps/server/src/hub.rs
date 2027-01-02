@@ -778,8 +778,6 @@ impl Hub {
         for stored in &mut threads {
             stored.thread.agents = link_use.working_for(&stored.thread.id);
         }
-        let bot_states = bots::load(&store, &threads, &bots_folder, cfg!(target_os = "linux"))?;
-        let group_chats = groups::load(&store, &threads)?;
         let worktrees = threads.iter().filter_map(thread_worktree).collect();
         let mut queued = store.load_queued()?;
         let kept_accounts = store.setting(AGENT_ACCOUNTS).and_then(|kept| serde_json::from_str(&kept).ok());
@@ -827,10 +825,13 @@ impl Hub {
             }
             Ok((live.stored.thread.id.clone(), live))
         };
-        let threads = threads
-            .into_iter()
-            .map(|stored| live(stored).map(|(id, live)| (id, Slot::new(live))))
-            .collect::<anyhow::Result<_>>()?;
+        let threads = threads.into_iter().map(&mut live).collect::<anyhow::Result<Vec<_>>>()?;
+        // Loaded once the turns the restart cut off have ended, so that none of them shows as working.
+        let chats: Vec<StoredThread> =
+            threads.iter().filter(|(_, live)| live.stored.is_chat()).map(|(_, live)| live.stored.clone()).collect();
+        let bot_states = bots::load(&store, &chats, &bots_folder, cfg!(target_os = "linux"))?;
+        let group_chats = groups::load(&store, &chats)?;
+        let threads = threads.into_iter().map(|(id, live)| (id, Slot::new(live))).collect();
         store.set_setting(TO_CONTINUE, Some(&serde_json::to_string(&to_continue)?))?;
         let mut projects = store.load_projects()?;
         ensure_no_project(&store, &mut projects, &no_project_folder)?;

@@ -951,8 +951,8 @@ fn bot_of(
     }
 }
 
-/// The bots of the store with their chats, as they were when the server stopped, their homes in
-/// `folder`. `own_screen` when each bot has a screen of its own.
+/// The bots of the store with their chats, as `chats` has them, their homes in `folder`.
+/// `own_screen` when each bot has a screen of its own.
 pub(super) fn load(
     store: &Store,
     chats: &[StoredThread],

@@ -13161,6 +13161,62 @@ async fn a_group_chats_member_whose_agent_fails_or_cant_start_leaves_the_round_t
     assert_eq!(group_said(&transcript)[2..], ["user: Still there?", "Ledger: Ledger here: all good on my side."]);
 }
 
+/// The bots and the group chats as a client that comes back is told them.
+async fn listed_chats(connection: &Connection) -> (Vec<Bot>, Vec<GroupChat>) {
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { bots, groups, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    (bots, groups)
+}
+
+#[tokio::test]
+async fn a_restart_ends_the_turn_of_a_group_chat_and_of_a_bot_and_both_answer_the_next_message() {
+    let mut harness = Harness::start_with(fixture(Agent::Claude), "0", &[("FAKE_AGENT_CHILD_STEP", "20")]).await;
+    let connection = harness.connect().await;
+    let stays = Request::SetContinueSettings { after_limits: None, after_restarts: Some(false) };
+    assert_eq!(connection.request(&stays).await.unwrap(), Message::Ok);
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let scout = create_bot(&connection, "Scout").await;
+    let ledger = create_bot(&connection, "Ledger").await;
+    let mut greeted = HashMap::new();
+    bots_until(&mut list, &mut greeted, |bots| {
+        rests_saying(bots, &scout.id, "Hi") && rests_saying(bots, &ledger.id, "Hi")
+    })
+    .await;
+    let group = create_group(&connection, &[&scout, &ledger]).await;
+    send(&connection, Some(group.chat_id.clone()), None, "@Scout hand over slowly").await;
+    group_where(&mut list, |group| group.speaking.as_deref() == Some(ledger.id.as_str())).await;
+    send(&connection, Some(scout.chat_id.clone()), None, "Look into it slowly").await;
+    bot_where(&mut list, |bot| bot.id == scout.id && bot.running).await;
+
+    harness.restart().await;
+    let connection = harness.connect().await;
+    let (bots, groups) = listed_chats(&connection).await;
+    let cut_off = &groups[0];
+    assert!(!cut_off.running, "no member answers any more");
+    assert_eq!((cut_off.speaking.as_deref(), cut_off.interruption), (None, Some(Interruption::Restart)));
+    let bot = bots.iter().find(|bot| bot.id == scout.id).unwrap();
+    assert!(!bot.running, "nor does the bot");
+    assert_eq!(bot.interruption, Some(Interruption::Restart));
+    for chat_id in [&group.chat_id, &scout.chat_id] {
+        let transcript = finished_transcript(&connection, chat_id).await;
+        assert_eq!(transcript.errors(), ["Your server restarted before the agent finished."]);
+        assert!(transcript.turn_ends().last().unwrap().is_error, "the turn it cut off ended");
+    }
+
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    send(&connection, Some(group.chat_id.clone()), None, "Still there?").await;
+    let answered = group_rested_after(&mut list, cut_off.turn_ended_at).await;
+    assert_eq!(answered.interruption, None);
+    assert_eq!(
+        group_said(&finished_transcript(&connection, &group.chat_id).await)[2..],
+        ["user: Still there?", "Scout: Scout here: all good on my side.", "Ledger: Ledger here: all good on my side.",]
+    );
+    let transcript = turn(&connection, &scout.chat_id, "Still there?").await;
+    assert_eq!(transcript.texts().last(), Some(&"Got it. Still there?"));
+}
+
 /// A thread of OpenCode's that runs `first` without asking.
 async fn opencode_thread(harness: &Harness, connection: &Connection, first: &str) -> String {
     let new_thread = full_access(harness, connection, Agent::OpenCode).await;

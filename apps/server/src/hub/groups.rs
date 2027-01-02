@@ -629,7 +629,7 @@ fn said_since(items: &[Item]) -> String {
     said.collect::<Vec<_>>().join("\n\n")
 }
 
-/// The group chats of the store with their chats, as they were when the server stopped.
+/// The group chats of the store with their chats, as `chats` has them.
 pub(super) fn load(store: &Store, chats: &[StoredThread]) -> anyhow::Result<Vec<(GroupRecord, Thread)>> {
     let records = store.load_groups()?;
     let found = records.into_iter().filter_map(|record| {
@@ -640,7 +640,7 @@ pub(super) fn load(store: &Store, chats: &[StoredThread]) -> anyhow::Result<Vec<
 }
 
 impl Hub {
-    /// The group chats kept, told as they were when the server stopped.
+    /// The group chats kept, told as their chats are now.
     pub(super) fn restore_groups(&self, kept: Vec<(GroupRecord, Thread)>) {
         let states: Vec<GroupState> = kept
             .into_iter()
