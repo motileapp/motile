@@ -97,7 +97,7 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     private var twoFingers = TwoFingers.undecided
     /// The zoom and the pinch's scale when it started zooming, and the point of the screen under the fingers.
     private var pinchStart: (zoom: CGFloat, scale: CGFloat, anchor: CGPoint)?
-    /// Where the keyboard is, on its screen.
+    /// Where the keyboard is, on its screen, while it shows.
     private var keyboardFrame: (frame: CGRect, screen: UIScreen?)?
 
     /// Two fingers scroll, unless they pinch first, which zooms in or out about them and moves the
@@ -135,6 +135,8 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         addGestures()
         NotificationCenter.default.addObserver(
             self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillHideNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -217,7 +219,10 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     /// Moves the picture out of the keyboard's way along with it.
     @objc private func keyboardMoves(_ note: Notification) {
         guard let info = note.userInfo, let end = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-        keyboardFrame = (end, note.object as? UIScreen)
+        let screen = note.object as? UIScreen
+        // A hidden keyboard's frame lies under the screen as it is turned now, and over it once it turns.
+        let hidden = note.name == UIResponder.keyboardWillHideNotification || screen.map { end.minY >= $0.bounds.maxY } == true
+        keyboardFrame = hidden ? nil : (end, screen)
         let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0
         let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 0
         setNeedsLayout()

@@ -1454,6 +1454,40 @@ final class GestureTests: XCTestCase {
         }
     }
 
+    /// A keyboard put away in the full screen on its side leaves the picture in the middle of the tab
+    /// once the phone is upright again.
+    func testTheScreenStaysInTheMiddleAfterItsKeyboardWasUsedOnItsSide() {
+        openBlankPanel()
+        guard let screen = panelButton("Screen") else { return XCTFail("no screen tab") }
+        screen.tap()
+        // Near the bottom of the fitted picture, and under it.
+        let inside = CGPoint(x: app.frame.midX, y: app.frame.height * 0.67)
+        let under = CGPoint(x: app.frame.midX, y: app.frame.height * 0.85)
+        let centred = { [self] in
+            let (picture, background) = (pixel(at: inside), pixel(at: under))
+            return !picture.isEmpty && picture != background
+        }
+        XCTAssertTrue(eventually(timeout: 10, centred), "the picture shows")
+        guard let enter = panelButton("Full screen") else { return XCTFail("no full screen button") }
+        enter.tap()
+        let exit = app.buttons["Exit full screen"]
+        XCTAssertTrue(shown(app.buttons["Exit Full Screen"]))
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(shown(exit))
+        let keyboard = app.keyboards.firstMatch
+        guard let keys = panelButton("Keyboard") else { return XCTFail("no keyboard button") }
+        keys.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 3))
+        keys.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 3))
+        exit.tap()
+        XCTAssertTrue(exit.waitForNonExistence(timeout: 3))
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(eventually(timeout: 5) { app.frame.height > app.frame.width })
+        XCTAssertTrue(eventually(timeout: 5, centred), "the picture is in the middle")
+    }
+
     func testATapBesideTheComposersTextBringsTheKeyboard() {
         let text = app.textViews.firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 10))

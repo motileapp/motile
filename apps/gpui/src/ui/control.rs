@@ -1668,6 +1668,8 @@ pub struct Chip {
     max_width: Option<f32>,
     /// The spinner in place of its symbol, while what it labels goes on.
     spinning: bool,
+    /// It lies over a picture, which its wash would let through: it stands on the background's colour.
+    over_picture: bool,
 }
 
 impl Chip {
@@ -1695,6 +1697,7 @@ impl Chip {
             wide: false,
             max_width: None,
             spinning: false,
+            over_picture: false,
         }
     }
 
@@ -1756,6 +1759,11 @@ impl Chip {
         self
     }
 
+    pub fn over_picture(mut self, over_picture: bool) -> Self {
+        self.over_picture = over_picture;
+        self
+    }
+
     /// The layer the chip lies on.
     pub fn surface(mut self, surface: Surface) -> Self {
         self.surface = surface;
@@ -1789,6 +1797,7 @@ impl RenderOnce for Chip {
             None if self.muted => c.accent_tint,
             None => self.surface.layer(self.layer(), c),
         };
+        let background = if self.over_picture { c.background.blend(background) } else { background };
         let words: AnyElement = match self.selectable {
             Some(id) => crate::ui::rich_text::RichText::new(id, self.title).into_any_element(),
             None => self.title.into_any_element(),
