@@ -24,10 +24,12 @@ struct Chip: View {
     var small = false
     /// Its words further from its ends, for a chip that ends a tall row.
     var wide = false
+    /// It lies over a picture, which its wash would let through: it stands on the background's colour.
+    var overPicture = false
     @Environment(\.surface) private var surface
     @Environment(\.row) private var row
 
-    init(_ title: String, icon: Symbol? = nil, picture: AnyView? = nil, dot: Color? = nil, tone: Color? = nil, monospaced: Bool = false, muted: Bool = false, compact: Bool = false, small: Bool = false, wide: Bool = false) {
+    init(_ title: String, icon: Symbol? = nil, picture: AnyView? = nil, dot: Color? = nil, tone: Color? = nil, monospaced: Bool = false, muted: Bool = false, compact: Bool = false, small: Bool = false, wide: Bool = false, overPicture: Bool = false) {
         self.title = title
         self.icon = icon
         self.picture = picture
@@ -38,6 +40,7 @@ struct Chip: View {
         self.compact = compact
         self.small = small
         self.wide = wide
+        self.overPicture = overPicture
     }
 
     var body: some View {
@@ -60,6 +63,7 @@ struct Chip: View {
         .padding(.horizontal, (small ? 6 : 7) + (wide ? 2 : 0))
         .frame(height: compact || small ? Self.compactHeight : Self.height)
         .background(background, in: Capsule())
+        .background(overPicture ? Color.themeBackground : .clear, in: Capsule())
         .overlay {
             if tone == nil && !muted && surface != .glass {
                 Capsule().strokeBorder(surface.border, lineWidth: 1)

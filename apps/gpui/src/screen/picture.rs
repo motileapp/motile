@@ -508,7 +508,9 @@ impl Render for ScreenPicture {
             .child(self.stage(screen, interactive, cx))
             .children(over)
             .when(locked && self.place != ScreenPlace::Tab, |picture| {
-                picture.child(div().absolute().left(px(8.)).bottom(px(8.)).child(locked_chip(c.warning)))
+                picture.child(
+                    div().absolute().left(px(8.)).bottom(px(8.)).child(locked_chip(c.warning).over_picture(true)),
+                )
             })
             .when(empty, |picture| {
                 picture.child(

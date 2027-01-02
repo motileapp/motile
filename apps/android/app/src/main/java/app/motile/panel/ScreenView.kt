@@ -101,7 +101,10 @@ fun ScreenSurface(target: PanelTarget) {
         Box(Modifier.weight(1f).keyboardPadding()) {
             ScreenBody(target.screenID, ScreenPlace.Tab, control)
             store.selectedBot?.screenText?.let { text ->
-                Chip(text, Modifier.padding(8.dp), icon = Symbol.MousePointer2, tone = LocalPalette.current.primary, compact = true)
+                Chip(
+                    text, Modifier.padding(8.dp), icon = Symbol.MousePointer2, tone = LocalPalette.current.primary, compact = true,
+                    overPicture = true,
+                )
             }
         }
     }
@@ -247,7 +250,10 @@ fun ScreenStage(serverID: String, place: ScreenPlace, control: ScreenControl) {
         }
         if (controls && shown?.empty == true) ScreenEmptyNote(Modifier.align(Alignment.Center))
         if (place != ScreenPlace.Tab && shown?.locked == true && shown.status == ScreenShown.Status.Showing) {
-            Chip("Locked", Modifier.align(Alignment.BottomStart).padding(8.dp), icon = Symbol.Lock, tone = palette.warning, compact = true)
+            Chip(
+                "Locked", Modifier.align(Alignment.BottomStart).padding(8.dp), icon = Symbol.Lock, tone = palette.warning, compact = true,
+                overPicture = true,
+            )
         }
     }
 }

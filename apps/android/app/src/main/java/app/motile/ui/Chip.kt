@@ -60,10 +60,13 @@ fun Chip(
     compact: Boolean = false,
     small: Boolean = false,
     wide: Boolean = false,
+    /** It lies over a picture, which its wash would let through: it stands on the background's colour. */
+    overPicture: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val surface = LocalSurface.current
     val fill = tone?.wash() ?: if (muted) palette.accentTint else surface.color(Surface.Layer.Control)
+    val backed = if (overPicture) Modifier.background(palette.background, CircleShape) else Modifier
     val bordered = if (tone == null && !muted) Modifier.border(1.dp, surface.border, CircleShape) else Modifier
     val foreground = when {
         muted -> palette.mutedForeground
@@ -72,7 +75,7 @@ fun Chip(
     }
     CompositionLocalProvider(LocalForeground provides foreground) {
         Row(
-            modifier.height(if (compact || small) Chip.compactHeight else Chip.height).background(fill, CircleShape).then(bordered)
+            modifier.height(if (compact || small) Chip.compactHeight else Chip.height).then(backed).background(fill, CircleShape).then(bordered)
                 .padding(horizontal = (if (small) 6.dp else 7.dp) + (if (wide) 2.dp else 0.dp)),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,

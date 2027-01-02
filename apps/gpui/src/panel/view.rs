@@ -1912,11 +1912,9 @@ impl RightPanelView {
             .child(Self::bar(content, cx))
             .child(div().relative().flex_1().min_h_0().child(picture).when_some(screen_text, |area, text| {
                 area.child(
-                    div()
-                        .absolute()
-                        .top(px(8.))
-                        .left(px(8.))
-                        .child(Chip::new(text).icon("mouse-pointer-2").tone(c.primary).compact(true)),
+                    div().absolute().top(px(8.)).left(px(8.)).child(
+                        Chip::new(text).icon("mouse-pointer-2").tone(c.primary).compact(true).over_picture(true),
+                    ),
                 )
             }))
             .into_any_element()

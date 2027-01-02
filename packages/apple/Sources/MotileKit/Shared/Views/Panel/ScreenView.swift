@@ -46,7 +46,7 @@ struct ScreenSurface: View {
             ScreenBody(screenID: target.screenID, place: .tab, control: control)
                 .overlay(alignment: .topLeading) {
                     if let text = bot?.screenText {
-                        Chip(text, icon: .mousePointer2, tone: .themePrimary, compact: true)
+                        Chip(text, icon: .mousePointer2, tone: .themePrimary, compact: true, overPicture: true)
                             .padding(8)
                             .allowsHitTesting(false)
                     }
@@ -264,7 +264,7 @@ struct ScreenStage: View {
         }
         .overlay(alignment: .bottomLeading) {
             if place != .tab, shown?.locked == true, shown?.status == .showing {
-                Chip("Locked", icon: .lock, tone: .themeWarning, compact: true)
+                Chip("Locked", icon: .lock, tone: .themeWarning, compact: true, overPicture: true)
                     .padding(8)
                     .allowsHitTesting(false)
             }
