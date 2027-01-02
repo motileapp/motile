@@ -18,8 +18,10 @@ final class SideChat {
     var focus = 0
     /// Its server has it, and its transcript is open.
     var opened = false
-    /// Its first message is on its way.
-    var sending = false
+    /// Its first message, on its way to start it.
+    private(set) var sending: OutgoingMessage?
+    /// Its agent shown at work since a message was sent to it, until its server says how it is.
+    @ObservationIgnored private var startedBySending: Activity?
 
     init(threadID: String, parent: ThreadInfo) {
         self.threadID = threadID
@@ -27,6 +29,39 @@ final class SideChat {
         serverID = parent.serverID
         settings = parent
         settings.pick = nil
+    }
+
+    /// Shows the first message on its way, with the turn it starts, as a new thread's.
+    func show(sending message: OutgoingMessage) {
+        guard !opened, sending == nil else { return }
+        sending = message
+        activity = message.activity
+        transcript.setActivity(activity)
+        transcript.setPending(message.text, attachments: message.attachments)
+    }
+
+    /// Shows a later message on its way, and its agent at work on it unless it is queued, as in a thread.
+    func show(_ text: String, attachments: [AttachedFile], steers: Bool, switchesTo: HandoffEnd?) {
+        let queued = activity.running && !steers
+        if let starting = activity.startedBySending {
+            activity = starting
+            startedBySending = starting
+            transcript.setActivity(starting)
+        }
+        transcript.setPending(text, attachments: attachments, queued: queued, switchesTo: switchesTo)
+    }
+
+    /// The message won't be sent, so its composer has it again.
+    func takeBack() {
+        transcript.setPending(nil)
+        if opened {
+            activity.rest(ifStill: startedBySending)
+        } else {
+            sending = nil
+            activity = Activity()
+        }
+        startedBySending = nil
+        transcript.setActivity(activity)
     }
 }
 
@@ -100,14 +135,24 @@ extension AppStore {
         }
         self.sideChat = sideChat
         openSideChatThread()
+        showSendingInSideChat()
+    }
+
+    /// Shows the first message the side chat has on its way, as after its tab was closed meanwhile.
+    func showSendingInSideChat() {
+        guard let sideChat, let message = outbox.last(where: { $0.threadID == sideChat.threadID && $0.startsThread }) else { return }
+        sideChat.show(sending: message)
     }
 
     /// Opens the side chat's transcript once its server has it.
     func openSideChatThread() {
         guard let sideChat, !sideChat.opened, let thread = anyThread(sideChat.threadID) else { return }
         sideChat.opened = true
-        sideChat.activity = Activity(thread: thread)
-        sideChat.transcript.setActivity(sideChat.activity)
+        // Its first message stays on screen, at work, until its rows come.
+        if !sideChat.transcript.hasPending {
+            sideChat.activity = Activity(thread: thread)
+            sideChat.transcript.setActivity(sideChat.activity)
+        }
         core.send("open_thread", ["server_id": thread.serverID, "thread_id": thread.id])
         core.send("mark_seen", ["thread_id": thread.id])
         guard let quote = quoteToReveal, quote.threadID == thread.id else { return }
@@ -156,26 +201,36 @@ extension AppStore {
         }
         setText("", for: key)
         attachmentsByKey[key] = nil
-        let queued = sideChat.activity.running && !steers
-        sideChat.transcript.setPending(text, attachments: attached.map(\.attached), queued: queued, switchesTo: switchesTo)
         if starts {
-            sideChat.sending = true
-            sideChat.activity = Activity.starting
-            sideChat.transcript.setActivity(sideChat.activity)
+            sideChat.show(sending: OutgoingMessage(
+                text: text, paths: attached.compactMap(\.path), attachments: attached.map(\.attached), serverID: sideChat.serverID,
+                threadID: key, startsThread: true
+            ))
+        } else {
+            sideChat.show(text, attachments: attached.map(\.attached), steers: steers, switchesTo: switchesTo)
         }
         core.send("send", command) { [weak self] result in
             guard let self, case .failure(let error) = result else { return }
             self.setText(text, for: key)
             self.attachmentsByKey[key] = attached.isEmpty ? nil : attached
-            sideChat.transcript.setPending(nil)
+            sideChat.takeBack()
             self.errorMessage = error.message
         }
     }
 
-    /// Opens the side chat a message of the thread started with `/side` or `/btw`.
-    func openStartedSideChat(_ answer: JSON) {
-        guard answer.optionalString("side_chat_of") != nil else { return }
-        openSideChat(answer.string("thread_id"))
+    /// Opens the side chat a message of the thread started, with the message on its way in it. `/side`
+    /// without a question starts none yet.
+    func openStartedSideChat(_ answer: JSON, attached: [Attachment]) {
+        guard let parentID = answer.optionalString("side_chat_of"), parentID == selectedThread?.id else { return }
+        let threadID = answer.string("thread_id")
+        openSideChat(threadID)
+        guard answer.optionalString("message_id") != nil else { return }
+        showSideChat(threadID)
+        guard let sideChat, sideChat.threadID == threadID else { return }
+        sideChat.show(sending: OutgoingMessage(
+            text: answer.string("text"), paths: attached.compactMap(\.path), attachments: attached.map(\.attached),
+            serverID: sideChat.serverID, threadID: threadID, startsThread: true
+        ))
     }
 
     /// Links the parent's draft to the side chat, for its agent to read.

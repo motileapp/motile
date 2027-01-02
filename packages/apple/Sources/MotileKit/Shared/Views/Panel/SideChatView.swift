@@ -8,7 +8,7 @@ struct SideChatSurface: View {
 
     var body: some View {
         let sideChat = store.sideChat.flatMap { $0.threadID == threadID ? $0 : nil }
-        let earlier = sideChat.map { $0.sending || store.anyThread(threadID) != nil ? [] : store.sideChats(of: $0.parentID) } ?? []
+        let earlier = sideChat.map { $0.sending != nil || store.anyThread(threadID) != nil ? [] : store.sideChats(of: $0.parentID) } ?? []
         VStack(spacing: 0) {
             SideChatBar(threadID: threadID)
             ZStack(alignment: .bottom) {

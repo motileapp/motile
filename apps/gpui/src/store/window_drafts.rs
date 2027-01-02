@@ -2,7 +2,7 @@
 
 use core::prelude::v1::test;
 
-use gpui_kit::gpui::{AppContext as _, Entity, TestAppContext};
+use gpui_kit::gpui::{AppContext as _, Context, Entity, TestAppContext};
 use motile_core::api::{Event, ProjectView, Section, ThreadView};
 use motile_core::outbox::Outgoing;
 use serde::de::DeserializeOwned;
@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use super::{ComposerScope, Selection, Store};
 
+use crate::models::tests::studio;
+use crate::models::{Activity, Server};
 use crate::prefs::Prefs;
 
 const MAIN: ComposerScope = ComposerScope::Main;
@@ -193,6 +195,28 @@ fn going_back_from_an_earlier_side_chat_shows_the_one_being_written() {
         store.switch_side_chat("written", "two".into(), cx);
         store.show_side_chats("two", cx);
         assert_ne!(shown(store), "written");
+    });
+}
+
+#[test]
+fn a_later_message_of_a_side_chat_shows_its_agent_at_work_until_it_is_given_back() {
+    let mut app = App::launch();
+    let window = app.window(true, None);
+    app.apply(&window, projects());
+    app.open(&window, "one");
+    window.update(&mut app.cx, |store, cx| {
+        store.servers = vec![Server { id: "studio".into(), ..studio() }];
+        let shown = |store: &Store, cx: &Context<Store>| {
+            let transcript = store.side_transcript.read(cx);
+            (store.side_chat.as_ref().unwrap().activity.clone(), transcript.activity.clone(), transcript.has_pending())
+        };
+        store.open_side_chat("two".into(), cx);
+        store.set_text("sent".into(), "two");
+        store.send_in_side_chat(false, cx);
+        let (activity, drawn, pending) = shown(store, cx);
+        assert!(activity.running && drawn.running && pending);
+        store.apply_event(unsent("two", false), cx);
+        assert_eq!(shown(store, cx), (Activity::default(), Activity::default(), false));
     });
 }
 

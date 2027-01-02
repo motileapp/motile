@@ -19,6 +19,8 @@ class SideChats {
     val transcript = TranscriptModel()
     /** The side chat the core has open for the panel. */
     private var opened: String? = null
+    /** Its agent shown at work since a message was sent to it, until its server says how it is. */
+    private var startedBySending: Activity? = null
     /** The side chat whose composer should take the keyboard, until it has. */
     var focusing by mutableStateOf<String?>(null)
     /** What a chip points at in a side chat the panel is about to show. */
@@ -137,7 +139,8 @@ class SideChats {
     fun unsent(id: String) {
         if (transcript.threadID != id) return
         transcript.setPending(null)
-        if (store.anyThread(id) == null) transcript.changeActivity(Activity())
+        transcript.changeActivity(if (store.anyThread(id) == null) Activity() else transcript.activity.restingIfStill(startedBySending))
+        startedBySending = null
     }
 
     /** A side chat whose tab closed before anything was sent in it is dropped. */
@@ -171,11 +174,14 @@ class SideChats {
         settings.effort?.let { put("effort", it) }
     }
 
-    /** Shows a message of the side chat on its way, a first one with the turn it starts. */
+    /** Shows a message of the side chat on its way, with the turn it starts unless it is queued. */
     fun sending(id: String, text: String, attachments: List<AttachedFile>, queued: Boolean, switchesTo: HandoffEnd?) {
         if (transcript.threadID != id) return
         transcript.setPending(text, attachments, queued, collapsible = collapsesOnItsWay(text, queued), switchesTo = switchesTo)
-        if (store.anyThread(id) == null) transcript.changeActivity(Activity.starting)
+        if (store.anyThread(id) == null) return transcript.changeActivity(Activity.starting)
+        val starting = transcript.activity.startedBySending() ?: return
+        startedBySending = starting
+        transcript.changeActivity(starting)
     }
 
     // Adding to the thread's chat

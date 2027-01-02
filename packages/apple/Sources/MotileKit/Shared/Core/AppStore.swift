@@ -661,7 +661,7 @@ final class AppStore {
     /// The drafts whose first message is on its way, until the client has the thread it started.
     private(set) var sendingDrafts: [String: OutgoingMessage] = [:]
     /// The messages on their way to their servers, as the core keeps them.
-    @ObservationIgnored private var outbox: [OutgoingMessage] = []
+    @ObservationIgnored private(set) var outbox: [OutgoingMessage] = []
     /// The agent shown at work since a message was sent to it, until its server says how it is.
     @ObservationIgnored private var startedBySending: Activity?
     /// The error of each message of the outbox that was shown, so that it is shown once.
@@ -4021,10 +4021,7 @@ final class AppStore {
         let queued = existing != nil && activity.running && !steers
         // Otherwise the message starts the agent, which shows at work under it at once, as it will
         // once the server has the message, so that the line doesn't push the message up then.
-        if existing != nil, !activity.running, !activity.outOfReach {
-            var starting = activity
-            starting.running = true
-            starting.startedAt = Date().timeIntervalSince1970
+        if existing != nil, let starting = activity.startedBySending {
             activity = starting
             startedBySending = starting
             transcript.setActivity(starting)
@@ -4106,7 +4103,7 @@ final class AppStore {
             guard let self else { return }
             switch result {
             case .success(let answer):
-                self.openStartedSideChat(answer)
+                self.openStartedSideChat(answer, attached: attached)
                 self.openFork(answer)
             case .failure(let error):
                 self.setText(text, for: key)
@@ -4132,6 +4129,7 @@ final class AppStore {
         shownOutboxErrors = shownOutboxErrors.filter { id, _ in messages.contains { $0.id == id } }
         if !transcript.hasPending { showSendingMessage() }
         restorePending()
+        showSendingInSideChat()
     }
 
     /// Shows the message the open thread has on its way, when nothing shows it.
@@ -4173,14 +4171,12 @@ final class AppStore {
         }
         attachmentsByKey[key] = back + (attachmentsByKey[key] ?? [])
         if attachmentsByKey[key]?.isEmpty == true { attachmentsByKey[key] = nil }
+        if let sideChat, sideChat.threadID == key { sideChat.takeBack() }
         guard draftKey == key else { return }
         transcript.setPending(nil)
         transcriptIsEmpty = transcript.isEmpty
         if message.startsThread { activity = Activity() }
-        if let started = startedBySending, activity == started {
-            activity.running = false
-            activity.startedAt = nil
-        }
+        activity.rest(ifStill: startedBySending)
         startedBySending = nil
         transcript.setActivity(activity)
     }
@@ -5116,6 +5112,23 @@ extension Activity {
         activity.running = true
         activity.startedAt = Date().timeIntervalSince1970
         return activity
+    }
+
+    /// The agent at work on a message sent to it, until its server says how it is. Nil when it
+    /// works already or can't be reached.
+    var startedBySending: Activity? {
+        guard !running, !outOfReach else { return nil }
+        var started = self
+        started.running = true
+        started.startedAt = Date().timeIntervalSince1970
+        return started
+    }
+
+    /// The message that started the agent is taken back: it rests again, unless its server said how it is since.
+    mutating func rest(ifStill started: Activity?) {
+        guard self == started else { return }
+        running = false
+        startedAt = nil
     }
 }
 

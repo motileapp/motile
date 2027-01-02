@@ -1469,6 +1469,25 @@ impl Activity {
     pub fn starting() -> Self {
         Self { running: true, started_at: Some(now()), ..Self::default() }
     }
+
+    /// The agent at work on a message sent to it, until its server says how it is. None when it
+    /// works already or can't be reached.
+    pub fn started_by_sending(&self) -> Option<Self> {
+        if self.running || self.out_of_reach {
+            return None;
+        }
+        Some(Self { running: true, started_at: Some(now()), ..self.clone() })
+    }
+
+    /// The message that started the agent is taken back: it rests again, unless its server said
+    /// how it is since.
+    pub fn rest_if_still(&mut self, started: Option<Self>) {
+        if started.as_ref() != Some(self) {
+            return;
+        }
+        self.running = false;
+        self.started_at = None;
+    }
 }
 
 /// What an agent runs on, then the other server it works on: "Opus 5.5 · On workshop".
@@ -2131,7 +2150,8 @@ pub(crate) mod tests {
         assert_eq!(server.running(Some("gpt"), "codex", Agent::Codex, None), None);
     }
 
-    fn studio() -> Server {
+    /// A connected server that hasn't said what it has.
+    pub(crate) fn studio() -> Server {
         Server::from(studio_view())
     }
 
