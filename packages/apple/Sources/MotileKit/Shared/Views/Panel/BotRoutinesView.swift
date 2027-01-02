@@ -131,6 +131,9 @@ struct RoutineForm: View {
         return "\(count) \(unit)\(count == 1 ? "" : "s")"
     }
 
+    /// Whether it repeats every so many whole days, which then run at a time of day.
+    private var repeatsByDay: Bool { minutes % 1440 == 0 }
+
     private var title: String { routine == nil ? "New Routine" : "Edit Routine" }
 
     private static let days = [("mon", "Mon"), ("tue", "Tue"), ("wed", "Wed"), ("thu", "Thu"), ("fri", "Fri"), ("sat", "Sat"), ("sun", "Sun")]
@@ -201,7 +204,10 @@ struct RoutineForm: View {
             segmentsSection("On") { daySegments }
             Section { TimeField("At", time: $time) }
         case .every:
-            Section { intervalPicker }
+            Section {
+                intervalPicker
+                if repeatsByDay { TimeField("At", time: $time) }
+            }
         case .watch:
             Section {
                 TextField("git log -1 --format=%h", text: $check)
@@ -274,6 +280,7 @@ struct RoutineForm: View {
             atField
         case .every:
             FormField("Every") { intervalSelect }
+            if repeatsByDay { atField }
         case .watch:
             FormField("Check", caption: "A command run in its home folder, or a web address. It runs when what this returns changes.") {
                 InputField("git log -1 --format=%h", text: $check, monospaced: true)
@@ -307,7 +314,9 @@ struct RoutineForm: View {
             guard let clock else { return nil }
             return ["kind": "weekly", "days": Self.days.map(\.0).filter(days.contains), "at": clock]
         case .every:
-            return ["kind": "every", "minutes": minutes]
+            guard repeatsByDay else { return ["kind": "every", "minutes": minutes] }
+            guard let clock else { return nil }
+            return ["kind": "every", "minutes": minutes, "at": clock]
         case .watch:
             let check = check.trimmingCharacters(in: .whitespaces)
             guard !check.isEmpty else { return nil }
@@ -343,7 +352,7 @@ struct RoutineForm: View {
         switch when {
         case .daily: return clock != was.at
         case .weekly: return clock != was.at || days != Set(was.days)
-        case .every: return minutes != was.minutes
+        case .every: return minutes != was.minutes || repeatsByDay && clock != was.at
         case .watch: return minutes != was.minutes || check.trimmingCharacters(in: .whitespaces) != was.check
         }
     }

@@ -5,10 +5,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+use jiff::ToSpan;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use motile_protocol::wire::{
-    Day, MissedRuns, NewRoutine, Routine, RoutineChange, RoutineRun, Trigger, WatchCheck, WatchChecked,
+    Day, MissedRuns, NewRoutine, Routine, RoutineChange, RoutineRun, Trigger, WatchCheck, WatchChecked, whole_days,
 };
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
@@ -182,10 +183,18 @@ fn checked(trigger: &Trigger, time_zone: &str) -> anyhow::Result<()> {
                 bail!("A weekly routine runs on at least one day.");
             }
         }
-        Trigger::Every { minutes } | Trigger::Watch { every_minutes: minutes, .. } if *minutes == 0 => {
+        Trigger::Every { minutes, .. } | Trigger::Watch { every_minutes: minutes, .. } if *minutes == 0 => {
             bail!("A routine runs at most every minute.");
         }
-        Trigger::Every { .. } => {}
+        Trigger::Every { minutes, at: Some(at) } => {
+            clock(at)?;
+            if whole_days(*minutes).is_none() {
+                bail!(
+                    "Only a routine that runs every so many whole days, of 1440 minutes each, runs at a time of day."
+                );
+            }
+        }
+        Trigger::Every { at: None, .. } => {}
         Trigger::Watch { check: WatchCheck::Command(command), .. } if command.trim().is_empty() => {
             bail!("A watch needs a command to run.");
         }
@@ -213,15 +222,12 @@ fn clock(at: &str) -> anyhow::Result<(i8, i8)> {
 /// clocks skips runs as the clocks go on; one they repeat runs the first time.
 pub fn next_run(trigger: &Trigger, time_zone: &str, after: f64) -> Option<f64> {
     let on_days = |days: &[Day], at: &str| {
-        let (hours, minutes) = clock(at).ok()?;
         let zone = TimeZone::get(time_zone).ok()?;
-        let today = jiff::Timestamp::from_second(after as i64).ok()?.to_zoned_datetime(zone.clone()).date();
-        let mut date: Date = today;
+        let mut date = date_in(&zone, after)?;
         for _ in 0..8 {
             let day = Day::ALL[date.weekday().to_monday_zero_offset() as usize];
             if days.contains(&day) {
-                let at = date.at(hours, minutes, 0, 0).to_zoned_datetime(zone.clone()).ok()?;
-                let at = at.timestamp().as_second() as f64;
+                let at = time_on(date, at, &zone)?;
                 if at > after {
                     return Some(at);
                 }
@@ -233,11 +239,37 @@ pub fn next_run(trigger: &Trigger, time_zone: &str, after: f64) -> Option<f64> {
     match trigger {
         Trigger::Daily { at } => on_days(&Day::ALL, at),
         Trigger::Weekly { days, at } => on_days(days, at),
-        Trigger::Every { minutes } | Trigger::Watch { every_minutes: minutes, .. } => {
+        Trigger::Every { at: Some(at), .. } => on_days(&Day::ALL, at),
+        Trigger::Every { minutes, .. } | Trigger::Watch { every_minutes: minutes, .. } => {
             Some(after + f64::from(*minutes) * 60.0)
         }
         Trigger::Unknown => None,
     }
+}
+
+/// When the routine that was due at `due` runs next after `now`. One that runs every few days at a
+/// time of day keeps to its days, however late it ran.
+pub fn run_after(trigger: &Trigger, time_zone: &str, due: f64, now: f64) -> Option<f64> {
+    let Trigger::Every { minutes, at: Some(at) } = trigger else { return next_run(trigger, time_zone, now) };
+    let days = i64::from(whole_days(*minutes)?);
+    let zone = TimeZone::get(time_zone).ok()?;
+    let first = date_in(&zone, due)?;
+    let passed = i64::from((date_in(&zone, now)? - first).get_days());
+    let rounds = (passed / days).max(1);
+    (rounds..=rounds + 1)
+        .filter_map(|round| time_on(first.checked_add((round * days).days()).ok()?, at, &zone))
+        .find(|at| *at > now)
+}
+
+fn date_in(zone: &TimeZone, at: f64) -> Option<Date> {
+    Some(jiff::Timestamp::from_second(at as i64).ok()?.to_zoned_datetime(zone.clone()).date())
+}
+
+/// "09:00" on `date` in `zone`.
+fn time_on(date: Date, at: &str, zone: &TimeZone) -> Option<f64> {
+    let (hours, minutes) = clock(at).ok()?;
+    let at = date.at(hours, minutes, 0, 0).to_zoned_datetime(zone.clone()).ok()?;
+    Some(at.timestamp().as_second() as f64)
 }
 
 /// What the bot is told when the routine runs, with what its check returned when it is a watch.
@@ -474,7 +506,27 @@ mod tests {
         // Monday 7 December 2026.
         assert_eq!(next_run(&weekly, "UTC", at("2026-12-07T10:00:00Z")), Some(at("2026-12-10T09:00:00Z")));
         assert_eq!(next_run(&weekly, "UTC", at("2026-12-10T10:00:00Z")), Some(at("2026-12-14T09:00:00Z")));
-        assert_eq!(next_run(&Trigger::Every { minutes: 15 }, "UTC", 100.0), Some(1000.0));
+        assert_eq!(next_run(&Trigger::Every { minutes: 15, at: None }, "UTC", 100.0), Some(1000.0));
+    }
+
+    #[test]
+    fn a_routine_every_few_days_keeps_its_days_and_its_time_however_late_it_runs() {
+        let every = Trigger::Every { minutes: 3 * 1440, at: Some("09:00".into()) };
+        let first = |after: &str| next_run(&every, "Europe/London", at(after)).unwrap();
+        assert_eq!(first("2026-12-07T08:00:00Z"), at("2026-12-07T09:00:00Z"), "today, while its time is still to come");
+        assert_eq!(first("2026-12-07T10:00:00Z"), at("2026-12-08T09:00:00Z"));
+        let after = |due: &str, now: &str| run_after(&every, "Europe/London", at(due), at(now)).unwrap();
+        assert_eq!(after("2026-12-08T09:00:00Z", "2026-12-08T09:00:20Z"), at("2026-12-11T09:00:00Z"));
+        assert_eq!(
+            after("2026-12-08T09:00:00Z", "2026-12-14T08:00:00Z"),
+            at("2026-12-14T09:00:00Z"),
+            "the server was off for days"
+        );
+        assert_eq!(after("2026-12-08T09:00:00Z", "2026-12-14T09:30:00Z"), at("2026-12-17T09:00:00Z"));
+        // The clocks go forward on 29 March 2026.
+        assert_eq!(after("2026-03-27T09:00:00Z", "2026-03-27T09:00:20Z"), at("2026-03-30T08:00:00Z"));
+        let hourly = Trigger::Every { minutes: 60, at: None };
+        assert_eq!(run_after(&hourly, "UTC", 0.0, 20.0), Some(3620.0));
     }
 
     #[test]
@@ -492,7 +544,12 @@ mod tests {
         assert!(made(Trigger::Daily { at: "25:00".into() }, None).is_err());
         assert!(made(Trigger::Daily { at: "09:00".into() }, Some("Mars/Olympus")).is_err());
         assert!(made(Trigger::Weekly { days: vec![], at: "09:00".into() }, None).is_err());
-        assert!(made(Trigger::Every { minutes: 0 }, None).is_err());
+        assert!(made(Trigger::Every { minutes: 0, at: None }, None).is_err());
+        let at_nine = |minutes| Trigger::Every { minutes, at: Some("09:00".into()) };
+        assert!(made(at_nine(2 * 1440), None).is_ok());
+        assert!(made(at_nine(0), None).is_err());
+        assert!(made(at_nine(720), None).is_err());
+        assert!(made(Trigger::Every { minutes: 1440, at: Some("soon".into()) }, None).is_err());
         let watch = |check| Trigger::Watch { check, every_minutes: 15 };
         assert!(made(watch(WatchCheck::Url("ftp://example.com".into())), None).is_err());
         let watched = made(watch(WatchCheck::Command("git log -1".into())), Some("Asia/Tokyo")).unwrap();

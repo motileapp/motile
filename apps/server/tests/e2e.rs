@@ -12424,7 +12424,7 @@ async fn create_routine(
         id: None,
         name: name.to_string(),
         prompt: prompt.to_string(),
-        trigger: Trigger::Every { minutes: 60 },
+        trigger: Trigger::Every { minutes: 60, at: None },
         time_zone: None,
         missed,
     };

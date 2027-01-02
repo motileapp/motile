@@ -313,6 +313,10 @@ enum DemoDriver {
                   })
             else { return }
             store.core.send("toggle_row", ["thread_id": threadID, "row_id": row.id])
+        case "edit":
+            // Opens one of the bot's routines to change it: "edit Look for new invoices".
+            guard let bot = store.selectedBot, let routine = bot.routines.first(where: { $0.name == rest }) else { return }
+            store.openRoutineForm(routine, of: bot)
         case "run":
             // Runs one of the bot's routines now, as its Run Now does: "run Watch the deploy log".
             guard let bot = store.selectedBot, let routine = bot.routines.first(where: { $0.name == rest }) else { return }

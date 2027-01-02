@@ -92,7 +92,11 @@ fn routines_of(bot: &str) -> Vec<(NewRoutine, bool)> {
         }
         "Ledger" => {
             let prompt = "Look for new invoices; there is nothing new today.";
-            vec![(routine("Look for new invoices", prompt, Trigger::Every { minutes: 60 }), true)]
+            let every_three_days = Trigger::Every { minutes: 3 * 1440, at: Some("09:00".to_string()) };
+            vec![
+                (routine("Look for new invoices", prompt, Trigger::Every { minutes: 60, at: None }), true),
+                (routine("Chase unpaid invoices", "List the invoices that are still unpaid.", every_three_days), false),
+            ]
         }
         _ => Vec::new(),
     }

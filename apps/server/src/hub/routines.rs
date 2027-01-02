@@ -149,16 +149,15 @@ impl Hub {
     /// was due for was missed.
     fn fall_due(&self, record: &mut RoutineRecord, now: f64) -> Option<Due> {
         let routine = &mut record.routine;
-        let next = routines::next_run(&routine.trigger, &routine.time_zone, now);
         let Some(at) = routine.next_run_at else {
-            routine.next_run_at = next;
+            routine.next_run_at = routines::next_run(&routine.trigger, &routine.time_zone, now);
             self.keep_routine(record);
             return None;
         };
         if at > now {
             return None;
         }
-        routine.next_run_at = next;
+        routine.next_run_at = routines::run_after(&routine.trigger, &routine.time_zone, at, now);
         Some(Due { missed: now - at > routines::MISSED_AFTER })
     }
 

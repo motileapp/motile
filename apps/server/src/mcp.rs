@@ -1028,8 +1028,9 @@ pub enum TriggerInput {
     Daily { at: String },
     /// On some days of the week at a time; days are "mon" … "sun".
     Weekly { days: Vec<DayInput>, at: String },
-    /// Every so many minutes.
-    Every { minutes: u32 },
+    /// Every so many minutes. When they are whole days (1440 each), `at` sets the time of day: it
+    /// runs when that time next comes, then every so many days at that time.
+    Every { minutes: u32, at: Option<String> },
     /// Every so many minutes the server runs a shell command in your home folder, or fetches a
     /// page, and runs the routine only when what it returns changed, telling you what it returned.
     /// The check also runs once as you make or change it, and you are told what it returns now: the
@@ -1043,7 +1044,7 @@ impl From<TriggerInput> for Trigger {
         match input {
             TriggerInput::Daily { at } => Self::Daily { at },
             TriggerInput::Weekly { days, at } => Self::Weekly { days: days.into_iter().map(Into::into).collect(), at },
-            TriggerInput::Every { minutes } => Self::Every { minutes },
+            TriggerInput::Every { minutes, at } => Self::Every { minutes, at },
             TriggerInput::Watch { url: Some(url), every_minutes, .. } => {
                 Self::Watch { check: WatchCheck::Url(url), every_minutes }
             }
