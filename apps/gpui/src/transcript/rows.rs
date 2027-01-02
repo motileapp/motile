@@ -12,7 +12,7 @@ use gpui_kit::*;
 use motile_core::goals::GoalView;
 use motile_core::render::agents::AgentState;
 use motile_core::render::rows::{
-    AgentRow, Bubble, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, NoteTone, Row,
+    AgentRow, Bubble, CardPlace, ChangeEntry, HandoffLabel, Live, MessageAvatar, MessageSender, Moved, NoteTone, Row,
     RowKind, StateCount, Tool,
 };
 use motile_protocol::wire::{Ask, GoalState, ToolStatus};
@@ -2261,6 +2261,15 @@ fn detail_parts(
     parts
 }
 
+/// How far the light of a tool's row reaches past its sides.
+const TOOL_BLEED: f32 = (TOOL_ROW_HEIGHT - 2. - 16.) / 2.;
+
+/// The line of a turn's fold beside the name of the member whose turn it is, whose words start
+/// `TOOL_BLEED` in.
+pub fn fold_beside_name(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut App) -> (AnyElement, f32) {
+    (tool_row(model, ctx, window, cx), TOOL_BLEED)
+}
+
 /// A tool call or the agent's thinking: one line, which opens to show the detail. A running
 /// call's title is all muted, so the band of light shows on every part of it.
 fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -2272,8 +2281,11 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
     let chat_fold = matches!(model.row.kind, RowKind::Fold { .. }) && is_chat(ctx, cx);
     let closer = if chat_fold && model.row.under_bubble { CHAT_FOLD_CLOSER } else { 0. };
     let closed_closer = if matches!(model.row.kind, RowKind::Fold { open: false, .. }) { closer } else { 0. };
+    let beside_name = chat_fold && model.row.at_name.is_some();
     let inset = if model.row.nested {
         24.
+    } else if beside_name {
+        0.
     } else if chat_fold {
         BUBBLE_PADDING
     } else {
@@ -2370,13 +2382,13 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
             opens: true,
             open: *open,
         },
-        RowKind::Fold { duration_ms, stopped, open, .. } => ToolLine {
+        RowKind::Fold { duration_ms, stopped, open, live, .. } => ToolLine {
             symbol: None,
-            verb: turn_label(*stopped, *duration_ms),
+            verb: live.as_ref().map_or_else(|| fold_label(*stopped, *duration_ms), live_label),
             target: String::new(),
             asks: false,
             failed: false,
-            running: false,
+            running: live.as_ref().is_some_and(|live| !live.waits),
             started_at: None,
             opens: true,
             open: *open,
@@ -2394,7 +2406,12 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
 
     let gap = if line.asks { "  " } else { " " };
     let mut text = if line.target.is_empty() { line.verb.clone() } else { format!("{}{gap}", line.verb) };
-    let mut runs = vec![run(text.len(), font(theme::UI_FONT, FontWeight::NORMAL, false), c.muted_stronger_foreground)];
+    // Digits of one width, so that the words after a running turn's time stay where they are.
+    let verb_font = match model.row.kind {
+        RowKind::Fold { live: Some(_), .. } => digits_font(FontWeight::NORMAL),
+        _ => font(theme::UI_FONT, FontWeight::NORMAL, false),
+    };
+    let mut runs = vec![run(text.len(), verb_font, c.muted_stronger_foreground)];
     if line.asks && !line.target.is_empty() {
         let answer_color = if line.failed { c.muted_foreground } else { c.foreground };
         runs.push(run(line.target.len(), font(theme::UI_FONT, FontWeight::NORMAL, false), answer_color));
@@ -2426,7 +2443,7 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
     // The header reaches past the row's sides by as much room as its icon has above it, so that
     // what it lights up stands out while the icon lines up with the text. It ends as far past the
     // last thing on it as it starts before the icon, and a point further past the chevron.
-    let bleed = (TOOL_ROW_HEIGHT - 2. - 16.) / 2.;
+    let bleed = TOOL_BLEED;
     let elapsed_shown = line.started_at.is_some();
     let end = if elapsed_shown {
         bleed
@@ -2439,12 +2456,20 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         .id(SharedString::from(format!("{row_id}-header")))
         .flex_none()
         .max_w_full()
-        .ml(px(inset - bleed))
-        .mt(px(if chat_fold { chat_fold_top(model.row.under_line, cx) - closer } else { 1. + above }))
+        .ml(px(if beside_name { 0. } else { inset - bleed }))
+        .mt(px(if beside_name {
+            0.
+        } else if chat_fold {
+            chat_fold_top(model.row.under_line, cx) - closer
+        } else {
+            1. + above
+        }))
         // The end of a turn's work in a chat keeps the gap under its words, as far as the next
         // speaker's bubble stands from one above it.
         .mb(px(closed_closer
-            + if gap_below && detail.is_none() {
+            + if beside_name {
+                0.
+            } else if gap_below && detail.is_none() {
                 tool_baseline(cx) + CHAT_SPEAKER_GAP - (TOOL_ROW_HEIGHT - 2.)
             } else {
                 1.
@@ -2537,6 +2562,24 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         )
         .child(fold_rule(cx))
         .into_any_element()
+}
+
+/// What a finished turn's fold says. A turn cut off before its end was known may have failed, so
+/// its fold doesn't say that it is done.
+fn fold_label(stopped: bool, duration_ms: Option<u64>) -> String {
+    if !stopped && duration_ms.is_none() { "Worked".into() } else { turn_label(stopped, duration_ms) }
+}
+
+/// What the fold of a chat's running turn says: "Working for 12s · Running report.py".
+fn live_label(live: &Live) -> String {
+    if live.waits {
+        return live.words.clone();
+    }
+    let time = match live.since {
+        Some(since) => format!("{} for {}", live.words, elapsed(since)),
+        None => format!("{}…", live.words),
+    };
+    if live.now.is_empty() { time } else { format!("{time} · {}", live.now) }
 }
 
 /// The line under a fold, and under what an open one shows.
@@ -3287,8 +3330,8 @@ pub fn working_line(activity: &crate::models::Activity, cx: &App) -> AnyElement 
 }
 
 /// The working line beside the name of the member at work, on the name's line.
-pub fn working_beside_name(activity: &crate::models::Activity, cx: &App) -> AnyElement {
-    working_words_in(div().flex_none().line_height(px(NAME_LINE)), activity, cx)
+pub fn working_beside_name(activity: &crate::models::Activity, cx: &App) -> (AnyElement, f32) {
+    (working_words_in(div().flex_none().line_height(px(NAME_LINE)), activity, cx), 0.)
 }
 
 fn working_words_in(line: Div, activity: &crate::models::Activity, cx: &App) -> AnyElement {
@@ -3735,9 +3778,20 @@ pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &
         let content = row_of_kind(model, &inside, window, cx);
         return chat_bubble(model, bubble, content, ctx, cx);
     }
+    let at_name = model.row.at_name.is_some();
+    if at_name && matches!(model.row.kind, RowKind::Fold { .. }) {
+        // The line of the member whose turn it is draws it.
+        return div().into_any_element();
+    }
     let faces = if beside_bubbles(model) { chat_face_room(ctx, cx) } else { 0. };
-    // The work of a chat's open fold starts where the fold's words do, as far in as a bubble's text.
-    let room = faces + if model.row.in_fold { BUBBLE_PADDING } else { 0. };
+    // The work of a chat's open fold starts where the fold's words do, as far in as a bubble's text,
+    // or under the member's name the fold stands beside.
+    let fold_inset = match (model.row.in_fold, at_name) {
+        (true, true) => super::bot_rows::WORKING_NAME_GAP,
+        (true, false) => BUBBLE_PADDING,
+        (false, _) => 0.,
+    };
+    let room = faces + fold_inset;
     if room == 0. {
         return row_of_kind(model, ctx, window, cx);
     }
@@ -3792,7 +3846,7 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
         RowKind::Compaction { label } => compaction_row(model, label, ctx, cx),
         RowKind::Routine { .. } => super::bot_rows::routine_row(model, ctx, cx),
         RowKind::Page { .. } => super::bot_rows::page_card_row(model, ctx, window, cx),
-        RowKind::Member { .. } => super::bot_rows::member_row(model, None, cx),
+        RowKind::Member { .. } => super::bot_rows::member_row(model, None, false, cx),
         RowKind::Time { label, .. } => super::bot_rows::time_row(label, cx),
         RowKind::ServerNote { .. } => server_note_row(model, ctx, cx),
         RowKind::ShowScreen => show_screen_row(model, ctx, cx),

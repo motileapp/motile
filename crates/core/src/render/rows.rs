@@ -17,9 +17,9 @@ use motile_protocol::models;
 use motile_protocol::quotes;
 use motile_protocol::thread_links;
 use motile_protocol::wire::{
-    Actor, Agent, Approval, Ask, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, ModelInfo, Moving, PLAN_TOOL,
-    QUESTION_TOOL, Queued, RunOutcome, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt, ToolCall,
-    ToolStatus, TurnChanges,
+    Activity, Actor, Agent, Approval, Ask, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, ModelInfo, Moving,
+    PLAN_TOOL, QUESTION_TOOL, Queued, RunOutcome, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt,
+    ToolCall, ToolStatus, TurnChanges,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -78,6 +78,11 @@ pub struct Row {
     /// closer to it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub under_bubble: bool,
+    /// In a group chat it is on the line of this member's name: the member's row, or its turn's
+    /// fold, which stands beside the name. What the fold shows has it too, and starts where the
+    /// name does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_name: Option<String>,
 }
 
 impl Row {
@@ -141,6 +146,50 @@ impl MessageAvatar {
 
     fn is_none(&self) -> bool {
         *self == Self::None
+    }
+}
+
+/// What the working line of a chat's running turn says: "Working for 12s · Running report.py".
+#[derive(Serialize, Clone, PartialEq, Debug, Default)]
+pub struct Live {
+    /// "Working", or all it says while the turn waits for the user.
+    pub words: String,
+    /// What the words' time counts from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<f64>,
+    /// It waits for the user, so nothing on it moves.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
+    /// The call it is at, "Running report.py", unless the open line lists it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub now: String,
+}
+
+impl Live {
+    fn of(activity: &Activity) -> Self {
+        if let Some(approval) = activity.approvals.first() {
+            let words = match approval.ask() {
+                Ask::Approval => "Waiting for your approval",
+                Ask::Question => "Waiting for your answer",
+                Ask::Plan => "Waiting for you to review the plan",
+            };
+            return Self { words: words.to_string(), waits: true, ..Self::default() };
+        }
+        let (words, since) = match (activity.compacting, activity.thinking) {
+            (true, _) => ("Compacting", activity.compacting_since),
+            (false, true) => ("Thinking", activity.started_at),
+            (false, false) => ("Working", activity.started_at),
+        };
+        Self { words: words.to_string(), since, ..Self::default() }
+    }
+
+    /// Names the call the turn is at, if what it did last is one.
+    fn at_call(&self, last: Option<&Row>) -> Self {
+        let now = match last.map(|row| &row.kind) {
+            Some(RowKind::Tool { tool }) if self.words == "Working" => format!("{} {}", tool.verb, tool.target),
+            _ => String::new(),
+        };
+        Self { now: now.trim_end().to_string(), ..self.clone() }
     }
 }
 
@@ -294,13 +343,17 @@ pub enum RowKind {
         #[serde(skip_serializing_if = "Option::is_none")]
         started_at: Option<f64>,
     },
-    /// Stands for everything a finished turn did before its last message.
+    /// Stands for everything a finished turn did before its last message, or in a chat what its
+    /// running turn has done so far.
     Fold {
         duration_ms: Option<u64>,
         stopped: bool,
         open: bool,
         /// When the turn started.
         at: f64,
+        /// The turn still runs: the row is the chat's working line.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        live: Option<Live>,
     },
     /// The line under what an open fold, server's note or quiet routine shows, over what follows.
     FoldEnd,
@@ -990,6 +1043,10 @@ pub struct Transcript {
     settled: bool,
     /// The rows that say what each turn changed are left out, though the turns still have them.
     changes_hidden: bool,
+    /// What the working line says while the thread's turn runs. None while its server is out of reach.
+    live: Option<Live>,
+    /// The fold that stood for a chat's running turn when its rows were last worked out.
+    live_fold: Option<String>,
     /// Its server is out of reach, so what still runs shows no clock: no one knows how long it has.
     frozen: bool,
     /// The agents the thread's agent started, as they are now.
@@ -1091,6 +1148,22 @@ impl Transcript {
         hiding
     }
 
+    /// A running turn's fold goes by the work it has done since the last message to it, so it
+    /// takes another name with each message, under which it stays open.
+    fn carry_live_fold(&mut self) {
+        let chat = self.agents.chat.is_some();
+        let fold = live_turn(&self.items, &self.gaps, self.settled)
+            .filter(|_| chat && self.live.is_some())
+            .map(|turn| live_fold_id(&self.items, turn.part));
+        if let Some(fold) = &fold
+            && let Some(before) = self.live_fold.as_ref().filter(|before| *before != fold)
+            && self.opened.remove(before)
+        {
+            self.opened.insert(fold.clone());
+        }
+        self.live_fold = fold;
+    }
+
     /// Opens the fold that what was placed made around the row last brought into sight, for as
     /// long as that row is loaded.
     fn keep_in_sight(&mut self) {
@@ -1101,7 +1174,8 @@ impl Transcript {
         }
         let fold = {
             let chat = self.agents.chat.is_some();
-            let shown = present(&self.items, &self.rendered, &self.opened, &self.gaps, self.settled, chat);
+            let shown =
+                present(&self.items, &self.rendered, &self.opened, &self.gaps, self.settled, chat, self.live.as_ref());
             self.fold_hiding(shown.iter().map(|row| row.as_ref()), &row_id)
         };
         if let Some(fold) = fold {
@@ -1409,8 +1483,17 @@ impl Transcript {
         self.show()
     }
 
-    pub fn set_queued(&mut self, queued: Vec<Queued>) -> Option<Splice> {
+    #[cfg(test)]
+    fn set_queued(&mut self, queued: Vec<Queued>) -> Option<Splice> {
         self.queued = queued;
+        self.show()
+    }
+
+    /// Takes what the agent does now: the messages that wait for it, and its running turn, which
+    /// a chat's fold stands for.
+    pub fn set_activity(&mut self, activity: &Activity, out_of_reach: bool) -> Option<Splice> {
+        self.queued = activity.queued.clone();
+        self.live = (activity.running && !out_of_reach).then(|| Live::of(activity));
         self.show()
     }
 
@@ -1487,9 +1570,11 @@ impl Transcript {
             self.carry_folds();
             self.keep_in_sight();
         }
+        self.carry_live_fold();
         self.link_programs();
         let chat = self.agents.chat.is_some();
-        let mut shown = present(&self.items, &self.rendered, &self.opened, &self.gaps, self.settled, chat);
+        let mut shown =
+            present(&self.items, &self.rendered, &self.opened, &self.gaps, self.settled, chat, self.live.as_ref());
         if self.changes_hidden {
             shown.retain(|row| !matches!(row.kind, RowKind::Changes { .. }));
         }
@@ -1511,6 +1596,7 @@ impl Transcript {
                 gap_below: false,
                 apart: false,
                 under_bubble: false,
+                at_name: None,
             }));
         }
         name_servers(&mut shown, &self.places);
@@ -1720,6 +1806,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         gap_below: false,
         apart: false,
         under_bubble: false,
+        at_name: None,
     };
     queued.map(row).collect()
 }
@@ -1752,6 +1839,7 @@ fn put_moved_from(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], moved: Option<&(
             gap_below: false,
             apart: false,
             under_bubble: false,
+            at_name: None,
         }),
     );
 }
@@ -1817,6 +1905,7 @@ fn put_gaps(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], gaps: &[Range<u64>]) {
                 gap_below: false,
                 apart: false,
                 under_bubble: false,
+                at_name: None,
             }),
         );
     }
@@ -1829,6 +1918,7 @@ fn present<'a>(
     gaps: &[Range<u64>],
     settled: bool,
     chat: bool,
+    live: Option<&Live>,
 ) -> Vec<Cow<'a, Row>> {
     let mut shown = Vec::new();
     let mut start = 0;
@@ -1862,8 +1952,94 @@ fn present<'a>(
         present_turn(&items[start..end], &rendered[start..end], part, opened, &mut shown);
         start = end;
     }
+    if let Some((live, turn)) = live.filter(|_| chat).zip(live_turn(items, gaps, settled)) {
+        present_live(items, rendered, live, turn, opened, &mut shown);
+    }
     join(&mut shown);
     shown
+}
+
+/// A turn that hasn't ended: where it starts among the items, and its last part, from the last
+/// message it took.
+struct LiveTurn {
+    start: usize,
+    part: usize,
+}
+
+/// The turn the items end in the middle of.
+fn live_turn(items: &[Item], gaps: &[Range<u64>], settled: bool) -> Option<LiveTurn> {
+    let is_apart = |item: &Item| matches!(item.kind, ItemKind::TurnEnd { .. }) || stands_between_turns(item);
+    if settled || items.last().is_none_or(is_apart) {
+        return None;
+    }
+    let mut start = items.len() - 1;
+    let mut part = None;
+    loop {
+        if starts_turn(&items[start]) {
+            part = part.or(Some(start));
+        }
+        let takes_part = !matches!(items[start].kind, ItemKind::MemberTurn { .. } | ItemKind::RoutineRun { .. });
+        if start == 0
+            || !takes_part
+            || is_apart(&items[start - 1])
+            || gap_between(gaps, &items[start - 1], &items[start])
+        {
+            return Some(LiveTurn { start, part: part.unwrap_or(start) });
+        }
+        start -= 1;
+    }
+}
+
+/// The id the fold of the running turn's last part will have once the turn ends. A part that did
+/// nothing yet goes by its message's.
+fn live_fold_id(items: &[Item], part: usize) -> String {
+    let work = part + usize::from(starts_turn(&items[part]));
+    format!("{}/fold", items.get(work).unwrap_or(&items[part]).id)
+}
+
+/// Ends the rows with the running turn's fold, once it did anything: a chat's working line, which
+/// opens onto all the turn has done so far. What the bot says meanwhile stays above it.
+fn present_live<'a>(
+    items: &'a [Item],
+    rendered: &'a [Vec<Row>],
+    live: &Live,
+    turn: LiveTurn,
+    opened: &HashSet<String>,
+    shown: &mut Vec<Cow<'a, Row>>,
+) {
+    let work: Vec<usize> = (turn.start..items.len()).filter(|&at| is_work(&items[at])).collect();
+    let Some(&last) = work.last() else { return };
+    let id = live_fold_id(items, turn.part);
+    let open = opened.contains(&id);
+    let at_call = live.at_call(rendered[last].last().filter(|_| !open && last + 1 == items.len()));
+    let kind = RowKind::Fold {
+        duration_ms: None,
+        stopped: false,
+        open,
+        at: items[turn.start].created_at,
+        live: Some(at_call),
+    };
+    shown.push(Cow::Owned(fold_row(id, &items[last].id, kind)));
+    if open {
+        shown.extend(work.iter().flat_map(|&at| &rendered[at]).map(Cow::Borrowed));
+    }
+}
+
+fn fold_row(id: String, item: &str, kind: RowKind) -> Row {
+    Row {
+        id,
+        item: item.to_string(),
+        nested: false,
+        kind,
+        after: None,
+        bubble: None,
+        under_line: false,
+        in_fold: false,
+        gap_below: false,
+        apart: false,
+        under_bubble: false,
+        at_name: None,
+    }
 }
 
 /// Where the work of the part of a turn that has the item at `at` starts, as `present` splits
@@ -1999,20 +2175,8 @@ fn present_turn<'a>(
             keep_in_view(shown, shown_from);
         }
         folded_at = Some((shown.len(), open, shown_from));
-        let kind = RowKind::Fold { duration_ms, stopped, open, at: items[0].created_at };
-        shown.push(Cow::Owned(Row {
-            id,
-            item: items[work_start].id.clone(),
-            nested: false,
-            kind,
-            after: None,
-            bubble: None,
-            under_line: false,
-            in_fold: false,
-            gap_below: false,
-            apart: false,
-            under_bubble: false,
-        }));
+        let kind = RowKind::Fold { duration_ms, stopped, open, at: items[0].created_at, live: None };
+        shown.push(Cow::Owned(fold_row(id, &items[work_start].id, kind)));
         if !open {
             if !part.chat {
                 keep_in_view(shown, shown_from);
@@ -2020,6 +2184,14 @@ fn present_turn<'a>(
             index = shown_from;
         }
     }
+    // A chat's turn that failed or ended without an answer has nothing to fold its work under, so
+    // the work goes after all it said, over the error it ended on.
+    let work_at_end = ended.filter(|_| part.chat && fold.is_none() && items[work_start..].iter().any(is_work));
+    let work_ends_at = work_at_end.and_then(|_| {
+        let last = items.iter().rposition(is_work)?;
+        let ends = |item: &Item| matches!(item.kind, ItemKind::Error { .. } | ItemKind::TurnEnd { .. });
+        Some(last + 1 + items[last + 1..].iter().position(ends)?)
+    });
     let kept_above_fold = |at: usize| {
         part.chat
             && folded_at.is_some_and(|(.., from)| at < from)
@@ -2040,6 +2212,18 @@ fn present_turn<'a>(
             index = end;
             continue;
         }
+        if let Some((summary, at)) = work_at_end.filter(|_| work_ends_at == Some(index)) {
+            let id = format!("{}/fold", items[work_start].id);
+            let open = opened.contains(&id);
+            let duration_ms = if part.took_message { since_start(at) } else { summary.duration_ms };
+            let kind =
+                RowKind::Fold { duration_ms, stopped: summary.stopped, open, at: items[0].created_at, live: None };
+            shown.push(Cow::Owned(fold_row(id, &items[work_start].id, kind)));
+            if open {
+                let work = (work_start..index).filter(|&at| is_work(&items[at]));
+                shown.extend(work.flat_map(|at| &rendered[at]).map(Cow::Borrowed));
+            }
+        }
         if !is_work(&items[index]) {
             if let Some((at, end)) = changes_at.filter(|_| !part.chat)
                 && at == index
@@ -2048,7 +2232,7 @@ fn present_turn<'a>(
             }
             let answer_from = shown.len();
             shown.extend(rendered[index].iter().map(|row| match &row.kind {
-                RowKind::TurnEnd { .. } if fold.is_some() => Cow::Owned(folded(row)),
+                RowKind::TurnEnd { .. } if fold.is_some() || work_at_end.is_some() => Cow::Owned(folded(row)),
                 _ => Cow::Borrowed(row),
             }));
             if let Some((at, open, _)) =
@@ -2068,7 +2252,8 @@ fn present_turn<'a>(
         if part.chat && !in_open_fold {
             continue;
         }
-        if run.len() < 2 {
+        // A chat's fold is opened to see the calls, so it lists each of them.
+        if run.len() < 2 || part.chat {
             shown.extend(run.iter().flatten().map(Cow::Borrowed));
             continue;
         }
@@ -2089,6 +2274,7 @@ fn present_turn<'a>(
             gap_below: false,
             apart: false,
             under_bubble: false,
+            at_name: None,
         }));
         if open {
             shown.extend(run.iter().flatten().map(|row| Cow::Owned(Row { nested: true, ..row.clone() })));
@@ -2110,6 +2296,7 @@ fn fold_end(first: &str, last: &str) -> Row {
         gap_below: false,
         apart: false,
         under_bubble: false,
+        at_name: None,
     }
 }
 
@@ -2165,6 +2352,7 @@ fn changes_row(item: &Item, opened: &HashSet<String>) -> Option<Row> {
         gap_below: false,
         apart: false,
         under_bubble: false,
+        at_name: None,
     })
 }
 
@@ -2298,6 +2486,7 @@ fn present_agents<'a>(
         gap_below: false,
         apart: false,
         under_bubble: false,
+        at_name: None,
     }));
     if !open {
         return;
@@ -2500,6 +2689,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         gap_below: false,
         apart: false,
         under_bubble: false,
+        at_name: None,
     };
     if let ItemKind::Tool { call } = &item.kind
         && let Some(message) = call.sent_to_user()
@@ -2716,6 +2906,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
             gap_below: false,
             apart: false,
             under_bubble: false,
+            at_name: None,
         }));
     }
     if !open {
@@ -3227,6 +3418,7 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
     }
     let time_after = put_times(shown, &by_id, &in_folds);
     mark_runs(shown);
+    mark_at_names(shown);
     mark_gaps_below(shown);
     mark_under_lines(shown);
     mark_apart(shown);
@@ -3339,12 +3531,29 @@ fn mark_runs(shown: &mut [Cow<'_, Row>]) {
     }
 }
 
+/// Puts the fold right under a member's name beside it, as the working line was before the turn
+/// did anything.
+fn mark_at_names(shown: &mut [Cow<'_, Row>]) {
+    for index in 1..shown.len() {
+        let RowKind::Member { name, .. } = &shown[index - 1].kind else { continue };
+        if !matches!(shown[index].kind, RowKind::Fold { .. }) {
+            continue;
+        }
+        let name = name.clone();
+        let work = shown[index + 1..].iter().take_while(|row| row.in_fold).count();
+        for row in &mut shown[index - 1..=index + work] {
+            row.to_mut().at_name = Some(name.clone());
+        }
+    }
+}
+
 /// A closed fold, or the last call an open one shows, keeps the gap under its words, unless the
-/// time or a line comes next, which keeps its own room.
+/// time or a line comes next, which keeps its own room. One beside a name doesn't: the member's
+/// face reaches under it.
 fn mark_gaps_below(shown: &mut [Cow<'_, Row>]) {
     for index in 0..shown.len() {
         let ends_work = match shown[index].kind {
-            RowKind::Fold { open, .. } => !open,
+            RowKind::Fold { open, .. } => !open && shown[index].at_name.is_none(),
             RowKind::Tool { .. } | RowKind::Group { .. } | RowKind::Thinking { .. } | RowKind::Prose { .. } => {
                 shown[index].in_fold && shown.get(index + 1).is_none_or(|next| !next.in_fold)
             }
@@ -3462,6 +3671,7 @@ fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>, in_fol
                 gap_below: false,
                 apart: false,
                 under_bubble: false,
+                at_name: None,
             };
             shown.insert(index, Cow::Owned(time));
             index += 1;
@@ -3543,6 +3753,7 @@ fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<S
             gap_below: false,
             apart: false,
             under_bubble: false,
+            at_name: None,
         });
     }
     rows
@@ -4527,6 +4738,10 @@ mod tests {
             RowKind::Group { title, target, open, .. } => {
                 format!("[{}]{}", format!("{title} {target}").trim(), if *open { " open" } else { "" })
             }
+            RowKind::Fold { open, live: Some(live), .. } => {
+                let now = if live.now.is_empty() { String::new() } else { format!(" · {}", live.now) };
+                format!("{}{now}{}", live.words, if *open { " open" } else { "" })
+            }
             RowKind::Fold { open, .. } => format!("fold{}", if *open { " open" } else { "" }),
             RowKind::FoldEnd => "fold end".to_string(),
             RowKind::TurnEnd { folded, .. } => format!("end{}", if *folded { " folded" } else { "" }),
@@ -5001,7 +5216,34 @@ mod tests {
         let before_anything = chat(ledger_stopped(Vec::new()), None);
         assert_eq!(laid_out(&before_anything), without_ledger, "a turn stopped before anything leaves no line");
         let while_reading = chat(ledger_stopped(vec![read("t2", 6, ToolStatus::Failed)]), None);
-        assert_eq!(laid_out(&while_reading), without_ledger, "nor does one stopped in a call a chat doesn't show");
+        assert_eq!(
+            outline(&while_reading),
+            ["time", "user", "\u{a0}Ledger, over to you.", "fold", "member Ledger", "fold", "user"],
+            "one stopped in a call keeps its line with the fold that holds the call"
+        );
+        let at_names =
+            |chat: &Transcript| -> Vec<bool> { chat.rows().iter().map(|row| row.at_name.is_some()).collect() };
+        assert_eq!(at_names(&while_reading), [false, false, false, false, true, true, false], "beside its name");
+
+        let mut reading = chat(Vec::new(), Some("ledger"));
+        reading.load(vec![
+            item("u", 0, said("Hand over")),
+            by(member("m2", 5, "ledger", "Ledger"), "ledger"),
+            by(read("t2", 6, ToolStatus::Succeeded), "ledger"),
+            by(read("t3", 7, ToolStatus::Running), "ledger"),
+        ]);
+        reading.set_activity(&Activity { running: true, ..Activity::default() }, false);
+        assert_eq!(outline(&reading), ["time", "user", "member Ledger", "Working · Reading AGENTS.md"]);
+        assert_eq!(at_names(&reading), [false, false, true, true], "the working line stays beside the name");
+        assert!(!reading.rows()[3].gap_below, "the face keeps the room under it");
+        reading.toggle(&reading.rows()[3].id.clone());
+        assert_eq!(
+            at_names(&reading),
+            [false, false, true, true, true, true],
+            "what it opens onto starts under the name"
+        );
+        reading.upsert(by(assistant("a2", 8, "Still reading."), "ledger"), true);
+        assert!(!at_names(&reading).contains(&true), "its name is in its bubble now, with the line under that");
 
         let working = chat(vec![member("m2", 5, "ledger", "Ledger")], Some("ledger"));
         assert_eq!(
@@ -6561,6 +6803,93 @@ mod tests {
             ],
             "only the latest save of a page is its card"
         );
+    }
+
+    #[test]
+    fn a_chat_s_working_line_opens_onto_what_its_turn_has_done_and_becomes_the_turn_s_fold() {
+        let read = |id: &str, seq, status| call(id, seq, "Read", serde_json::json!({"file_path": "a.rs"}), status);
+        let run = |id: &str, seq, status| call(id, seq, "Bash", serde_json::json!({"command": "make"}), status);
+        let working = Activity { running: true, started_at: Some(5.0), ..Activity::default() };
+        let toggle_fold = |chat: &mut Transcript| {
+            let fold = chat.rows().iter().rfind(|row| matches!(row.kind, RowKind::Fold { .. })).unwrap().id.clone();
+            chat.toggle(&fold);
+        };
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(vec![item("u", 0, said("Look"))]);
+        chat.set_activity(&working, false);
+        assert_eq!(outline(&chat), ["time", "user"], "a turn that did nothing yet has nothing to open");
+
+        chat.upsert(assistant("a1", 1, "Looking."), true);
+        chat.upsert(read("t1", 2, ToolStatus::Succeeded), true);
+        chat.upsert(run("t2", 3, ToolStatus::Running), true);
+        assert_eq!(outline(&chat), ["time", "user", "Looking.", "Working · Running make"]);
+        toggle_fold(&mut chat);
+        let opened = ["time", "user", "Looking.", "Working open", "Read a.rs", "Running make"];
+        assert_eq!(outline(&chat), opened, "what it said stays above, and each call is listed");
+        let in_fold: Vec<bool> = chat.rows().iter().map(|row| row.in_fold).collect();
+        assert_eq!(in_fold, [false, false, false, false, true, true]);
+        let RowKind::Fold { live: Some(live), .. } = &chat.rows()[3].kind else { panic!("the turn runs") };
+        assert_eq!((live.since, live.waits), (Some(5.0), false));
+
+        chat.set_activity(&Activity { thinking: true, ..working.clone() }, false);
+        assert_eq!(outline(&chat)[3], "Thinking open", "it thinks, so the call is behind it");
+        let approval = serde_json::json!({"id": "p", "tool_name": "Bash", "input": "{}"});
+        let approvals = vec![serde_json::from_value(approval).unwrap()];
+        chat.set_activity(&Activity { approvals, ..working.clone() }, false);
+        assert_eq!(outline(&chat)[3], "Waiting for your approval open");
+        chat.set_activity(&working, true);
+        assert_eq!(outline(&chat), ["time", "user", "Looking."], "no one knows what a server out of reach does");
+        chat.set_activity(&working, false);
+
+        chat.upsert(item("u2", 4, said("Did you hang?")), true);
+        assert_eq!(
+            outline(&chat),
+            ["time", "user", "Looking.", "user", "Working open", "Read a.rs", "Running make"],
+            "a message it takes leaves the line open, over all of the turn"
+        );
+        chat.upsert(run("t2", 3, ToolStatus::Succeeded), true);
+        chat.upsert(read("t3", 5, ToolStatus::Running), true);
+        assert_eq!(outline(&chat)[4..], ["Working open", "Read a.rs", "Ran make", "Reading a.rs"].map(String::from));
+
+        let live = chat.rows()[4].id.clone();
+        chat.upsert(read("t3", 5, ToolStatus::Succeeded), true);
+        chat.upsert(assistant("a2", 6, "Done."), true);
+        chat.upsert(item("e", 7, ItemKind::TurnEnd { summary: summary() }), true);
+        assert_eq!(outline(&chat), ["time", "user", "fold", "user", "Done.", "fold open", "Read a.rs"]);
+        assert_eq!(chat.rows()[5].id, live, "the line is the fold, still open");
+    }
+
+    #[test]
+    fn a_chat_s_turn_that_fails_or_never_answers_keeps_what_it_did_in_a_fold() {
+        let turn = |said_first: bool, error: bool| {
+            let mut chat = Transcript::new("");
+            chat.set_chat(Some(Vec::new()));
+            let read = call("t", 2, "Read", serde_json::json!({"file_path": "a.rs"}), ToolStatus::Succeeded);
+            let mut items = vec![item("u", 0, said("Look")), read];
+            if said_first {
+                items.insert(1, assistant("a", 1, "Looking."));
+            }
+            if error {
+                items.push(item("x", 3, ItemKind::Error { message: "Overloaded".into(), sign_in: None }));
+            }
+            let summary = motile_protocol::wire::TurnSummary { is_error: error, stopped: !error, ..summary() };
+            items.push(item("e", 4, ItemKind::TurnEnd { summary }));
+            chat.load(items);
+            chat
+        };
+        let mut failed = turn(true, true);
+        assert_eq!(outline(&failed), ["time", "user", "Looking.", "fold", "other", "end folded"]);
+        failed.toggle(&failed.rows()[3].id.clone());
+        assert_eq!(
+            outline(&failed),
+            ["time", "user", "Looking.", "fold open", "Read a.rs", "other", "end folded"],
+            "the error stays under the fold, and what the bot said stays a bubble"
+        );
+        let mut stopped = turn(false, false);
+        assert_eq!(outline(&stopped), ["time", "user", "fold"]);
+        stopped.toggle(&stopped.rows()[2].id.clone());
+        assert_eq!(outline(&stopped), ["time", "user", "fold open", "Read a.rs"]);
     }
 
     #[test]

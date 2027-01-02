@@ -17,8 +17,10 @@ struct MemberLine {
     let working: Bool
     /// It had nothing to add, which its line says beside its name.
     let quiet: Bool
+    /// Its turn's fold stands beside its name.
+    let folds: Bool
     /// Its line stands alone, with no bubble under it: its face in its circle, the name centred on it.
-    var alone: Bool { working || quiet }
+    var alone: Bool { working || quiet || folds }
 
     static let quietNote = "Nothing to add"
 
@@ -26,6 +28,7 @@ struct MemberLine {
         botID = json.string("bot_id")
         working = json.bool("working")
         quiet = json.bool("quiet")
+        folds = json.optionalString("at_name") != nil
         name = json.string("name")
         drawing = FaceDrawing(json: json.object("drawing") ?? [:])
         color = BotColor(rawValue: json.string("color").replacingOccurrences(of: "bot-", with: "")) ?? .blue
@@ -287,7 +290,8 @@ final class BubbleChrome: FlippedView {
 /// centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its
 /// place at once. While the member works before anything of its turn shows, or once it had nothing
 /// to add, its face stands in its circle, as tall as a bubble of one line, with its name and the
-/// working line, or that it had nothing to add, centred on it.
+/// working line, or that it had nothing to add, centred on it. So it does beside its turn's fold,
+/// whose row starts where its words come level with the name, over the lower part of this one.
 final class MemberRowView: RowView {
     /// Under a row that keeps the speaker's gap, the name keeps none of its own, as its bubble won't.
     private static func gap(underLine: Bool) -> CGFloat { underLine ? 0 : ProseRowView.speakerGap }
@@ -300,17 +304,22 @@ final class MemberRowView: RowView {
 
     static func height(_ member: MemberLine, underLine: Bool) -> CGFloat {
         guard member.alone else { return (nameY(member, underLine: underLine) + lineMiddle + scaled(11) + 2).rounded() }
-        return gap(underLine: underLine) + ChatBubble.faceSide
+        guard member.folds else { return gap(underLine: underLine) + ChatBubble.faceSide }
+        return nameBaseline(member, underLine: underLine) - ToolRowView.besideNameBaseline
     }
+    /// How tall the closed fold beside a name is: down to where the face's circle ends. What an open
+    /// one shows is beside the circle, as close to the fold's words as under any other fold.
+    static let closedFoldHeight = (ChatBubble.faceSide / 2 + lineMiddle).rounded() - ChatBubble.nameBaseline + ToolRowView.besideNameBaseline
     /// Where the name's baseline is, from the row's top, which the working line beside it shares.
     static func nameBaseline(_ member: MemberLine, underLine: Bool) -> CGFloat {
         nameY(member, underLine: underLine) + ChatBubble.nameBaseline
     }
     /// At work, its name stands a little further from its face's circle, which is bigger than the bare face.
-    private static func nameX(_ member: MemberLine) -> CGFloat { member.alone ? scaled(2) : 0 }
+    private static func nameX(_ member: MemberLine) -> CGFloat { member.alone ? aloneNameX : 0 }
+    static let aloneNameX = scaled(2)
     /// Where the working line beside the name starts: after the name and the dot.
-    static func besideName(_ member: MemberLine) -> CGFloat {
-        nameX(member) + NameLineView.line(member.name, color: Theme.foreground, dotted: true).size().width.rounded()
+    static func besideName(_ name: String) -> CGFloat {
+        aloneNameX + NameLineView.line(name, color: Theme.foreground, dotted: true).size().width.rounded()
     }
     /// Smaller than a bubble's, to suit the name alone.
     private static let faceSide = scaled(20)

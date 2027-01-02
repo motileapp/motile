@@ -625,6 +625,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "list the hardware" (a bot) | Answers with prose around a program of a table of links, badges and prices; in a group chat Scout does, and the others say the total looks right |
 | "compare the options" (a bot) | Answers with a heading, a table, code, a program of two pictures and prose, as one reply |
 | "look into it" (a bot) | Says what it does between reading its `AGENTS.md` and running a command, then answers, all of it under the fold of what it did; "slowly" has it wait a few seconds before the command |
+| "check the services one by one" (a bot) | Checks three services in calls that take a few steps of `FAKE_AGENT_CHILD_STEP` seconds, with words in between, for its working line to open onto; "then fail" ends it on an error |
 | "how the deploys are going" (a bot) | Says all three deploys went out fine |
 | "where are your instructions" (a bot) | Answers with links to its `AGENTS.md` and `MEMORY.md`, which show as file chips; in a group chat each member links its own `AGENTS.md` |
 | "look it up" (a bot) | Reads its `AGENTS.md`, then answers in one line, under the fold of what it did |

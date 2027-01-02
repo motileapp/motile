@@ -661,10 +661,14 @@ impl TranscriptView {
     /// Opens or closes a group or a fold, whose rows the core adds and removes.
     pub fn toggle_in_core(&mut self, row_id: &str, cx: &mut Context<Self>) {
         let Some(thread_id) = self.model.read(cx).thread_id.clone() else { return };
-        self.hold_still(cx);
-        self.let_revealed_go(cx);
+        // At the end, what a running turn has done opens into sight and goes on there.
+        let live = self.model.read(cx).rows.iter().any(|row| row.row.id == row_id && row.is_live_fold());
         let row_id = row_id.to_string();
-        self.model.update(cx, |model, _| model.toggled = Some(row_id.clone()));
+        if !(live && self.pinned(cx)) {
+            self.hold_still(cx);
+            self.model.update(cx, |model, _| model.toggled = Some(row_id.clone()));
+        }
+        self.let_revealed_go(cx);
         self.store.update(cx, |store, _| store.send(Command::ToggleRow { thread_id, row_id }));
     }
 
@@ -1287,10 +1291,23 @@ impl Render for TranscriptView {
                                 reply_outline(top, bottom, id, *at, cx)
                             },
                         );
-                        let beside_name = matches!(model.row.kind, RowKind::Member { working: true, .. })
-                            && matches!(items.get(index + 1), Some(Item::Working));
-                        let row = if beside_name {
-                            super::bot_rows::member_row(model, Some(&activity), cx)
+                        let beside_name = match (&model.row.kind, items.get(index + 1)) {
+                            (RowKind::Member { working: true, .. }, Some(Item::Working)) => {
+                                Some(rows::working_beside_name(&activity, cx))
+                            }
+                            (RowKind::Member { .. }, Some(Item::Row(next))) if model.row.at_name.is_some() => {
+                                rows.get(*next).map(|fold| rows::fold_beside_name(fold, &ctx, window, cx))
+                            }
+                            _ => None,
+                        };
+                        let row = if beside_name.is_some() {
+                            let fold = items.get(index + 1).and_then(|next| match next {
+                                Item::Row(next) => rows.get(*next),
+                                _ => None,
+                            });
+                            let open =
+                                fold.is_some_and(|fold| matches!(fold.row.kind, RowKind::Fold { open: true, .. }));
+                            super::bot_rows::member_row(model, beside_name, open, cx)
                         } else {
                             rows::render_row(model, &ctx, window, cx)
                         };

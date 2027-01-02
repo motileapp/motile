@@ -97,6 +97,7 @@ impl RowModel {
             gap_below: false,
             apart: false,
             under_bubble: false,
+            at_name: None,
         })
     }
 
@@ -115,6 +116,7 @@ impl RowModel {
             gap_below: false,
             apart: false,
             under_bubble: false,
+            at_name: None,
         })
     }
 
@@ -154,6 +156,11 @@ impl RowModel {
 
     pub fn is_user(&self) -> bool {
         matches!(self.row.kind, RowKind::User { .. })
+    }
+
+    /// The fold of a chat's running turn, its working line.
+    pub fn is_live_fold(&self) -> bool {
+        matches!(self.row.kind, RowKind::Fold { live: Some(_), .. })
     }
 
     pub fn is_queued(&self) -> bool {
@@ -489,12 +496,18 @@ impl Transcript {
     /// it right away, a moment before the server says that the agent stopped, unless agents it
     /// started work on.
     pub fn shows_working(&self) -> bool {
-        if !self.activity.running || self.activity.out_of_reach {
+        if !self.activity.running || self.activity.out_of_reach || self.shows_live_fold() {
             return false;
         }
         self.activity.agents > 0
             || self.end_of_running_turn.is_none()
             || self.rows.last().map(|row| row.row.id.as_str()) != self.end_of_running_turn.as_deref()
+    }
+
+    /// Whether the fold of a chat's running turn is its working line. Only the calls an open one
+    /// shows and the messages that wait come after it.
+    fn shows_live_fold(&self) -> bool {
+        self.rows.iter().rev().find(|row| !row.is_queued() && !row.row.in_fold).is_some_and(|row| row.is_live_fold())
     }
 
     /// Where the working line goes, counting the message on its way as the last row: above the
@@ -1113,6 +1126,7 @@ impl Transcript {
 mod tests {
     use core::prelude::v1::test;
 
+    use motile_core::render::rows::Live;
     use motile_protocol::wire::{Goal, GoalState};
 
     use super::*;
@@ -1166,6 +1180,25 @@ mod tests {
         transcript.set_activity(Activity { running: true, started_at: Some(1.), ..Activity::default() });
         transcript.set_pending(message(false));
         assert_eq!(transcript.items[1..4], [Item::Pending(0), Item::Pending(1), Item::Working]);
+    }
+
+    #[test]
+    fn the_fold_of_a_chats_running_turn_is_its_working_line() {
+        let row = |kind: RowKind, in_fold: bool| {
+            let mut model = RowModel::pending("Hi".into(), Vec::new(), None, Vec::new());
+            (model.row.kind, model.row.in_fold) = (kind, in_fold);
+            Arc::new(model)
+        };
+        let fold = |live: Option<Live>| RowKind::Fold { duration_ms: None, stopped: false, open: true, at: 1., live };
+        let shows_working = |live: Option<Live>| {
+            let mut transcript = Transcript::new();
+            transcript.set_activity(Activity { running: true, started_at: Some(1.), ..Activity::default() });
+            let rows = vec![row(fold(live), false), row(RowKind::FoldEnd, true)];
+            transcript.apply(true, 0, 0, rows, false, None, None);
+            transcript.shows_working()
+        };
+        assert!(!shows_working(Some(Live::default())), "the fold over the calls it shows says it");
+        assert!(shows_working(None), "a finished turn's fold doesn't");
     }
 
     #[test]

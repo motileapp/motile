@@ -49,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import app.motile.core.Activity
 import app.motile.core.GroupFace
 import app.motile.core.openPage
 import app.motile.platform.Symbol
@@ -356,6 +355,8 @@ object MemberRowFace {
     val below = scaled(4f).dp
     /** At work, its name stands a little further from its face's circle, which is bigger than the bare face. */
     val workingNameGap = scaled(2f).dp
+    /** How wide its name may be beside the working line, which is cut short before the name is. */
+    val widestName = 200.dp
     /** What its line says beside its name once it had nothing to add. */
     const val QUIET_NOTE = "Nothing to add"
 }
@@ -364,11 +365,12 @@ object MemberRowFace {
  * Who of a group chat answers from here: its face, a little smaller, in the column of the faces, centred on its name, and its
  * name in its colour as high as its first bubble's will be. That bubble takes its place. While the member works before anything
  * of its turn shows, or once it had nothing to add, its face stands in its circle, as tall as a bubble of one line, and the
- * working line, or that it had nothing to add, follows its name after a dot.
+ * working line, or that it had nothing to add, follows its name after a dot. So does its turn's fold, `beside` as well, which has no
+ * row of its own then.
  */
 @Composable
-fun MemberRow(member: GroupFace, underLine: Boolean, working: Boolean, quiet: Boolean = false, activity: Activity? = null) {
-    if (working || quiet) return AloneMemberRow(member, underLine, activity, quiet)
+fun MemberRow(member: GroupFace, underLine: Boolean, working: Boolean, quiet: Boolean = false, foldOpen: Boolean = false, beside: (@Composable (Modifier) -> Unit)? = null) {
+    if (working || quiet || beside != null) return AloneMemberRow(member, underLine, quiet, foldOpen, beside)
     val palette = LocalPalette.current
     val nameTop = (if (underLine) 0.dp else ChatBubble.speakerGap.dp) + ChatText.room(LocalDensity.current).nameTop
     val column = ChatBubbleView.facesColumn
@@ -387,11 +389,14 @@ fun MemberRow(member: GroupFace, underLine: Boolean, working: Boolean, quiet: Bo
 }
 
 @Composable
-private fun AloneMemberRow(member: GroupFace, underLine: Boolean, activity: Activity?, quiet: Boolean) {
+private fun AloneMemberRow(member: GroupFace, underLine: Boolean, quiet: Boolean, foldOpen: Boolean, beside: (@Composable (Modifier) -> Unit)?) {
     val palette = LocalPalette.current
     val column = ChatBubbleView.facesColumn
     val circle = ChatBubbleView.faceCircle
-    Box(Modifier.fillMaxWidth().padding(top = if (underLine) 0.dp else ChatBubble.speakerGap.dp).height(circle), contentAlignment = Alignment.CenterStart) {
+    // What an open fold shows is beside the circle, as close to the fold's words as under any other fold.
+    val height = if (foldOpen) (circle + ToolRow.height) / 2 else circle
+    val line = Modifier.height(height).wrapContentHeight(Alignment.Top, unbounded = true).height(circle)
+    Box(Modifier.fillMaxWidth().padding(top = if (underLine) 0.dp else ChatBubble.speakerGap.dp).then(line), contentAlignment = Alignment.CenterStart) {
         Box(
             Modifier.offset { IntOffset(-column.roundToPx(), 0) }.size(circle).border(ChatBubbleView.outline, palette.border, CircleShape),
             contentAlignment = Alignment.Center,
@@ -400,15 +405,15 @@ private fun AloneMemberRow(member: GroupFace, underLine: Boolean, activity: Acti
         }
         Row(Modifier.padding(start = MemberRowFace.workingNameGap)) {
             Text(
-                member.name, Modifier.weight(1f, fill = false).alignByBaseline(), style = ChatBubbleView.nameStyle,
+                member.name, Modifier.widthIn(max = MemberRowFace.widestName).alignByBaseline(), style = ChatBubbleView.nameStyle,
                 color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (quiet) {
                 Text(" · ", Modifier.alignByBaseline(), style = Theme.ui(WorkingLine.textSize), color = palette.mutedStrongestForeground, maxLines = 1)
                 Text(MemberRowFace.QUIET_NOTE, Modifier.alignByBaseline(), style = Theme.ui(WorkingLine.textSize), color = palette.mutedStrongerForeground, maxLines = 1)
-            } else if (activity != null) {
+            } else if (beside != null) {
                 Text(" · ", Modifier.alignByBaseline(), style = Theme.ui(WorkingLine.textSize), color = palette.mutedStrongestForeground, maxLines = 1)
-                WorkingWords(activity, Modifier.alignByBaseline())
+                beside(Modifier.weight(1f, fill = false).alignByBaseline())
             }
         }
     }

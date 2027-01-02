@@ -127,10 +127,14 @@ class TranscriptModel {
      */
     val showsWorking: Boolean
         get() {
-            if (!activity.running || activity.outOfReach) return false
+            if (!activity.running || activity.outOfReach || showsLiveFold) return false
             val last = pending.lastOrNull() ?: rows.lastOrNull()
             return activity.agents > 0 || endOfRunningTurn == null || last?.id != endOfRunningTurn
         }
+
+    /** Whether the fold of a chat's running turn is its working line. Only the calls an open one shows and the messages that wait come after it. */
+    private val showsLiveFold: Boolean
+        get() = rows.lastOrNull { !it.isQueued && !it.inFold }?.isLiveFold == true
 
     /** The open thread's rows are in and there are none. Not before, so that a chat's welcome doesn't flash. */
     val isEmpty: Boolean get() = !isLoading && rows.isEmpty() && pending.isEmpty()

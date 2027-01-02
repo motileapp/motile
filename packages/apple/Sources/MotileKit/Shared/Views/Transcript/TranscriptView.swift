@@ -524,10 +524,16 @@ final class TranscriptView: FlippedView, RowOwner {
     /// unless agents it started work on. An agent that only monitors is shown by the composer
     /// instead, and so is one whose server is out of reach.
     private var showsWorking: Bool {
-        guard activity.running, !activity.outOfReach else { return false }
+        guard activity.running, !activity.outOfReach, !showsLiveFold else { return false }
         // In a group chat it waits for the line of the member who answers, to stand beside its name.
         if facesColumn > 0, workingIndex > 0, case .user = rows[workingIndex - 1].kind { return false }
         return activity.agents > 0 || endOfRunningTurn == nil || rows.last?.id != endOfRunningTurn
+    }
+
+    /// Whether the fold of a chat's running turn is its working line. Only the calls an open one
+    /// shows and the messages that wait come after it.
+    private var showsLiveFold: Bool {
+        chat && rows.dropLast(pendingCount).last { !$0.isQueued && !$0.inFold }?.isLiveFold == true
     }
 
     /// The row the working line goes above: the first of the messages that wait for the agent,
@@ -1246,7 +1252,7 @@ final class TranscriptView: FlippedView, RowOwner {
         // The rows under the working line stand lower by its height.
         let firstLowered = workingIndex
         working.chat = chat
-        working.besideName = workingBesideName.map { MemberRowView.besideName($0.member) }
+        working.besideName = workingBesideName.map { MemberRowView.besideName($0.member.name) }
         let workingRoom = self.workingRoom
         if shownGoal != nil {
             goalHeight = goalLine.layout(width: width, inset: chat ? ChatBubble.padding : 0, open: goalOpen)
@@ -1904,7 +1910,10 @@ final class TranscriptView: FlippedView, RowOwner {
 
     func toggleRow(id: String) {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
-        toggled = Anchor(id: id, delta: scroller.offsetY - topPadding - offsets[index])
+        // At the end, what a running turn has done opens into sight and goes on there.
+        if !(pinned && rows[index].isLiveFold) {
+            toggled = Anchor(id: id, delta: scroller.offsetY - topPadding - offsets[index])
+        }
         onToggleRow?(id)
     }
 

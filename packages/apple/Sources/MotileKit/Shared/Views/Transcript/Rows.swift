@@ -220,6 +220,15 @@ final class RowModel {
     let chat: Bool
     /// In a chat, a fold right under its answer's bubble, which stands closer to it.
     var underBubble = false
+    /// In a group chat, the name of the member whose line it is on: the member's own row, or its
+    /// turn's fold, which stands beside the name. What the fold shows has it too.
+    let atName: String?
+    /// The fold of a chat's running turn, its working line.
+    var isLiveFold: Bool {
+        guard case .fold(let fold) = kind else { return false }
+        return fold.live != nil
+    }
+
     /// In a chat, whether what comes under it keeps no gap of its own: the time, a line across, or
     /// the end of a turn's work.
     var keepsRoomBelow: Bool {
@@ -248,6 +257,7 @@ final class RowModel {
         inFold = false
         gapBelow = false
         apart = false
+        atName = nil
         chat = false
     }
 
@@ -264,6 +274,7 @@ final class RowModel {
         inFold = row.inFold
         gapBelow = row.gapBelow
         apart = row.apart
+        atName = row.atName
         chat = row.chat
         underBubble = row.underBubble
         self.kind = kind
@@ -280,6 +291,7 @@ final class RowModel {
         inFold = json.bool("in_fold")
         gapBelow = json.bool("gap_below")
         apart = json.bool("apart")
+        atName = json.optionalString("at_name")
         underBubble = json.string("kind") == "fold" && json.bool("under_bubble")
         let bubble = json.object("bubble").map { [underLine] in ChatBubble(json: $0, text: json.string("kind") == "prose", underLine: underLine) }
         self.bubble = bubble
@@ -620,17 +632,47 @@ struct GroupContent {
     }
 }
 
-/// Stands for what a finished turn did before its last message, and opens into it.
+/// Stands for what a finished turn did before its last message, or in a chat for what its running
+/// turn has done so far, and opens into it.
 struct FoldContent {
     let label: String
     let open: Bool
     /// When the turn started.
     let at: Double
+    /// The turn still runs: the row is the chat's working line.
+    let live: LiveTurn?
 
     init(json: JSON) {
-        label = TurnEnd.label(stopped: json.bool("stopped"), durationMs: (json["duration_ms"] as? NSNumber)?.intValue)
+        let (stopped, durationMs) = (json.bool("stopped"), (json["duration_ms"] as? NSNumber)?.intValue)
+        // A turn cut off before its end was known may have failed, so its fold doesn't say that it is done.
+        label = !stopped && durationMs == nil ? "Worked" : TurnEnd.label(stopped: stopped, durationMs: durationMs)
         open = json.bool("open")
         at = json.double("at")
+        live = json.object("live").map(LiveTurn.init(json:))
+    }
+}
+
+/// What the working line of a chat's running turn says, in the core's words.
+struct LiveTurn {
+    let words: String
+    let since: Double?
+    /// It waits for the user, so nothing on it moves.
+    let waits: Bool
+    /// The call it is at, "Running report.py", or empty.
+    let now: String
+
+    init(json: JSON) {
+        words = json.string("words")
+        since = json.optionalDouble("since")
+        waits = json.bool("waits")
+        now = json.string("now")
+    }
+
+    /// "Working for 12s · Running report.py".
+    var label: String {
+        guard !waits else { return words }
+        let time = since.map { "\(words) for \(Time.elapsed(since: $0))" } ?? "\(words)…"
+        return now.isEmpty ? time : "\(time) · \(now)"
     }
 }
 

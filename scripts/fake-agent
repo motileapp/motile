@@ -42,6 +42,7 @@ reply made up on the spot instead:
   `AGENTS.md`, "fill your context" answers with its context nearly full, the prompt to save its
   memory adds a line to `MEMORY.md`, "which color" asks its question as a thread's agent does,
   "… every morning at 9" makes a routine with `create_routine`, "work for a while" takes two seconds,
+  "check the services one by one" checks three in slow calls with words in between ("then fail" ends on an error),
   "watch the deploy" monitors as a thread's agent does,
   "ask a background agent" starts an agent in the background and ends its turn, and once the agent
   reports wakes by itself and says what it found ("and check again" starts another agent first),
@@ -3726,6 +3727,24 @@ def run_routine(turn, message):
     turn.done()
 
 
+def check_one_by_one(turn, said):
+    """A bot's long turn: it says what it does, makes calls that take a while, and answers, or ends on
+    an error when the message says "fail"."""
+    turn.text("I'll go through the services one at a time.")
+    turn.tool("Read", {"file_path": os.path.join(os.getcwd(), "AGENTS.md")}, "You are a bot.")
+    for service in ["web", "api"]:
+        turn.tool("Bash", {"command": f"python3 check.py {service}"}, f"{service}: 200 in 84 ms", seconds=CHILD_STEP * 2)
+    turn.text("The web app and the API are up. Now the workers, which take longer.")
+    turn.tool("Grep", {"pattern": "queue", "path": os.getcwd()}, "workers.toml:3: queue = 12", seconds=CHILD_STEP)
+    turn.tool("Bash", {"command": "python3 check.py workers"}, "workers: 3 of 3 answered", seconds=CHILD_STEP * 4)
+    if "fail" in said:
+        emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "duration_ms": 1,
+              "errors": ["The workers stopped answering."]})
+        return
+    turn.text("All three are up: the web app, the API and the workers.")
+    turn.done()
+
+
 def answer_in_group(turn, name, message):
     """A member's turn in a group chat: one line that names it, a few when asked at length, Scout's
     long reply when asked to write it out, a hand-over to the first other member when the message asks to hand over (after reading, and
@@ -3888,6 +3907,8 @@ def answer_as_bot(message):
             time.sleep(CHILD_STEP * 3)
         turn.tool("Bash", {"command": "git log -1 --oneline"}, "9ba6cce4 Deploy")
         turn.text("The last deploy went out fine.")
+    elif "one by one" in said:
+        return check_one_by_one(turn, said)
     elif "where are your instructions" in said:
         turn.text("My instructions are in [AGENTS.md](AGENTS.md), and what I remember is in [MEMORY.md](MEMORY.md).")
     elif "look it up" in said:

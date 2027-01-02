@@ -9913,6 +9913,7 @@ impl Core {
             gap_below: false,
             apart: false,
             under_bubble: false,
+            at_name: None,
         }];
         let saved = |_: &str, _: u32| Some(state.clone()).filter(|state| !state.is_null());
         let outs = open.programs.dress(&mut rows, &saved);
@@ -10017,7 +10018,7 @@ fn activity_changed(
     activity: Activity,
     out_of_reach: bool,
 ) -> (Option<Splice>, Event) {
-    let queued = transcript.set_queued(activity.queued.clone());
+    let queued = transcript.set_activity(&activity, out_of_reach);
     let waiting = activity.approvals.iter().map(|approval| transcript.waiting(approval)).collect();
     let context = activity.context.map(limits::context_fill);
     (queued, Event::Activity { thread_id: thread_id.to_string(), activity, waiting, context, out_of_reach })
@@ -11307,6 +11308,7 @@ mod tests {
             gap_below: false,
             apart: false,
             under_bubble: false,
+            at_name: None,
         };
         let rows: Vec<Row> = (0..500).map(row).collect();
         let ids = |rows: &[Row]| rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
