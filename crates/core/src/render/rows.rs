@@ -10,14 +10,16 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use motile_protocol::attachment_marks;
+pub use motile_protocol::labels::short_model_name;
+use motile_protocol::labels::{self, bot_event};
 use motile_protocol::link::{BOTH_WAYS, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
 use motile_protocol::models;
 use motile_protocol::quotes;
 use motile_protocol::thread_links;
 use motile_protocol::wire::{
-    Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, ModelInfo,
-    Moving, PLAN_TOOL, QUESTION_TOOL, Queued, RunOutcome, ServerReason, SideChatMention, SkillMention, Thread,
-    ThreadAt, ToolCall, ToolStatus, TurnChanges, is_pull_request_news,
+    Actor, Agent, Approval, Ask, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, ModelInfo, Moving, PLAN_TOOL,
+    QUESTION_TOOL, Queued, RunOutcome, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt, ToolCall,
+    ToolStatus, TurnChanges,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -750,31 +752,16 @@ const GATEWAY_ACCOUNT: &str = "Gateway";
 
 impl HandoffLabel {
     pub fn new(end: &HandoffEnd) -> Self {
-        let agent_name = crate::usage::agent_name(end.agent);
-        let label = match (&end.name, &end.model) {
-            (Some(name), _) => short_model_name(name).unwrap_or_else(|| name.clone()),
-            (None, Some(model)) => model.clone(),
-            (None, None) => agent_name.to_string(),
-        };
         let before_gateway_mark = !end.gateway && end.account.as_deref() == Some(GATEWAY_ACCOUNT);
         let account = end.account.clone().filter(|_| !before_gateway_mark);
         Self {
             agent: end.agent,
-            label: label.to_string(),
+            label: labels::handoff(end),
             account,
             gateway: end.gateway || before_gateway_mark,
             pinned: end.pinned,
         }
     }
-}
-
-/// A model's name without its maker: "Opus 5.5" for "Claude Opus 5.5", "6.1-Sol" for "GPT-6.1-Sol",
-/// "4 Neon" for "Gemini 4 Neon". Antigravity's "Orchestrator (Neon)" is "Orchestrator: Neon".
-pub fn short_model_name(name: &str) -> Option<String> {
-    if let Some(model) = name.strip_prefix("Orchestrator (").and_then(|rest| rest.strip_suffix(')')) {
-        return Some(format!("Orchestrator: {model}"));
-    }
-    ["Claude ", "GPT-", "Gemini "].iter().find_map(|maker| name.strip_prefix(maker)).map(String::from)
 }
 
 /// The names, by model id, of the `listed` models that have a shorter one, and of the `running`
@@ -2264,28 +2251,6 @@ fn is_bot_event(item: &Item) -> bool {
     matches!(&item.kind, ItemKind::Tool { call } if bot_event(call).is_some())
 }
 
-/// What a bot's call that changed its routines or pages did, said as a line across its chat.
-fn bot_event(call: &ToolCall) -> Option<String> {
-    if call.status != ToolStatus::Succeeded {
-        return None;
-    }
-    let tool = call.name.strip_prefix("mcp__motile__")?;
-    let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
-    let output: Value = call.output.as_deref().and_then(|output| serde_json::from_str(output).ok()).unwrap_or_default();
-    let name = output["name"].as_str().or(input["name"].as_str()).map(str::trim).filter(|name| !name.is_empty());
-    let (done, what) = match tool {
-        "create_routine" => ("Created routine", name),
-        "update_routine" if input["enabled"] == Value::Bool(false) => ("Switched off routine", name),
-        "update_routine" if input["enabled"] == Value::Bool(true) => ("Switched on routine", name),
-        "update_routine" => ("Changed routine", name),
-        "delete_routine" => ("Deleted a routine", None),
-        "delete_page" => ("Deleted page", input["slug"].as_str()),
-        "update_bot" => ("Updated description", None),
-        _ => return None,
-    };
-    Some(what.map_or(done.to_string(), |what| format!("{done} · {what}")))
-}
-
 fn stays_in_view(item: &Item) -> bool {
     asks_user(item) || sends_to_user(item) || shows_page(item) || is_bot_event(item)
 }
@@ -2653,17 +2618,16 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         }
         ItemKind::Forked { thread_id, title, server } => {
             let url = thread_links::url(server.as_deref(), thread_id);
-            vec![row(0, RowKind::Fork { label: format!("Forked from {title}"), url, merged: false })]
+            vec![row(0, RowKind::Fork { label: labels::forked(title), url, merged: false })]
         }
         ItemKind::MergedBack { thread_id, title, server, told, .. } => {
             let url = thread_links::url(server.as_deref(), thread_id);
-            let waits = if *told { "" } else { " · Goes with your next message" };
-            vec![row(0, RowKind::Fork { label: format!("Merged back from {title}{waits}"), url, merged: true })]
+            vec![row(0, RowKind::Fork { label: labels::merged_back(title, *told), url, merged: true })]
         }
         ItemKind::Compaction { before, after } => {
-            vec![row(0, RowKind::Compaction { label: compaction_label(*before, *after) })]
+            vec![row(0, RowKind::Compaction { label: labels::compaction(*before, *after) })]
         }
-        ItemKind::MemorySaved => vec![row(0, RowKind::Compaction { label: MEMORY_SAVED.to_string() })],
+        ItemKind::MemorySaved => vec![row(0, RowKind::Compaction { label: labels::MEMORY_SAVED.to_string() })],
         ItemKind::RoutineRun { name, outcome, ended_at, .. } => {
             let took = ended_at.map_or(0.0, |ended_at| ended_at - item.created_at);
             let detail = outcome.map(|outcome| crate::bots::routines::outcome_text(outcome, took)).unwrap_or_default();
@@ -2713,18 +2677,16 @@ pub enum NoteTone {
 
 /// What a line says of the server's message, and its icon.
 fn server_note(text: &str, reason: ServerReason) -> (String, &'static str, NoteTone) {
-    let (label, icon, tone) = match reason {
-        ServerReason::Restart => ("Server restarted", "restart", NoteTone::Warning),
-        ServerReason::Limit => ("Usage limit reset", "limit", NoteTone::Success),
-        ServerReason::PullRequest => ("Pull request changed", "pull_request", NoteTone::Muted),
-        ServerReason::Dialog => ("A dialog popped up", "dialog", NoteTone::Warning),
-        ServerReason::Moved => ("Told to continue", "continue", NoteTone::Success),
-        ServerReason::SwitchedAccounts => ("Switched accounts at the usage limit", "limit", NoteTone::Success),
-        _ if is_pull_request_news(text) => ("Pull request changed", "pull_request", NoteTone::Muted),
-        _ if text == CONTINUE_PROMPT => ("Told to continue", "continue", NoteTone::Success),
-        _ => ("Server note", "server", NoteTone::Muted),
+    let reason = labels::noted(text, reason);
+    let (icon, tone) = match reason {
+        ServerReason::Restart => ("restart", NoteTone::Warning),
+        ServerReason::Limit | ServerReason::SwitchedAccounts => ("limit", NoteTone::Success),
+        ServerReason::PullRequest => ("pull_request", NoteTone::Muted),
+        ServerReason::Dialog => ("dialog", NoteTone::Warning),
+        ServerReason::Moved => ("continue", NoteTone::Success),
+        ServerReason::Unknown => ("server", NoteTone::Muted),
     };
-    (label.to_string(), icon, tone)
+    (labels::server_note(reason).to_string(), icon, tone)
 }
 
 /// A message's rows: a line of the server's shows what the agent read only while it is open.
@@ -2761,18 +2723,6 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
     }
     shown.extend(rows[1..].iter().map(Cow::Borrowed));
     shown.push(Cow::Owned(fold_end(&rows[0].item, &rows[0].item)));
-}
-
-/// Where a bot saved its memory as its context filled and went on in a new session.
-const MEMORY_SAVED: &str = "Memory saved · New session";
-
-fn compaction_label(before: Option<u64>, after: Option<u64>) -> String {
-    let count = crate::gateway::count;
-    match (before, after) {
-        (Some(before), Some(after)) => format!("Context compacted · {} → {} tokens", count(before), count(after)),
-        (Some(before), None) => format!("Context compacted · {} tokens before", count(before)),
-        _ => "Context compacted".to_string(),
-    }
 }
 
 /// Whether the item says what happened to the thread between two turns, and is part of neither.
@@ -3902,7 +3852,7 @@ fn answered(input: &Value, output: Option<&str>) -> Vec<Answered> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use motile_protocol::wire::{AgentNotice, Highlight, NoticeEvent, SEND_TO_USER_TOOL};
+    use motile_protocol::wire::{AgentNotice, CONTINUE_PROMPT, Highlight, NoticeEvent, SEND_TO_USER_TOOL};
 
     #[test]
     fn a_model_that_runs_is_named_though_its_server_doesnt_list_it() {

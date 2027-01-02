@@ -14,6 +14,7 @@ pub mod frame;
 pub mod gateway_wire;
 pub mod highlights;
 pub mod identity;
+pub mod labels;
 pub mod link;
 pub mod media;
 pub mod model_mentions;

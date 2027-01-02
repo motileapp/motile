@@ -410,7 +410,11 @@ impl Server {
                 Err(error) => Err(error),
             },
             Request::History { thread_id, page } => hub.history(&thread_id, &page).await,
-            Request::FindInThread { thread_id, query } => hub.find_in_thread(&thread_id, &query).await,
+            Request::FindInThread { thread_id, query } => tokio::select! {
+                found = hub.find_in_thread(&thread_id, &query) => found,
+                // The user typed on or closed the search.
+                _ = send.stopped() => return Ok(()),
+            },
             Request::ToolCall { thread_id, item_id } => hub.tool_call(&thread_id, &item_id).await,
             Request::WatchToolCall { thread_id, item_id } => return follow_tool(send, hub, &thread_id, &item_id).await,
             Request::ThreadMedia { thread_id, at, before, after, sent } => {

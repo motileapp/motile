@@ -261,6 +261,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     hub.keep_earlier_attachments();
     crate::activity::backfill_soon(&hub);
     crate::ask::index::fill_soon(&hub);
+    crate::find::fill_soon(&hub);
     hub.keep_parents_told();
     hub.keep_pull_requests_current(PULL_REQUEST_FRESH);
     hub.clean_up_merged_worktrees();

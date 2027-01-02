@@ -5,7 +5,7 @@
 //! it went on with another model, and the files each turn changed.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use motile_protocol::search::{self, Folded, fold_char};
 use motile_protocol::wire::Item;
@@ -132,14 +132,30 @@ impl Find {
         &self.query
     }
 
-    /// Takes the thread's rows once they are read, and keeps the current match where it was.
+    /// Takes the thread's rows once they are read, and keeps the current match where it was. What
+    /// came meanwhile is newer than they are.
     pub fn set_entries(&mut self, entries: Vec<Entry>) {
+        let newer = std::mem::take(&mut self.entries);
+        self.ready = true;
+        self.put_over(entries, newer);
+    }
+
+    /// Takes the rows of the messages the server found.
+    pub fn add(&mut self, found: Vec<Entry>) {
+        let known = std::mem::take(&mut self.entries);
+        self.put_over(known, found);
+    }
+
+    fn put_over(&mut self, mut entries: Vec<Entry>, newer: Vec<Entry>) {
+        let replaced: HashSet<&str> = newer.iter().map(|entry| entry.row_id.as_str()).collect();
+        entries.retain(|entry| !replaced.contains(entry.row_id.as_str()));
+        entries.extend(newer);
+        entries.sort_by_key(|entry| (entry.seq, entry.block));
         self.indices.clear();
         for (index, entry) in entries.iter().enumerate() {
             self.indices.entry(entry.row_id.clone()).or_insert(index);
         }
         self.entries = entries;
-        self.ready = true;
         self.match_all();
     }
 
@@ -466,6 +482,19 @@ mod tests {
         assert_eq!(find.current_index(), Some(1));
         find.search("deploy it", None, Some("b"));
         assert_eq!((find.count(), find.current_index()), (1, None), "the words are apart in that message");
+    }
+
+    #[test]
+    fn what_the_server_found_before_the_thread_was_read_stays() {
+        let mut find = Find::default();
+        find.search("deploy", None, None);
+        find.add(index(&[user("a", 1, "deploy"), user("b", 2, "deploy deploy")], "/tmp", false));
+        find.set_entries(index(&[user("b", 2, "deploy"), user("c", 3, "deploy")], "/tmp", false));
+        find.search("deploy", None, None);
+        let hits: Vec<String> = find.hits().into_iter().map(|hit| hit.row_id).collect();
+        assert_eq!(hits, ["a/0", "b/0", "b/0", "c/0"], "in the thread's order, with the server's newer message");
+        find.add(index(&[user("d", 0, "deploy")], "/tmp", false));
+        assert_eq!((find.count(), find.current_index()), (5, Some(1)), "the current match stays on its place");
     }
 
     #[test]
