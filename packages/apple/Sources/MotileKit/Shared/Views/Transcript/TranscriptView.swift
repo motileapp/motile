@@ -1413,6 +1413,8 @@ final class TranscriptView: FlippedView, RowOwner {
         scroller.setDocument(width: bounds.width, height: height)
         let end = height - viewportHeight
         let current = scroller.offsetY
+        // Rows that got shorter pull the viewport up with them, which isn't the user scrolling up.
+        lastScrollY = current
         // Past an edge the scroll view is bouncing back by itself; moving it then makes it shake.
         guard current > -0.5, bounceEnd == nil || current < end + 0.5 else { return }
         // While the user scrolls, the viewport is theirs.
