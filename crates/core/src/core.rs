@@ -340,11 +340,11 @@ enum Input {
         id: String,
         result: Result<String, String>,
     },
-    /// The messages of the thread the server found the query's words in.
+    /// The rows of the thread's messages the server found the query's words in.
     FoundInThread {
         thread_id: String,
         query: String,
-        items: Vec<Item>,
+        entries: Vec<find::Entry>,
     },
     /// What a server found for the search, and whether it was the last to answer.
     Searched {
@@ -1757,7 +1757,7 @@ impl Core {
         match input {
             Input::Command { id, command, at } => self.command(id, command, at),
             Input::FindIndexed { thread_id, entries } => self.find_indexed(&thread_id, entries),
-            Input::FoundInThread { thread_id, query, items } => self.found_in_thread(&thread_id, &query, items),
+            Input::FoundInThread { thread_id, query, entries } => self.found_in_thread(&thread_id, &query, entries),
             Input::Link(server_id, event) => self.link_event(&server_id, event),
             Input::SkillsListed { asked, result } => self.skills_listed(asked, result),
             Input::Endpoint { key, result } => self.endpoint_bound(&key, result),
@@ -5956,6 +5956,7 @@ impl Core {
         };
         (find.asked, find.waiting) = (Some(query.clone()), true);
         let (inputs, thread_id) = (self.inputs.clone(), thread_id.to_string());
+        let (cwd, changes_hidden) = (open.transcript.cwd().to_string(), open.transcript.changes_hidden());
         let finding = tokio::spawn(async move {
             tokio::time::sleep(SEARCH_DELAY).await;
             let request = Request::FindInThread { thread_id: thread_id.clone(), query: query.clone() };
@@ -5963,25 +5964,22 @@ impl Core {
                 Ok(Message::FoundInThread { items, .. }) => items,
                 _ => Vec::new(),
             };
-            let _ = inputs.send(Input::FoundInThread { thread_id, query, items });
+            let rows = tokio::task::spawn_blocking(move || find::index(&items, &cwd, changes_hidden));
+            let entries = rows.await.unwrap_or_default();
+            let _ = inputs.send(Input::FoundInThread { thread_id, query, entries });
         });
         open.finding = Some(finding.abort_handle());
     }
 
     /// Searches the messages the server found the search's words in as well.
-    fn found_in_thread(&mut self, thread_id: &str, query: &str, items: Vec<Item>) {
+    fn found_in_thread(&mut self, thread_id: &str, query: &str, entries: Vec<find::Entry>) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
-        let (cwd, changes_hidden) = (open.transcript.cwd().to_string(), open.transcript.changes_hidden());
         let Some(find) = open.find.as_mut().filter(|find| find.waiting && find.asked.as_deref() == Some(query)) else {
             return;
         };
         open.finding = None;
         find.waiting = false;
-        for item in &items {
-            for row in crate::render::rows::searched_rows(item, &cwd, changes_hidden) {
-                find.update(item.seq, &row);
-            }
-        }
+        find.add(entries);
         let (query, from, item) = (find.query().to_string(), find.from, find.item.clone());
         let moved = find.search(&query, from, item.as_deref());
         self.emit_found(thread_id);

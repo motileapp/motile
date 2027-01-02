@@ -54,6 +54,8 @@ What the programs agree on.
 - `highlights.rs`: where a passage is in a message, by its first and last words, whatever Markdown is in
   it. A highlight is the bytes of the message it was found in.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
+- `labels.rs`: what the lines across a thread say ("Context compacted", "Server restarted"), which the
+  clients draw and the server finds in a thread. Their words are in no item, so a new one goes here.
 - `ask.rs`: "Ask AI" in the command panel: what a server's writer makes of a question, what every
   server then looks for, and which of what they found comes first.
 - `select.rs`: which account a new thread starts on, and which one a thread goes on with when its
@@ -191,6 +193,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   `memory/journal/` of the turns of the agents it started, each written once.
 - `history.rs`: what a client is sent of a thread: its last turns on opening, earlier pages as it
   scrolls, and tool calls with their long output and input cut to their start.
+- `find.rs`: Find in Thread: messages by their index (`item_search`), and what else reads as text from
+  `item_lines`, which triggers keep and `LINES` fills in for the items from before.
 - `activity.rs`, `search.rs`, `pricing.rs`, `limits.rs`: the activity, message search, prices and
   the accounts' limits.
 - `ask.rs`, `ask/`: "Ask AI": reading a question with the writer of `generate.rs`, which sees no

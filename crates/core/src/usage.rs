@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+pub use motile_protocol::labels::agent_name;
 use motile_protocol::wire::{Agent, Tokens, UsageBucket};
 use serde::Serialize;
 
@@ -255,16 +256,6 @@ pub fn view(
         view.kinds.push(Kind { name: "Other", tokens: 0, cost_usd: other_cost });
     }
     View { starts, agents, models, projects, servers, accounts, ..view }
-}
-
-/// The Gateway account that places its threads itself has no name of its own: it is its agent's.
-pub fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Claude => "Claude Code",
-        Agent::Codex => "Codex",
-        Agent::Antigravity => "Antigravity",
-        Agent::OpenCode => "OpenCode",
-    }
 }
 
 #[cfg(test)]

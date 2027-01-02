@@ -54,6 +54,7 @@ use crate::agents::{
 use crate::ask;
 use crate::computer_use::{BotScreens, ComputerUse};
 use crate::files::{FileBytes, Readable};
+use crate::find;
 use crate::forks::{ForkAt, SessionFork};
 use crate::generate::{self, Writer};
 use crate::handoff::{self, Range};
@@ -2642,13 +2643,16 @@ impl Hub {
         Ok(Message::History { items: page.items, from: page.from, to: page.to })
     }
 
-    /// The thread's own items that finding `query` in it reads, as `history::matching` picks them.
+    /// The thread's own items that finding `query` in it reads, as `find::matching` picks them. The
+    /// thread goes on meanwhile, and dropping this ends the search.
     pub async fn find_in_thread(&self, thread_id: &str, query: &str) -> anyhow::Result<Message> {
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
         let (store, id, query) = (self.store.clone(), thread_id.to_string(), query.to_string());
+        let (search, _wanted) = oneshot::channel::<()>();
         let (items, complete) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
             live.flush(&store)?;
-            Ok(history::matching(&store, &id, &query)?)
+            drop(live);
+            Ok(find::matching(&store, &id, &query, &|| search.is_closed())?)
         })
         .await??;
         Ok(Message::FoundInThread { items, complete })

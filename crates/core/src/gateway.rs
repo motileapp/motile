@@ -14,6 +14,7 @@ use motile_protocol::gateway_wire::{
     AccountStatus, Capture, CapturedRequest, GatewayAccount, GatewayReply, GatewayRequest, GatewaySignIn, GatewayState,
     LogEntry, Manage, McpTool,
 };
+pub(crate) use motile_protocol::labels::count;
 use motile_protocol::wire::Agent;
 use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_PACKED};
 use serde::Serialize;
@@ -798,15 +799,6 @@ pub(crate) fn latency(ms: u64) -> String {
         ms if ms < 1000 => format!("{ms} ms"),
         ms if ms < 10_000 => format!("{:.1} s", ms as f64 / 1000.0),
         ms => format!("{} s", (ms as f64 / 1000.0).round()),
-    }
-}
-
-pub(crate) fn count(n: u64) -> String {
-    match n {
-        n if n < 1000 => n.to_string(),
-        n if n < 10_000 => format!("{:.1}k", n as f64 / 1000.0).replace(".0k", "k"),
-        n if n < 1_000_000 => format!("{}k", (n as f64 / 1000.0).round()),
-        n => format!("{:.1}M", n as f64 / 1_000_000.0).replace(".0M", "M"),
     }
 }
 
