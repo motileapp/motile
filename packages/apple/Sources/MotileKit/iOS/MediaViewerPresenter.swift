@@ -423,7 +423,7 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
             let rect = picture.convert(picture.bounds, to: stage)
             if rect.width > 0, rect.height > 0 { return rect }
         }
-        guard let pixels = shownItem?.pixels ?? drawn.map({ CGSize(width: $0.width, height: $0.height) }), pixels.width > 0, pixels.height > 0 else { return bounds }
+        guard let pixels = shownItem?.knownPixels ?? drawn.map({ CGSize(width: $0.width, height: $0.height) }), pixels.width > 0, pixels.height > 0 else { return bounds }
         if shownItem?.video == true { return MediaViewer.videoFrame(pixels, in: bounds, safeArea: view.safeAreaInsets) }
         let scale = min(bounds.width / pixels.width, bounds.height / pixels.height)
         let size = CGSize(width: pixels.width * scale, height: pixels.height * scale)
@@ -515,7 +515,7 @@ private final class ViewerFlight {
         if case .media(let id) = item.source, let svg = Pictures.svgSize(id), svg.width > 0 {
             size = svg
             if let drawn = item.drawnSize { largest = max(1, drawn.width / svg.width) }
-        } else if let pixels = item.pixels, pixels.width > 0, pixels.height > 0 {
+        } else if let pixels = item.knownPixels, pixels.width > 0, pixels.height > 0 {
             size = CGSize(width: pixels.width / Platform.pixelsPerPoint, height: pixels.height / Platform.pixelsPerPoint)
         } else {
             return MediaSources.fitted(picture, in: bounds)

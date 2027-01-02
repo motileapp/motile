@@ -46,7 +46,7 @@ struct AttachmentTile: View {
         let maxPixels = Self.side * 2 * Platform.pixelsPerPoint
         let decode = { (file: URL) in
             guard attachment.video, attachment.file != nil else {
-                return Pictures.decode(file, id: key, maxPixels: maxPixels, done: show)
+                return Pictures.decode(file, id: key, of: attachment.file?.path ?? attachment.attached.picture, maxPixels: maxPixels, done: show)
             }
             Pictures.firstFrame(file, id: key, maxPixels: maxPixels, done: show)
         }

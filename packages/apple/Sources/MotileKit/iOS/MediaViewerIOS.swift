@@ -648,7 +648,7 @@ private struct MediaPage: View {
         let scale = Platform.pixelsPerPoint
         checker = Pictures.isSeenThrough(key) ? Pictures.checker(behind: key) : nil
         svgSize = Pictures.svgSize(key)
-        pictureSize = item.pixels.map { CGSize(width: $0.width / scale, height: $0.height / scale) }
+        pictureSize = item.knownPixels.map { CGSize(width: $0.width / scale, height: $0.height / scale) }
         loaded = .image(preview, scale: scale)
     }
 }

@@ -12,8 +12,12 @@ extension View {
 extension UnitPoint {
     /// Where a symbol has its dot: on the end of the menu symbol's top line.
     static let symbolCorner = UnitPoint(x: 20.0 / 24, y: 5.0 / 24)
-    /// Where a round picture has its dot: on its edge, halfway between its top and its right.
-    static let circleCorner = UnitPoint(x: 0.5 + 0.5 * cos(.pi / 4), y: 0.5 - 0.5 * sin(.pi / 4))
+    /// Where a round picture `side` points wide has its dot: 1 point in from its edge, halfway
+    /// between its top and its right.
+    static func circleCorner(side: CGFloat) -> UnitPoint {
+        let reach = 0.5 - 1 / side
+        return UnitPoint(x: 0.5 + reach * cos(.pi / 4), y: 0.5 - reach * sin(.pi / 4))
+    }
 }
 
 private struct NotificationDot: ViewModifier {

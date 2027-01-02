@@ -75,20 +75,23 @@ enum Pictures {
         cache.totalCostLimit = 256 * 1024 * 1024
         return cache
     }()
+    private struct Facts {
+        var ink: Double?
+        var svgSize: CGSize?
+        var pixels: CGSize?
+    }
+
     /// What is learned of each picture as it is decoded, by its key: kept, unlike the pictures,
     /// since a picture shown again from its row must lie on the same checkerboard.
-    private static var facts: [String: (ink: Double?, svgSize: CGSize?)] = [:]
+    private static var facts: [String: Facts] = [:]
     private static let factsLock = NSLock()
 
-    private static func fact(_ id: String) -> (ink: Double?, svgSize: CGSize?)? {
+    private static func fact(_ id: String) -> Facts? {
         factsLock.withLock { facts[id] ?? facts[svgKey(id, dark: Platform.isDark) as String] }
     }
 
-    private static func learn(_ key: NSString, ink: Double? = nil, svgSize: CGSize? = nil) {
-        factsLock.withLock {
-            let known = facts[key as String]
-            facts[key as String] = (ink ?? known?.ink, svgSize ?? known?.svgSize)
-        }
+    private static func learn<Value>(_ fact: WritableKeyPath<Facts, Value?>, _ value: Value, of key: String) {
+        factsLock.withLock { facts[key, default: Facts()][keyPath: fact] = value }
     }
     private static let decoding = DispatchQueue(label: "app.motile.pictures", qos: .userInitiated, attributes: .concurrent)
 
@@ -137,6 +140,11 @@ enum Pictures {
     /// The size an SVG asks to be drawn at, which is its actual size in the viewer.
     static func svgSize(_ id: String) -> CGSize? {
         fact(id)?.svgSize
+    }
+
+    /// The size in pixels of the image `id`, however small it was decoded, once it has been.
+    static func pixels(_ id: String) -> CGSize? {
+        fact(id)?.pixels
     }
 
     private static func ink(_ id: String) -> Double? {
@@ -217,7 +225,7 @@ enum Pictures {
             decoding.async {
                 if let image {
                     cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
-                    if let ink = inkLuminance(image) { learn(key, ink: ink) }
+                    if let ink = inkLuminance(image) { learn(\.ink, ink, of: key as String) }
                     if let original { factsLock.withLock { resized[original] = id } }
                 }
                 DispatchQueue.main.async { done(image) }
@@ -226,7 +234,10 @@ enum Pictures {
         decoding.async {
             guard !svg else {
                 guard let data = try? Data(contentsOf: file) else { return finish(nil) }
-                if let size = svgSize(of: data) { learn(key, svgSize: size) }
+                if let size = svgSize(of: data) {
+                    learn(\.svgSize, size, of: key as String)
+                    if let original { learn(\.svgSize, size, of: svgKey(original, dark: dark) as String) }
+                }
                 return finish(drawSVG(inked(data, color: color), side: min(maxPixels, svgMaxPixels)))
             }
             let options: [CFString: Any] = [
@@ -235,9 +246,20 @@ enum Pictures {
                 kCGImageSourceShouldCacheImmediately: true,
                 kCGImageSourceThumbnailMaxPixelSize: maxPixels,
             ]
-            let source = CGImageSourceCreateWithURL(file as CFURL, nil)
-            finish(source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) })
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return finish(nil) }
+            if let size = pixels(of: source) { learn(\.pixels, size, of: original ?? id) }
+            finish(CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary))
         }
+    }
+
+    /// The image's own size, turned as its camera says.
+    private static func pixels(of source: CGImageSource) -> CGSize? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+            let height = properties[kCGImagePropertyPixelHeight] as? CGFloat
+        else { return nil }
+        let onItsSide = (properties[kCGImagePropertyOrientation] as? UInt32 ?? 1) >= 5
+        return onItsSide ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
     }
 
     /// How large an SVG is drawn at most, on its longer side.

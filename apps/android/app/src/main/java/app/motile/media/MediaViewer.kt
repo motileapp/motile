@@ -448,7 +448,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
             )
             videoFrame(item, source.picture, screen, safe, with(density) { Viewer.videoRoom.toPx() })
         } else {
-            shownFrame(item, source.picture, screen, density.density, store.svgSize(item))
+            shownFrame(store.sized(item), source.picture, screen, density.density, store.svgSize(item))
         }
         val flying = Flight(source.picture, source.frame, to, source.radius, 0f)
         flight = flying
@@ -694,13 +694,23 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
     }
 }
 
-/** An SVG's own size, as the viewer's page reads it from its file, which its row has already fetched. */
+/** The image's file, which its row has already fetched. */
+private suspend fun AppStore.fetchedFile(item: ViewedMedia): File? = when (val source = item.source) {
+    is ViewedMedia.Source.LocalFile -> source.file
+    is ViewedMedia.Source.Media -> withTimeoutOrNull(100) { mediaFile(source.id) }
+}
+
+/** The image with its size in pixels, read from its file when its row wasn't told it. */
+private suspend fun AppStore.sized(item: ViewedMedia): ViewedMedia {
+    if (item.pixels != null || item.name.endsWith(".svg", ignoreCase = true)) return item
+    val file = fetchedFile(item) ?: return item
+    return item.copy(pixels = withContext(Dispatchers.IO) { Pictures.pixels(file) })
+}
+
+/** An SVG's own size, as the viewer's page reads it from its file. */
 private suspend fun AppStore.svgSize(item: ViewedMedia): Pair<Float, Float>? {
     if (!item.name.endsWith(".svg", ignoreCase = true)) return null
-    val file = when (val source = item.source) {
-        is ViewedMedia.Source.LocalFile -> source.file
-        is ViewedMedia.Source.Media -> withTimeoutOrNull(100) { mediaFile(source.id) }
-    } ?: return null
+    val file = fetchedFile(item) ?: return null
     if (!file.extension.equals("svg", ignoreCase = true)) return null
     return withContext(Dispatchers.IO) { runCatching { Pictures.svgSize(file.readText()) }.getOrNull() }
 }
