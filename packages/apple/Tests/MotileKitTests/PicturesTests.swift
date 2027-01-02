@@ -1,4 +1,6 @@
 import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 
 @testable import MotileKit
@@ -29,5 +31,33 @@ final class PicturesTests: XCTestCase {
 
         let own = #"<svg xmlns="http://www.w3.org/2000/svg" color="red"><rect/></svg>"#
         XCTAssertEqual(String(decoding: Pictures.inked(Data(own.utf8), color: "#d0d2d9"), as: UTF8.self), own)
+    }
+
+    func testAThumbnailTellsTheSizeOfItsImageTurnedAsItsCameraSays() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try writePicture(to: file, width: 400, height: 200, orientation: 6)
+
+        let original = UUID().uuidString
+        let decoded = expectation(description: "decoded")
+        Pictures.decode(file, id: "tile:\(original)", of: original, maxPixels: 50) { image in
+            XCTAssertEqual(image?.height, 50)
+            decoded.fulfill()
+        }
+        wait(for: [decoded], timeout: 10)
+
+        let sent = ViewedMedia(name: "photo.jpg", video: false, source: .media(original))
+        XCTAssertEqual(sent.knownPixels, CGSize(width: 200, height: 400))
+        XCTAssertNil(ViewedMedia(name: "photo.jpg", video: false, source: .media(UUID().uuidString)).knownPixels)
+    }
+
+    private func writePicture(to file: URL, width: Int, height: Int, orientation: Int) throws {
+        let canvas = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let image = try XCTUnwrap(canvas.makeImage())
+        let output = try XCTUnwrap(CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(output, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(output))
     }
 }

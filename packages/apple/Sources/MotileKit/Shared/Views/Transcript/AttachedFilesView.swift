@@ -227,7 +227,7 @@ final class AttachedFilesView: FlippedView {
             owner.fetchFile(id: id) { [weak self] fetched in
                 switch fetched {
                 case .success(let url):
-                    Pictures.decode(url, id: key, maxPixels: maxPixels) { image in
+                    Pictures.decode(url, id: key, of: id, maxPixels: maxPixels) { image in
                         guard let self, self.shown == file else { return }
                         self.show(image, key: key)
                         self.state = image == nil ? .failed("This image couldn't be shown.") : .shown

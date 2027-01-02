@@ -2216,7 +2216,7 @@ struct ViewedMedia: Equatable {
     /// An SVG's size as its row shows it, which the viewer opens it at, enlarged from its own size
     /// when that is smaller.
     var drawnSize: CGSize?
-    /// Its size in pixels, for the viewer to show its row's picture at at once.
+    /// Its size in pixels, when its row was told it.
     var pixels: CGSize?
     /// The row of the open thread it is shown in, for the viewer to offer Show in Chat.
     var shownIn: ShownIn?
@@ -2229,6 +2229,16 @@ struct ShownIn: Equatable {
 }
 
 extension ViewedMedia {
+    /// Its size in pixels, for the viewer to open it at at once: as its row was told, or else as
+    /// learned when its thumbnail was decoded.
+    var knownPixels: CGSize? {
+        if let pixels { return pixels }
+        return switch source {
+        case .file(let url): Pictures.pixels(url.path)
+        case .media(let id): Pictures.pixels(id)
+        }
+    }
+
     /// Whether it is the same image or video shown in the same row, whatever else is known of it.
     func isSame(as other: ViewedMedia) -> Bool {
         source == other.source && shownIn == other.shownIn

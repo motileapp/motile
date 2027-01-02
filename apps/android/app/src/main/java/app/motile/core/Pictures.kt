@@ -18,6 +18,7 @@ import coil3.svg.css
 import coil3.toBitmap
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -53,6 +54,18 @@ object Pictures {
         }
         fit(bitmap, maxPixels)
     }.getOrNull()
+
+    /** The image's own size in pixels, turned as its camera says. It stops at the header, before the image is decoded. */
+    fun pixels(file: File): Pair<Float, Float>? {
+        var size: Pair<Float, Float>? = null
+        runCatching {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { _, info, _ ->
+                size = info.size.width.toFloat() to info.size.height.toFloat()
+                throw CancellationException()
+            }
+        }
+        return size
+    }
 
     /**
      * The SVG drawn `side` pixels on its longer side, in the shape it asks for, with its

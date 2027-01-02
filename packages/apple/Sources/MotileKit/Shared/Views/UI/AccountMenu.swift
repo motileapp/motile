@@ -23,7 +23,7 @@ struct AccountMenu: View {
         Menu { items } label: {
             AccountPicture(account: store.account, initialSize: .lg)
                 .frame(width: Self.glassPicture, height: Self.glassPicture)
-                .notificationDot(store.signIns.isEmpty ? nil : .themeWarning, center: .circleCorner)
+                .notificationDot(store.signIns.isEmpty ? nil : .themeWarning, center: .circleCorner(side: Self.glassPicture))
                 .frame(width: GlassButtonStyle.side, height: GlassButtonStyle.side)
                 .contentShape(Circle())
         }
