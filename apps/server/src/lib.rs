@@ -15,6 +15,7 @@ pub mod config;
 pub mod dialogs;
 pub mod drafts;
 pub mod files;
+pub mod find;
 pub mod forks;
 pub mod gateway;
 pub mod generate;

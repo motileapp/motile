@@ -79,6 +79,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0059_highlights.sql"),
     include_str!("../migrations/0060_goals.sql"),
     include_str!("../migrations/0061_ask.sql"),
+    include_str!("../migrations/0062_item_lines.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -1055,13 +1056,6 @@ impl Store {
         let range = if back { (0, seq) } else { (seq, u64::MAX) };
         forks::walk(&self.reader(), thread_id, ("payload", "TRUE"), range, back, &mut |row, span| {
             Ok(forks::read(row.get_ref(0)?.as_str()?, span).is_none_or(&mut each))
-        })
-    }
-
-    /// The thread's items, the newest first, as they are stored.
-    pub fn walk_payloads(&self, thread_id: &str, mut each: impl FnMut(&str) -> bool) -> rusqlite::Result<()> {
-        forks::walk(&self.reader(), thread_id, ("payload", "TRUE"), (0, u64::MAX), true, &mut |row, _| {
-            Ok(each(row.get_ref(0)?.as_str()?))
         })
     }
 

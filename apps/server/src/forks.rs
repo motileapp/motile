@@ -104,6 +104,19 @@ pub fn walk(
     back: bool,
     each: &mut dyn FnMut(&Row, &Span) -> rusqlite::Result<bool>,
 ) -> rusqlite::Result<()> {
+    walk_in(connection, "items", thread_id, (columns, filter), (from, through), back, each)
+}
+
+/// The same of `table`, which holds some of the items by their threads and positions.
+pub fn walk_in(
+    connection: &Connection,
+    table: &str,
+    thread_id: &str,
+    (columns, filter): (&str, &str),
+    (from, through): (u64, u64),
+    back: bool,
+    each: &mut dyn FnMut(&Row, &Span) -> rusqlite::Result<bool>,
+) -> rusqlite::Result<()> {
     // One look at the database, so that nothing is handed on between two spans.
     let connection = &connection.unchecked_transaction()?;
     let mut spans = spans(connection, thread_id)?;
@@ -113,7 +126,7 @@ pub fn walk(
     let order = if back { "ORDER BY seq DESC" } else { "ORDER BY seq" };
     let of = |holder: &str| {
         format!(
-            "SELECT {columns}, seq FROM items WHERE thread_id = {holder} AND seq >= :from AND seq <= :through AND {filter}"
+            "SELECT {columns}, seq FROM {table} AS items WHERE thread_id = {holder} AND seq >= :from AND seq <= :through AND {filter}"
         )
     };
     let own = format!("{} {order}", of(":thread"));

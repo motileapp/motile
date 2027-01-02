@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+use crate::labels;
 use crate::wire::{Item, ItemKind, PLAN_TOOL};
 
 /// A word shorter than this is too short for the servers' index: it only narrows what the
@@ -343,8 +344,13 @@ pub fn findable(item: &Item) -> bool {
         | ItemKind::Error { .. }
         | ItemKind::Handoff { .. }
         | ItemKind::Compaction { .. }
+        | ItemKind::MemorySaved
+        | ItemKind::Forked { .. }
+        | ItemKind::MergedBack { .. }
         | ItemKind::TurnEnd { .. } => true,
-        ItemKind::Tool { call } => call.name == PLAN_TOOL || call.sent_to_user().is_some(),
+        ItemKind::Tool { call } => {
+            call.name == PLAN_TOOL || call.sent_to_user().is_some() || labels::bot_event(call).is_some()
+        }
         _ => false,
     }
 }
