@@ -164,10 +164,17 @@ import androidx.compose.ui.layout.onSizeChanged
 fun TranscriptRow(row: RowModel) {
     val bubble = row.bubble
     if (bubble != null) return ChatBubbleView(row, bubble) { RowOfKind(row) }
-    // The work of a chat's open fold starts where the fold's words do, as far in as a bubble's text.
-    if (row.inFold) return Box(Modifier.padding(start = ChatBubbleView.padding)) { RowOfKind(row) }
+    // The work of a chat's open fold starts where the fold's words do, as far in as a bubble's text, or under the member's name the
+    // fold stands beside.
+    if (row.inFold) return Box(Modifier.padding(start = if (row.atName) MemberRowFace.workingNameGap else ChatBubbleView.padding)) { RowOfKind(row) }
+    // The line of the member whose turn it is draws it.
+    if (row.kind is RowModel.Kind.Fold && row.atName) return
     RowOfKind(row)
 }
+
+/** The line of a turn's fold beside the name of the member whose turn it is. */
+@Composable
+fun FoldBesideName(row: RowModel, modifier: Modifier) = ToolRow(row, besideName = modifier)
 
 @Composable
 private fun RowOfKind(row: RowModel) {
@@ -987,7 +994,7 @@ private fun Thought(thought: ProseContent) {
 
 /** A tool call, the agent's thinking, a group of calls or a finished turn's fold: one line, which opens. */
 @Composable
-private fun ToolRow(row: RowModel) {
+private fun ToolRow(row: RowModel, besideName: Modifier? = null) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val kind = row.kind
@@ -1003,7 +1010,7 @@ private fun ToolRow(row: RowModel) {
         else -> Symbol.Brain
     }
     // A call whose server is out of reach has no start: it may not run anymore.
-    val running = (tool?.status == ToolContent.Status.Running && tool.startedAt != null) || group?.running == true
+    val running = (tool?.status == ToolContent.Status.Running && tool.startedAt != null) || group?.running == true || fold?.live?.waits == false
     val startedAt = tool?.startedAt ?: group?.startedAt
     val hasDetail = when {
         tool != null -> tool.hasDetail
@@ -1015,11 +1022,12 @@ private fun ToolRow(row: RowModel) {
     val expanded = open == null && hasDetail && actions.isExpanded(row.id)
     if (expanded && tool != null) LaunchedEffect(tool) { actions.complete(row, tool) }
     val failed = tool?.status == ToolContent.Status.Failed || group?.failed == true
-    val title = remember(row, palette) {
+    val liveLabel = fold?.live?.let { it.label(ticking(!it.waits)) }
+    val title = remember(row, palette, liveLabel) {
         val (words, target) = when {
             tool != null -> tool.verb to tool.target
             group != null -> group.title to group.target
-            fold != null -> fold.label to ""
+            fold != null -> (liveLabel ?: fold.label) to ""
             else -> "Thought" to ""
         }
         if (tool?.asked.isNullOrEmpty()) toolTitle(words, target, failed, running, palette) else questionsTitle(words, target, failed, palette)
@@ -1051,8 +1059,9 @@ private fun ToolRow(row: RowModel) {
         layout(placeable.width, above + height) { placeable.place(0, above) }
     } else Modifier.padding(top = row.above.dp)
     val detailBottom = if (gapBelow) ChatBubble.speakerGap.dp else 9.dp
-    Column(Modifier.fillMaxWidth().then(placed)) {
-        Box(Modifier.height(ToolRow.height).padding(start = inset).offset(x = -bleed), contentAlignment = Alignment.CenterStart) {
+    Column(if (besideName != null) besideName.height(line) else Modifier.fillMaxWidth().then(placed)) {
+        val header = if (besideName != null) Modifier else Modifier.height(ToolRow.height).padding(start = inset)
+        Box(header.offset(x = -bleed), contentAlignment = Alignment.CenterStart) {
             HighlightButton(
                 onClick = {
                     when {
@@ -1074,7 +1083,8 @@ private fun ToolRow(row: RowModel) {
                         Spacer(Modifier.width(ToolRow.iconGap))
                     }
                     ShimmerText(
-                        title, Theme.ui(ToolRow.textSize), palette.mutedStrongerForeground, palette.foreground, running,
+                        title, if (liveLabel != null) Theme.uiDigits(ToolRow.textSize) else Theme.ui(ToolRow.textSize),
+                        palette.mutedStrongerForeground, palette.foreground, running,
                         Modifier.weight(1f, fill = false),
                     )
                     if (hasDetail) {

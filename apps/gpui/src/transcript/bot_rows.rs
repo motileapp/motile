@@ -140,7 +140,7 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx
 }
 
 /// At work, its name stands a little further from its face's circle, which is bigger than the bare face.
-const WORKING_NAME_GAP: f32 = 2.;
+pub(super) const WORKING_NAME_GAP: f32 = 2.;
 
 /// The room above a member's line at work: none under a row that keeps its own, as its bubble's.
 fn working_gap(under_line: bool) -> f32 {
@@ -164,6 +164,12 @@ pub(super) fn member_height(under_line: bool, alone: bool, cx: &App) -> f32 {
     }
 }
 
+/// How tall a member's line is beside its turn's open fold, whose calls are beside the face's circle,
+/// as close to the fold's words as under any other fold.
+fn open_fold_height(under_line: bool) -> f32 {
+    working_gap(under_line) + (CHAT_FACE + super::rows::TOOL_ROW_HEIGHT) / 2.
+}
+
 /// Where a member's name's baseline is, from its line's top.
 pub(super) fn member_name_baseline(under_line: bool, alone: bool, cx: &App) -> f32 {
     let system = cx.text_system();
@@ -174,6 +180,12 @@ pub(super) fn member_name_baseline(under_line: bool, alone: bool, cx: &App) -> f
     name_line_top(under_line, alone, cx) + (NAME_LINE - ascent - descent) / 2. + ascent
 }
 
+/// Whether a member's line stands alone, with no bubble under it.
+fn stands_alone(model: &RowModel) -> bool {
+    let RowKind::Member { working, quiet, .. } = model.row.kind else { return false };
+    working || quiet || model.row.at_name.is_some()
+}
+
 /// What a member's line says beside its name once it had nothing to add.
 const QUIET_NOTE: &str = "Nothing to add";
 
@@ -181,15 +193,17 @@ const QUIET_NOTE: &str = "Nothing to add";
 /// centred on its name, and its name in its colour as high as its first bubble's will be.
 /// That bubble takes its place. While the member works before anything of its turn shows, or once
 /// it had nothing to add, its face stands in its circle, as tall as a bubble of one line, and the
-/// working line, or that it had nothing to add, follows its name after a dot.
-pub fn member_row(model: &RowModel, activity: Option<&crate::models::Activity>, cx: &App) -> AnyElement {
-    let RowKind::Member { name, drawing, color, working, quiet, .. } = &model.row.kind else {
+/// working line, or that it had nothing to add, follows its name after a dot. So does its turn's
+/// fold, which has no row of its own then. What stands `beside` the name comes with how far its
+/// words start in from its side.
+pub fn member_row(model: &RowModel, beside: Option<(AnyElement, f32)>, fold_open: bool, cx: &App) -> AnyElement {
+    let RowKind::Member { name, drawing, color, quiet, .. } = &model.row.kind else {
         return div().into_any_element();
     };
     let c = colors(cx);
     let color = face_color(color, cx);
     let under_line = model.row.under_line;
-    let alone = *working || *quiet;
+    let alone = stands_alone(model);
     let top = if alone { working_gap(under_line) } else { first_name_top(under_line, cx) };
     let face = div().flex_none().size(px(CHAT_FACE)).flex().items_center().justify_center();
     let face = match alone {
@@ -206,7 +220,7 @@ pub fn member_row(model: &RowModel, activity: Option<&crate::models::Activity>, 
             .whitespace_nowrap()
             .child("\u{a0}·\u{a0}")
     };
-    div()
+    let line = div()
         .pt(px(top))
         .when(!alone, |row| row.pb(px(MEMBER_BELOW - NAME_LINE / 2.)))
         .h(px(member_height(under_line, alone, cx)))
@@ -217,7 +231,11 @@ pub fn member_row(model: &RowModel, activity: Option<&crate::models::Activity>, 
         .child(
             div()
                 .when(alone, |name| name.ml(px(WORKING_NAME_GAP)))
-                .min_w_0()
+                .map(|name| match beside {
+                    // What stands beside it is cut short before the name is.
+                    Some(_) => name.flex_none().max_w(relative(0.6)),
+                    None => name.min_w_0(),
+                })
                 .truncate()
                 .text_size(NAME_SIZE)
                 .line_height(px(NAME_LINE))
@@ -225,8 +243,8 @@ pub fn member_row(model: &RowModel, activity: Option<&crate::models::Activity>, 
                 .text_color(color)
                 .child(name.clone()),
         )
-        .when_some(activity.filter(|_| *working), |row, activity| {
-            row.child(dot()).child(div().ml(px(-CHAT_FACE_GAP)).child(super::rows::working_beside_name(activity, cx)))
+        .when_some(beside, |row, (beside, words_in)| {
+            row.child(dot()).child(div().ml(px(-CHAT_FACE_GAP - words_in)).min_w_0().child(beside))
         })
         .when(*quiet, |row| {
             let note = div()
@@ -238,8 +256,11 @@ pub fn member_row(model: &RowModel, activity: Option<&crate::models::Activity>, 
                 .whitespace_nowrap()
                 .child(QUIET_NOTE);
             row.child(dot()).child(note)
-        })
-        .into_any_element()
+        });
+    if fold_open {
+        return div().h(px(open_fold_height(under_line))).child(line).into_any_element();
+    }
+    line.into_any_element()
 }
 
 /// When a chat's messages go on after a while or on another day, as a messenger's small line

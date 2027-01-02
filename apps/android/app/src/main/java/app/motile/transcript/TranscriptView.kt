@@ -161,6 +161,9 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Called as a row opens or closes, which mustn't drag the view to the end; `keeping` the row that stays where it is when its rows come from the core. */
     var holding: (keeping: String?) -> Unit = {}
 
+    /** Whether the view rests on the end and follows it. */
+    var atEnd: () -> Boolean = { false }
+
     fun isExpanded(id: String): Boolean = id in model.expanded
 
     fun toggleExpansion(id: String) {
@@ -171,7 +174,9 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Opens or closes a group or a fold, whose rows the core adds and removes; the row `keeping` stays where it is. */
     fun toggleRow(id: String, keeping: String = id) {
         val threadID = model.threadID ?: return
-        holding(keeping)
+        // At the end, what a running turn has done opens into sight and goes on there.
+        val followsOn = atEnd() && model.rows.any { it.id == id && it.isLiveFold }
+        if (!followsOn) holding(keeping)
         store.core.send("toggle_row", mapOf("thread_id" to threadID, "row_id" to id))
     }
 
@@ -583,6 +588,7 @@ fun TranscriptView(
         }
     }
 
+    actions.atEnd = { follower.pinned }
     actions.holding = { keeping ->
         follower.revealed = null
         follower.wasPinned = follower.pinned
@@ -922,9 +928,16 @@ fun TranscriptView(
                                         ReplyOutline(lit == 0, lit == outlined.rowIDs.lastIndex, row.room(actions.chat)) { outline.value }
                                     }
                                     val bubbleLight: (() -> Float)? = if (lit != null && row.isBubble) ({ outline.value }) else null
-                                    val atWork = (row.kind as? RowModel.Kind.Member)?.takeIf { it.working && entries.getOrNull(index + 1) is Working }
+                                    val member = row.kind as? RowModel.Kind.Member
+                                    val next = entries.getOrNull(index + 1)
+                                    val beside: (@Composable (Modifier) -> Unit)? = when {
+                                        member == null -> null
+                                        member.working && next is Working -> { words -> WorkingWords(model.activity, words) }
+                                        row.atName && next is RowModel -> { words -> FoldBesideName(next, words) }
+                                        else -> null
+                                    }
                                     CompositionLocalProvider(LocalRowTexts provides texts, LocalBubbleLight provides bubbleLight) {
-                                        if (atWork != null) MemberRow(atWork.member, row.underLine, working = true, activity = model.activity) else TranscriptRow(row)
+                                        if (member != null && beside != null) MemberRow(member.member, row.underLine, member.working, foldOpen = ((next as? RowModel)?.kind as? RowModel.Kind.Fold)?.content?.open == true, beside = beside) else TranscriptRow(row)
                                     }
                                 }
                                 entry is StartedBy && entry.end && topInSight -> Box(Modifier.height(ControlSize.Large.height))

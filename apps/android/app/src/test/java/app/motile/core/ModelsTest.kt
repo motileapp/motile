@@ -12,6 +12,7 @@ import app.motile.settings.signInLabel
 import app.motile.settings.signInWarning
 import app.motile.settings.versionText
 import app.motile.transcript.AgentContent
+import app.motile.transcript.LiveTurn
 import app.motile.transcript.MessageAvatar
 import app.motile.transcript.ProseSource
 import app.motile.transcript.RowModel
@@ -62,6 +63,15 @@ class ModelsTest {
         assertEquals(10.0, since(arrayOf()))
         assertEquals(50.0, since(arrayOf("compacting" to true, "compacting_since" to 50.0)))
         assertNull("the turn's time isn't the compaction's on a server too old to say", since(arrayOf("compacting" to true)))
+    }
+
+    @Test
+    fun aRunningTurnsFoldSaysHowLongAndAtWhichCall() {
+        val label = { more: Array<Pair<String, Any?>> -> LiveTurn(json("words" to "Working", *more)).label(now = 22.0) }
+        assertEquals("Working for 12s · Running make", label(arrayOf("since" to 10.0, "now" to "Running make")))
+        assertEquals("Working for 12s", label(arrayOf("since" to 10.0)))
+        assertEquals("Working…", label(arrayOf()))
+        assertEquals("Waiting for your approval", LiveTurn(json("words" to "Waiting for your approval", "waits" to true)).label(now = 22.0))
     }
 
     /** Opus 5.6 took the place of Opus 5.5 in Claude Code, while Antigravity still lists it. */

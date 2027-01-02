@@ -145,6 +145,8 @@ class RowView: FlippedView {
     private(set) var gapBelow = false
     /// In a chat it is a line across, which stands further apart.
     private(set) var apart = false
+    /// In a group chat, the name of the member whose line it is on.
+    private(set) var atName: String?
 
     func configure(_ row: RowModel) {
         rowID = row.id
@@ -155,6 +157,7 @@ class RowView: FlippedView {
         inFold = row.inFold
         gapBelow = row.gapBelow
         apart = row.apart
+        atName = row.atName
         chrome?.isHidden = chatBubble == nil
         guard let bubble = chatBubble else { return }
         let chrome = chrome ?? {
@@ -175,7 +178,7 @@ class RowView: FlippedView {
     /// is drawn around.
     final func place(width: CGFloat) -> CGFloat {
         guard let bubble = chatBubble else {
-            let inset = Self.foldInset(inFold)
+            let inset = Self.foldInset(inFold, atName: atName != nil)
             shift(to: CGPoint(x: -inset, y: 0))
             return layout(width: width - inset)
         }
@@ -277,8 +280,12 @@ class RowView: FlippedView {
     /// What the row says about its message, like when it was sent, is shown or faded out.
     var showsMeta = false
 
-    /// The work of a chat's open fold starts where the fold's words do, as far in as a bubble's text.
-    static func foldInset(_ inFold: Bool) -> CGFloat { inFold ? ChatBubble.padding : 0 }
+    /// The work of a chat's open fold starts where the fold's words do, as far in as a bubble's text,
+    /// or under the member's name the fold stands beside.
+    private static func foldInset(_ inFold: Bool, atName: Bool) -> CGFloat {
+        guard inFold else { return 0 }
+        return atName ? MemberRowView.aloneNameX : ChatBubble.padding
+    }
 
     /// How tall the row is in a column `width` wide, as its view lays it out closed. It runs off
     /// the main thread. A queued message is only estimated: it is always among the last rows.
@@ -288,14 +295,18 @@ class RowView: FlippedView {
 
     /// The row's `height`, with how a message the user sent fits its bubble, for its view to lay it out by.
     class func measure(_ row: RowModel, width: CGFloat) -> (height: CGFloat, message: MessageFit?) {
-        let column = width - foldInset(row.inFold)
+        let column = columnWidth(row, width: width)
         guard row.bubble == nil, case .user = row.kind else { return (heightInColumn(row, width: column), nil) }
         return UserRowView.measureMessage(row, width: column)
     }
 
     /// What the row would be without measuring its text, until it has been measured.
     class func estimatedHeight(_ row: RowModel, width: CGFloat) -> CGFloat {
-        estimateInColumn(row, width: width - foldInset(row.inFold))
+        estimateInColumn(row, width: columnWidth(row, width: width))
+    }
+
+    private static func columnWidth(_ row: RowModel, width: CGFloat) -> CGFloat {
+        width - foldInset(row.inFold, atName: row.atName != nil)
     }
 
     private class func heightInColumn(_ row: RowModel, width: CGFloat) -> CGFloat {
@@ -1528,6 +1539,7 @@ final class ToolRowView: RowView {
     static let closerToAnswer: CGFloat = 4
 
     static func height(_ row: RowModel) -> CGFloat {
+        if case .fold(let fold) = row.kind, row.atName != nil { return besideNameHeight(open: fold.open) }
         guard !row.gapBelow else { return chatAbove(row) + titleBaseline + ProseRowView.speakerGap }
         guard case .fold = row.kind else { return rowHeight + row.above }
         return rowHeight + row.above + FoldRule.height
@@ -1538,6 +1550,14 @@ final class ToolRowView: RowView {
         let box = scaled(18)
         return (1 + (line - box) / 2).rounded() + (box - (titleFont.ascender - titleFont.descender)) / 2 + titleFont.ascender
     }()
+
+    /// The same in a fold beside a member's name. It is whole, as the name's is, so that the two rows
+    /// land on pixels alike and their words stay level.
+    static let besideNameBaseline = titleBaseline.rounded(.up)
+
+    private static func besideNameHeight(open: Bool) -> CGFloat {
+        open ? rowHeight + besideNameBaseline - titleBaseline : MemberRowView.closedFoldHeight
+    }
 
     /// The room above a row in a chat: a fold's words stand where a bubble would, the others keep their own.
     private static func chatAbove(_ row: RowModel) -> CGFloat {
@@ -1558,6 +1578,8 @@ final class ToolRowView: RowView {
     private let header = FlippedView()
     private let highlight = SurfaceView()
     static let titleFont = Theme.proseFont
+    /// Digits of one width, so that the words after a running turn's time stay where they are.
+    private static let liveFont = PlatformFont.uiDigits(.md)
     private static let targetFont = PlatformFont.monospacedSystemFont(ofSize: TextSize.md.points - 1, weight: .regular)
 
     private let icon = SymbolView(tint: Theme.mutedStrongerForeground)
@@ -1567,6 +1589,10 @@ final class ToolRowView: RowView {
     /// How long a call that still runs has been running.
     private let elapsed = TextLabel(font: .uiDigits(.md), color: Theme.mutedStrongerForeground)
     private var startedAt: Double?
+    /// The running turn a chat's fold stands for, whose words count its seconds.
+    private var live: LiveTurn?
+    /// How wide the title may be, set as the row is laid out.
+    private var titleRoom: CGFloat = 0
     private var timer: Timer?
     private let detailSurface = SurfaceView()
     private let detail = RowTextView.make()
@@ -1642,6 +1668,7 @@ final class ToolRowView: RowView {
         highlight.fill = .clear
         open = nil
         startedAt = nil
+        live = nil
         folds = false
         shownImages = []
         parts = []
@@ -1677,8 +1704,9 @@ final class ToolRowView: RowView {
         case .fold(let fold):
             folds = true
             stamp.string = Time.stamp(fold.at)
-            running = false
-            setTitle(fold.label)
+            live = fold.live
+            running = fold.live.map { !$0.waits } ?? false
+            setTitle(fold.live?.label ?? fold.label)
             hasDetail = true
             detailText = nil
             open = fold.open
@@ -1693,11 +1721,20 @@ final class ToolRowView: RowView {
         keepTime()
     }
 
-    /// Counts the seconds of a call that still runs, for as long as the row is on screen.
+    /// Counts the seconds of a call or a turn that still runs, for as long as the row is on screen.
     private func keepTime() {
         timer?.invalidate()
         timer = nil
         elapsed.isHidden = startedAt == nil
+        if let live, live.since != nil, !live.waits {
+            timer = Time.everySecond { [weak self] timer in
+                guard let self, self.superview != nil else { return timer.invalidate() }
+                self.setTitle(live.label)
+                self.fitTitle()
+                self.fitHeader()
+            }
+            return
+        }
         guard let startedAt else { return }
         elapsed.string = Time.elapsed(since: startedAt)
         timer = Time.everySecond { [weak self] timer in
@@ -1711,7 +1748,7 @@ final class ToolRowView: RowView {
     private func setTitle(_ words: String, target: String = "", failed: Bool = false) {
         let text = NSMutableAttributedString(
             string: target.isEmpty ? words : words + " ",
-            attributes: [.font: Self.titleFont, .foregroundColor: Theme.mutedStrongerForeground]
+            attributes: [.font: live == nil ? Self.titleFont : Self.liveFont, .foregroundColor: Theme.mutedStrongerForeground]
         )
         let targetColor = failed ? Theme.destructive : running ? Theme.mutedStrongerForeground : Theme.mutedForeground
         text.append(NSAttributedString(string: target, attributes: [.font: Self.targetFont, .foregroundColor: targetColor]))
@@ -1756,26 +1793,27 @@ final class ToolRowView: RowView {
         // A chat's fold under an answer starts its words where the bubble's text does; the Mac's
         // field draws them a little in from its side.
         let wordsIn = (title.natural.width - title.attributed.size().width) / 2
-        let inset: CGFloat = nested ? 24 : chatFold ? ChatBubble.padding - wordsIn : 0
+        let besideName = chatFold ? atName.map(MemberRowView.besideName) : nil
+        let inset: CGFloat = nested ? 24 : chatFold ? (besideName ?? ChatBubble.padding) - wordsIn : 0
         let width = width - inset
         let bleed = Self.bleed
         let middle = { (height: CGFloat) in (1 + (Self.line - height) / 2).rounded() }
         let timeWidth: CGFloat = startedAt == nil ? 0 : scaled(66)
-        let titleWidth = min(title.naturalWidth + 4, width - 60 - timeWidth)
+        titleRoom = max(0, width - (live == nil ? 60 + timeWidth : Self.chevronSide + 2))
         // A fold heads its turn, so its words start where the icons of the turn's work do.
-        title.frame = CGRect(x: folds ? bleed : bleed + Self.titleX, y: middle(scaled(18)), width: titleWidth, height: scaled(18))
-        shine.frame = title.frame
+        title.frame = CGRect(x: folds ? bleed : bleed + Self.titleX, y: middle(scaled(18)), width: 0, height: scaled(18))
+        fitTitle()
         let baseline = title.frame.minY + title.baselineFromTop
         // In a chat a fold's words stand as far below its answer's bubble as the working line's do,
         // and right under a line, where a bubble would.
         let chatAbove = (underLine ? 0 : ProseRowView.speakerGap) - baseline + Self.titleFont.capHeight
         let closer = chatFold && underBubble ? Self.closerToAnswer : 0
-        above = chatFold ? max(0, chatAbove.rounded(.up) - closer) : rowAbove
+        above = besideName != nil ? Self.besideNameBaseline - baseline : chatFold ? max(0, chatAbove.rounded(.up) - closer) : rowAbove
         header.frame = CGRect(x: inset - bleed, y: above, width: header.frame.width, height: Self.rowHeight)
         icon.frame = CGRect(x: bleed, y: middle(Self.iconSide), width: Self.iconSide, height: Self.iconSide)
         chevron.isHidden = !hasDetail
         chevron.show(open ?? expanded ? .chevronDown : .chevronRight, size: .xs)
-        chevron.frame = CGRect(x: title.frame.maxX + 2, y: middle(Self.chevronSide), width: Self.chevronSide, height: Self.chevronSide)
+        chevron.frame.origin.y = middle(Self.chevronSide)
         let elapsedX = hasDetail ? chevron.frame.maxX + 6 : title.frame.maxX + 2
         elapsed.frame = CGRect(x: elapsedX, y: middle(scaled(18)), width: 0, height: scaled(18))
         fitHeader()
@@ -1785,6 +1823,7 @@ final class ToolRowView: RowView {
         let stampWidth = stamp.natural.width
         let stampX = max(width - stampWidth, header.frame.maxX + Self.stampGap)
         stamp.frame = CGRect(x: stampX, y: above + middle(scaled(16)), width: stampWidth, height: scaled(16))
+        guard besideName == nil else { return Self.besideNameHeight(open: open == true) }
         // The end of a turn's work in a chat keeps the gap under its words, as far as the next
         // speaker's bubble stands from one above it.
         let gap = gapBelow ? ProseRowView.speakerGap + closer : 0
@@ -1877,6 +1916,13 @@ final class ToolRowView: RowView {
 
     /// Opens or closes it, as a press on its line does.
     func press() { header.onPress?(.zero) }
+
+    /// The title is as wide as its words, as far as they fit, with the chevron after it.
+    private func fitTitle() {
+        title.frame.size.width = min(title.naturalWidth + 4, titleRoom)
+        shine.frame = title.frame
+        chevron.frame = CGRect(x: title.frame.maxX + 2, y: chevron.frame.minY, width: Self.chevronSide, height: Self.chevronSide)
+    }
 
     /// The header ends as far past the last thing on it as it starts before the icon, and a point
     /// further past the chevron, whose 9 points are drawn in the middle of its frame.

@@ -71,6 +71,8 @@ class RowModel(
     val apart: Boolean = false,
     /** In a chat it is a fold right under its answer's bubble, which stands closer to it. */
     val underBubble: Boolean = false,
+    /** In a group chat it is on the line of a member's name: the member's own row, or its turn's fold, which stands beside the name. What the fold shows has it too. */
+    val atName: Boolean = false,
 ) {
     /** A message the user wrote, rather than an agent or a bot, sent or queued. */
     val isUsersOwn: Boolean
@@ -86,6 +88,9 @@ class RowModel(
         is Kind.User -> kind.attachments.any { it.pictured && it.media == media }
         else -> false
     }
+
+    /** The fold of a chat's running turn, its working line. */
+    val isLiveFold: Boolean get() = (kind as? Kind.Fold)?.content?.live != null
 
     /** In a chat, whether what comes under it keeps no gap of its own: the time, a line across, or the end of a turn's work. */
     val keepsRoomBelow: Boolean
@@ -253,7 +258,7 @@ class RowModel(
             val above = bubble?.above ?: if (underBubble && !fold) ChatBubble.runGap else Typesetter.spaceAbove(json)
             return RowModel(
                 json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine, json.bool("in_fold"),
-                json.bool("gap_below"), json.bool("apart"), underBubble && fold,
+                json.bool("gap_below"), json.bool("apart"), underBubble && fold, json.optionalString("at_name") != null,
             )
         }
 
@@ -632,8 +637,31 @@ class GroupContent(json: JSON) {
 
 /** Stands for what a finished turn did before its last message, and opens into it. */
 class FoldContent(json: JSON) {
-    val label = TurnEndContent.label(json.bool("stopped"), json.optionalInt("duration_ms"))
+    val label = run {
+        val (stopped, durationMs) = json.bool("stopped") to json.optionalInt("duration_ms")
+        // A turn cut off before its end was known may have failed, so its fold doesn't say that it is done.
+        if (!stopped && durationMs == null) "Worked" else TurnEndContent.label(stopped, durationMs)
+    }
     val open = json.bool("open")
+    /** The turn still runs: the row is the chat's working line. */
+    val live = json.obj("live")?.let(::LiveTurn)
+}
+
+/** What the working line of a chat's running turn says, in the core's words. */
+class LiveTurn(json: JSON) {
+    private val words = json.string("words")
+    private val since = json.optionalDouble("since")
+    /** It waits for the user, so nothing on it moves. */
+    val waits = json.bool("waits")
+    /** The call it is at, "Running report.py", or empty. */
+    private val call = json.string("now")
+
+    /** "Working for 12s · Running report.py". */
+    fun label(now: Double): String {
+        if (waits) return words
+        val time = since?.let { "$words for ${Time.elapsed(it, now)}" } ?: "$words…"
+        return if (call.isEmpty()) time else "$time · $call"
+    }
 }
 
 /** What a finished turn changed in the thread's folder: its files under their folders. The row's item is the one that ends the turn. */
