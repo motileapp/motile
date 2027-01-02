@@ -150,7 +150,7 @@ impl Hub {
     fn fall_due(&self, record: &mut RoutineRecord, now: f64) -> Option<Due> {
         let routine = &mut record.routine;
         let Some(at) = routine.next_run_at else {
-            routine.next_run_at = routines::next_run(&routine.trigger, &routine.time_zone, now);
+            routine.next_run_at = routines::first_run(routine, now);
             self.keep_routine(record);
             return None;
         };

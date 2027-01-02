@@ -536,8 +536,8 @@ pub enum Trigger {
     },
     Every {
         minutes: u32,
-        /// The time of day it runs at, when `minutes` are whole days: first as that time next comes,
-        /// then every so many days. An older server leaves it out and counts from the last run.
+        /// The time of day it runs at, when `minutes` are whole days, counted from its last run or
+        /// from the day it was made. An older server leaves it out and counts from the last run.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<String>,
     },

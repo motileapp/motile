@@ -157,7 +157,7 @@ pub fn change_routine(record: &mut RoutineRecord, change: RoutineChange, now: f6
     }
     checked(&routine.trigger, &routine.time_zone)?;
     if retimed || routine.next_run_at.is_none() {
-        routine.next_run_at = next_run(&routine.trigger, &routine.time_zone, now);
+        routine.next_run_at = first_run(&routine, now);
     }
     if !routine.enabled {
         routine.next_run_at = None;
@@ -239,12 +239,28 @@ pub fn next_run(trigger: &Trigger, time_zone: &str, after: f64) -> Option<f64> {
     match trigger {
         Trigger::Daily { at } => on_days(&Day::ALL, at),
         Trigger::Weekly { days, at } => on_days(days, at),
-        Trigger::Every { at: Some(at), .. } => on_days(&Day::ALL, at),
+        Trigger::Every { minutes, at: Some(at) } => {
+            let zone = TimeZone::get(time_zone).ok()?;
+            let days = i64::from(whole_days(*minutes)?);
+            time_on(date_in(&zone, after)?.checked_add(days.days()).ok()?, at, &zone)
+        }
         Trigger::Every { minutes, .. } | Trigger::Watch { every_minutes: minutes, .. } => {
             Some(after + f64::from(*minutes) * 60.0)
         }
         Trigger::Unknown => None,
     }
+}
+
+/// When a routine made, changed or switched on at `now` runs first. One that runs every few days at a
+/// time of day counts them from its last run, or from when it was made, and from `now` once they have
+/// passed.
+pub fn first_run(routine: &Routine, now: f64) -> Option<f64> {
+    let next = |after| next_run(&routine.trigger, &routine.time_zone, after);
+    if !matches!(routine.trigger, Trigger::Every { at: Some(_), .. }) {
+        return next(now);
+    }
+    let since = routine.last_run.as_ref().map_or(routine.created_at, |run| run.at);
+    next(since).filter(|at| *at > now).or_else(|| next(now))
 }
 
 /// When the routine that was due at `due` runs next after `now`. One that runs every few days at a
@@ -456,6 +472,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use motile_protocol::wire::RunOutcome;
 
     fn at(text: &str) -> f64 {
         text.parse::<jiff::Timestamp>().unwrap().as_second() as f64
@@ -512,9 +529,6 @@ mod tests {
     #[test]
     fn a_routine_every_few_days_keeps_its_days_and_its_time_however_late_it_runs() {
         let every = Trigger::Every { minutes: 3 * 1440, at: Some("09:00".into()) };
-        let first = |after: &str| next_run(&every, "Europe/London", at(after)).unwrap();
-        assert_eq!(first("2026-12-07T08:00:00Z"), at("2026-12-07T09:00:00Z"), "today, while its time is still to come");
-        assert_eq!(first("2026-12-07T10:00:00Z"), at("2026-12-08T09:00:00Z"));
         let after = |due: &str, now: &str| run_after(&every, "Europe/London", at(due), at(now)).unwrap();
         assert_eq!(after("2026-12-08T09:00:00Z", "2026-12-08T09:00:20Z"), at("2026-12-11T09:00:00Z"));
         assert_eq!(
@@ -527,6 +541,41 @@ mod tests {
         assert_eq!(after("2026-03-27T09:00:00Z", "2026-03-27T09:00:20Z"), at("2026-03-30T08:00:00Z"));
         let hourly = Trigger::Every { minutes: 60, at: None };
         assert_eq!(run_after(&hourly, "UTC", 0.0, 20.0), Some(3620.0));
+    }
+
+    #[test]
+    fn a_routine_every_few_days_first_runs_that_many_days_after_its_last_run_or_after_it_was_made() {
+        let every = |days: u32, at: &str| Trigger::Every { minutes: days * 1440, at: Some(at.into()) };
+        let new = NewRoutine {
+            id: None,
+            name: "Report the ratings".into(),
+            prompt: "Report the ratings.".into(),
+            trigger: every(3, "08:00"),
+            time_zone: None,
+            missed: MissedRuns::RunOnce,
+        };
+        let now = at("2027-01-02T10:00:00Z");
+        let mut record = new_routine("b", "UTC", new, now).unwrap();
+        assert_eq!(record.routine.next_run_at, Some(at("2027-01-05T08:00:00Z")));
+
+        let mut changed = |last_run: Option<&str>, change: RoutineChange, now: &str| {
+            let run = |started| RoutineRun { at: at(started), took: 60.0, outcome: RunOutcome::Done };
+            record.routine.last_run = last_run.map(run);
+            change_routine(&mut record, change, at(now)).unwrap();
+            record.routine.next_run_at
+        };
+        let to = |trigger| RoutineChange { trigger: Some(trigger), ..RoutineChange::default() };
+        let switch = |on| RoutineChange { enabled: Some(on), ..RoutineChange::default() };
+        let (today, tomorrow) = ("2027-01-02T10:10:00Z", "2027-01-03T10:10:00Z");
+        assert_eq!(changed(None, to(every(3, "11:00")), today), Some(at("2027-01-05T11:00:00Z")), "not today at 11:00");
+        assert_eq!(changed(None, to(every(3, "08:00")), tomorrow), Some(at("2027-01-05T08:00:00Z")), "on the same day");
+        let ran = Some("2027-01-01T11:00:00Z");
+        assert_eq!(changed(ran, to(every(3, "08:30")), today), Some(at("2027-01-04T08:30:00Z")));
+        assert_eq!(changed(ran, to(every(7, "08:30")), today), Some(at("2027-01-08T08:30:00Z")));
+        assert_eq!(changed(ran, switch(false), today), None);
+        assert_eq!(changed(ran, switch(true), today), Some(at("2027-01-08T08:30:00Z")));
+        let long_ago = Some("2026-12-01T08:30:00Z");
+        assert_eq!(changed(long_ago, switch(true), today), Some(at("2027-01-09T08:30:00Z")));
     }
 
     #[test]

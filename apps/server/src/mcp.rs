@@ -1028,8 +1028,8 @@ pub enum TriggerInput {
     Daily { at: String },
     /// On some days of the week at a time; days are "mon" … "sun".
     Weekly { days: Vec<DayInput>, at: String },
-    /// Every so many minutes. When they are whole days (1440 each), `at` sets the time of day: it
-    /// runs when that time next comes, then every so many days at that time.
+    /// Every so many minutes. When they are whole days (1440 each), `at` sets the time of day. It
+    /// first runs that many days after its last run, or after the day it was made when it hasn't run.
     Every { minutes: u32, at: Option<String> },
     /// Every so many minutes the server runs a shell command in your home folder, or fetches a
     /// page, and runs the routine only when what it returns changed, telling you what it returned.
