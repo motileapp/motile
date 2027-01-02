@@ -536,6 +536,10 @@ pub enum Trigger {
     },
     Every {
         minutes: u32,
+        /// The time of day it runs at, when `minutes` are whole days: first as that time next comes,
+        /// then every so many days. An older server leaves it out and counts from the last run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<String>,
     },
     /// The server runs the check every so often, and the bot only when what it returns changed.
     Watch {
@@ -557,6 +561,13 @@ pub enum Day {
     Fri,
     Sat,
     Sun,
+}
+
+pub const DAY_MINUTES: u32 = 24 * 60;
+
+/// How many days `minutes` are, when they are whole ones.
+pub fn whole_days(minutes: u32) -> Option<u32> {
+    (minutes > 0 && minutes.is_multiple_of(DAY_MINUTES)).then_some(minutes / DAY_MINUTES)
 }
 
 impl Day {

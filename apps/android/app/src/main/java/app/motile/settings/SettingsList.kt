@@ -81,7 +81,9 @@ import app.motile.ui.pressable
 import app.motile.ui.GatewayMark
 import app.motile.ui.proxied
 import app.motile.ui.fadesHiddenEdges
+import app.motile.ui.TimeField
 import app.motile.ui.fieldInset
+import java.time.LocalTime
 
 /** The text of a row, as iOS's body. */
 internal val ROW_TEXT = TextSize.Md
@@ -281,9 +283,9 @@ private fun GroupHeader(title: String) {
 
 /** A row's frame: as tall as a finger needs, with the room the system's rows have at their sides. */
 @Composable
-fun SettingsRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+fun SettingsRow(modifier: Modifier = Modifier, end: Dp = rowPadding, content: @Composable RowScope.() -> Unit) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = pressable(ROW_HEIGHT)).padding(horizontal = rowPadding, vertical = rowInset),
+        modifier.fillMaxWidth().heightIn(min = pressable(ROW_HEIGHT)).padding(start = rowPadding, end = end, top = rowInset, bottom = rowInset),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
@@ -463,6 +465,15 @@ fun <T> SettingsPicker(
         ActionMenu(options.firstOrNull { it.second == selection }?.first ?: placeholder, icon = symbol?.invoke(selection), variant = ButtonVariant.Ghost) {
             for ((label, value) in options) item(label, symbol?.invoke(value), checked = value == selection) { onSelect(value) }
         }
+    }
+}
+
+/** A time of day, its name before the field that shows it, which is as far from the row's end as from its top and bottom. */
+@Composable
+fun SettingsTime(title: String, time: LocalTime, onPick: (LocalTime) -> Unit) {
+    SettingsRow(end = rowInset) {
+        RowTitle(title, Modifier.weight(1f))
+        TimeField(time, onPick)
     }
 }
 

@@ -420,6 +420,11 @@ object DemoDriver {
                     store.screen.input(screenID, mapOf("type" to "pointer", "x" to place[0], "y" to place[1], "buttons" to buttons))
                 }
             }
+            // Opens one of the bot's routines to change it: "edit Look for new invoices".
+            "edit" -> {
+                val bot = store.selectedBot ?: return
+                store.openRoutineForm(bot, bot.routines.firstOrNull { it.name == rest } ?: return)
+            }
             // Runs one of the bot's routines now, as its Run Now does: "run Watch the deploy log".
             "run" -> {
                 val bot = store.selectedBot ?: return

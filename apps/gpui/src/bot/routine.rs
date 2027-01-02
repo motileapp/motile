@@ -5,7 +5,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::bots::RoutineView;
-use motile_protocol::wire::{Day, MissedRuns, NewRoutine, RoutineChange, Trigger, WatchCheck};
+use motile_protocol::wire::{Day, MissedRuns, NewRoutine, RoutineChange, Trigger, WatchCheck, whole_days};
 
 use super::form_field;
 use crate::store::Store;
@@ -46,7 +46,6 @@ pub struct RoutineSheet {
     _subscriptions: Vec<Subscription>,
 }
 
-const TIME_WIDTH: f32 = 92.;
 const STEP_MINUTES: i32 = 15;
 
 /// "9:00" as the server takes it, "09:00". None for what isn't a time of day.
@@ -107,6 +106,11 @@ impl RoutineSheet {
         }
     }
 
+    /// Whether it repeats every so many whole days, which then run at a time of day.
+    fn repeats_by_day(&self) -> bool {
+        whole_days(self.minutes).is_some()
+    }
+
     fn trigger(&self, cx: &App) -> Option<Trigger> {
         let at = || clock(&self.time.read(cx).value());
         match self.when {
@@ -115,7 +119,10 @@ impl RoutineSheet {
                 let days = Day::ALL.into_iter().filter(|day| self.days.contains(day)).collect();
                 Some(Trigger::Weekly { days, at: at()? })
             }
-            2 => Some(Trigger::Every { minutes: self.minutes }),
+            2 => {
+                let at = if self.repeats_by_day() { Some(at()?) } else { None };
+                Some(Trigger::Every { minutes: self.minutes, at })
+            }
             _ => {
                 let check = self.check.read(cx).value().trim().to_string();
                 if check.is_empty() {
@@ -285,7 +292,10 @@ impl Shown {
         match &view.shown_trigger {
             Trigger::Daily { at } => shown.at = at.clone(),
             Trigger::Weekly { days, at } => (shown.when, shown.days, shown.at) = (1, days.clone(), at.clone()),
-            Trigger::Every { minutes } => (shown.when, shown.minutes) = (2, *minutes),
+            Trigger::Every { minutes, at } => {
+                (shown.when, shown.minutes) = (2, *minutes);
+                shown.at = at.clone().unwrap_or(shown.at);
+            }
             Trigger::Watch { check, every_minutes } => {
                 (shown.when, shown.check, shown.minutes) = (3, check.text().to_string(), *every_minutes)
             }
@@ -306,7 +316,7 @@ impl RoutineSheet {
                 cx.notify();
             });
         });
-        div().w(px(TIME_WIDTH)).child(field)
+        div().w_full().child(field)
     }
 }
 
@@ -333,7 +343,9 @@ impl Render for RoutineSheet {
         let timing: Vec<AnyElement> = match self.when {
             0 => vec![at().into_any_element()],
             1 => vec![form_field("On", None, self.days(cx), cx).into_any_element(), at().into_any_element()],
-            2 => vec![form_field("Every", None, self.interval(cx), cx).into_any_element()],
+            2 => std::iter::once(form_field("Every", None, self.interval(cx), cx).into_any_element())
+                .chain(self.repeats_by_day().then(|| at().into_any_element()))
+                .collect(),
             _ => vec![
                 form_field(
                     "Check",

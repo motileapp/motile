@@ -48,7 +48,6 @@ import app.motile.core.workingShelfDescription
 import app.motile.sidebar.SnoozeTimes
 import app.motile.sidebar.snoozeTimes
 import app.motile.sidebar.snoozeTimesChanged
-import app.motile.ui.TimeField
 import java.time.LocalTime
 import app.motile.core.autoArchiveChoices
 import app.motile.core.autoArchiveDescription
@@ -178,17 +177,9 @@ private fun SettingsGroups.general(store: AppStore, remove: (Removal) -> Unit) {
 private fun SettingsGroups.snooze(store: AppStore, remove: (Removal) -> Unit) {
     val times = store.snoozeTimes
     group("snooze", header = "Snooze", footer = SnoozeTimes.CAPTION) {
-        row { SnoozeTimeRow("Tomorrow", times.tomorrow) { store.snoozeTimes = times.copy(tomorrow = it) } }
-        row { SnoozeTimeRow("Next Week (Monday)", times.nextWeek) { store.snoozeTimes = times.copy(nextWeek = it) } }
+        row { SettingsTime("Tomorrow", times.tomorrow) { store.snoozeTimes = times.copy(tomorrow = it) } }
+        row { SettingsTime("Next Week (Monday)", times.nextWeek) { store.snoozeTimes = times.copy(nextWeek = it) } }
         if (store.snoozeTimesChanged) row { SettingsButton("Reset", destructive = true) { remove(Removal.OfSnoozeTimes) } }
-    }
-}
-
-@Composable
-private fun SnoozeTimeRow(day: String, time: LocalTime, onPick: (LocalTime) -> Unit) {
-    SettingsRow {
-        RowText(day, Modifier.weight(1f))
-        TimeField(time, onPick)
     }
 }
 

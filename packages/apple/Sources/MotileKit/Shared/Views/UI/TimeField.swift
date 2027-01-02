@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A time of day to pick, written "9:30" in `time`. On the Mac it is a field that looks as `Select`
 /// does and drops the day's quarter hours, the one it shows in the middle. On iOS it is the system's
-/// row of a list: the `label` at its start and at its end the time's pill, which opens the wheels.
+/// row of a list, as tall as the others: the `label` at its start and at its end the time's pill, as
+/// far from the row's end as from its top and bottom, which opens the wheels.
 struct TimeField: View {
     @Binding private var time: String
     #if os(macOS)
@@ -17,6 +18,7 @@ struct TimeField: View {
         self.size = size
     }
     #else
+    private static let pillMargin: CGFloat = if #available(iOS 26, *) { 8 } else { 5 }
     private let label: String
 
     init(_ label: String, time: Binding<String>) {
@@ -61,6 +63,7 @@ struct TimeField: View {
         DatePicker(label, selection: selection, displayedComponents: .hourAndMinute)
             .datePickerStyle(.compact)
             .tint(Color.themePrimary)
+            .listRowInsets(EdgeInsets(top: Self.pillMargin, leading: 20, bottom: Self.pillMargin, trailing: Self.pillMargin))
         #endif
     }
 

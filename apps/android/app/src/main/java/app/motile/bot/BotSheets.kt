@@ -79,7 +79,6 @@ import app.motile.ui.LocalEnabled
 import app.motile.ui.Segmented
 import app.motile.ui.Spinner
 import androidx.compose.foundation.layout.PaddingValues
-import app.motile.ui.TimeField
 import java.time.LocalTime
 import androidx.activity.compose.BackHandler
 import app.motile.settings.LocalBarBack
@@ -90,6 +89,7 @@ import app.motile.ui.Text
 import app.motile.theme.TextSize
 import app.motile.settings.tileShape
 import app.motile.settings.FieldRow
+import app.motile.settings.SettingsTime
 import app.motile.theme.LocalSurface
 import app.motile.theme.Surface
 import androidx.compose.ui.draw.clip
@@ -506,10 +506,12 @@ fun RoutineSheet(bot: BotInfo, routine: RoutineInfo?) {
     var check by remember { mutableStateOf(shown?.check ?: "") }
     var creating by remember { mutableStateOf(false) }
     val at = "%02d:%02d".format(time.hour, time.minute)
+    // Every so many whole days, which then run at a time of day.
+    val repeatsByDay = minutes % 1440 == 0
     val trigger: Map<String, Any?>? = when (routineWhen) {
         RoutineWhen.Daily -> mapOf("kind" to "daily", "at" to at)
         RoutineWhen.Weekly -> mapOf("kind" to "weekly", "days" to weekDays.map { it.first }.filter { it in days }, "at" to at)
-        RoutineWhen.Every -> mapOf("kind" to "every", "minutes" to minutes)
+        RoutineWhen.Every -> mapOf("kind" to "every", "minutes" to minutes) + if (repeatsByDay) mapOf("at" to at) else emptyMap()
         RoutineWhen.Watch -> check.trim().takeIf { it.isNotEmpty() }?.let { watched ->
             val target = if (watched.startsWith("http://") || watched.startsWith("https://")) mapOf("url" to watched) else mapOf("command" to watched)
             mapOf("kind" to "watch", "check" to target, "every_minutes" to minutes)
@@ -526,7 +528,7 @@ fun RoutineSheet(bot: BotInfo, routine: RoutineInfo?) {
         return when (routineWhen) {
             RoutineWhen.Daily -> at != was.at
             RoutineWhen.Weekly -> at != was.at || days != was.days.toSet()
-            RoutineWhen.Every -> minutes != was.minutes
+            RoutineWhen.Every -> minutes != was.minutes || repeatsByDay && at != was.at
             RoutineWhen.Watch -> minutes != was.minutes || check.trim() != was.check
         }
     }
@@ -551,6 +553,9 @@ fun RoutineSheet(bot: BotInfo, routine: RoutineInfo?) {
     val offered = if (intervals.any { it.first == minutes }) intervals else intervals + (minutes to intervalLabel(minutes))
     val interval: SettingsRowsBuilder = {
         row { SettingsPicker("Every", offered.map { it.second to it.first }, minutes) { minutes = it } }
+    }
+    val timeOfDay: SettingsRowsBuilder = {
+        row { SettingsTime("At", time) { time = it } }
     }
     SettingsScreen(if (routine == null) "New Routine" else "Edit Routine") {
         Column(Modifier.fillMaxSize()) {
@@ -578,15 +583,11 @@ fun RoutineSheet(bot: BotInfo, routine: RoutineInfo?) {
                         }
                     }
                     when (routineWhen) {
-                        RoutineWhen.Daily, RoutineWhen.Weekly -> group {
-                            row {
-                                SettingsRow {
-                                    RowText("At", Modifier.weight(1f))
-                                    TimeField(time, { time = it })
-                                }
-                            }
+                        RoutineWhen.Daily, RoutineWhen.Weekly -> group { timeOfDay() }
+                        RoutineWhen.Every -> group {
+                            interval()
+                            if (repeatsByDay) timeOfDay()
                         }
-                        RoutineWhen.Every -> group { interval() }
                         RoutineWhen.Watch -> {
                             group(header = "Check", footer = "A command run in its home folder, or a web address. It runs when what this returns changes.") {
                                 row { SettingsField("git log -1 --format=%h", check, { check = it }, monospaced = true, keyboardOptions = plainKeyboard) }

@@ -29,16 +29,14 @@ import app.motile.core.optionalDouble
 import app.motile.core.optionalString
 import app.motile.core.parseJSON
 import app.motile.core.string
-import app.motile.settings.RowText
 import app.motile.settings.SettingsBottomButton
-import app.motile.settings.SettingsRow
 import app.motile.settings.SettingsTiles
+import app.motile.settings.SettingsTime
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.ui.Calendar
 import app.motile.ui.MenuBuilder
 import app.motile.ui.Text
-import app.motile.ui.TimeField
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -168,12 +166,9 @@ fun SnoozeDatePage(snooze: CustomSnooze) {
             }, min = LocalDate.now())
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
                 SettingsTiles(listOf {
-                    SettingsRow {
-                        RowText("Time", Modifier.weight(1f))
-                        TimeField(time, onPick = {
-                            time = it
-                            error = null
-                        })
+                    SettingsTime("Time", time) {
+                        time = it
+                        error = null
                     }
                 })
                 error?.let { Text(it, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), size = TextSize.Xs, color = Theme.colors.destructive) }

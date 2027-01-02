@@ -2,7 +2,7 @@
 //! next one is, in words. Their times read on the device's clock, whatever zone the routine keeps.
 
 use chrono::{DateTime, Datelike, FixedOffset, Offset, TimeZone};
-use motile_protocol::wire::{Day, Routine, RoutineRun, RunOutcome, Trigger, WatchCheck};
+use motile_protocol::wire::{Day, Routine, RoutineRun, RunOutcome, Trigger, WatchCheck, whole_days};
 use serde::Serialize;
 
 /// How many failed runs in a row pause a routine.
@@ -15,7 +15,7 @@ pub struct RoutineView {
     pub routine: Routine,
     /// Its trigger with its times on the device's clock, as the form to change it shows them.
     pub shown_trigger: Trigger,
-    /// "Every day at 2:00", "Mondays at 9:00", "Every 15 minutes", "When curl … changes · Every 15 minutes".
+    /// "Every day at 2:00", "Mondays at 9:00", "Every 15 minutes", "Every 3 days at 9:00", "When curl … changes · Every 15 minutes".
     pub trigger_text: String,
     /// "Running now", "Paused after 3 failures", "Last: Monday · 1m 40s", "Last: 2h ago · No change",
     /// "Checked 2m ago", "Check failed just now".
@@ -50,6 +50,7 @@ pub fn view<Tz: TimeZone>(routine: &Routine, running: bool, now: f64, device: &T
     };
     let shown_trigger = on_device_clock(routine, now, device);
     let trigger_text = trigger_text(&shown_trigger, hour12);
+    let shown_trigger = at_its_next_run(shown_trigger, routine.next_run_at, zone);
     RoutineView { routine: routine.clone(), shown_trigger, trigger_text, status_text, next_text, running, paused }
 }
 
@@ -62,7 +63,8 @@ pub fn trigger_text(trigger: &Trigger, hour12: bool) -> String {
     match trigger {
         Trigger::Daily { at } => format!("Every day at {}", clock(at, hour12)),
         Trigger::Weekly { days, at } => format!("{} at {}", days_text(days), clock(at, hour12)),
-        Trigger::Every { minutes } => format!("Every {}", interval(*minutes)),
+        Trigger::Every { minutes, at: Some(at) } => format!("Every {} at {}", interval(*minutes), clock(at, hour12)),
+        Trigger::Every { minutes, at: None } => format!("Every {}", interval(*minutes)),
         Trigger::Watch { check, every_minutes } => {
             format!("When {} changes · Every {}", check_text(check), interval(*every_minutes))
         }
@@ -151,13 +153,26 @@ fn check_text(check: &WatchCheck) -> String {
     }
 }
 
+/// One that runs every few days at no time of its own, at the time its next run is, for its form.
+fn at_its_next_run<Tz: TimeZone>(trigger: Trigger, next_run_at: Option<f64>, zone: &Zone<Tz>) -> Trigger {
+    match trigger {
+        Trigger::Every { minutes, at: None } if whole_days(minutes).is_some() => {
+            let next = next_run_at.and_then(|at| zone.local(at));
+            Trigger::Every { minutes, at: next.map(|next| next.format("%H:%M").to_string()) }
+        }
+        other => other,
+    }
+}
+
 /// The routine's trigger with its times moved to the device's clock, as they read at its next run.
 fn on_device_clock<Tz: TimeZone>(routine: &Routine, now: f64, device: &Tz) -> Trigger {
     let Some(ahead) = device_minutes_ahead(&routine.time_zone, routine.next_run_at.unwrap_or(now), device) else {
         return routine.trigger.clone();
     };
+    let on_device = |at: &String| shifted(at, ahead).map_or_else(|| at.clone(), |(at, _)| at);
     match &routine.trigger {
-        Trigger::Daily { at } => Trigger::Daily { at: shifted(at, ahead).map_or_else(|| at.clone(), |(at, _)| at) },
+        Trigger::Daily { at } => Trigger::Daily { at: on_device(at) },
+        Trigger::Every { minutes, at: Some(at) } => Trigger::Every { minutes: *minutes, at: Some(on_device(at)) },
         Trigger::Weekly { days, at } => {
             let Some((at, days_on)) = shifted(at, ahead) else { return routine.trigger.clone() };
             let days = days.iter().map(|day| Day::ALL[(day.index() as i64 + days_on).rem_euclid(7) as usize]).collect();
@@ -282,11 +297,13 @@ mod tests {
         assert_eq!(weekly(&[Day::Mon, Day::Tue, Day::Wed, Day::Thu, Day::Fri]), "Weekdays at 9:00");
         assert_eq!(weekly(&[Day::Sun, Day::Sat]), "Weekends at 9:00");
         assert_eq!(weekly(&Day::ALL), "Every day at 9:00");
-        assert_eq!(trigger_text(&Trigger::Every { minutes: 15 }, false), "Every 15 minutes");
-        assert_eq!(trigger_text(&Trigger::Every { minutes: 60 }, false), "Every hour");
-        assert_eq!(trigger_text(&Trigger::Every { minutes: 120 }, false), "Every 2 hours");
-        assert_eq!(trigger_text(&Trigger::Every { minutes: 4320 }, false), "Every 3 days");
-        assert_eq!(trigger_text(&Trigger::Every { minutes: 10_080 }, false), "Every week");
+        assert_eq!(trigger_text(&Trigger::Every { minutes: 15, at: None }, false), "Every 15 minutes");
+        assert_eq!(trigger_text(&Trigger::Every { minutes: 60, at: None }, false), "Every hour");
+        assert_eq!(trigger_text(&Trigger::Every { minutes: 120, at: None }, false), "Every 2 hours");
+        assert_eq!(trigger_text(&Trigger::Every { minutes: 4320, at: None }, false), "Every 3 days");
+        assert_eq!(trigger_text(&Trigger::Every { minutes: 10_080, at: None }, false), "Every week");
+        let at_nine = |minutes| trigger_text(&Trigger::Every { minutes, at: Some("09:00".into()) }, false);
+        assert_eq!((at_nine(1440), at_nine(4320)), ("Every day at 9:00".into(), "Every 3 days at 9:00".into()));
         let watch = |check| trigger_text(&Trigger::Watch { check, every_minutes: 15 }, false);
         assert_eq!(watch(WatchCheck::Command("git log -1".into())), "When git log -1 changes · Every 15 minutes");
         assert_eq!(
@@ -382,6 +399,8 @@ mod tests {
             ("Every day at 12:00".into(), "Next: Tomorrow at 12:00".into())
         );
         assert_eq!(shown("UTC", daily(), tuesday_nine_utc).0, "Every day at 12:00");
+        let every_three_days = Trigger::Every { minutes: 4320, at: Some("09:00".into()) };
+        assert_eq!(shown("UTC", every_three_days, tuesday_nine_utc).0, "Every 3 days at 12:00");
         assert_eq!(shown("America/New_York", daily(), tuesday_nine_utc + 5.0 * 3600.0).0, "Every day at 17:00");
 
         let friday_late = Trigger::Weekly { days: vec![Day::Fri], at: "23:30".into() };
@@ -392,6 +411,20 @@ mod tests {
             "a time that crosses midnight moves its days along"
         );
         assert_eq!(shown("Europe/London", daily(), MONDAY_TEN + 12.0 * 60.0).1, "Next: In 12 min");
+    }
+
+    #[test]
+    fn the_form_shows_one_every_few_days_at_the_time_of_its_next_run_until_it_has_its_own() {
+        let shown = |minutes, next_run_at| {
+            let routine = Routine { next_run_at, ..routine(Trigger::Every { minutes, at: None }) };
+            let view = view(&routine, false, MONDAY_TEN, &Utc, false);
+            (view.trigger_text, view.shown_trigger)
+        };
+        let next = Some(MONDAY_TEN + 86_400.0 + 1800.0);
+        let at = |at: &str| Trigger::Every { minutes: 4320, at: Some(at.into()) };
+        assert_eq!(shown(4320, next), ("Every 3 days".into(), at("10:30")));
+        assert_eq!(shown(4320, None).1, Trigger::Every { minutes: 4320, at: None }, "one that is off");
+        assert_eq!(shown(60, next).1, Trigger::Every { minutes: 60, at: None });
     }
 
     #[test]
