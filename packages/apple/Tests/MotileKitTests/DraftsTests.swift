@@ -286,6 +286,82 @@ final class DraftsTests: XCTestCase {
         XCTAssertNotEqual(store.rightPanel.tabs.active, .sideChat("written"), "one with nothing in it isn't kept")
     }
 
+    /// A connected store with the thread `t` open, and another side chat of it.
+    private func openBesideASideChat() -> AppStore {
+        let store = launch()
+        connect(store)
+        let earlier = thread("earlier").merging(["parent": ["thread_id": "t", "side": true] as JSON]) { $1 }
+        tell(store, ["type": "threads", "server_id": "studio", "threads": [thread("t"), earlier]])
+        store.select(.thread("t"))
+        return store
+    }
+
+    func testASideChatOpensWithItsFirstMessageOnItsWayAndKeepsItUntilItsRowsCome() {
+        let store = openBesideASideChat()
+        defer { store.rightPanel.forget("t") }
+        store.openStartedSideChat(["thread_id": "side", "side_chat_of": "t", "message_id": "m", "text": "How close are we?"], attached: [])
+        XCTAssertEqual(store.rightPanel.tabs.active, .sideChat("side"))
+        XCTAssertEqual(store.sideChat?.sending?.text, "How close are we?")
+        XCTAssertEqual(store.sideChat?.transcript.hasPending, true)
+        XCTAssertEqual(store.sideChat?.activity.running, true)
+        store.setText("And then?", for: "side")
+        XCTAssertFalse(store.canSend(.sideChat(store.sideChat!)), "nothing goes before the message that starts it")
+
+        let started = thread("side").merging(["parent": ["thread_id": "t", "side": true] as JSON]) { $1 }
+        tell(store, ["type": "thread_upsert", "thread": started])
+        XCTAssertEqual(store.sideChat?.opened, true)
+        XCTAssertEqual(store.sideChat?.transcript.hasPending, true)
+        XCTAssertEqual(store.sideChat?.activity.running, true)
+    }
+
+    func testASideChatOpenedAgainShowsItsFirstMessageUntilItIsGivenBack() {
+        let store = openBesideASideChat()
+        defer { store.rightPanel.forget("t") }
+        let message: JSON = [
+            "id": "m", "server_id": "studio", "thread_id": "side", "new_thread": ["id": "side"] as JSON, "text": "How close are we?",
+            "attachments": [String](), "sent_at": 5.0,
+        ]
+        tell(store, ["type": "outbox", "messages": [message]])
+        store.openSideChat("side")
+        store.showSideChat("side")
+        XCTAssertEqual(store.sideChat?.transcript.hasPending, true)
+        XCTAssertEqual(store.sideChat?.activity.startedAt, 5)
+
+        tell(store, ["type": "unsent", "message": message, "error": "That thread is no longer on your server."])
+        XCTAssertNil(store.sideChat?.sending)
+        XCTAssertEqual(store.sideChat?.transcript.hasPending, false)
+        XCTAssertEqual(store.sideChat?.activity.running, false)
+        XCTAssertEqual(store.drafts["side"], "How close are we?")
+    }
+
+    func testALaterMessageOfASideChatShowsItsAgentAtWorkUntilItIsGivenBack() {
+        let store = openBesideASideChat()
+        defer { store.rightPanel.forget("t") }
+        store.openSideChat("earlier")
+        store.showSideChat("earlier")
+        store.setText("And then?", for: "earlier")
+        store.sendInSideChat()
+        XCTAssertEqual(store.sideChat?.transcript.hasPending, true)
+        XCTAssertEqual(store.sideChat?.activity.running, true)
+        XCTAssertEqual(store.sideChat?.transcript.activity.running, true)
+
+        let message: JSON = [
+            "id": "m", "server_id": "studio", "thread_id": "earlier", "text": "And then?", "attachments": [String](), "sent_at": 5.0,
+        ]
+        tell(store, ["type": "unsent", "message": message, "error": "That thread is no longer on your server."])
+        XCTAssertEqual(store.sideChat?.transcript.hasPending, false)
+        XCTAssertEqual(store.sideChat?.activity, Activity())
+        XCTAssertEqual(store.sideChat?.transcript.activity, Activity())
+    }
+
+    func testSideWithoutAQuestionWaitsForOne() {
+        let store = openBesideASideChat()
+        defer { store.rightPanel.forget("t") }
+        store.openStartedSideChat(["thread_id": "side", "side_chat_of": "t", "message_id": NSNull()], attached: [])
+        XCTAssertEqual(store.rightPanel.tabs.active, .sideChat("side"))
+        XCTAssertNil(store.sideChat?.sending)
+    }
+
     func testDiscardingADraftLeavesItToTheWindowThatShowsIt() {
         let first = launch()
         let draft = write("Shown", in: first)

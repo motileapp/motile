@@ -3934,8 +3934,8 @@ class AppStore(private val context: Context) {
         val queued = existing != null && activity.running && !steers
         // Otherwise the message starts the agent, which shows at work under it at once, as it will
         // once the server has the message, so that the line doesn't push the message up then.
-        if (existing != null && !activity.running && !activity.outOfReach) {
-            val starting = activity.copy(running = true, startedAt = Time.now())
+        val starting = if (existing != null) activity.startedBySending() else null
+        if (starting != null) {
             activity = starting
             startedBySending = starting
             transcript.changeActivity(starting)
@@ -4060,7 +4060,7 @@ class AppStore(private val context: Context) {
 
     /** The message put back didn't start the agent: it no longer shows at work, unless its server said it is since. */
     private fun stopStartedBySending() {
-        if (startedBySending != null && activity == startedBySending) activity = activity.copy(running = false, startedAt = null)
+        activity = activity.restingIfStill(startedBySending)
         startedBySending = null
         transcript.changeActivity(activity)
     }

@@ -89,6 +89,8 @@ extension AppStore {
         guard let sideChat = scope.sideChat else { return canSend }
         guard let server = server(sideChat.serverID), server.state == .connected else { return false }
         if let asking = asking(scope) { return canGoOn(asking) }
+        // Its first message is on its way.
+        guard sideChat.opened || sideChat.sending == nil else { return false }
         guard attachments(scope).allSatisfy({ $0.state == .ready && $0.serverID == server.id }) else { return false }
         return hasMessage(scope)
     }

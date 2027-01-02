@@ -7369,9 +7369,13 @@ impl Core {
                 let runs_with = self.picks.of(&thread_id).filter(|_| new_thread.is_none()).cloned();
                 let sent = outgoing(&server_id, &thread_id, text, attachments, now, shown);
                 let message = Outgoing { new_thread, runs_with, ..sent };
-                let message_id = message.id.clone();
+                let answer = json!({
+                    "message_id": message.id,
+                    "thread_id": thread_id,
+                    "side_chat_of": side_chat_of,
+                    "text": message.text,
+                });
                 self.outbox.add(&self.cache, message);
-                let answer = json!({ "message_id": message_id, "thread_id": thread_id, "side_chat_of": side_chat_of });
                 self.reply(id, Ok(answer));
                 self.emit_outbox();
                 self.send_outbox();

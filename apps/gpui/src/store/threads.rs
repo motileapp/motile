@@ -606,8 +606,7 @@ impl Store {
         let queued = existing.is_some() && self.activity.running && !steers;
         // Otherwise the message starts the agent, which shows at work under it at once, as it will
         // once the server has the message, so that the line doesn't push the message up then.
-        let starting = (existing.is_some() && !self.activity.running && !self.activity.out_of_reach)
-            .then(|| Activity { running: true, started_at: Some(now()), ..self.activity.clone() });
+        let starting = existing.as_ref().and_then(|_| self.activity.started_by_sending());
         if let Some(starting) = &starting {
             self.activity = starting.clone();
             self.started_by_sending = Some(starting.clone());
@@ -801,11 +800,7 @@ impl Store {
     /// The agent shown at work since a message was sent to it rests again, as the message is back
     /// in its composer, unless its server said how it is since.
     fn stop_started_by_sending(&mut self) {
-        let Some(started) = self.started_by_sending.take() else { return };
-        if self.activity == started {
-            self.activity.running = false;
-            self.activity.started_at = None;
-        }
+        self.activity.rest_if_still(self.started_by_sending.take());
     }
 
     /// Puts a message's text back under `key`, before what was written there since, whose marks

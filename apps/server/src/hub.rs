@@ -6498,8 +6498,13 @@ impl Hub {
         }
         let thread = &live.stored.thread;
         // A side chat keeps no snapshots: they would hold what its parent does in the same folder.
-        let snapshots = self.in_repository(&thread.cwd) && thread.side_chat_of().is_none();
-        if preparation == Preparation::Snapshot && !snapshots {
+        if preparation == Preparation::Snapshot && thread.side_chat_of().is_some() {
+            // Shown before its parent is read for it.
+            self.announce_working(live)?;
+            let started = self.start_agent(live, prompt, false);
+            return started.or_else(|error| self.end_without_agent(live, Some(error_text(&error))));
+        }
+        if preparation == Preparation::Snapshot && !self.in_repository(&thread.cwd) {
             return self.start_agent(live, prompt, false);
         }
         let (thread_id, cwd) = (thread.id.clone(), thread.cwd.clone());
@@ -6571,12 +6576,12 @@ impl Hub {
         };
         let handoff = match (side_chat, range) {
             (Some((parent_id, items)), _) => {
-                let parent_items = match fork_from {
-                    Some(_) => None,
-                    None => Some(self.store.items_since(&parent_id, 0)?),
-                };
                 let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt.whole());
-                match handoff::side_chat(&parent_id, parent_items.as_deref(), budget) {
+                let parent = match fork_from {
+                    Some(_) => None,
+                    None => Some(handoff::Latest::read(&self.store, &parent_id, budget)?),
+                };
+                match handoff::side_chat(&parent_id, parent.as_ref(), budget) {
                     Ok(handoff) => Some(handoff),
                     Err(handoff::NoRoom) => return self.end_without_agent(live, Some(NO_ROOM_FOR_HANDOFF.to_string())),
                 }

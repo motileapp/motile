@@ -1640,6 +1640,18 @@ data class Activity(
     /** When what the working line names began: the compaction while one runs, and otherwise the turn. */
     val workingSince: Double? get() = if (compacting) compactingSince else startedAt
 
+    /** The agent at work on a message sent to it, until its server says how it is. Null when it works already or can't be reached. */
+    fun startedBySending(): Activity? {
+        if (running || outOfReach) return null
+        return copy(running = true, startedAt = Time.now())
+    }
+
+    /** The message that started the agent is taken back: it rests again, unless its server said how it is since. */
+    fun restingIfStill(started: Activity?): Activity {
+        if (this != started) return this
+        return copy(running = false, startedAt = null)
+    }
+
     companion object {
         /** What the thread list says the agent does, until the thread's server says more. */
         fun of(thread: ThreadInfo) = Activity(running = thread.running, monitoring = thread.monitoring, outOfReach = thread.outOfReach)

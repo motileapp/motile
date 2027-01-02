@@ -28,6 +28,8 @@ pub struct SideChat {
     /// and access, or what its composer changed them to.
     pub settings: ThreadInfo,
     pub activity: Activity,
+    /// Its agent shown at work since a message was sent to it, until its server says how it is.
+    started_by_sending: Option<Activity>,
     /// How much of its context window its session takes, once it is known.
     pub context: Option<ContextFill>,
     /// Its server has it, and the core has its transcript open.
@@ -174,6 +176,7 @@ impl Store {
             server_id: parent.server_id.clone(),
             settings: settings_of(parent, &thread_id),
             activity: Activity::default(),
+            started_by_sending: None,
             context: None,
             opened: false,
             focus: 0,
@@ -313,6 +316,9 @@ impl Store {
         let queued = side_chat.activity.running && !steers && !starts;
         if starts {
             side_chat.activity = Activity::starting();
+        } else if let Some(starting) = side_chat.activity.started_by_sending() {
+            side_chat.activity = starting.clone();
+            side_chat.started_by_sending = Some(starting);
         }
         let activity = side_chat.activity.clone();
         self.set_text(String::new(), &thread_id);
@@ -354,8 +360,10 @@ impl Store {
             return;
         };
         side_chat.version += 1;
-        if !side_chat.opened {
-            side_chat.activity = Activity::default();
+        let started = side_chat.started_by_sending.take();
+        match side_chat.opened {
+            true => side_chat.activity.rest_if_still(started),
+            false => side_chat.activity = Activity::default(),
         }
         let activity = side_chat.activity.clone();
         self.side_transcript.update(cx, |transcript, cx| {
